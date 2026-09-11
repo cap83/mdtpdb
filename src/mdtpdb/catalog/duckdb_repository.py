@@ -82,13 +82,47 @@ class SQLGenerator:
                 columns.append(column)
 
 
+        sep = ",\n    "
+
         return f"""
 BEGIN TRANSACTION;
 DROP TABLE IF EXISTS {table};
 CREATE TABLE  {table} (
-    {",\n    ".join(columns)}
+    {sep.join(columns)}
 );
 COMMIT;
+""".strip()
+
+    @classmethod
+    def create_table_if_not_exists(cls, entity_cls):
+        """
+        Non-destructive variant of create_table(): used on normal server
+        startup so an existing catalog database is completed, never dropped.
+        """
+
+        table = entity_cls.__tablename__
+
+        columns = []
+
+        for field in fields(entity_cls):
+
+            if duckdb_type(field.type):
+                column = (
+                    f"{field.name} "
+                    f"{duckdb_type(field.type)}"
+                )
+
+                if field.name == "id":
+                    column += " PRIMARY KEY"
+
+                columns.append(column)
+
+        sep = ",\n    "
+
+        return f"""
+CREATE TABLE IF NOT EXISTS {table} (
+    {sep.join(columns)}
+);
 """.strip()
 
     @classmethod
@@ -118,16 +152,19 @@ COMMIT;
             if name != "id"
         ]
 
+        set_sep = ",\n    "
+        where_sep = "\n OR "
+
         return f"""
 INSERT INTO {table}
 VALUES ({values})
 
 ON CONFLICT(id)
 DO UPDATE SET
-    {",\n    ".join(updates)}
+    {set_sep.join(updates)}
 
 WHERE
-    {"\n OR ".join(checks)};
+    {where_sep.join(checks)};
 """.strip()
 
     @classmethod
@@ -161,8 +198,51 @@ class DuckDBMetadataRepository(MetadataRepository):
 
     @classmethod
     def reset_catalog_db(cls, con):
+        """
+        Destructive: drops and recreates every catalog table.
+        Only for tests / explicit resets - never called on normal
+        server startup (see ensure_catalog_db for that).
+        """
         for kind, metadata_cls in MetadataRegistry.all():
             con.execute(SQLGenerator.create_table(metadata_cls))
+
+    @classmethod
+    def ensure_catalog_db(cls, con):
+        """
+        Non-destructive schema bootstrap for normal server startup.
+
+        Creates any catalog table that doesn't exist yet, and adds any
+        column a table is missing (e.g. after a new metadata field was
+        added to a dataclass), without ever dropping existing data.
+        """
+        for kind, metadata_cls in MetadataRegistry.all():
+            table = metadata_cls.__tablename__
+
+            exists = con.execute(
+                "SELECT count(*) FROM information_schema.tables WHERE table_name = ?",
+                [table],
+            ).fetchone()[0] > 0
+
+            if not exists:
+                con.execute(SQLGenerator.create_table_if_not_exists(metadata_cls))
+                continue
+
+            existing_columns = {
+                row[0]
+                for row in con.execute(
+                    "SELECT column_name FROM information_schema.columns WHERE table_name = ?",
+                    [table],
+                ).fetchall()
+            }
+
+            for field in SQLGenerator.storage_fields(metadata_cls):
+                if field.name in existing_columns:
+                    continue
+
+                con.execute(
+                    f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS "
+                    f"{field.name} {duckdb_type(field.type)}"
+                )
 
     def save_object(self, obj):
         sql = SQLGenerator.upsert(type(obj))

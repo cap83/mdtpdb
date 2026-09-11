@@ -196,6 +196,7 @@ class MetadataEntity(MetadataObject):
 @dataclass
 class UserMetadata(MetadataEntity):
     name: str
+    password_hash: Optional[str] = None
 
 @dataclass
 class RoleMetadata(MetadataEntity):

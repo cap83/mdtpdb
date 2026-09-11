@@ -1,0 +1,11 @@
+# mdtpdb server configuration
+#
+# Path to this file is picked via --config (default: config/server.yaml)
+# or the MDTPDB_CONFIG environment variable.
+
+# Path to the metadata catalog DuckDB file.
+metadata_db: data/system.db
+
+# Arrow Flight bind address.
+host: 0.0.0.0
+port: 8815

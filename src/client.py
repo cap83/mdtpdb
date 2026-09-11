@@ -23,10 +23,7 @@ df = client.execute("""
 print(df)
 
 df = client.execute("""
-    select
-        1 as id,
-        2 as id2,
-        'hello2' as text   
+    show databases
 """)
 
 print(df)
