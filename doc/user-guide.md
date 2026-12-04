@@ -337,6 +337,24 @@ Windows `GetProcessIoCounters`, Linux `/proc/self/io`).
 Долгий запрос не блокирует мониторинг: запросы разных подключений
 обрабатываются параллельно.
 
+### Остановка запроса
+
+Найдите выполняющийся запрос и отмените его:
+
+```sql
+SELECT session_id, user_name, current_query
+FROM mdtpdb.sessions
+WHERE state = 'running';
+
+SELECT mdtpdb_cancel('<session_id>');
+```
+
+Ответ: `session_id`, `user_name`, `cancelled`. Если сессия простаивает —
+`cancelled = false`; неизвестный id — ошибка `42704`; чужую сессию может
+отменить только суперпользователь (иначе `42501`). Клиент отменённого
+запроса получает `57014: canceling statement due to user request`, сама
+сессия остаётся рабочей. Через Flight: `client.cancel('<session_id>')`.
+
 ## 11. Состояние сервера
 
 ```python
@@ -725,6 +743,24 @@ Windows `GetProcessIoCounters`, Linux `/proc/self/io`).
 Permissions: a regular user sees only their own sessions, a superuser sees all.
 A long query does not block monitoring: queries from different connections are
 processed in parallel.
+
+### Cancelling a query
+
+Find the running query and cancel it:
+
+```sql
+SELECT session_id, user_name, current_query
+FROM mdtpdb.sessions
+WHERE state = 'running';
+
+SELECT mdtpdb_cancel('<session_id>');
+```
+
+The result contains `session_id`, `user_name`, `cancelled`. An idle session
+returns `cancelled = false`; an unknown id is `42704`; another user's session
+can only be cancelled by a superuser (otherwise `42501`). The cancelled
+client receives `57014: canceling statement due to user request`, and the
+session stays usable. Over Flight: `client.cancel('<session_id>')`.
 
 ## 11. Server state
 

@@ -471,6 +471,50 @@ class MdtpServer:
             "requested_threads": status["requested_threads"],
         }
 
+    def cancel_query(
+        self,
+        session_id: str,
+        requester: str | None = None,
+    ) -> dict:
+        """Cancel the query running in a session (own query or superuser)."""
+        flight_server = getattr(self, "flight_server", None)
+        worker = None
+
+        if flight_server is not None:
+            with flight_server.lock:
+                worker = flight_server.workers.get(session_id)
+
+        if worker is None:
+            raise LookupError(f"session '{session_id}' not found")
+
+        if self.users_configured():
+            if not requester:
+                raise RewriteError(
+                    "permission denied to cancel this query", "42501"
+                )
+            if not self.is_superuser(requester):
+                if (worker.session.user or "").lower() != requester.lower():
+                    raise RewriteError(
+                        "permission denied to cancel this query", "42501"
+                    )
+
+        status = worker.status()
+        if status["state"] != "running":
+            return {
+                "session_id": session_id,
+                "user_name": worker.session.user,
+                "cancelled": False,
+                "reason": "session is idle",
+            }
+
+        worker.cancel()
+
+        return {
+            "session_id": session_id,
+            "user_name": worker.session.user,
+            "cancelled": True,
+        }
+
     def system_query(self, sql: str, user: str | None = None):
         """Query against the mdtpdb.* system tables."""
         sessions, metrics = self.sessions_snapshot(user)

@@ -6,7 +6,7 @@
 
 - Репозиторий: `C:\code\mdtpdb`
 - Окружение: `.venv`, Python 3.12.10, Windows
-- Тесты: `157 passed`
+- Тесты: `159 passed`
 
 ---
 
@@ -100,7 +100,8 @@ MDTPDB — аналитическая СУБД, у которой **два фр�
 | Health-check и счётчики (Flight action `health`) | **работает** |
 | SQL без результата (`DROP`, `SET`) | **работает** (пустой результат, не ошибка) |
 | Аутентификация на Flight-порту | **работает**, если в каталоге есть пользователи |
-| TTL/лимит числа сессий | **нет** |
+| Отмена выполняющегося запроса | **работает** (`mdtpdb_cancel`, Flight action `cancel`) |
+| TTL сессий | **нет** (лимит числа сессий есть) |
 
 ---
 
@@ -327,7 +328,8 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
 
 - «текущая схема» не переключается: `SET search_path` не влияет на
   переписывание, всегда `default_schema`;
-- нет отмены запроса, таймаутов, лимитов.
+- отмена запроса есть (`SELECT mdtpdb_cancel('<session_id>')`), нет
+  таймаутов и лимитов на выполнение.
 
 ### 6.3 Мониторинг сессий
 
@@ -386,7 +388,13 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
   `queries`, `current_query_started_at` — под `threading.Lock`, который
   исключается из pickle; I/O — `mp.Value` (`read/write` bytes и ops),
   обновляются дочерним процессом после каждой команды;
-- `worker.status()` отдаёт снимок для `mdtpdb.sessions` / `session_metrics`.
+- `worker.status()` отдаёт снимок для `mdtpdb.sessions` / `session_metrics`;
+- отмена: `worker.cancel()` ставит `mp.Event`; дочерний watcher-поток при
+  `query_running=1` вызывает `conn.interrupt()`, DuckDB бросает
+  `InterruptException` → клиенту уходит `57014`, сессия продолжает работу.
+  Если сессия простаивает, `server.cancel_query()` возвращает
+  `cancelled=false`; команда `SELECT mdtpdb_cancel('<id>')` и Flight action
+  `cancel` проверяют права (своя сессия или суперпользователь).
 
 Родитель читает первый элемент: `None` → «no result», кортеж → ошибка с
 SQLSTATE в тексте, число → схема и `GeneratorStream`.
@@ -394,7 +402,8 @@ SQLSTATE в тексте, число → схема и `GeneratorStream`.
 Ошибка команды **не убивает сессию**; `close()` шлёт `None`, ждёт процесс,
 освобождает shared memory.
 
-Ограничения: нет TTL и лимита числа сессий, нет пула и отмены запроса.
+Ограничения: нет TTL и пула сессий; лимит числа сессий есть, отмена запроса —
+через `mdtpdb_cancel` / Flight action `cancel`.
 
 ---
 
@@ -636,7 +645,7 @@ sessions:
 
 ## 12. Тесты
 
-`157 passed`:
+`159 passed`:
 
 - `tests/unit/catalog/test_metadata.py` — типы из дерева классов, roundtrip
   каталога (JSON-списки, grants, location), регрессия «save после load»,
@@ -656,6 +665,9 @@ sessions:
 - `tests/unit/core/test_resources.py` — доли ресурсов, режим `os` при
   превышении, запрошенные лимиты, минимум на сессию, неизвестная память,
   `parse_size`, разбор `SET mdtpdb_*`, `format_bytes`;
+- `tests/unit/protocols/test_pg_cancel.py` — разбор
+  `SELECT mdtpdb_cancel('<id>')` (включая `SELECT * FROM ...`), отказ для
+  прочего SQL;
 - `tests/unit/protocols/test_pg_settings.py` — клиентские `SET`
   (`application_name`, `extra_float_digits`, `SET TIME ZONE`) не уходят в
   DuckDB, а обычные `SET threads`/`SET mdtpdb_*` не перехватываются;
@@ -820,7 +832,7 @@ sqlglot, PG-листенер с auth, проксирование PG → Flight, 
 5. **Аутентификация Flight.** Пароль через `do_action("login", body=JSON)`?
    Общие пользователи с PG?
 6. **Жизненный цикл сессии.** TTL, лимит одновременных сессий, пул
-   процессов, отмена запроса.
+   процессов.
 7. **Загрузка данных.** Формат `do_put`: один файл = одна таблица? Кто
    создаёт запись в каталоге — клиент или сервер?
 8. **Каталог.** Остаётся локальной DuckDB или выносится в отдельный сервис?

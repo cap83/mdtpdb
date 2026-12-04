@@ -53,6 +53,10 @@ class SQLSessionWorker:
         self.limit_memory = self.ctx.Value("Q", 0)
         self.limit_threads = self.ctx.Value("I", 0)
 
+        # Cancellation: the parent sets the event, the child interrupts DuckDB.
+        self.cancel_event = self.ctx.Event()
+        self.query_running = self.ctx.Value("i", 0)
+
         self._status_lock = threading.Lock()
         self.state = "idle"
         self.current_query: str | None = None
@@ -83,6 +87,8 @@ class SQLSessionWorker:
         """Stop the session process and release shared memory."""
         try:
             if self.worker.is_alive():
+                # Let a running query unwind before asking the loop to stop.
+                self.cancel_event.set()
                 self.command_queue.put(None)
                 self.worker.join(timeout=2)
         finally:
@@ -97,6 +103,10 @@ class SQLSessionWorker:
                 pass
 
     # --- session status ---------------------------------------------------
+
+    def cancel(self) -> None:
+        """Ask the session process to interrupt its current query."""
+        self.cancel_event.set()
 
     def begin_query(self, sql: str) -> None:
         with self._status_lock:
@@ -318,6 +328,29 @@ class SQLSessionWorker:
 
         apply_limits()
 
+        # A query runs on this thread; the watcher interrupts DuckDB when the
+        # parent sets the cancellation event.
+        stop_watcher = threading.Event()
+
+        def cancel_watcher() -> None:
+            while not stop_watcher.is_set():
+                if not self.cancel_event.wait(0.1):
+                    continue
+
+                if self.query_running.value:
+                    self.cancel_event.clear()
+                    try:
+                        conn.interrupt()
+                    except Exception:
+                        pass
+                else:
+                    # Keep the event set: the pending command is rejected
+                    # before it starts (see the check below).
+                    time.sleep(0.02)
+
+        watcher = threading.Thread(target=cancel_watcher, daemon=True)
+        watcher.start()
+
         # Baseline process counters before the first query.
         self._publish_io()
 
@@ -327,6 +360,16 @@ class SQLSessionWorker:
 
             if command is None:
                 break
+
+            # A cancellation request may have arrived while the session was
+            # idle: reject the command instead of starting it.
+            if self.cancel_event.is_set():
+                self.cancel_event.clear()
+                ready_queue.put(
+                    ("error", "57014: canceling statement due to user request")
+                )
+                self._publish_io()
+                continue
 
             # Refresh the snapshot right before executing the command: the
             # catalog may have changed while the session was waiting.
@@ -346,29 +389,49 @@ class SQLSessionWorker:
                     context,
                     temp_tables=self._temp_tables(conn),
                 )
-                reader = conn.execute(sql).to_arrow_reader(5000)
+                self.query_running.value = 1
+                try:
+                    reader = conn.execute(sql).to_arrow_reader(5000)
 
-                for batch in reader:
-                    produced = True
-                    slot = empty_queue.get()
-                    self.write_slot(slot, batch)
-                    ready_queue.put(slot)
+                    for batch in reader:
+                        produced = True
+                        slot = empty_queue.get()
+                        self.write_slot(slot, batch)
+                        ready_queue.put(slot)
+                finally:
+                    self.query_running.value = 0
 
             except RewriteError as e:
                 # The client receives SQLSTATE and text; the session survives.
                 ready_queue.put(("error", f"{e.code}: {e}"))
 
+            except duckdb.InterruptException:
+                ready_queue.put(
+                    ("error", "57014: canceling statement due to user request")
+                )
+
             except Exception as e:
-                print(f"Error: {e}")
-                ready_queue.put(("error", f"XX000: {e}"))
+                if "interrupt" in str(e).lower():
+                    ready_queue.put(
+                        ("error", "57014: canceling statement due to user request")
+                    )
+                else:
+                    print(f"Error: {e}")
+                    ready_queue.put(("error", f"XX000: {e}"))
 
             else:
                 ready_queue.put(None if produced else ("empty",))
 
             finally:
+                # A cancel that arrived at the very end must not affect the
+                # next query in this session.
+                self.cancel_event.clear()
+
                 # Session process I/O metrics for mdtpdb.session_metrics.
                 self._publish_io()
 
+        stop_watcher.set()
+        watcher.join(timeout=1)
         conn.close()
 
     def slot_offset(self, slot):

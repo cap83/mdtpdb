@@ -116,6 +116,19 @@ class MdtpFlightClient:
 
         return json.loads(raw or b"{}")
 
+    def cancel(self, session_id: str | None = None) -> dict:
+        """Cancel a running query (own session by default)."""
+        payload = {}
+        if session_id is not None:
+            payload["session_id"] = session_id
+
+        body = json.dumps(payload).encode() if payload else b""
+        result = next(
+            self.client.do_action(flight.Action("cancel", body))
+        )
+
+        return json.loads(result.body.to_pybytes() or b"{}")
+
     def health(self) -> dict:
         result = next(self.client.do_action(flight.Action("health", b"")))
         return json.loads(result.body.to_pybytes() or b"{}")

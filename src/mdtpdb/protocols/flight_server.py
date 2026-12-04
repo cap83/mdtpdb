@@ -133,6 +133,33 @@ class MdtpFlightServer(flight.FlightServerBase):
             yield flight.Result(json.dumps(result).encode())
             return
 
+        # CANCEL: stop the query running in a session.
+        if action.type == "cancel":
+            payload = self._json_payload(action, "cancel")
+            mw = context.get_middleware("session")
+            caller_id = mw.session_id if mw is not None else None
+
+            with self.lock:
+                caller = self.workers.get(caller_id) if caller_id else None
+                target_id = payload.get("session_id") or caller_id
+
+            if not target_id:
+                raise flight.FlightServerError(
+                    "cancel requires session_id or an active session"
+                )
+
+            requester = caller.session.user if caller is not None else None
+
+            try:
+                result = self.server.cancel_query(target_id, requester)
+            except LookupError as exc:
+                raise flight.FlightServerError(str(exc)) from exc
+            except Exception as exc:
+                raise flight.FlightServerError(str(exc)) from exc
+
+            yield flight.Result(json.dumps(result).encode())
+            return
+
         # LOGOUT: body is session_id; closes the session process.
         if action.type == "logout":
             session_id = action.body.to_pybytes().decode()
@@ -197,6 +224,10 @@ class MdtpFlightServer(flight.FlightServerBase):
             flight.ActionType(
                 "compact",
                 "Run compaction now. Body: JSON {database, schema, table, force}",
+            ),
+            flight.ActionType(
+                "cancel",
+                "Cancel a running query. Body: JSON {session_id}",
             ),
         ]
 

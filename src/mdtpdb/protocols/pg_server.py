@@ -79,6 +79,18 @@ _CURRENT_SCHEMA = re.compile(
     re.IGNORECASE,
 )
 
+# `SELECT mdtpdb_cancel('<session_id>')` cancels a running query. The session
+# id is visible in mdtpdb.sessions.
+_CANCEL_QUERY = re.compile(
+    r"^\s*select\s+(?:\*\s+from\s+)?mdtpdb_cancel\s*\(\s*'([^']+)'\s*\)\s*;?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _cancel_target(sql: str) -> str | None:
+    match = _CANCEL_QUERY.match(sql)
+    return match.group(1) if match else None
+
 
 def _is_client_setting(sql: str) -> bool:
     """True for PG client settings that should be accepted as no-ops."""
@@ -261,6 +273,11 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self.send_reader(self._arrow_reader(table), callback)
             return
 
+        cancel_target = _cancel_target(sql)
+        if cancel_target is not None:
+            self._handle_cancel(cancel_target, callback)
+            return
+
         # Request for extra resources: SET mdtpdb_memory_limit / threads.
         lowered = sql.lower()
         if "mdtpdb_memory_limit" in lowered or "mdtpdb_threads" in lowered:
@@ -390,6 +407,32 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self._session_id,
             self.user,
         )
+
+    def _handle_cancel(self, session_id: str, callback) -> None:
+        try:
+            result = self.server.cancel_query(session_id, self.user)
+        except LookupError as exc:
+            self.server.record_error()
+            callback(("ERROR", "42704", str(exc)), is_error=True)
+            return
+        except RewriteError as exc:
+            self.server.record_error()
+            callback(("ERROR", exc.code, str(exc)), is_error=True)
+            return
+        except Exception as exc:
+            self.server.record_error()
+            code, message = _split_sqlstate(_first_line(exc))
+            callback(("ERROR", code, message), is_error=True)
+            return
+
+        table = pa.table(
+            {
+                "session_id": [result["session_id"]],
+                "user_name": [result["user_name"]],
+                "cancelled": [result["cancelled"]],
+            }
+        )
+        self.send_reader(self._arrow_reader(table), callback)
 
     def _handle_resource_request(self, request, callback) -> None:
         try:
