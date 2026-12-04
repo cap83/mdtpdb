@@ -432,8 +432,30 @@ print(flight.health())
 DuckDB 1.5.4 с ограничениями ([приложение](functions-appendix.md)).
 
 Коротко: доступны типы и функции DuckDB, но постоянные таблицы только
-читаются, файловые функции заблокированы, а `TIME`/`INTERVAL`/`STRUCT`/`MAP`
-в PG-результате теряются.
+читаются, файловые функции заблокированы, а `TIME`/`INTERVAL` в PG-результате
+теряются.
+
+### Сложные типы
+
+| Тип DuckDB | PG-порт | Flight |
+|---|---|---|
+| `LIST` / `T[]` | `text[]` (1015): элементы-строки; вложенные — JSON-строки | нативный `list` |
+| `STRUCT` | JSON-текст (`text`, 25) | нативный `struct` |
+| `MAP` | JSON-объект текстом (`text`, 25) | нативный `map` |
+| `JSON` | `text` (25), функции `json_extract`/`json_type` работают | `string` |
+
+```sql
+SELECT [1, 2, 3] AS arr,
+       struct_pack(a := 1, b := 'x') AS st,
+       map(['k'], [10]) AS mp,
+       '{"a": 1}'::JSON AS doc;
+
+SELECT arr[1], len(arr), st.a, mp['k'], json_extract(doc, '$.a') FROM ...;
+```
+
+`DESCRIBE` показывает реальные типы (`VARCHAR[]`, `STRUCT(...)`,
+`MAP(...)`, `JSON`). Литералы `{'a': 1}` и `MAP {'k': 1}` PG-парсер не
+принимает — используйте `struct_pack()`/`map()` или загружайте через Flight.
 
 ## 14. Ограничения
 
@@ -443,7 +465,8 @@ DuckDB 1.5.4 с ограничениями ([приложение](functions-app
 - после `overwrite` старые файлы лежат до ближайшего прохода компактизации;
 - `DROP TABLE` внешней таблицы (зарегистрированной из чужой папки) не удаляет
   файлы;
-- нет TTL сессий: сессия живёт, пока открыто соединение;
+- TTL нет, но простаивающие сессии приостанавливаются
+  (`sessions.idle_timeout_seconds`);
 - доли не перераспределяются: простаивающая сессия не отдаёт свою долю, а при
   превышении числа долей память не резервируется — каждая сессия может занять
   до 80% RAM, и за это отвечает ОС;
@@ -880,8 +903,30 @@ DuckDB 1.5.4 function with its restrictions
 ([appendix](functions-appendix.md)).
 
 In short: DuckDB types and functions are available, but permanent tables are
-read-only, file functions are blocked, and `TIME`/`INTERVAL`/`STRUCT`/`MAP`
-are lost in the PG result.
+read-only, file functions are blocked, and `TIME`/`INTERVAL` are lost in the
+PG result.
+
+### Complex types
+
+| DuckDB type | PG port | Flight |
+|---|---|---|
+| `LIST` / `T[]` | `text[]` (1015): elements as strings; nested as JSON strings | native `list` |
+| `STRUCT` | JSON text (`text`, 25) | native `struct` |
+| `MAP` | JSON object as text (`text`, 25) | native `map` |
+| `JSON` | `text` (25); `json_extract`/`json_type` work | `string` |
+
+```sql
+SELECT [1, 2, 3] AS arr,
+       struct_pack(a := 1, b := 'x') AS st,
+       map(['k'], [10]) AS mp,
+       '{"a": 1}'::JSON AS doc;
+
+SELECT arr[1], len(arr), st.a, mp['k'], json_extract(doc, '$.a') FROM ...;
+```
+
+`DESCRIBE` shows the real types (`VARCHAR[]`, `STRUCT(...)`, `MAP(...)`,
+`JSON`). The PG parser rejects `{'a': 1}` and `MAP {'k': 1}` literals — use
+`struct_pack()`/`map()` or load data over Flight.
 
 ## 14. Limitations
 
@@ -891,7 +936,8 @@ are lost in the PG result.
 - after `overwrite`, old files stay until the next compaction pass;
 - `DROP TABLE` on an external table (registered from someone else's folder) does
   not delete the files;
-- no session TTL: a session lives as long as its connection is open;
+- there is no TTL, but idle sessions are suspended
+  (`sessions.idle_timeout_seconds`);
 - shares are not rebalanced: an idle session does not give its share back, and
   beyond the share count memory is not reserved — each session may use up to
   80% of RAM, which is left to the OS to arbitrate;

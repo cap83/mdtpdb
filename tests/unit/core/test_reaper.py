@@ -1,3 +1,4 @@
+import os
 import threading
 import time
 from types import SimpleNamespace
@@ -50,10 +51,11 @@ def test_sweep_removes_orphan_dirs(tmp_path):
     active = FakeWorker("active-1")
     orphan = tmp_path / "orphan-1"
     orphan.mkdir()
+    os.utime(orphan, (0, 0))
     reaper = SessionReaper(
         FakeFlightServer([active]),
         tmp_path,
-        idle_timeout_seconds=10,
+        idle_timeout_seconds=3600,
         orphan_grace_seconds=0,
     )
 

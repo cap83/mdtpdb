@@ -106,6 +106,13 @@ def test_ctas_persists_target_and_rewrites_source():
     assert "read_parquet('c:/data/orders')" in sql.lower()
 
 
+def test_describe_is_rewritten_to_select():
+    sql = rewritten("describe orders")
+
+    assert sql.upper().startswith("DESCRIBE SELECT * FROM")
+    assert "read_parquet('c:/data/orders')" in sql.lower()
+
+
 def test_temp_table_is_not_rewritten():
     sql = rewritten("select * from t", temp_tables={"t"})
 

@@ -31,6 +31,7 @@ from mdtpdb.catalog.commands import (
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.catalog.service import CatalogError
 from mdtpdb.core.arrow_align import aligned_reader
+from mdtpdb.core.pg_types import normalize_for_pg
 from mdtpdb.core.resources import ResourceLimitError, parse_resource_setting
 from mdtpdb.core.sessions_view import is_system_query
 from mdtpdb.sql.rewrite import RewriteError
@@ -416,7 +417,7 @@ class MdtpPostgresConnection(riffq.BaseConnection):
 
     def _arrow_reader(self, table: pa.Table):
         """Table -> Arrow stream with aligned buffers (see arrow_align)."""
-        return aligned_reader(table)
+        return aligned_reader(normalize_for_pg(table))
 
     def _login(self) -> None:
         """Open a Flight session for the connection if there is none yet."""

@@ -7,7 +7,7 @@
 - Репозиторий: `https://github.com/cap83/mdtpdb`
 - Стадия: **ранняя разработка**, не для production
 - Окружение: `.venv`, Python 3.12.10, Windows
-- Тесты: `171 passed`
+- Тесты: `179 passed`
 
 ---
 
@@ -104,6 +104,7 @@ MDTPDB — аналитическая СУБД, у которой **два фр�
 | Аутентификация на Flight-порту | **работает**, если в каталоге есть пользователи |
 | Отмена выполняющегося запроса | **работает** (`mdtpdb_cancel`, Flight action `cancel`) |
 | Приостановка простаивающих сессий | **работает** (DuckDB-файл сессии) |
+| Сложные типы (`LIST`, `STRUCT`, `MAP`, `JSON`) | **работает**: Flight — нативно; PG — `text[]`/JSON-текст |
 | TTL сессий | **нет** (приостановка по простою есть) |
 
 ---
@@ -120,7 +121,9 @@ MDTPDB — аналитическая СУБД, у которой **два фр�
 | `src/mdtpdb/core/logger.py` | `log` (stdout) |
 | `src/mdtpdb/core/auth.py` | PBKDF2-SHA256, 200k итераций |
 | `src/mdtpdb/core/session/sql_session.py` | `SQLSession`: id, `current_db`, `default_catalog` |
-| `src/mdtpdb/core/session/sql_session_worker.py` | процесс-воркер, shared memory, протокол слотов |
+| `src/mdtpdb/core/session/sql_session_worker.py` | процесс-воркер, shared memory, протокол слотов, suspend/resume |
+| `src/mdtpdb/core/session/reaper.py` | приостановка простаивающих сессий, уборка осиротевших каталогов |
+| `src/mdtpdb/core/pg_types.py` | вложенные Arrow-типы → JSON/`text[]` для PG |
 | `src/mdtpdb/catalog/metadata.py` | модель каталога, grants, `MetadataStore`/`Cache` |
 | `src/mdtpdb/catalog/duckdb_repository.py` | DDL/DML из dataclass, save/load |
 | `src/mdtpdb/catalog/sequence_manager.py` | `oid` и `id` (на тип) |
@@ -668,7 +671,7 @@ sessions:
 
 ## 12. Тесты
 
-`171 passed`:
+`179 passed`:
 
 - `tests/unit/catalog/test_metadata.py` — типы из дерева классов, roundtrip
   каталога (JSON-списки, grants, location), регрессия «save после load»,
@@ -691,6 +694,8 @@ sessions:
   `parse_size`, разбор `SET mdtpdb_*`, `format_bytes`;
 - `tests/unit/core/test_reaper.py` — приостановка idle-сессии (активная не
   трогается), удаление осиротевших каталогов, полная очистка storage;
+- `tests/unit/core/test_pg_types.py` — STRUCT/MAP → JSON, вложенные MAP,
+  NULL, примитивные списки → `text[]`, строковые списки без изменений;
 - `tests/unit/protocols/test_pg_cancel.py` — разбор
   `SELECT mdtpdb_cancel('<id>')` (включая `SELECT * FROM ...`), отказ для
   прочего SQL;

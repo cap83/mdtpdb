@@ -68,7 +68,7 @@ DuckDB 1.5.4 ──► Arrow (`to_arrow_reader`) ──► riffq ──► Postg
 | 5 | Транзакций нет: `BEGIN`/`COMMIT`/`ROLLBACK` на PG-порту — no-op | 5.1 |
 | 6 | `SET search_path` не влияет на выбор схемы каталога | 5.1 |
 | 7 | Запрос пересобирается sqlglot: часть синтаксиса теряется (`EXPLAIN`, `TABLESAMPLE`, CTE) | 2.4 |
-| 8 | Часть типов теряется на пути Arrow → PostgreSQL (`TIME`, `INTERVAL`, `STRUCT`, `MAP`) | 3.4 |
+| 8 | `TIME`/`INTERVAL` теряются на пути Arrow → PostgreSQL; `STRUCT`/`MAP` отдаются JSON-текстом, `LIST` — `text[]` | 3.4 |
 | 9 | Пользовательские функции и макросы создать нельзя | 4.5 |
 
 ### 1.3. Термины
@@ -79,7 +79,7 @@ DuckDB 1.5.4 ──► Arrow (`to_arrow_reader`) ──► riffq ──► Postg
 | Таблица каталога | Постоянная таблица: папка parquet + запись в каталоге |
 | Временная таблица | Таблица в DuckDB-файле сессии; в каталог не попадает, переживает приостановку процесса |
 | Rewrite | `src/mdtpdb/sql/rewrite.py`: разбор SQL, подмена таблиц, проверка прав |
-| Сессия | Процесс с собственным DuckDB `:memory:`; живёт, пока открыто соединение |
+| Сессия | Процесс с собственным DuckDB-файлом; может приостанавливаться и переоткрываться |
 
 ---
 
@@ -268,10 +268,10 @@ DuckDB 1.5.4 отдаёт в Arrow. «Parquet» — что остаётся по
 | `TIMESTAMP_NS` | `text` (25) | `timestamp[ns]` | TIMESTAMP_NS | — |
 | `INTERVAL` | `interval` (1186) | `month_day_nano_interval` | INTERVAL | в PG-результате `NULL` |
 | `UUID` | `uuid` (2950) | `string` | UUID | в результате `varchar` (1043) |
-| `JSON` | `json` (114) | `string` | JSON | в результате `varchar` (1043) |
-| `LIST` / `T[]` | `text` (25) | `list<T>` | LIST | в результате `varchar` со строкой `{1,2,3}` |
-| `STRUCT` | `text` (25) | `struct<…>` | STRUCT | в результате `varchar` + `NULL` |
-| `MAP` | `text` (25) | `map<K,V>` | MAP | в результате `varchar` + `NULL` |
+| `JSON` | `json` (114) | `string` | JSON | в результате `text` (25); `json_extract`/`json_type` работают |
+| `LIST` / `T[]` | `text` (25) | `list<T>` | LIST | в результате `text[]` (1015): примитивы — элементами-строками, вложенные — JSON-строками |
+| `STRUCT` | `text` (25) | `struct<…>` | STRUCT | в результате JSON-текст (`text`, 25) |
+| `MAP` | `text` (25) | `map<K,V>` | MAP | в результате JSON-объект текстом (`text`, 25) |
 | `ENUM` | `text` (25) | `dictionary<…>` | VARCHAR | в parquet теряется; в результате `NULL` |
 | `BIT` | `text` (25) | `binary` | VARCHAR | в результате `varchar` |
 | `BIGNUM` (`VARINT`) | `text` (25) | opaque-extension | VARCHAR | — |
@@ -311,14 +311,17 @@ duckdb_repository.py`): каталог хранит ровно ту строку
   сохраняют логический тип parquet.
 - `TIME` и `INTERVAL`: Arrow-типы корректные, но riffq 0.4.1 отдаёт в PG
   `NULL` (проверено end-to-end на DuckDB 1.5.4 + riffq 0.4.1).
-- Литералы `STRUCT`/`MAP` (`{'a': 1}`, `MAP {'k': 1}`) не проходят парсер
-  riffq 0.4.1 (`SQL parse error`); конструкторы `struct_pack(a := 1)` и
-  `map(['k'], [1])` выполняются, но результат, как и раньше, приходит
-  `NULL`/строкой.
+- Литералы `STRUCT`/`MAP` (`{'a': 1}`, `MAP {'k': 1}`) не проходят
+  PG-парсер riffq 0.4.1 (`SQL parse error`); через Flight они работают.
+  Конструкторы `struct_pack(a := 1)` и `map(['k'], [1])` выполняются на PG,
+  результат приходит JSON-текстом.
 - `TIMETZ` теряет смещение ещё на уровне Arrow (`time64[us]` без зоны).
-- `UUID`/`JSON` в результате — `varchar` (1043), а не `uuid`/`json`.
-- `LIST` отдаётся как `varchar` со строкой PG-массива (`{1,2,3}`), а
-  `STRUCT`, `MAP`, `ENUM` — как `varchar` + `NULL`.
+- `UUID`/`JSON` в результате — `varchar`/`text` (1043/25), а не `uuid`/`json`.
+- `LIST`: примитивные массивы приводятся к `text[]` (OID 1015), элементы —
+  строки (`['1','2','3']`); вложенные массивы — `text[]` из JSON-строк.
+  `STRUCT`/`MAP` — JSON-текст (OID 25); `ENUM` по-прежнему `NULL`.
+- Преобразование делает `core/pg_types.py`; Flight возвращает нативные
+  Arrow `list`/`struct`/`map` без потерь.
 - `NULL`-литерал (`SELECT NULL`) имеет Arrow-тип `null` и приходит как
   `varchar`.
 

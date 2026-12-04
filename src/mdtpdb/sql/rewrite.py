@@ -556,6 +556,19 @@ def rewrite_sql(
         raise RewriteError("only one statement per query is supported", "42601")
 
     expression = statements[0]
+
+    # DESCRIBE <table> cannot point at read_parquet(...) directly; rewrite it
+    # to DESCRIBE SELECT * FROM <table> so the table replacement is valid.
+    if isinstance(expression, exp.Describe) and isinstance(
+        expression.this, exp.Table
+    ):
+        table = expression.this.copy()
+        select = exp.Select(
+            expressions=[exp.Star()],
+            from_=exp.From(this=table),
+        )
+        expression.set("this", select)
+
     _persist_temp_create(expression)
     _check_statement(expression, temp)
     _check_functions(expression)
