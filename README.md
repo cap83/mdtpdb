@@ -15,6 +15,7 @@ server on a DuckDB catalog with parquet storage.
 - [Full DuckDB function list](doc/functions-appendix.md)
 - [Benchmark: load and queries](doc/benchmark.md)
 - [Deploy on Linux (Docker)](doc/deploy.md)
+- [Windows build and installer](packaging/windows/README.md)
 
 Quick start (Windows, project venv):
 

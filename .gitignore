@@ -46,5 +46,11 @@ htmlcov/
 # Jupyter
 .ipynb_checkpoints/
 
+# Windows build tools / local test installs
+.tools/
+.installer-tmp/
+.installtest*
+/mdtpdb.spec
+
 # Runtime catalog and table data (use config/catalog_template.duckdb)
 data/
