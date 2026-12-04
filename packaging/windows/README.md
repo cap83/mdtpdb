@@ -4,8 +4,10 @@ Two artifacts are produced:
 
 - **Portable bundle** — `dist\mdtpdb\mdtpdb.exe` with all dependencies; copy the
   folder anywhere and run the executable.
-- **Installer** — `dist\installer\MDTPDB-Setup-<version>.exe` (Inno Setup),
-  per-user installation without administrator rights.
+- **Per-user installer** — `dist\installer\MDTPDB-Setup-<version>.exe`
+  (Inno Setup), no administrator rights.
+- **All-users installer** — `dist\installer\MDTPDB-AllUsers-Setup-<version>.exe`,
+  Program Files + ProgramData + Windows service (administrator rights).
 
 ## Build
 
@@ -43,7 +45,7 @@ Or only the portable bundle:
 executable for session workers and argparse rejects the internal
 `--multiprocessing-fork` arguments.
 
-## Installer behaviour
+## Per-user installer
 
 - installs into `%LOCALAPPDATA%\Programs\MDTPDB`;
 - copies `config\server.yaml` and `config\catalog_template.duckdb`;
@@ -55,20 +57,38 @@ The default ports are `5432` (PostgreSQL) and `8815` (Flight). Edit
 `config\server.yaml` before starting if they are busy; the data directory is
 `data\` inside the installation folder.
 
-The installer is unsigned. Windows SmartScreen may show a warning; sign the
-EXE with a code-signing certificate for distribution.
+## All-users installer
 
-## Windows service
+Requires administrator rights (UAC). It:
 
-The installer creates a console application, not a service. To run MDTPDB as a
-service, use [NSSM](https://nssm.cc/) or WinSW:
+- installs the application into `%ProgramFiles%\MDTPDB`;
+- keeps configuration and data in `%ProgramData%\MDTPDB`:
+  - `server.yaml` — editable config;
+  - `config\catalog_template.duckdb`;
+  - `data\` — catalog, parquet data and session files;
+  - `logs\service.log` — service stdout/stderr;
+- installs **NSSM** (`nssm.exe`, public domain) and registers the `MDTPDB`
+  Windows service with automatic startup as LocalSystem;
+- starts the service after installation; if ports are busy, setup reports it
+  and the files remain installed;
+- on uninstall stops and removes the service, but keeps `%ProgramData%\MDTPDB`
+  (config and data).
+
+Service management:
 
 ```powershell
-nssm install MDTPDB "C:\Users\<user>\AppData\Local\Programs\MDTPDB\mdtpdb.exe"
-nssm set MDTPDB AppParameters "--config ""C:\Users\<user>\AppData\Local\Programs\MDTPDB\config\server.yaml"""
-nssm set MDTPDB AppDirectory "C:\Users\<user>\AppData\Local\Programs\MDTPDB"
-nssm start MDTPDB
+sc.exe query MDTPDB
+sc.exe stop MDTPDB
+sc.exe start MDTPDB
 ```
 
-The service account must be able to write to the installation's `data\`
-directory.
+The service uses `%ProgramData%\MDTPDB\server.yaml`. Change ports or data
+locations there and restart the service. The default installation has no
+catalog users (open access); create one with the `MDTPDB_USER` /
+`MDTPDB_PASSWORD` environment variables for the service, or add users through
+the catalog API.
+
+## Signing
+
+Both installers are unsigned. Windows SmartScreen may show a warning; sign the
+EXEs with a code-signing certificate for distribution.

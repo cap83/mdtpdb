@@ -48,14 +48,25 @@ try {
         throw "PyInstaller failed with exit code $LASTEXITCODE"
     }
 
-    Write-Host "==> Building installer"
+    Write-Host "==> Building per-user installer"
     & $Iscc "$PSScriptRoot\mdtpdb.iss"
-
     if ($LASTEXITCODE -ne 0) {
         throw "Inno Setup failed with exit code $LASTEXITCODE"
     }
 
-    Write-Host "==> Done: dist\installer\MDTPDB-Setup-0.1.0.exe"
+    if (-not (Test-Path "$PSScriptRoot\nssm.exe")) {
+        throw "packaging\windows\nssm.exe is missing (NSSM service wrapper)."
+    }
+
+    Write-Host "==> Building all-users installer"
+    & $Iscc "$PSScriptRoot\mdtpdb-allusers.iss"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Inno Setup failed with exit code $LASTEXITCODE"
+    }
+
+    Write-Host "==> Done:"
+    Write-Host "    dist\installer\MDTPDB-Setup-0.1.0.exe"
+    Write-Host "    dist\installer\MDTPDB-AllUsers-Setup-0.1.0.exe"
 }
 finally {
     Pop-Location
