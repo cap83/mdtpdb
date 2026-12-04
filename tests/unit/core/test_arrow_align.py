@@ -45,3 +45,13 @@ def test_align_batch_without_wide_types_returns_same_batch():
     batch = pa.table({"id": [1]}).to_batches()[0]
 
     assert align_batch(batch) is batch
+
+
+def test_aligned_reader_keeps_schema_for_empty_table():
+    table = pa.table({"x": pa.array([], pa.int32())})
+
+    batches = list(aligned_reader(table))
+
+    assert len(batches) == 1
+    assert batches[0].num_rows == 0
+    assert batches[0].schema.names == ["x"]

@@ -256,6 +256,13 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         log.info("pg: query user=%s sql=%s", self.user, sql.strip())
         self.server.record_query()
 
+        # Prepared statements call the handler twice: first to describe the
+        # result (do_describe=True), then to execute. The describe phase must
+        # not run DDL/DML or other side-effecting statements.
+        if kwargs.get("do_describe"):
+            self._handle_describe(sql, callback)
+            return
+
         try:
             command = parse_command(sql)
         except CommandError as exc:
@@ -331,6 +338,48 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             return
 
         self.send_reader(reader, callback)
+
+    def _handle_describe(
+        self,
+        sql: str,
+        callback: Callable[..., None],
+    ) -> None:
+        """Return only result metadata for a prepared statement."""
+        text = sql.strip().rstrip(";").strip()
+        lowered = text.lower()
+        first = lowered.split(None, 1)[0] if lowered else ""
+
+        try:
+            if _cancel_target(sql) is not None or _is_client_setting(sql):
+                self.send_reader(_empty_reader(), callback)
+                return
+
+            if is_system_query(sql):
+                table = self.server.system_query(sql, self.user)
+                self.send_reader(self._arrow_reader(table), callback)
+                return
+
+            if first in ("select", "with", "values"):
+                # Execute the query with LIMIT 0: schema is preserved, but no
+                # rows are materialized and no side effects happen.
+                table = self._execute(
+                    f"select * from ({text}) as _mdtpdb_describe limit 0"
+                )
+            elif first in ("show", "describe", "explain", "summarize"):
+                table = self._execute(text)
+            else:
+                # CREATE/DROP/INSERT/UPDATE/DELETE/SET/... have no result
+                # columns; the real execution happens in the second call.
+                self.send_reader(_empty_reader(), callback)
+                return
+        except Exception as exc:
+            log.info("pg: describe failed: %s", exc)
+            self.server.record_error()
+            code, message = _split_sqlstate(_first_line(exc))
+            callback(("ERROR", code, message), is_error=True)
+            return
+
+        self.send_reader(self._arrow_reader(table), callback)
 
     def _handle_catalog(
         self,

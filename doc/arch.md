@@ -7,7 +7,7 @@
 - Репозиторий: `https://github.com/cap83/mdtpdb`
 - Стадия: **ранняя разработка**, не для production
 - Окружение: `.venv`, Python 3.12.10, Windows
-- Тесты: `179 passed`
+- Тесты: `180 passed`
 
 ---
 
@@ -105,6 +105,7 @@ MDTPDB — аналитическая СУБД, у которой **два фр�
 | Отмена выполняющегося запроса | **работает** (`mdtpdb_cancel`, Flight action `cancel`) |
 | Приостановка простаивающих сессий | **работает** (DuckDB-файл сессии) |
 | Сложные типы (`LIST`, `STRUCT`, `MAP`, `JSON`) | **работает**: Flight — нативно; PG — `text[]`/JSON-текст |
+| Prepared statements (pgJDBC/DBeaver) | **работает**; describe-фаза без side effects |
 | TTL сессий | **нет** (приостановка по простою есть) |
 
 ---
@@ -396,6 +397,11 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
   `queries`, `current_query_started_at` — под `threading.Lock`, который
   исключается из pickle; I/O — `mp.Value` (`read/write` bytes и ops),
   обновляются дочерним процессом после каждой команды;
+- prepared statements: riffq вызывает `handle_query` дважды — с
+  `do_describe=True` (только схема) и `False` (исполнение); describe-фаза
+  возвращает схему через `LIMIT 0`/пустой результат и **не выполняет**
+  DDL/DML. Пустые результаты сохраняют схему (один zero-row batch), иначе
+  pgwire теряет RowDescription;
 - `worker.status()` отдаёт снимок для `mdtpdb.sessions` / `session_metrics`;
 - отмена: `worker.cancel()` ставит `mp.Event`; дочерний watcher-поток при
   `query_running=1` вызывает `conn.interrupt()`, DuckDB бросает
@@ -671,7 +677,7 @@ sessions:
 
 ## 12. Тесты
 
-`179 passed`:
+`180 passed`:
 
 - `tests/unit/catalog/test_metadata.py` — типы из дерева классов, roundtrip
   каталога (JSON-списки, grants, location), регрессия «save после load»,
@@ -705,7 +711,7 @@ sessions:
 - `tests/unit/core/test_sessions_view.py` — распознавание системных запросов,
   схема пустых таблиц, JOIN/FILTER по `mdtpdb.sessions`, форма I/O-метрик;
 - `tests/unit/core/test_arrow_align.py` — выравнивание decimal128 (включая
-  nullable) и сохранение обычных колонок;
+  nullable), сохранение схемы пустого результата и обычных колонок;
 - `tests/unit/sql/test_rewrite.py` — переписывание таблиц (квалификации, JOIN,
   CTAS, временные), запрет файлов/операторов, проверка прав, SQLSTATE;
 - `tests/unit/sqlgate/test_sql_gate.py` — legacy-реализация (3 случая);

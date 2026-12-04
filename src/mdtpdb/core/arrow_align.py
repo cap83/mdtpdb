@@ -80,8 +80,20 @@ def aligned_reader(table: pa.Table) -> pa.RecordBatchReader:
         writer.write_table(table)
 
     stream = pa.ipc.open_stream(sink.getvalue())
+    batches = [align_batch(batch) for batch in stream]
 
-    return pa.RecordBatchReader.from_batches(
-        table.schema,
-        (align_batch(batch) for batch in stream),
-    )
+    # An empty IPC stream carries a schema but no batches; riffq then loses
+    # the schema (prepared statements send DataRow without RowDescription).
+    # Send one zero-row batch so the schema survives.
+    if not batches and table.schema:
+        batches = [
+            pa.RecordBatch.from_arrays(
+                [
+                    pa.array([], type=field.type)
+                    for field in table.schema
+                ],
+                schema=table.schema,
+            )
+        ]
+
+    return pa.RecordBatchReader.from_batches(table.schema, batches)

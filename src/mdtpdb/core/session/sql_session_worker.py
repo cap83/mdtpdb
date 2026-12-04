@@ -315,9 +315,11 @@ class SQLSessionWorker:
 
         if isinstance(first, tuple):
             if first[0] == "empty":
-                # Command without a result (DROP/SET/DDL): empty schema.
+                # Command without rows: keep the schema for prepared
+                # statements, but return no batches.
+                schema = first[1] if len(first) > 1 else pa.schema([])
                 self.end_query()
-                return pa.schema([]), flight.GeneratorStream(pa.schema([]), iter(()))
+                return schema, flight.GeneratorStream(schema, iter(()))
 
             self.end_query()
             raise RuntimeError(first[1])
@@ -579,6 +581,7 @@ class SQLSessionWorker:
                 self.query_running.value = 1
                 try:
                     reader = conn.execute(sql).to_arrow_reader(5000)
+                    empty_schema = reader.schema
 
                     for batch in reader:
                         produced = True
@@ -607,7 +610,11 @@ class SQLSessionWorker:
                     ready_queue.put(("error", f"XX000: {e}"))
 
             else:
-                ready_queue.put(None if produced else ("empty",))
+                # Keep the schema for zero-row results: prepared statements
+                # need it to send RowDescription.
+                ready_queue.put(
+                    None if produced else ("empty", empty_schema)
+                )
 
             finally:
                 # A cancel that arrived at the very end must not affect the
