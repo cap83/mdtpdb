@@ -466,10 +466,12 @@ SQLSTATE в тексте, число → схема и `GeneratorStream`.
 - `SELECT` / `UNION`;
 - `CREATE TEMP TABLE … AS SELECT` (обычный `CREATE TABLE` без `AS SELECT` —
   `0A000`);
-- `CREATE [OR REPLACE] TABLE … AS SELECT` на PG-порту: запрос исполняется в
-  сессии, результат пишется в parquet и регистрируется в каталоге
-  (`CatalogService.promote`); `IF NOT EXISTS` — no-op, повтор имени — `42P07`,
-  нужен грант `CREATE` на схему;
+- `CREATE [OR REPLACE] TABLE … AS SELECT` на PG-порту: дочерний процесс
+  сессии сам выполняет `COPY (select) TO '<tmp>.parquet'` и атомарно
+  переименовывает файл, родитель только обновляет манифест
+  (`begin_promotion` / `finish_promotion`) — данные не проходят через
+  shared memory и память родителя; `IF NOT EXISTS` — no-op, повтор имени —
+  `42P07`, нужен грант `CREATE` на схему;
 - `DROP` (временных), `INSERT`/`UPDATE`/`DELETE` — только для временных таблиц;
 - `SHOW` / `DESCRIBE` / `EXPLAIN` / `SET` / `PRAGMA`.
 

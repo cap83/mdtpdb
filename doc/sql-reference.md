@@ -101,7 +101,7 @@ sqlglot с белым списком (`SELECT`, `UNION`, `SHOW`, `DESCRIBE`, `EX
 | Подзапрос в `FROM`, `VALUES` | `SELECT * FROM (VALUES (1),(2)) v(x)` | Работает |
 | `WITH` (CTE) | `WITH x AS (SELECT 1) SELECT * FROM x` | ⚠️ Формально проходит, фактически не работает — см. 2.4 |
 | `CREATE TEMP TABLE … AS SELECT` | `CREATE TEMP TABLE top AS SELECT * FROM events` | Источники переписываются, цель — нет. Допустим и `CREATE TEMP TABLE t (a INT)` |
-| `CREATE [OR REPLACE] TABLE … AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Сохраняет результат в parquet и регистрирует постоянную таблицу; нужен `CREATE` на схему. `IF NOT EXISTS` — no-op, `OR REPLACE` — замена, повтор имени — `42P07` |
+| `CREATE [OR REPLACE] TABLE … AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Сессия пишет parquet через `COPY`, родитель регистрирует таблицу; нужен `CREATE` на схему. `IF NOT EXISTS` — no-op, `OR REPLACE` — замена, повтор имени — `42P07` |
 | `INSERT` | `INSERT INTO top SELECT * FROM events` | Только во временную таблицу |
 | `UPDATE` | `UPDATE top SET amount = 0 WHERE …` | Только временная таблица |
 | `DELETE` | `DELETE FROM top WHERE …` | Только временная таблица |

@@ -404,21 +404,20 @@ class CatalogService:
             database, schema, _ = self._table_scope(parts, database_hint)
             self._authorize(user, ("CREATE",), database, schema)
 
-    def promote(
+    def begin_promotion(
         self,
         parts: list[str],
-        data: pa.Table,
         database_hint: str | None = None,
         user: str | None = None,
         replace: bool = False,
         if_not_exists: bool = False,
     ) -> dict:
         """
-        Turn a query result into a permanent table (parquet + catalog).
+        Prepare a target file for `CREATE TABLE ... AS SELECT`.
 
-        `CREATE TABLE ... AS SELECT` registers a new table; an existing name is
-        an error unless `replace` (`CREATE OR REPLACE`) is set. With
-        `if_not_exists`, an existing table is left untouched.
+        The session process writes parquet directly to `temp_path` and renames
+        it to `file_path`; the parent only updates the manifest afterwards, so
+        the result is never materialized in the parent process.
         """
         with self._lock:
             database, schema, table_name = self._table_scope(parts, database_hint)
@@ -427,6 +426,7 @@ class CatalogService:
             if existing is not None:
                 if if_not_exists:
                     return {
+                        "skip": True,
                         "database": database.name,
                         "schema": schema.name,
                         "table": table_name,
@@ -444,16 +444,122 @@ class CatalogService:
 
             self._authorize(user, ("CREATE",), database, schema)
 
-        mode = "overwrite" if existing is not None else "append"
-        result = self.ingest(
+            if existing is not None and existing.location:
+                folder = Path(existing.location)
+            else:
+                folder = Path(database.location) / schema.name / table_name
+
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise CatalogError(
+                    f"cannot create table folder '{folder}': {exc}"
+                ) from exc
+
+            token = uuid4().hex[:12]
+            file_name = f"part-{token}.parquet"
+            temp_name = f".part-{token}.parquet.tmp"
+
+            return {
+                "skip": False,
+                "parts": list(parts),
+                "database": database.name,
+                "schema": schema.name,
+                "table": table_name,
+                "folder": str(folder),
+                "file": file_name,
+                "file_path": str((folder / file_name).resolve()),
+                "temp_path": str((folder / temp_name).resolve()),
+                "replace": replace,
+                "existing": existing is not None,
+                "rows": 0,
+            }
+
+    def promote(
+        self,
+        parts: list[str],
+        data: pa.Table,
+        database_hint: str | None = None,
+        user: str | None = None,
+        replace: bool = False,
+        if_not_exists: bool = False,
+    ) -> dict:
+        """
+        Programmatic promotion of an in-memory Arrow table.
+
+        SQL `CREATE TABLE ... AS SELECT` uses `begin_promotion` /
+        `finish_promotion` instead: the session process writes parquet itself.
+        """
+        if data.num_columns == 0:
+            raise CatalogError("cannot create a table without columns")
+
+        state = self.begin_promotion(
             parts,
-            data,
-            database_hint=database_hint,
+            database_hint,
             user=user,
-            mode=mode,
+            replace=replace,
+            if_not_exists=if_not_exists,
         )
-        result["created"] = existing is None
-        return result
+        if state.get("skip"):
+            return state
+
+        temp_path = Path(state["temp_path"])
+        file_path = Path(state["file_path"])
+
+        try:
+            pq.write_table(data, temp_path)
+            os.replace(temp_path, file_path)
+            state["rows"] = data.num_rows
+            return self.finish_promotion(state)
+        except Exception:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            try:
+                file_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+
+    def finish_promotion(self, state: dict) -> dict:
+        """Register the parquet file written by the session process."""
+        with self._lock:
+            _, schema, table_name = self._table_scope(
+                state["parts"],
+                state["database"],
+            )
+            existing = _lookup(schema.tables, table_name)
+
+            if existing is None:
+                self._register_table(
+                    RegisterTable(
+                        parts=state["parts"],
+                        location=state["folder"],
+                    ),
+                    state["database"],
+                    files=[state["file"]],
+                )
+                created = True
+            elif state["replace"]:
+                existing.files = [state["file"]]
+                self._persist()
+                created = False
+            else:
+                raise CatalogError(
+                    f'relation "{schema.name}.{table_name}" already exists'
+                )
+
+            return {
+                "database": state["database"],
+                "schema": state["schema"],
+                "table": state["table"],
+                "location": state["folder"],
+                "file": state["file"],
+                "rows": state.get("rows", 0),
+                "created": created,
+                "mode": "overwrite" if state["replace"] else "create",
+            }
 
     def ingest(
         self,

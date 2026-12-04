@@ -2,6 +2,7 @@
 from mdtpdb.core.session.sql_session import SQLSession
 import multiprocessing as mp
 from multiprocessing import shared_memory
+import os
 import struct
 import threading
 import time
@@ -107,6 +108,34 @@ class SQLSessionWorker:
     def cancel(self) -> None:
         """Ask the session process to interrupt its current query."""
         self.cancel_event.set()
+
+    def export_parquet(
+        self,
+        select_sql: str,
+        temp_path: str,
+        final_path: str,
+    ) -> int:
+        """
+        Run `COPY (select) TO parquet` inside the session process.
+
+        The result never passes through the parent: the child writes a
+        temporary parquet file and atomically renames it. Returns row count.
+        """
+        self.begin_query(select_sql)
+        try:
+            self.command_queue.put(
+                ("export", select_sql, temp_path, final_path)
+            )
+            response = self.ready_queue.get()
+
+            if isinstance(response, tuple) and response[0] == "exported":
+                return int(response[1])
+            if isinstance(response, tuple) and response[0] == "error":
+                raise RuntimeError(response[1])
+
+            raise RuntimeError("unexpected export response")
+        finally:
+            self.end_query()
 
     def begin_query(self, sql: str) -> None:
         with self._status_lock:
@@ -360,6 +389,81 @@ class SQLSessionWorker:
 
             if command is None:
                 break
+
+            # Internal export: write parquet from the session process without
+            # streaming the result through the parent.
+            if isinstance(command, tuple) and command[0] == "export":
+                _, select_sql, temp_path, final_path = command
+
+                mc.refresh()
+                apply_limits()
+
+                if self.cancel_event.is_set():
+                    self.cancel_event.clear()
+                    ready_queue.put(
+                        (
+                            "error",
+                            "57014: canceling statement due to user request",
+                        )
+                    )
+                    self._publish_io()
+                    continue
+
+                try:
+                    if mc.metadata is None:
+                        raise RewriteError("catalog is not ready", "57P03")
+
+                    sql = rewrite_sql(
+                        select_sql,
+                        mc.metadata,
+                        context,
+                        temp_tables=self._temp_tables(conn),
+                    )
+                    target = temp_path.replace("\\", "/").replace("'", "''")
+
+                    self.query_running.value = 1
+                    try:
+                        copied = conn.execute(
+                            f"COPY ({sql}) TO '{target}' (FORMAT PARQUET)"
+                        ).fetchone()
+                        rows = int(copied[0]) if copied else 0
+                        os.replace(temp_path, final_path)
+                    finally:
+                        self.query_running.value = 0
+
+                    ready_queue.put(("exported", rows))
+
+                except RewriteError as e:
+                    ready_queue.put(("error", f"{e.code}: {e}"))
+
+                except duckdb.InterruptException:
+                    ready_queue.put(
+                        (
+                            "error",
+                            "57014: canceling statement due to user request",
+                        )
+                    )
+
+                except Exception as e:
+                    if "interrupt" in str(e).lower():
+                        ready_queue.put(
+                            (
+                                "error",
+                                "57014: canceling statement due to user request",
+                            )
+                        )
+                    else:
+                        ready_queue.put(("error", f"XX000: {e}"))
+
+                finally:
+                    self.cancel_event.clear()
+                    try:
+                        os.unlink(temp_path)
+                    except OSError:
+                        pass
+                    self._publish_io()
+
+                continue
 
             # A cancellation request may have arrived while the session was
             # idle: reject the command instead of starting it.

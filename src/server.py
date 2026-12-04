@@ -471,6 +471,26 @@ class MdtpServer:
             "requested_threads": status["requested_threads"],
         }
 
+    def export_session_parquet(
+        self,
+        session_id: str,
+        select_sql: str,
+        temp_path: str,
+        final_path: str,
+    ) -> int:
+        """Run COPY ... TO parquet inside a session process."""
+        flight_server = getattr(self, "flight_server", None)
+        worker = None
+
+        if flight_server is not None:
+            with flight_server.lock:
+                worker = flight_server.workers.get(session_id)
+
+        if worker is None:
+            raise RuntimeError("session not found")
+
+        return worker.export_parquet(select_sql, temp_path, final_path)
+
     def cancel_query(
         self,
         session_id: str,

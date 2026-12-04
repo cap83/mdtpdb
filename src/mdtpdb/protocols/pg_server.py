@@ -14,6 +14,7 @@ catalog and permission checks appear, the PG layer will not notice.
 
 import re
 import threading
+from pathlib import Path
 from typing import Callable, Optional
 
 import pyarrow as pa
@@ -419,56 +420,66 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self.user,
         )
 
+    @staticmethod
+    def _cleanup_promotion(state) -> None:
+        if not state or state.get("skip"):
+            return
+
+        for key in ("temp_path", "file_path"):
+            try:
+                Path(state[key]).unlink(missing_ok=True)
+            except (OSError, KeyError):
+                pass
+
     def _handle_create_table_as(self, command, callback) -> None:
+        state = None
+
         try:
-            self.server.catalog.check_create_access(
+            state = self.server.catalog.begin_promotion(
                 command.parts,
                 self.database,
-                self.user,
-            )
-
-            exists = self.server.catalog.table_exists(
-                command.parts,
-                self.database,
-            )
-
-            if exists and command.if_not_exists:
-                self.send_reader(_empty_reader(), callback)
-                return
-
-            if exists and not command.replace:
-                self.server.record_error()
-                callback(
-                    (
-                        "ERROR",
-                        "42P07",
-                        "relation already exists; use CREATE OR REPLACE "
-                        "TABLE or DROP TABLE first",
-                    ),
-                    is_error=True,
-                )
-                return
-
-            data = self._execute(command.select_sql)
-
-            self.server.catalog.promote(
-                command.parts,
-                data,
-                database_hint=self.database,
                 user=self.user,
                 replace=command.replace,
                 if_not_exists=command.if_not_exists,
             )
+
+            if state.get("skip"):
+                self.send_reader(_empty_reader(), callback)
+                return
+
+            self._login()
+            rows = self.server.export_session_parquet(
+                self._session_id,
+                command.select_sql,
+                state["temp_path"],
+                state["file_path"],
+            )
+            state["rows"] = rows
+            self.server.catalog.finish_promotion(state)
+
         except CatalogError as exc:
+            self._cleanup_promotion(state)
             self.server.record_error()
-            code = "42P07" if "already exists" in str(exc) else "XX000"
-            callback(("ERROR", code, str(exc)), is_error=True)
+            message = str(exc)
+            if "already exists" in message:
+                code = "42P07"
+            elif "database" in message and "not found" in message:
+                code = "3D000"
+            elif "schema" in message and "not found" in message:
+                code = "3F000"
+            else:
+                code = "XX000"
+            callback(("ERROR", code, message), is_error=True)
             return
+
         except RewriteError as exc:
+            self._cleanup_promotion(state)
             self.server.record_error()
             callback(("ERROR", exc.code, str(exc)), is_error=True)
             return
+
         except Exception as exc:
+            self._cleanup_promotion(state)
             self.server.record_error()
             code, message = _split_sqlstate(_first_line(exc))
             callback(("ERROR", code, message), is_error=True)

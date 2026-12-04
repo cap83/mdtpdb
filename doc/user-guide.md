@@ -246,8 +246,9 @@ CREATE TABLE events_archive AS SELECT * FROM tmp;
 ```
 
 Или сразу `CREATE TABLE events_archive AS SELECT …` (без промежуточной
-временной таблицы). Данные пишутся в parquet и регистрируются в каталоге;
-нужен грант `CREATE` на схему. Повторное имя — ошибка `42P07`;
+временной таблицы). Данные пишет сам процесс сессии через DuckDB
+`COPY … TO parquet` — в родительский процесс они не пересылаются; каталог
+получает только имя файла. Нужен грант `CREATE` на схему. Повторное имя — ошибка `42P07`;
 `CREATE TABLE IF NOT EXISTS` ничего не делает, если таблица уже есть;
 `CREATE OR REPLACE TABLE` заменяет данные. `CREATE TABLE` без `AS SELECT`
 по-прежнему не поддерживается.
@@ -676,8 +677,9 @@ CREATE TABLE events_archive AS SELECT * FROM tmp;
 ```
 
 Or directly `CREATE TABLE events_archive AS SELECT …` without the intermediate
-temporary table. The data is written to parquet and registered in the catalog;
-the `CREATE` privilege on the schema is required. An existing name is
+temporary table. The session process writes parquet itself with DuckDB
+`COPY … TO` — data never passes through the parent process; the catalog only
+receives the file name. The `CREATE` privilege on the schema is required. An existing name is
 `42P07`; `CREATE TABLE IF NOT EXISTS` is a no-op when the table exists;
 `CREATE OR REPLACE TABLE` replaces the data. `CREATE TABLE` without
 `AS SELECT` is still not supported.
