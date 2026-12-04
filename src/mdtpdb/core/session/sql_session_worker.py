@@ -88,6 +88,7 @@ class SQLSessionWorker:
         # A suspend sets the event to unwind the old child; it must not cancel
         # the first query in the reopened session.
         self.cancel_event.clear()
+        self.query_running.value = 0
 
         self.shm = shared_memory.SharedMemory(
             create=True,
