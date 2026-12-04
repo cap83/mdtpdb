@@ -7,7 +7,7 @@
 - Репозиторий: `https://github.com/cap83/mdtpdb`
 - Стадия: **ранняя разработка**, не для production
 - Окружение: `.venv`, Python 3.12.10, Windows
-- Тесты: `159 passed`
+- Тесты: `165 passed`
 
 ---
 
@@ -464,7 +464,12 @@ SQLSTATE в тексте, число → схема и `GeneratorStream`.
 Разбор — диалектом `MdtpDuckDB`. Разрешённые операторы:
 
 - `SELECT` / `UNION`;
-- `CREATE TEMP TABLE … AS SELECT` (обычный `CREATE TABLE` — `0A000`);
+- `CREATE TEMP TABLE … AS SELECT` (обычный `CREATE TABLE` без `AS SELECT` —
+  `0A000`);
+- `CREATE [OR REPLACE] TABLE … AS SELECT` на PG-порту: запрос исполняется в
+  сессии, результат пишется в parquet и регистрируется в каталоге
+  (`CatalogService.promote`); `IF NOT EXISTS` — no-op, повтор имени — `42P07`,
+  нужен грант `CREATE` на схему;
 - `DROP` (временных), `INSERT`/`UPDATE`/`DELETE` — только для временных таблиц;
 - `SHOW` / `DESCRIBE` / `EXPLAIN` / `SET` / `PRAGMA`.
 
@@ -646,13 +651,14 @@ sessions:
 
 ## 12. Тесты
 
-`159 passed`:
+`165 passed`:
 
 - `tests/unit/catalog/test_metadata.py` — типы из дерева классов, roundtrip
   каталога (JSON-списки, grants, location), регрессия «save после load»,
   PRIMARY KEY, отсутствие навигационных полей в DDL;
 - `tests/unit/catalog/test_commands.py` — разбор команд каталога (включая
-  `CREATE VIEW`, `DROP`, `GRANT … ON SCHEMA`), обычный SQL не перехватывается,
+  `CREATE VIEW`, `CREATE TABLE … AS SELECT`, `DROP`, `GRANT … ON SCHEMA`),
+  обычный SQL не перехватывается,
   roundtrip `REGISTER TABLE`/`CREATE DATABASE` в диалекте;
 - `tests/unit/catalog/test_service.py` — создание базы/схемы, регистрация
   parquet-таблицы (колонки, пути), загрузка Arrow (`ingest`: новый файл,

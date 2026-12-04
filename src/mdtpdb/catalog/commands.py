@@ -57,6 +57,16 @@ class CreateView:
 
 
 @dataclass
+class CreateTableAs:
+    """A permanent table created from a query result (promotion)."""
+
+    parts: list[str] = field(default_factory=list)
+    select_sql: str = ""
+    if_not_exists: bool = False
+    replace: bool = False
+
+
+@dataclass
 class Drop:
     parts: list[str] = field(default_factory=list)
     kind: str = "table"
@@ -205,6 +215,56 @@ def _grant_command(expression: exp.Grant) -> Grant:
         user=user,
         privileges=privileges,
         object_kind=kind,
+    )
+
+
+def parse_create_table_as(sql: str) -> Optional[CreateTableAs]:
+    """
+    Parse `CREATE [OR REPLACE] TABLE ... AS SELECT ...`.
+
+    Temporary tables are handled by the session rewrite, so `CREATE TEMP TABLE`
+    returns None here; a plain `CREATE TABLE` without AS is not supported.
+    """
+    text = sql.strip().rstrip(";").strip()
+    if not text:
+        return None
+
+    try:
+        expression = sqlglot.parse_one(text, read=MdtpDuckDB)
+    except SqlglotError:
+        return None
+
+    if not isinstance(expression, exp.Create):
+        return None
+    if (expression.kind or "").upper() != "TABLE":
+        return None
+
+    properties = expression.args.get("properties")
+    temporary = bool(
+        properties
+        and any(
+            isinstance(prop, exp.TemporaryProperty)
+            for prop in properties.expressions
+        )
+    )
+    if temporary:
+        return None
+
+    select = expression.expression
+    if select is None:
+        return None
+
+    target = expression.this
+    if not isinstance(target, exp.Table) or not isinstance(
+        target.this, exp.Identifier
+    ):
+        return None
+
+    return CreateTableAs(
+        parts=_table_parts(target),
+        select_sql=select.sql(dialect=MdtpDuckDB),
+        if_not_exists=bool(expression.args.get("exists")),
+        replace=bool(expression.args.get("replace")),
     )
 
 

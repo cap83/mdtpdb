@@ -5,10 +5,12 @@ from mdtpdb.catalog.commands import (
     CommandError,
     CreateDatabase,
     CreateSchema,
+    CreateTableAs,
     CreateView,
     Drop,
     Grant,
     RegisterTable,
+    parse_create_table_as,
     ShowDatabases,
     ShowSchemas,
     ShowTables,
@@ -91,6 +93,41 @@ def test_grant_on_schema():
     assert command.parts == ["public"]
     assert command.object_kind == "schema"
     assert command.privileges == ["CREATE"]
+
+
+def test_create_table_as_parsing():
+    command = parse_create_table_as(
+        "CREATE TABLE analytics.public.persisted AS SELECT id FROM tmp"
+    )
+
+    assert isinstance(command, CreateTableAs)
+    assert command.parts == ["analytics", "public", "persisted"]
+    assert command.select_sql.lower().startswith("select")
+    assert command.replace is False
+    assert command.if_not_exists is False
+
+
+def test_create_or_replace_table_as_parsing():
+    command = parse_create_table_as(
+        "CREATE OR REPLACE TABLE persisted AS SELECT 1 AS id"
+    )
+
+    assert command.replace is True
+    assert command.parts == ["persisted"]
+
+
+def test_create_table_if_not_exists_as_parsing():
+    command = parse_create_table_as(
+        "CREATE TABLE IF NOT EXISTS persisted AS SELECT 1 AS id"
+    )
+
+    assert command.if_not_exists is True
+
+
+def test_temporary_table_is_not_promoted():
+    assert parse_create_table_as("CREATE TEMP TABLE t AS SELECT 1") is None
+    assert parse_create_table_as("CREATE TABLE t (a INT)") is None
+    assert parse_create_table_as("SELECT 1") is None
 
 
 def test_create_view():

@@ -21,7 +21,11 @@ import riffq
 import sqlglot
 from sqlglot import exp
 
-from mdtpdb.catalog.commands import CommandError, parse_command
+from mdtpdb.catalog.commands import (
+    CommandError,
+    parse_command,
+    parse_create_table_as,
+)
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.catalog.service import CatalogError
 from mdtpdb.core.arrow_align import aligned_reader
@@ -262,6 +266,13 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self._handle_catalog(command, callback)
             return
 
+        # `CREATE TABLE ... AS SELECT` promotes a session result (often a
+        # temporary table) into a permanent catalog table.
+        create_as = parse_create_table_as(sql)
+        if create_as is not None:
+            self._handle_create_table_as(create_as, callback)
+            return
+
         if _is_client_setting(sql):
             self.send_reader(_empty_reader(), callback)
             return
@@ -407,6 +418,63 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self._session_id,
             self.user,
         )
+
+    def _handle_create_table_as(self, command, callback) -> None:
+        try:
+            self.server.catalog.check_create_access(
+                command.parts,
+                self.database,
+                self.user,
+            )
+
+            exists = self.server.catalog.table_exists(
+                command.parts,
+                self.database,
+            )
+
+            if exists and command.if_not_exists:
+                self.send_reader(_empty_reader(), callback)
+                return
+
+            if exists and not command.replace:
+                self.server.record_error()
+                callback(
+                    (
+                        "ERROR",
+                        "42P07",
+                        "relation already exists; use CREATE OR REPLACE "
+                        "TABLE or DROP TABLE first",
+                    ),
+                    is_error=True,
+                )
+                return
+
+            data = self._execute(command.select_sql)
+
+            self.server.catalog.promote(
+                command.parts,
+                data,
+                database_hint=self.database,
+                user=self.user,
+                replace=command.replace,
+                if_not_exists=command.if_not_exists,
+            )
+        except CatalogError as exc:
+            self.server.record_error()
+            code = "42P07" if "already exists" in str(exc) else "XX000"
+            callback(("ERROR", code, str(exc)), is_error=True)
+            return
+        except RewriteError as exc:
+            self.server.record_error()
+            callback(("ERROR", exc.code, str(exc)), is_error=True)
+            return
+        except Exception as exc:
+            self.server.record_error()
+            code, message = _split_sqlstate(_first_line(exc))
+            callback(("ERROR", code, message), is_error=True)
+            return
+
+        self.send_reader(_empty_reader(), callback)
 
     def _handle_cancel(self, session_id: str, callback) -> None:
         try:

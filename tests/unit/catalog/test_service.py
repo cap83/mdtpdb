@@ -316,6 +316,52 @@ def test_parallel_ingest_keeps_all_files(catalog, workdir):
     assert len(list(folder.glob("*.parquet"))) == 5
 
 
+def test_promote_creates_permanent_table(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+
+    result = service.promote(
+        ["persisted"],
+        pa.table({"id": [1, 2, 3]}),
+    )
+
+    assert result["created"] is True
+    assert result["rows"] == 3
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "persisted")
+    assert table is not None
+    assert table.files
+    assert (Path(table.location) / table.files[0]).exists()
+
+
+def test_promote_existing_requires_replace(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.promote(["persisted"], pa.table({"id": [1]}))
+
+    with pytest.raises(CatalogError):
+        service.promote(["persisted"], pa.table({"id": [2]}))
+
+    result = service.promote(
+        ["persisted"],
+        pa.table({"id": [2]}),
+        if_not_exists=True,
+    )
+
+    assert result["created"] is False
+
+    replaced = service.promote(
+        ["persisted"],
+        pa.table({"id": [3, 4]}),
+        replace=True,
+    )
+
+    assert replaced["created"] is False
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "persisted")
+    assert len(table.files) == 1
+    assert replaced["rows"] == 2
+
+
 def test_ingest_permissions(catalog, workdir):
     service, _, _ = catalog
     service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))

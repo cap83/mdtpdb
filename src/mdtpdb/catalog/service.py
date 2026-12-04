@@ -383,6 +383,78 @@ class CatalogService:
         except OSError:
             pass
 
+    def table_exists(
+        self,
+        parts: list[str],
+        database_hint: str | None = None,
+    ) -> bool:
+        """Whether a permanent table is registered in the catalog."""
+        with self._lock:
+            _, schema, table_name = self._table_scope(parts, database_hint)
+            return _lookup(schema.tables, table_name) is not None
+
+    def check_create_access(
+        self,
+        parts: list[str],
+        database_hint: str | None = None,
+        user: str | None = None,
+    ) -> None:
+        """Check CREATE on the target schema before running the source query."""
+        with self._lock:
+            database, schema, _ = self._table_scope(parts, database_hint)
+            self._authorize(user, ("CREATE",), database, schema)
+
+    def promote(
+        self,
+        parts: list[str],
+        data: pa.Table,
+        database_hint: str | None = None,
+        user: str | None = None,
+        replace: bool = False,
+        if_not_exists: bool = False,
+    ) -> dict:
+        """
+        Turn a query result into a permanent table (parquet + catalog).
+
+        `CREATE TABLE ... AS SELECT` registers a new table; an existing name is
+        an error unless `replace` (`CREATE OR REPLACE`) is set. With
+        `if_not_exists`, an existing table is left untouched.
+        """
+        with self._lock:
+            database, schema, table_name = self._table_scope(parts, database_hint)
+            existing = _lookup(schema.tables, table_name)
+
+            if existing is not None:
+                if if_not_exists:
+                    return {
+                        "database": database.name,
+                        "schema": schema.name,
+                        "table": table_name,
+                        "location": existing.location or "",
+                        "rows": 0,
+                        "columns": len(existing.columns),
+                        "created": False,
+                        "mode": "none",
+                    }
+
+                if not replace:
+                    raise CatalogError(
+                        f'relation "{schema.name}.{table_name}" already exists'
+                    )
+
+            self._authorize(user, ("CREATE",), database, schema)
+
+        mode = "overwrite" if existing is not None else "append"
+        result = self.ingest(
+            parts,
+            data,
+            database_hint=database_hint,
+            user=user,
+            mode=mode,
+        )
+        result["created"] = existing is None
+        return result
+
     def ingest(
         self,
         parts: list[str],

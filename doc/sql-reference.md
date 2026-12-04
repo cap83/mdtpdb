@@ -101,6 +101,7 @@ sqlglot с белым списком (`SELECT`, `UNION`, `SHOW`, `DESCRIBE`, `EX
 | Подзапрос в `FROM`, `VALUES` | `SELECT * FROM (VALUES (1),(2)) v(x)` | Работает |
 | `WITH` (CTE) | `WITH x AS (SELECT 1) SELECT * FROM x` | ⚠️ Формально проходит, фактически не работает — см. 2.4 |
 | `CREATE TEMP TABLE … AS SELECT` | `CREATE TEMP TABLE top AS SELECT * FROM events` | Источники переписываются, цель — нет. Допустим и `CREATE TEMP TABLE t (a INT)` |
+| `CREATE [OR REPLACE] TABLE … AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Сохраняет результат в parquet и регистрирует постоянную таблицу; нужен `CREATE` на схему. `IF NOT EXISTS` — no-op, `OR REPLACE` — замена, повтор имени — `42P07` |
 | `INSERT` | `INSERT INTO top SELECT * FROM events` | Только во временную таблицу |
 | `UPDATE` | `UPDATE top SET amount = 0 WHERE …` | Только временная таблица |
 | `DELETE` | `DELETE FROM top WHERE …` | Только временная таблица |
@@ -117,7 +118,7 @@ sqlglot с белым списком (`SELECT`, `UNION`, `SHOW`, `DESCRIBE`, `EX
 | `ATTACH` / `DETACH` | `0A000: statement is not supported: Attach` | Подключение чужих баз |
 | `COPY … TO` / `COPY … FROM` | `0A000: statement is not supported: Copy` | Файловый ввод-вывод; загрузка — только через Flight `do_put` |
 | `INSTALL` / `LOAD` | `0A000: statement is not supported: Install` | Расширения DuckDB не ставятся и не грузятся |
-| `CREATE TABLE` (без `TEMP`) | `0A000: only CREATE TEMP TABLE … AS SELECT is supported` | Постоянные таблицы создаёт каталог/`do_put` |
+| `CREATE TABLE` без `AS SELECT` | `0A000: only CREATE TEMP TABLE … AS SELECT is supported` | Постоянные таблицы — `CREATE TABLE … AS SELECT`, каталог или `do_put` |
 | `CREATE MACRO` / `CREATE INDEX` / `CREATE SEQUENCE` | `0A000: CREATE <вид> is not supported` | — |
 | `CREATE VIEW` как обычный SQL | `0A000: CREATE VIEW is not supported` | Но на PG-порту `CREATE VIEW` — команда каталога и разрешена (2.3) |
 | `INSERT` / `UPDATE` / `DELETE` по таблице каталога | `0A000: only temporary tables can be modified` | Каталог-таблицы только читаются |

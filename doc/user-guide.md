@@ -236,6 +236,22 @@ SELECT * FROM top;
 Таблицы каталога прозрачно заменяются на чтение parquet — пути и файлы
 пользователю знать не нужно.
 
+### Сохранение временной таблицы
+
+Результат запроса можно сделать постоянной таблицей:
+
+```sql
+CREATE TEMP TABLE tmp AS SELECT * FROM events WHERE amount > 100;
+CREATE TABLE events_archive AS SELECT * FROM tmp;
+```
+
+Или сразу `CREATE TABLE events_archive AS SELECT …` (без промежуточной
+временной таблицы). Данные пишутся в parquet и регистрируются в каталоге;
+нужен грант `CREATE` на схему. Повторное имя — ошибка `42P07`;
+`CREATE TABLE IF NOT EXISTS` ничего не делает, если таблица уже есть;
+`CREATE OR REPLACE TABLE` заменяет данные. `CREATE TABLE` без `AS SELECT`
+по-прежнему не поддерживается.
+
 Разрешено: `SELECT`/`UNION`, `CREATE TEMP TABLE … AS SELECT`, `DROP` временных
 таблиц, `INSERT`/`UPDATE`/`DELETE` только по временным, `SHOW`, `DESCRIBE`,
 `EXPLAIN`, `SET`, `PRAGMA`.
@@ -381,6 +397,7 @@ print(flight.health())
 | SQLSTATE | Когда |
 |---|---|
 | `42P01` | таблица/вьюха не найдена |
+| `42P07` | таблица с таким именем уже существует |
 | `42501` | нет прав или запрещён прямой доступ к файлу |
 | `3D000` | база не найдена / не выбрана |
 | `3F000` | схема не найдена |
@@ -649,6 +666,22 @@ SELECT * FROM top;
 Catalog tables are transparently replaced with parquet reads — you never need to
 know file paths.
 
+### Saving a temporary table
+
+A query result can be made permanent:
+
+```sql
+CREATE TEMP TABLE tmp AS SELECT * FROM events WHERE amount > 100;
+CREATE TABLE events_archive AS SELECT * FROM tmp;
+```
+
+Or directly `CREATE TABLE events_archive AS SELECT …` without the intermediate
+temporary table. The data is written to parquet and registered in the catalog;
+the `CREATE` privilege on the schema is required. An existing name is
+`42P07`; `CREATE TABLE IF NOT EXISTS` is a no-op when the table exists;
+`CREATE OR REPLACE TABLE` replaces the data. `CREATE TABLE` without
+`AS SELECT` is still not supported.
+
 Allowed: `SELECT`/`UNION`, `CREATE TEMP TABLE … AS SELECT`, dropping temporary
 tables, `INSERT`/`UPDATE`/`DELETE` on temporary tables only, `SHOW`, `DESCRIBE`,
 `EXPLAIN`, `SET`, `PRAGMA`.
@@ -793,6 +826,7 @@ print(flight.health())
 | SQLSTATE | When |
 |---|---|
 | `42P01` | table/view not found |
+| `42P07` | a table with this name already exists |
 | `42501` | permission denied or direct file access blocked |
 | `3D000` | database not found / not selected |
 | `3F000` | schema not found |
