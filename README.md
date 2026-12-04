@@ -3,6 +3,12 @@
 Metadata-Driven Transaction Processing Database: a PostgreSQL-wire + Arrow Flight
 server on a DuckDB catalog with parquet storage.
 
+> [!WARNING]
+> **Early-stage project.** MDTPDB is under active development and is **not
+> recommended for production use**. APIs, the catalog schema, SQL behavior and
+> on-disk formats may change without notice, and no stability or security
+> guarantees are provided yet.
+
 - [User guide — русский / English](doc/user-guide.md)
 - [Architecture and roadmap](doc/arch.md)
 - [Supported types and functions (SQL reference)](doc/sql-reference.md)

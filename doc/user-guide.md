@@ -12,6 +12,11 @@ MDTPDB — аналитическая СУБД: каталог метаданн�
 parquet-файлами. Пользователь подключается по протоколу PostgreSQL и пишет
 обычный SQL (диалект DuckDB); данные загружаются по Arrow Flight.
 
+> **Ранняя стадия разработки.** Проект активно развивается и **не
+> рекомендуется для production**: API, схема каталога, поведение SQL и
+> форматы на диске могут меняться без предупреждения; гарантий стабильности
+> и безопасности пока нет.
+
 Два порта:
 
 | Порт | Протокол | Для чего |
@@ -418,6 +423,11 @@ DuckDB 1.5.4 с ограничениями ([приложение](functions-app
 MDTPDB is an analytical database: metadata lives in a DuckDB catalog, data lives
 in folders of parquet files. Users connect over the PostgreSQL wire protocol and
 write plain SQL (DuckDB dialect); data is loaded over Arrow Flight.
+
+> **Early-stage project.** MDTPDB is under active development and is **not
+> recommended for production use**: APIs, the catalog schema, SQL behavior and
+> on-disk formats may change without notice, and no stability or security
+> guarantees are provided yet.
 
 Two ports:
 
