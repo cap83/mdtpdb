@@ -1,3 +1,5 @@
+import json
+
 import pyarrow as pa
 import pyarrow.flight as flight
 
@@ -44,11 +46,32 @@ class MdtpFlightClient:
             middleware=[self.middleware]
         )
 
-    def login(self):
+    def login(
+        self,
+        user: str | None = None,
+        password: str | None = None,
+        database: str | None = None,
+        schema: str | None = None,
+        client: str | None = None,
+    ):
+        payload = {}
+
+        if user is not None:
+            payload["user"] = user
+        if password is not None:
+            payload["password"] = password
+        if client is not None:
+            payload["client"] = client
+        if database is not None:
+            payload["database"] = database
+        if schema is not None:
+            payload["schema"] = schema
+
+        body = json.dumps(payload).encode() if payload else b""
 
         result = next(
             self.client.do_action(
-                flight.Action("login", b"")
+                flight.Action("login", body)
             )
         )
 
@@ -57,6 +80,83 @@ class MdtpFlightClient:
         )
 
         return self.middleware.session_id
+
+    def put(
+        self,
+        table: pa.Table,
+        name: str,
+        database: str | None = None,
+        schema: str | None = None,
+        mode: str = "append",
+    ) -> dict:
+        """Upload a table to the server (do_put -> parquet + catalog)."""
+        payload = {"table": name, "mode": mode}
+        if database is not None:
+            payload["database"] = database
+        if schema is not None:
+            payload["schema"] = schema
+
+        descriptor = flight.FlightDescriptor.for_command(
+            json.dumps(payload).encode()
+        )
+
+        writer, reader = self.client.do_put(descriptor, table.schema)
+
+        metadata = None
+        try:
+            writer.write_table(table)
+            # Half-close: the server stops reading and sends metadata
+            # without waiting for the stream to be fully closed.
+            writer.done_writing()
+            metadata = reader.read()
+        finally:
+            writer.close()
+
+        raw = metadata.to_pybytes() if metadata is not None else b""
+
+        return json.loads(raw or b"{}")
+
+    def health(self) -> dict:
+        result = next(self.client.do_action(flight.Action("health", b"")))
+        return json.loads(result.body.to_pybytes() or b"{}")
+
+    def compact(
+        self,
+        database: str | None = None,
+        schema: str | None = None,
+        table: str | None = None,
+        force: bool = True,
+    ) -> dict:
+        """Run compaction manually (one table or the whole database)."""
+        payload: dict = {"force": bool(force)}
+
+        if database is not None:
+            payload["database"] = database
+        if schema is not None:
+            payload["schema"] = schema
+        if table is not None:
+            payload["table"] = table
+
+        result = next(
+            self.client.do_action(
+                flight.Action("compact", json.dumps(payload).encode())
+            )
+        )
+
+        return json.loads(result.body.to_pybytes() or b"{}")
+
+    def logout(self) -> None:
+        """Close the server session (session process and shared memory)."""
+        session_id = self.middleware.session_id
+        if not session_id:
+            return
+
+        for _ in self.client.do_action(
+            flight.Action("logout", session_id.encode())
+        ):
+            pass
+
+        self.middleware.session_id = None
 
     def query(self, sql: str) -> pa.Table:
 

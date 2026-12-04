@@ -1,0 +1,546 @@
+"""
+SQL rewriting against the catalog and permission checks.
+
+The user writes regular DuckDB-style SQL:
+
+    SELECT * FROM orders;
+    SELECT * FROM sales.public.orders;
+    CREATE TEMP TABLE t AS SELECT * FROM orders;
+
+Before execution in the session process the query is parsed and every table
+present in the catalog is replaced with a parquet read from its location:
+
+    SELECT * FROM read_parquet('C:/data/orders');
+
+Session temporary tables are not rewritten: they are regular DuckDB tables
+that live only inside the session process.
+
+Privileges (`catalog_grant`) are checked along the way, and the set of
+statements is restricted: a session is read-only analytics plus temporary
+tables, not an arbitrary DuckDB with file access.
+"""
+
+from dataclasses import dataclass
+
+import sqlglot
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
+
+from mdtpdb.catalog.metadata import (
+    DEFAULT_SCHEMA,
+    GrantMetadata,
+    Metadata,
+    MetadataObject,
+    RoleMetadata,
+    RoleUserMetadata,
+    UserMetadata,
+)
+from mdtpdb.sql.dialect import MdtpDuckDB
+
+# Function names that read/write files, execute dynamic SQL, or otherwise
+# bypass the catalog. Checked both as table sources and as nested calls.
+FORBIDDEN_FUNCTIONS = frozenset(
+    {
+        # File readers
+        "read_parquet",
+        "parquet_scan",
+        "read_csv",
+        "read_csv_auto",
+        "read_json",
+        "read_json_auto",
+        "read_ndjson",
+        "read_text",
+        "read_blob",
+        "read_json_objects",
+        "read_json_objects_auto",
+        "read_ndjson_auto",
+        "read_ndjson_objects",
+        "read_duckdb",
+        "sniff_csv",
+        "glob",
+        # Parquet metadata and keys
+        "parquet_metadata",
+        "parquet_schema",
+        "parquet_file_metadata",
+        "parquet_kv_metadata",
+        "parquet_bloom_probe",
+        "parquet_full_metadata",
+        "add_parquet_key",
+        # Database copies and imports
+        "copy_database",
+        "import_database",
+        # External memory pointers
+        "arrow_scan",
+        "arrow_scan_dumb",
+        "pandas_scan",
+        # Profiling/logging writes
+        "enable_profiling",
+        "enable_logging",
+        # Dynamic SQL
+        "query",
+        "query_table",
+        "json_execute_serialized_sql",
+        "json_deserialize_sql",
+        "json_serialize_sql",
+        # Extensions that may autoload and read external sources
+        "sqlite_scan",
+        "sqlite_attach",
+        "postgres_scan",
+        "postgres_attach",
+        "postgres_query",
+        "mysql_scan",
+        "mysql_attach",
+        "mysql_query",
+        "delta_scan",
+        "iceberg_scan",
+        "iceberg_metadata",
+        "read_xlsx",
+        "st_read",
+    }
+)
+
+_SELECT_TYPES = tuple(
+    kind for kind in (getattr(exp, "Select", None), getattr(exp, "Union", None)) if kind
+)
+_OTHER_ALLOWED = tuple(
+    kind
+    for kind in (
+        getattr(exp, "Show", None),
+        getattr(exp, "Describe", None),
+        getattr(exp, "Explain", None),
+        getattr(exp, "Set", None),
+        getattr(exp, "Pragma", None),
+    )
+    if kind
+)
+_TARGET_TYPES = tuple(
+    kind
+    for kind in (
+        getattr(exp, "Create", None),
+        getattr(exp, "Insert", None),
+        getattr(exp, "Update", None),
+        getattr(exp, "Delete", None),
+        getattr(exp, "Drop", None),
+    )
+    if kind
+)
+
+
+class RewriteError(Exception):
+    """The query cannot be rewritten/executed; `code` is the client SQLSTATE."""
+
+    def __init__(self, message: str, code: str = "42000") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+@dataclass
+class SessionContext:
+    user: str | None = None
+    database: str | None = None
+    schema: str = DEFAULT_SCHEMA
+
+
+def _entities(metadata: Metadata, attribute: str, entity_cls) -> list:
+    """
+    Entities from the snapshot.
+
+    In the parent process the snapshot is backed by the flat catalog, while
+    the session process only has the snapshot itself: take the list from it.
+    """
+    items = getattr(metadata, attribute, None)
+    if items:
+        return list(items)
+
+    catalog = MetadataObject.catalog
+    if catalog is None:
+        return []
+
+    return catalog.get_all(entity_cls)
+
+
+def _lookup(mapping: dict, name: str):
+    """Name lookup: exact match first, then case-insensitive."""
+    if name in mapping:
+        return mapping[name]
+
+    lowered = name.lower()
+    for key, value in mapping.items():
+        if key.lower() == lowered:
+            return value
+    return None
+
+
+class PermissionChecker:
+    """
+    Table read privileges based on `catalog_grant`.
+
+    While no grant exists, access is open; otherwise a fresh catalog would be
+    unusable. As soon as grants appear, they take effect.
+    """
+
+    def __init__(self, metadata: Metadata, user: str | None) -> None:
+        self.open = True
+        self.superuser = False
+        self.grants: list[GrantMetadata] = []
+        self.user = None
+
+        if not user:
+            return
+
+        users = _entities(metadata, "users", UserMetadata)
+        for candidate in users:
+            if candidate.name.lower() == user.lower():
+                self.user = candidate
+                break
+
+        if self.user is None:
+            return
+
+        if self.user.is_superuser:
+            self.superuser = True
+            return
+
+        role_users = _entities(metadata, "role_users", RoleUserMetadata)
+        roles = _entities(metadata, "roles", RoleMetadata)
+        grants = _entities(metadata, "grants", GrantMetadata)
+
+        role_ids = {
+            member.role_id
+            for member in role_users
+            if member.user_id == self.user.id
+        }
+        role_oids = {role.oid for role in roles if role.id in role_ids}
+        subjects = {self.user.oid} | role_oids
+
+        self.grants = [
+            grant for grant in grants if grant.subject_oid in subjects
+        ]
+        self.open = not self.grants
+
+    def check(self, privileges, database, schema=None, table=None) -> None:
+        """Check any privilege (SELECT/INSERT/CREATE/DELETE) on an object."""
+        if self.open or self.superuser:
+            return
+
+        if isinstance(privileges, str):
+            privileges = (privileges,)
+
+        allowed = {str(privilege).upper() for privilege in privileges}
+        allowed.add("ALL")
+
+        objects = {database.oid}
+        if schema is not None:
+            objects.add(schema.oid)
+        if table is not None:
+            objects.add(getattr(table, "oid", -1))
+
+        for grant in self.grants:
+            if (
+                grant.object_oid in objects
+                and grant.privilege.upper() in allowed
+            ):
+                return
+
+        if table is not None:
+            target = f'"{schema.name}.{table.name}"'
+        elif schema is not None:
+            target = f'schema "{database.name}.{schema.name}"'
+        else:
+            target = f'database "{database.name}"'
+
+        raise RewriteError(f"permission denied for {target}", "42501")
+
+    def check_select(self, database, schema, table) -> None:
+        self.check(("SELECT",), database, schema, table)
+
+
+class TableResolver:
+    """Turns a catalog table name into `read_parquet(...)`."""
+
+    def __init__(
+        self,
+        metadata: Metadata,
+        context: SessionContext,
+        permissions: PermissionChecker,
+        temp_tables: set[str],
+    ) -> None:
+        self.metadata = metadata
+        self.context = context
+        self.permissions = permissions
+        self.temp_tables = temp_tables
+
+    def resolve(self, table: exp.Table):
+        # PG clients (DBeaver) ask pg_get_keywords() for autocomplete; DuckDB
+        # has no such table function, so answer with an empty compatible set.
+        if isinstance(table.this, exp.Anonymous):
+            if str(table.this.this).lower() == "pg_get_keywords":
+                return self._empty_pg_keywords(table)
+
+        # Already a table function (read_parquet etc.): leave it alone.
+        if not isinstance(table.this, exp.Identifier):
+            return self._reject_function(table)
+
+        name = table.this.name
+        parts = [
+            part.name
+            for part in (
+                table.args.get("catalog"),
+                table.args.get("db"),
+                table.this,
+            )
+            if part is not None
+        ]
+
+        if len(parts) == 1 and name.lower() in self.temp_tables:
+            return None
+
+        if len(parts) == 1:
+            database_name = self.context.database
+            schema_name = self.context.schema
+            table_name = name
+        elif len(parts) == 2:
+            database_name = self.context.database
+            schema_name = parts[0]
+            table_name = parts[1]
+        elif len(parts) == 3:
+            database_name, schema_name, table_name = parts
+        else:
+            raise RewriteError(f"invalid table reference: {table.sql()}", "42601")
+
+        if not database_name:
+            raise RewriteError("no database selected", "3D000")
+
+        database = _lookup(self.metadata.databases, database_name)
+        if database is None:
+            raise RewriteError(f'database "{database_name}" does not exist', "3D000")
+
+        schema = _lookup(database.schemas, schema_name)
+        if schema is None:
+            raise RewriteError(
+                f'schema "{schema_name}" does not exist in database '
+                f'"{database.name}"',
+                "3F000",
+            )
+
+        table_meta = _lookup(schema.tables, table_name)
+
+        if table_meta is None:
+            view_meta = _lookup(schema.views, table_name)
+            if view_meta is None:
+                raise RewriteError(
+                    f'relation "{schema.name}.{table_name}" does not exist',
+                    "42P01",
+                )
+
+            return self._view_expression(
+                view_meta, database, schema, table
+            )
+
+        self.permissions.check_select(database, schema, table_meta)
+
+        location = table_meta.location
+        if not location:
+            location = (
+                f"{database.location.rstrip('/\\')}/"
+                f"{schema.name}/{table_meta.name}"
+            )
+
+        files = [name for name in (table_meta.files or []) if name]
+
+        if files:
+            # Managed table: read exactly the manifest files, which lets
+            # compaction swap the file set atomically.
+            base = location.rstrip("/\\")
+            source = exp.Array(
+                expressions=[
+                    exp.Literal.string(f"{base}/{name}") for name in files
+                ]
+            )
+        else:
+            # External table: read the whole folder.
+            source = exp.Literal.string(location)
+
+        function = exp.Anonymous(
+            this="read_parquet",
+            expressions=[source],
+        )
+
+        alias = table.args.get("alias")
+        return exp.Table(this=function, alias=alias.copy() if alias else None)
+
+    def _view_expression(self, view, database, schema, table):
+        """Catalog view -> subquery with rewritten tables."""
+        self.permissions.check_select(database, schema, view)
+
+        try:
+            expression = sqlglot.parse_one(view.sql, read=MdtpDuckDB)
+        except SqlglotError as exc:
+            raise RewriteError(
+                f'view "{schema.name}.{view.name}" is invalid: {exc}',
+                "XX000",
+            ) from exc
+
+        _rewrite_tables(expression, self)
+
+        alias = table.args.get("alias")
+        if alias is None:
+            alias = exp.TableAlias(this=exp.to_identifier(view.name))
+
+        return exp.Subquery(this=expression, alias=alias.copy())
+
+    @staticmethod
+    def _empty_pg_keywords(table: exp.Table):
+        expression = sqlglot.parse_one(
+            "select cast(null as varchar) as word, "
+            "cast(null as varchar) as catcode, "
+            "cast(null as varchar) as catdesc where 1 = 0",
+            read=MdtpDuckDB,
+        )
+
+        alias = table.args.get("alias")
+        if alias is None:
+            alias = exp.TableAlias(this=exp.to_identifier("pg_get_keywords"))
+
+        return exp.Subquery(this=expression, alias=alias.copy())
+
+    @staticmethod
+    def _reject_function(table: exp.Table):
+        function = table.this
+
+        if isinstance(function, exp.Func):
+            name = function.sql_name()
+        else:
+            name = getattr(function, "this", None) or getattr(function, "name", "")
+        name = str(name)
+
+        if name.lower() in FORBIDDEN_FUNCTIONS:
+            raise RewriteError(
+                f"function {name}() is not allowed",
+                "42501",
+            )
+
+        return None
+
+
+def _check_functions(expression: exp.Expression) -> None:
+    """Block forbidden functions anywhere, including nested calls."""
+    for function in expression.find_all(exp.Anonymous):
+        name = str(function.this).lower()
+        if name in FORBIDDEN_FUNCTIONS:
+            raise RewriteError(
+                f"function {name}() is not allowed",
+                "42501",
+            )
+
+    for pragma in expression.find_all(exp.Pragma):
+        target = pragma.this
+        if isinstance(target, exp.EQ):
+            target = target.this
+        name = getattr(target, "name", "").lower()
+        if name in FORBIDDEN_FUNCTIONS:
+            raise RewriteError(
+                f"function {name}() is not allowed",
+                "42501",
+            )
+
+
+def _check_statement(expression: exp.Expression, temp_tables: set[str]) -> None:
+    """Only analytical queries and temporary tables are allowed."""
+
+    if isinstance(expression, _SELECT_TYPES) or isinstance(expression, _OTHER_ALLOWED):
+        return
+
+    if isinstance(expression, exp.Create):
+        kind = (expression.kind or "").upper()
+        if kind != "TABLE":
+            raise RewriteError(f"CREATE {kind} is not supported", "0A000")
+
+        properties = expression.args.get("properties")
+        temporary = bool(
+            properties
+            and any(
+                isinstance(prop, exp.TemporaryProperty)
+                for prop in properties.expressions
+            )
+        )
+        if not temporary:
+            raise RewriteError(
+                "only CREATE TEMP TABLE ... AS SELECT is supported",
+                "0A000",
+            )
+        return
+
+    if isinstance(expression, exp.Drop):
+        return
+
+    if isinstance(expression, (exp.Insert, exp.Update, exp.Delete)):
+        target = expression.this
+        if isinstance(target, exp.Table) and target.name.lower() in temp_tables:
+            return
+        raise RewriteError("only temporary tables can be modified", "0A000")
+
+    raise RewriteError(
+        f"statement is not supported: {type(expression).__name__}",
+        "0A000",
+    )
+
+
+def _rewrite_tables(expression: exp.Expression, resolver: TableResolver) -> None:
+    for table in list(expression.find_all(exp.Table)):
+        parent = table.parent
+        # Do not rewrite the target of DDL/DML (CREATE TABLE x, INSERT INTO x...).
+        if isinstance(parent, _TARGET_TYPES) and parent.this is table:
+            continue
+
+        replacement = resolver.resolve(table)
+        if replacement is not None:
+            table.replace(replacement)
+
+
+def rewrite_sql(
+    sql: str,
+    metadata: Metadata,
+    context: SessionContext | None = None,
+    temp_tables=None,
+    enforce_permissions: bool = True,
+) -> str:
+    """
+    Rewrite a query against the catalog.
+
+    Raises RewriteError (with SQLSTATE) for an unknown table, a permission
+    denial, an unsupported statement, and so on.
+    """
+    context = context or SessionContext()
+    temp = {name.lower() for name in (temp_tables or ())}
+
+    text = sql.strip()
+    if not text:
+        raise RewriteError("empty statement", "42601")
+
+    try:
+        statements = [
+            statement
+            for statement in sqlglot.parse(text, read=MdtpDuckDB)
+            if statement is not None
+        ]
+    except SqlglotError as exc:
+        raise RewriteError(f"syntax error: {exc}", "42601") from exc
+
+    if len(statements) != 1:
+        raise RewriteError("only one statement per query is supported", "42601")
+
+    expression = statements[0]
+    _check_statement(expression, temp)
+    _check_functions(expression)
+
+    permissions = (
+        PermissionChecker(metadata, context.user)
+        if enforce_permissions
+        else PermissionChecker(metadata, None)
+    )
+    resolver = TableResolver(metadata, context, permissions, temp)
+
+    _rewrite_tables(expression, resolver)
+
+    return expression.sql(dialect=MdtpDuckDB)

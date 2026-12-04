@@ -1,0 +1,193 @@
+from pathlib import Path
+
+import duckdb
+import pyarrow as pa
+import pytest
+
+from mdtpdb.catalog.commands import CreateDatabase
+from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
+from mdtpdb.catalog.metadata import DEFAULT_SCHEMA, Metadata
+from mdtpdb.catalog.service import CatalogService
+from mdtpdb.core.config import CompactionConfig
+from mdtpdb.storage.compaction import CompactionWorker
+
+
+@pytest.fixture
+def catalog():
+    Metadata.reset()
+
+    con = duckdb.connect(":memory:")
+    DuckDBMetadataRepository.ensure_catalog_db(con)
+
+    service = CatalogService(
+        DuckDBMetadataRepository(con),
+        lambda: None,
+        default_database="main",
+    )
+
+    try:
+        yield service, con
+    finally:
+        con.close()
+
+
+def small_config(**overrides) -> CompactionConfig:
+    values = dict(
+        enabled=True,
+        interval_seconds=3600,
+        min_file_size_mb=128,
+        min_files=4,
+        target_file_size_mb=256,
+        grace_seconds=0,
+    )
+    values.update(overrides)
+    return CompactionConfig(**values)
+
+
+def load_blocks(service, workdir, blocks: int, rows: int = 2):
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+
+    for block in range(blocks):
+        service.ingest(
+            ["events"],
+            pa.table({"id": list(range(block * rows, (block + 1) * rows))}),
+        )
+
+
+def count_rows(folder: Path) -> int:
+    con = duckdb.connect(":memory:")
+    try:
+        return con.execute(
+            "select count(*) from read_parquet(?)",
+            [str(folder / "*.parquet")],
+        ).fetchone()[0]
+    finally:
+        con.close()
+
+
+def test_compaction_merges_small_files(catalog, workdir):
+    service, _ = catalog
+    load_blocks(service, workdir, blocks=5)
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    assert len(table.files) == 5
+    folder = Path(table.location)
+    assert count_rows(folder) == 10
+
+    worker = CompactionWorker(service, Metadata.get, small_config())
+    stats = worker.run_once()
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    assert stats["tables_compacted"] == 1
+    assert len(table.files) == 1
+    assert table.files[0].startswith("merged-")
+
+    # old files are deleted and no data is lost
+    assert len(list(Path(table.location).glob("*.parquet"))) == 1
+    assert count_rows(Path(table.location)) == 10
+
+
+def test_manual_compact_ignores_min_files(catalog, workdir):
+    service, _ = catalog
+    load_blocks(service, workdir, blocks=2)
+
+    worker = CompactionWorker(service, Metadata.get, small_config())
+    result = worker.compact(table="events")
+
+    assert result["compacted"] == 1
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    assert len(table.files) == 1
+    assert table.files[0].startswith("merged-")
+
+
+def test_manual_compact_unknown_table(catalog, workdir):
+    service, _ = catalog
+    load_blocks(service, workdir, blocks=2)
+
+    worker = CompactionWorker(service, Metadata.get, small_config())
+
+    with pytest.raises(ValueError):
+        worker.compact(table="missing")
+
+
+def test_manual_compact_requires_database_when_ambiguous(catalog, workdir):
+    service, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.execute(CreateDatabase(name="db2", location=str(workdir / "db2")))
+
+    worker = CompactionWorker(service, Metadata.get, small_config())
+
+    with pytest.raises(ValueError):
+        worker.compact()
+
+
+def test_no_compaction_with_few_files(catalog, workdir):
+    service, _ = catalog
+    load_blocks(service, workdir, blocks=2)
+
+    worker = CompactionWorker(service, Metadata.get, small_config())
+    stats = worker.run_once()
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    assert stats["tables_compacted"] == 0
+    assert len(table.files) == 2
+
+
+def test_grace_keeps_old_files(catalog, workdir):
+    service, _ = catalog
+    load_blocks(service, workdir, blocks=5)
+
+    worker = CompactionWorker(
+        service, Metadata.get, small_config(grace_seconds=3600)
+    )
+    worker.run_once()
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    assert len(table.files) == 1
+
+    # old files are still present (grace), the manifest is already new
+    assert len(list(Path(table.location).glob("*.parquet"))) == 6
+
+
+def test_apply_compaction_rejects_stale_manifest(catalog, workdir):
+    service, _ = catalog
+    load_blocks(service, workdir, blocks=5)
+
+    applied = service.apply_compaction(
+        "db1",
+        DEFAULT_SCHEMA,
+        "events",
+        ["missing.parquet"],
+        ["merged-x.parquet"],
+    )
+
+    assert applied is False
+
+
+def test_external_table_without_manifest_is_skipped(catalog, workdir):
+    service, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+
+    folder = workdir / "external"
+    folder.mkdir()
+    con = duckdb.connect(":memory:")
+    for index in range(5):
+        con.execute(
+            f"copy (select {index} as id) to ? (format parquet)",
+            [str(folder / f"part-{index}.parquet")],
+        )
+    con.close()
+
+    from mdtpdb.catalog.commands import RegisterTable
+
+    service.execute(RegisterTable(parts=["ext"], location=str(folder)))
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "ext")
+    assert table.files == []
+
+    worker = CompactionWorker(service, Metadata.get, small_config())
+    stats = worker.run_once()
+
+    assert stats["tables_compacted"] == 0
+    assert len(list(folder.glob("*.parquet"))) == 5

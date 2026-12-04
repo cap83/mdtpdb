@@ -1,244 +1,197 @@
-from dataclasses import dataclass, field
-from typing import Optional, ClassVar
+"""
+MDTPDB metadata catalog.
+
+Model:
+
+    Metadata (root)
+    └── databases: dict[str, DatabaseMetadata]
+        └── schemas: dict[str, SchemaMetadata]
+            ├── tables: dict[str, TableMetadata]      -> columns: list[ColumnMetadata]
+            ├── views: dict[str, ViewMetadata]
+            └── functions: dict[str, FunctionMetadata]
+
+Plus a flat entity catalog (users, roles, grants) stored in a separate DuckDB
+database (`data/system.db`, `catalog_*` tables).
+
+Note: entity types are the dataclass classes themselves and are known at
+import time. There is no separate "type registry" that could be accidentally
+cleared: the table list is derived from the class tree
+(`MetadataEntity.all()`).
+"""
+
 from collections import defaultdict
+from dataclasses import dataclass, field
+from typing import ClassVar, Optional
 
 from mdtpdb.catalog.sequence_manager import SequenceManager
 
 
 class AutoID:
-    """Marker: generate id automatically."""
+    """Marker: id/oid should be allocated automatically."""
+
 
 AUTO_ID = AutoID()
 
+# Default schema for new databases and for connection context.
+DEFAULT_SCHEMA = "public"
 
-class MetadataKind:
-    pass
 
-class MetadataRegistry:
-    """
-    Registry of metadata object types.
-    """
+def _snake_case(name: str) -> str:
+    """CamelCase -> snake_case."""
+    chars: list[str] = []
+    for ch in name:
+        if ch.isupper() and chars:
+            chars.append("_")
+        chars.append(ch.lower())
+    return "".join(chars)
 
-    _types: ClassVar[dict[type, type]] = {}
 
-    @classmethod
-    def reset(cls):
-        cls._types = {}
+class MetadataObject:
+    """Base class for all catalog objects."""
 
-    @classmethod
-    def register(cls, metadata_cls: type):
+    catalog: ClassVar["MetadataCatalog | None"] = None
+    metadata_kind: ClassVar[Optional[str]] = None
+    __tablename__: ClassVar[Optional[str]] = None
 
-        name = metadata_cls.__name__
+    def __init_subclass__(cls, **kwargs):
+        super().__init_subclass__(**kwargs)
 
+        name = cls.__name__
         if name.endswith("Metadata"):
             name = name[:-8]
 
-        enum_name = name.upper()
+        cls.metadata_kind = name.lower()
+        cls.__tablename__ = "catalog_" + _snake_case(name)
 
-        # создаём "enum value"
-        kind = type(
-            enum_name,
-            (MetadataKind,),
-            {}
-        )
-
-        # добавляем как MetadataKind.TABLE
-        setattr(
-            MetadataKind,
-            enum_name,
-            kind
-        )
-
-        # сохраняем связь
-        cls._types[kind] = metadata_cls
-
-        return kind
-
-    @classmethod
-    def get_class(cls, kind: type):
-        return cls._types[kind]
-
-    @classmethod
-    def all(cls):
-        return cls._types.items()
 
 class MetadataCatalog:
+    """Flat catalog object store: type -> id -> object."""
 
-    def __init__(self):
-        self.objects = defaultdict(dict)
-        self.oids = {}
+    def __init__(self) -> None:
+        self.objects: dict[type, dict[int, "MetadataObject"]] = defaultdict(dict)
+        self.oids: dict[int, "MetadataObject"] = {}
 
-    def add(self, obj):
+    def add(self, obj: "MetadataObject") -> None:
         self.objects[type(obj)][obj.id] = obj
         self.oids[obj.oid] = obj
 
-    def get_all(self, cls):
-        return self.objects.get(cls, {}).values()
+    def get_all(self, cls: type) -> list:
+        return list(self.objects.get(cls, {}).values())
 
-    def get(self, cls, id):
+    def get(self, cls: type, id: int):
         return self.objects.get(cls, {}).get(id)
 
-    def get_by_oid(self, oid):
+    def get_by_oid(self, oid: int):
         return self.oids.get(oid)
 
-class MetadataObject:
-    """
-    Base class for MetadataEntity
-    """
 
-    metadata_kind = None
-    catalog: ClassVar = None
+@dataclass
+class MetadataEntity(MetadataObject):
+    """Base class for all stored entities: local id and global oid."""
 
-    @classmethod
-    def register_metadata_type(cls, child_cls):
-        name = child_cls.__name__
+    id: int | AutoID = field(default=AUTO_ID, kw_only=True)
+    oid: int | AutoID = field(default=AUTO_ID, kw_only=True)
+    owner_oid: int = field(default=0, kw_only=True)
 
-        if name.endswith("Metadata"):
-            name = name[:-8]
-
-        kind = name.lower()
-
-        cls.registry[kind] = child_cls
-
-        return kind
-
-    def __post_init__(self):
-
+    def __post_init__(self) -> None:
         entity_type = type(self)
 
-        # global id
         if self.oid is AUTO_ID:
             self.oid = SequenceManager.next_oid()
         else:
             SequenceManager.sync_oid(self.oid)
 
-        # local id
         if self.id is AUTO_ID:
             self.id = SequenceManager.next_id(entity_type)
         else:
-            SequenceManager.sync_id(
-                entity_type,
-                self.id
-            )
+            SequenceManager.sync_id(entity_type, self.id)
 
         if self.catalog is not None:
             self.catalog.add(self)
 
-    def __init_subclass__(cls, **kwargs):
-        super().__init_subclass__(**kwargs)
-
-        cls.metadata_kind = (
-            MetadataRegistry.register(cls)
-        )
-
-        name = cls.__name__
-
-        if name.endswith("Metadata"):
-            name = name[:-8]
-
-        # CamelCase -> snake_case
-        chars = []
-
-        for c in name:
-            if c.isupper() and chars:
-                chars.append("_")
-            chars.append(c.lower())
-
-        cls.__tablename__ = "catalog_" + "".join(chars)
-
-    def values(self):
-        return [
-            getattr(self, f.name)
-            for f in fields(self)
-        ]
-
-
-@dataclass
-class MetadataEntity(MetadataObject):
-    """
-    Base class for all metadata objects.
-    Each subclass has its own ID sequence.
-    """
-
-    id: int | AutoID = field(
-        default=AUTO_ID,
-        kw_only=True
-    )
-
-    oid: int | AutoID = field(
-        default=AUTO_ID,
-        kw_only=True
-    )
-
-    owner_oid: int | None = field(
-        default=0,
-        kw_only=True
-    )
-
     @classmethod
-    def all(cls):
-        result = []
-
+    def all(cls) -> list[type]:
+        """All concrete entity types (excluding MetadataEntity itself)."""
+        result: list[type] = []
         for subclass in cls.__subclasses__():
             result.append(subclass)
             result.extend(subclass.all())
-
         return result
 
-    # @classmethod
-    # def storage_fields(cls):
-    #     return [
-    #         f
-    #         for f in fields(cls)
-    #         if f.metadata.get("storage", True)
-    #     ]
+
+# --- users and privileges -------------------------------------------------
 
 @dataclass
 class UserMetadata(MetadataEntity):
     name: str
     password_hash: Optional[str] = None
+    is_superuser: bool = False
+
 
 @dataclass
 class RoleMetadata(MetadataEntity):
     name: str
+
 
 @dataclass
 class RoleUserMetadata(MetadataEntity):
     user_id: int
     role_id: int
 
+
+@dataclass
+class GrantMetadata(MetadataEntity):
+    """Privilege of a subject (user or role) on a catalog object."""
+
+    subject_oid: int
+    object_kind: str
+    object_oid: int
+    privilege: str
+    grantable: bool = False
+
+
+# --- data structure -------------------------------------------------------
+
 @dataclass
 class ColumnMetadata(MetadataEntity):
     table_id: int
-    ordinal: int
     name: str
     data_type: str
+    ordinal: int
     nullable: bool = True
     comment: Optional[str] = None
+
 
 @dataclass
 class TableMetadata(MetadataEntity):
     schema_id: int
     name: str
+    # Folder with parquet files. None -> derive from the database
+    # (location/schema/table).
+    location: Optional[str] = None
     format: str = "parquet"
     compression: Optional[str] = None
-    partition_columns: list[str] = field(default_factory=list)
-
+    partition_columns: list[str] = field(
+        default_factory=list, metadata={"storage": "json"}
+    )
     tags: list[str] = field(
-        default_factory=list,
-        metadata={"storage": False}
+        default_factory=list, metadata={"storage": "json"}
     )
-
+    # File manifest (names inside location). Empty — read the whole folder
+    # (external table registered from a ready dataset).
+    files: list[str] = field(
+        default_factory=list, metadata={"storage": "json"}
+    )
     columns: list[ColumnMetadata] = field(
-        default_factory=list,
-        metadata={"storage": False}
+        default_factory=list, metadata={"storage": False}
     )
 
-    def add_column(self, column: ColumnMetadata):
+    def add_column(self, column: ColumnMetadata) -> ColumnMetadata:
         column.table_id = self.id
         if column.ordinal is None:
             column.ordinal = len(self.columns)
         self.columns.append(column)
+        return column
 
 
 @dataclass
@@ -248,6 +201,7 @@ class ViewMetadata(MetadataEntity):
     sql: str
     comment: Optional[str] = None
 
+
 @dataclass
 class FunctionMetadata(MetadataEntity):
     schema_id: int
@@ -255,40 +209,37 @@ class FunctionMetadata(MetadataEntity):
     sql: str
     comment: Optional[str] = None
 
+
 @dataclass
 class SchemaMetadata(MetadataEntity):
     database_id: int
     name: str
 
     tables: dict[str, TableMetadata] = field(
-        default_factory=dict,
-        metadata={"storage": False}
+        default_factory=dict, metadata={"storage": False}
     )
-
     views: dict[str, ViewMetadata] = field(
-        default_factory=dict,
-        metadata={"storage": False}
+        default_factory=dict, metadata={"storage": False}
     )
-
     functions: dict[str, FunctionMetadata] = field(
-        default_factory=dict,
-        metadata={"storage": False}
+        default_factory=dict, metadata={"storage": False}
     )
 
-    def add_table(self, table: TableMetadata):
+    def add_table(self, table: TableMetadata) -> TableMetadata:
         table.schema_id = self.id
         self.tables[table.name] = table
         return table
 
-    def add_view(self, view: ViewMetadata):
+    def add_view(self, view: ViewMetadata) -> ViewMetadata:
         view.schema_id = self.id
         self.views[view.name] = view
         return view
 
-    def add_function(self, fn : FunctionMetadata):
+    def add_function(self, fn: FunctionMetadata) -> FunctionMetadata:
         fn.schema_id = self.id
         self.functions[fn.name] = fn
         return fn
+
 
 @dataclass
 class DatabaseMetadata(MetadataEntity):
@@ -296,174 +247,153 @@ class DatabaseMetadata(MetadataEntity):
     location: str
 
     schemas: dict[str, SchemaMetadata] = field(
-        default_factory=dict,
-        metadata={"storage": False}
+        default_factory=dict, metadata={"storage": False}
     )
 
-    def add_schema(self, schema: SchemaMetadata):
+    def add_schema(self, schema: SchemaMetadata) -> SchemaMetadata:
         schema.database_id = self.id
-        schema.database = self
-
         self.schemas[schema.name] = schema
         return schema
 
+
+# --- root -----------------------------------------------------------------
+
 @dataclass
 class Metadata:
-    """
-    Корень каталога
-    """
+    """Catalog root — a single instance per process."""
 
-    _instance = None
-
-    @classmethod
-    def get(cls):
-        if cls._instance is None:
-            cls._instance = Metadata()
-            catalog = MetadataCatalog()
-            MetadataObject.catalog = catalog
-
-        return cls._instance
-
-    @classmethod
-    def reset(cls):
-        cls._instance = Metadata()
-        catalog = MetadataCatalog()
-        MetadataObject.catalog = catalog
-        SequenceManager.reset()
-        MetadataRegistry.reset()
-        return cls._instance
+    _instance: ClassVar[Optional["Metadata"]] = None
 
     name: str = ""
-    databases: dict[str, DatabaseMetadata] = field(default_factory=dict)
     version: str = "1.0"
+    databases: dict[str, DatabaseMetadata] = field(default_factory=dict)
 
-    def add_database(self, db: DatabaseMetadata):
+    # Flat lists needed by the session process (permission checks).
+    users: list = field(default_factory=list)
+    roles: list = field(default_factory=list)
+    role_users: list = field(default_factory=list)
+    grants: list = field(default_factory=list)
+
+    @classmethod
+    def get(cls) -> "Metadata":
+        if cls._instance is None:
+            cls._instance = Metadata()
+            MetadataObject.catalog = MetadataCatalog()
+        return cls._instance
+
+    @classmethod
+    def reset(cls) -> "Metadata":
+        """New empty root and flat catalog (entity types are untouched)."""
+        MetadataObject.catalog = MetadataCatalog()
+        SequenceManager.reset()
+        cls._instance = Metadata()
+        # objects are created against the new catalog from now on
+        return cls._instance
+
+    def add_database(self, db: DatabaseMetadata) -> DatabaseMetadata:
         self.databases[db.name] = db
+        return db
 
-    def get_database(self, name: str) -> DatabaseMetadata | None:
+    def get_database(self, name: str) -> Optional[DatabaseMetadata]:
         return self.databases.get(name)
 
-    def get_schema(self, database: str, schema: str) -> SchemaMetadata | None:
+    def get_schema(self, database: str, schema: str) -> Optional[SchemaMetadata]:
         db = self.get_database(database)
         return db.schemas.get(schema) if db else None
 
     def get_table(
-            self,
-            database: str,
-            schema: str,
-            table: str,
-    ) -> TableMetadata | None:
+        self,
+        database: str,
+        schema: str,
+        table: str,
+    ) -> Optional[TableMetadata]:
         sch = self.get_schema(database, schema)
         return sch.tables.get(table) if sch else None
 
-    # def get_table(
-    #     self,
-    #     database: str,
-    #     schema: str,
-    #     table: str
-    # ) -> TableMetadata | None:
-    #     return (
-    #         self.databases
-    #         .get(database)
-    #         .schemas
-    #         .get(schema)
-    #         .tables
-    #         .get(table)
-    #     )
+    def resolve_links(self) -> None:
+        """Builds the tree from the flat catalog objects."""
+        catalog = MetadataObject.catalog
+        if catalog is None:
+            return
 
-    def resolve_links(self):
-
-        cat = MetadataObject.catalog
-
-        for obj in cat.get_all(DatabaseMetadata):
+        for obj in catalog.get_all(DatabaseMetadata):
             self.add_database(obj)
 
-        for obj in cat.get_all(SchemaMetadata):
-            cat.get(DatabaseMetadata, obj.database_id).add_schema(obj)
+        for obj in catalog.get_all(SchemaMetadata):
+            db = catalog.get(DatabaseMetadata, obj.database_id)
+            if db is None:
+                continue
+            db.add_schema(obj)
 
-        for obj in cat.get_all(TableMetadata):
-            cat.get(SchemaMetadata, obj.schema_id).add_table(obj)
+        for obj in catalog.get_all(TableMetadata):
+            sch = catalog.get(SchemaMetadata, obj.schema_id)
+            if sch is None:
+                continue
+            sch.add_table(obj)
 
-        for obj in cat.get_all(ColumnMetadata):
-            cat.get(TableMetadata, obj.table_id).add_column(obj)
+        for obj in catalog.get_all(ColumnMetadata):
+            table = catalog.get(TableMetadata, obj.table_id)
+            if table is None:
+                continue
+            table.add_column(obj)
 
-        for obj in cat.get_all(ViewMetadata):
-            cat.get(SchemaMetadata, obj.schema_id).add_view(obj)
+        for obj in catalog.get_all(ViewMetadata):
+            sch = catalog.get(SchemaMetadata, obj.schema_id)
+            if sch is not None:
+                sch.add_view(obj)
 
-        for obj in cat.get_all(FunctionMetadata):
-            cat.get(SchemaMetadata, obj.schema_id).add_function(obj)
+        for obj in catalog.get_all(FunctionMetadata):
+            sch = catalog.get(SchemaMetadata, obj.schema_id)
+            if sch is not None:
+                sch.add_function(obj)
+
+        # Users, roles and grants also go into the snapshot: the session
+        # process checks privileges against its own copy, without the catalog.
+        self.users = catalog.get_all(UserMetadata)
+        self.roles = catalog.get_all(RoleMetadata)
+        self.role_users = catalog.get_all(RoleUserMetadata)
+        self.grants = catalog.get_all(GrantMetadata)
+
+
+# --- metadata exchange between processes ----------------------------------
 
 class MetadataStore:
+    """Metadata snapshot available to child processes (mp.Manager)."""
 
-    def __init__(self, manager):
+    def __init__(self, manager) -> None:
         self.store = manager.dict()
-
         self.store["version"] = 0
         self.store["metadata"] = None
 
-    def publish(self, metadata: Metadata):
-        """
-        Публикует новую версию metadata.
-        """
-
+    def publish(self, metadata: Metadata) -> int:
         version = self.store["version"] + 1
-
-        # Сначала кладём metadata
+        # data first, then version: a reader that sees the new version is
+        # guaranteed to see the new snapshot as well
         self.store["metadata"] = metadata
-
-        # Потом публикуем новую версию
         self.store["version"] = version
-
         return version
 
     @property
-    def version(self):
+    def version(self) -> int:
         return self.store["version"]
 
     @property
     def metadata(self):
         return self.store["metadata"]
 
+
 class MetadataCache:
+    """Client copy of the snapshot inside a child process."""
 
-    def __init__(self, store):
+    def __init__(self, store) -> None:
         self.store = store
-
         self.version = -1
         self.metadata = None
 
-    def refresh(self):
-        """
-        Проверяет версию.
-
-        Если версия не изменилась — ничего не копирует.
-
-        Если изменилась — получает новый snapshot.
-        """
-
+    def refresh(self) -> bool:
         version = self.store.version
-
         if version == self.version:
             return False
-
-        # Только здесь происходит получение / pickle.loads
         self.metadata = self.store.metadata
         self.version = version
-
         return True
-
-    # def get_table(
-    #     self,
-    #     database: str,
-    #     schema: str,
-    #     table: str,
-    # ):
-    #     self.refresh()
-    #
-    #     return (
-    #         self.metadata
-    #         .databases[database]
-    #         .schemas[schema]
-    #         .tables[table]
-    #     )
-

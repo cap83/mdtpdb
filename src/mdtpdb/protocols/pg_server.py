@@ -1,0 +1,577 @@
+"""
+Postgres wire frontend.
+
+Users connect with an ordinary PG client (psql, psycopg, BI) and send SQL
+in the DuckDB dialect. The PG connection does not execute SQL itself: on the
+first query it logs in to the local Arrow Flight server — gets a session
+(a separate process with its own DuckDB) — and then proxies queries there,
+returning the result as an Arrow stream.
+
+This scheme is the first step: the PG frontend stays thin, and all data
+work goes through a single channel (Flight). When SQL rewriting by the
+catalog and permission checks appear, the PG layer will not notice.
+"""
+
+import re
+import threading
+from typing import Callable, Optional
+
+import pyarrow as pa
+import riffq
+import sqlglot
+from sqlglot import exp
+
+from mdtpdb.catalog.commands import CommandError, parse_command
+from mdtpdb.sql.dialect import MdtpDuckDB
+from mdtpdb.catalog.service import CatalogError
+from mdtpdb.core.arrow_align import aligned_reader
+from mdtpdb.core.resources import ResourceLimitError, parse_resource_setting
+from mdtpdb.core.sessions_view import is_system_query
+from mdtpdb.sql.rewrite import RewriteError
+from mdtpdb.core.logger import log
+from mdtpdb.protocols.flight_client import MdtpFlightClient
+
+# Transaction control commands: a session holds no transactions, so
+# we answer the client "ok" with an empty result and skip Flight.
+_TRANSACTION_CONTROL = (
+    "begin",
+    "start transaction",
+    "commit",
+    "rollback",
+    "end",
+    "abort",
+)
+
+# Settings that psql, DBeaver and the JDBC driver send when connecting. They
+# make no sense for the DuckDB session, so they are answered with an empty
+# result instead of being forwarded (DuckDB would reject unknown settings).
+_CLIENT_SETTINGS = frozenset(
+    {
+        "application_name",
+        "client_encoding",
+        "extra_float_digits",
+        "search_path",
+        "statement_timeout",
+        "lock_timeout",
+        "idle_in_transaction_session_timeout",
+        "timezone",
+        "datestyle",
+        "intervalstyle",
+        "standard_conforming_strings",
+        "bytea_output",
+        "default_transaction_isolation",
+        "default_transaction_read_only",
+        "synchronous_commit",
+        "work_mem",
+        "maintenance_work_mem",
+        "jit",
+        "row_security",
+        "session_authorization",
+        "role",
+        "xmloption",
+        "check_function_bodies",
+    }
+)
+
+
+_CURRENT_SCHEMA = re.compile(
+    r"^\s*select\s+current_schema\s*\(\s*\)\s*;?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _is_client_setting(sql: str) -> bool:
+    """True for PG client settings that should be accepted as no-ops."""
+    text = sql.strip().lower()
+
+    # Forms sqlglot parses as a generic Command.
+    if re.match(r"set\s+time\s+zone\b", text):
+        return True
+    if re.match(r"set\s+session\s+characteristics\s+as\s+transaction\b", text):
+        return True
+    if re.match(r"set\s+names\b", text):
+        return True
+    if re.match(r"set\s+session\s+authorization\b", text):
+        return True
+
+    try:
+        expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
+    except Exception:
+        return False
+
+    if not isinstance(expression, exp.Set):
+        return False
+
+    items = expression.args.get("expressions") or []
+    if len(items) != 1:
+        return False
+
+    assignment = items[0].this
+    if not isinstance(assignment, exp.EQ):
+        return False
+    if not isinstance(assignment.this, exp.Column):
+        return False
+
+    return assignment.this.name.lower() in _CLIENT_SETTINGS
+
+
+def _is_transaction_control(sql: str) -> bool:
+    statement = sql.strip().lower().rstrip(";")
+    return any(
+        statement == prefix or statement.startswith(prefix + " ")
+        for prefix in _TRANSACTION_CONTROL
+    )
+
+
+_SQLSTATE_PREFIX = re.compile(r"^([0-9A-Z]{5}):\s*(.*)$", re.DOTALL)
+
+
+def _first_line(exc: Exception) -> str:
+    text = str(exc).strip()
+
+    # Flight appends ". Detail: Python exception: <traceback>" to the error.
+    text = text.split(" Detail:", 1)[0]
+
+    return text.splitlines()[0][:500]
+
+
+def _split_sqlstate(message: str) -> tuple[str, str]:
+    """A worker message looks like `42P01: relation ...`."""
+    match = _SQLSTATE_PREFIX.match(message)
+    if match:
+        return match.group(1), match.group(2)
+    return "XX000", message
+
+
+def _empty_reader() -> pa.RecordBatchReader:
+    schema = pa.schema([])
+    batch = pa.RecordBatch.from_arrays([], schema=schema)
+    return pa.RecordBatchReader.from_batches(schema, [batch])
+
+
+class MdtpPostgresConnection(riffq.BaseConnection):
+    """One client PG connection = one Flight session."""
+
+    server = None  # injected by the MdtpPostgresServer factory
+
+    def __init__(self, conn_id: int, executor) -> None:
+        super().__init__(conn_id, executor)
+        self.user: Optional[str] = None
+        self.password: Optional[str] = None
+        self.database: Optional[str] = None
+        self.client_addr: Optional[str] = None
+        self._session_id: Optional[str] = None
+        self._client: Optional[MdtpFlightClient] = None
+        self.client_metadata: dict = {}
+        self._lock = threading.Lock()
+
+    # --- lifecycle --------------------------------------------------------
+
+    def handle_connect(
+        self,
+        ip: str,
+        port: int,
+        server_name: str = None,
+        metadata=None,
+        callback: Callable[..., None] = lambda *a, **k: None,
+    ) -> None:
+        self.client_addr = f"{ip}:{port}"
+        self.client_metadata = metadata or {}
+        return callback(True)
+
+    def handle_auth(
+        self,
+        user: str,
+        password: str,
+        host: str,
+        database: Optional[str] = None,
+        callback: Callable[..., None] = lambda *a, **k: None,
+    ) -> None:
+        ok = False
+        try:
+            ok = bool(self.server.authenticate(user or "", password or ""))
+        except Exception:
+            log.exception("pg: authentication error for user %r", user)
+
+        if ok:
+            self.user = user
+            self.password = password
+            self.database = database
+            log.info("pg: auth ok user=%s database=%s", user, database)
+        else:
+            log.warning("pg: auth failed user=%s database=%s", user, database)
+
+        callback(ok)
+
+    def handle_query(
+        self,
+        sql: str,
+        callback: Callable[..., None] = lambda *a, **k: None,
+        **kwargs,
+    ) -> None:
+        # riffq calls the handler on a single thread; a long query would otherwise
+        # block the other connections (including session monitoring).
+        self.executor.submit(self._run_query, sql, callback, **kwargs)
+
+    def _run_query(
+        self,
+        sql: str,
+        callback: Callable[..., None],
+        **kwargs,
+    ) -> None:
+        try:
+            self._handle_query(sql, callback, **kwargs)
+        except Exception:
+            log.exception("pg: unhandled query error")
+            try:
+                callback(("ERROR", "XX000", "internal error"), is_error=True)
+            except Exception:
+                log.exception("pg: failed to report error")
+
+    def _handle_query(
+        self,
+        sql: str,
+        callback: Callable[..., None] = lambda *a, **k: None,
+        **kwargs,
+    ) -> None:
+        log.info("pg: query user=%s sql=%s", self.user, sql.strip())
+        self.server.record_query()
+
+        try:
+            command = parse_command(sql)
+        except CommandError as exc:
+            self.server.record_error()
+            callback(("ERROR", "42601", str(exc)), is_error=True)
+            return
+
+        # Catalog commands run in the parent process: it owns the
+        # catalog and publishes a new snapshot after a change.
+        if command is not None:
+            self._handle_catalog(command, callback)
+            return
+
+        if _is_client_setting(sql):
+            self.send_reader(_empty_reader(), callback)
+            return
+
+        # riffq answers current_schema() with pg_catalog; DBeaver uses it to
+        # pick the initial schema, so report the session default instead.
+        if _CURRENT_SCHEMA.match(sql):
+            table = pa.table({"current_schema": ["public"]})
+            self.send_reader(self._arrow_reader(table), callback)
+            return
+
+        # Request for extra resources: SET mdtpdb_memory_limit / threads.
+        lowered = sql.lower()
+        if "mdtpdb_memory_limit" in lowered or "mdtpdb_threads" in lowered:
+            try:
+                request = parse_resource_setting(sql)
+            except ResourceLimitError as exc:
+                self.server.record_error()
+                callback(("ERROR", "22023", str(exc)), is_error=True)
+                return
+
+            if request is not None:
+                self._handle_resource_request(request, callback)
+                return
+
+        # Session monitoring: mdtpdb.sessions / mdtpdb.session_metrics.
+        if is_system_query(sql):
+            try:
+                table = self.server.system_query(sql, self.user)
+            except Exception as exc:
+                self.server.record_error()
+                code, message = _split_sqlstate(_first_line(exc))
+                callback(("ERROR", code, message), is_error=True)
+                return
+
+            self.send_reader(self._arrow_reader(table), callback)
+            return
+
+        try:
+            reader = self._reader(sql)
+        except Exception as exc:
+            log.info("pg: query failed: %s", exc)
+            self.server.record_error()
+            # riffq accepts an error only through the callback with is_error=True;
+            # an exception from handle_query breaks the connection worker.
+            code, message = _split_sqlstate(_first_line(exc))
+            callback(("ERROR", code, message), is_error=True)
+            return
+
+        self.send_reader(reader, callback)
+
+    def _handle_catalog(self, command, callback: Callable[..., None]) -> None:
+        try:
+            table = self.server.catalog.execute(
+                command,
+                self.database,
+                user=self.user,
+            )
+        except CatalogError as exc:
+            log.info("pg: catalog command failed: %s", exc)
+            self.server.record_error()
+            callback(("ERROR", "XX000", str(exc)), is_error=True)
+            return
+        except Exception as exc:
+            log.exception("pg: catalog command failed")
+            self.server.record_error()
+            callback(("ERROR", "XX000", _first_line(exc)), is_error=True)
+            return
+
+        reader = _empty_reader() if table is None else self._arrow_reader(table)
+        self.send_reader(reader, callback)
+
+    def handle_disconnect(
+        self,
+        ip: str,
+        port: int,
+        callback: Callable[..., None] = lambda *a, **k: None,
+    ) -> None:
+        if self._client is not None:
+            try:
+                self._client.logout()
+            except Exception:
+                log.exception("pg: failed to close flight session")
+
+        if self._session_id is not None:
+            log.info("pg: disconnect session=%s user=%s", self._session_id, self.user)
+
+        self._client = None
+        self._session_id = None
+        return callback(True)
+
+    # --- internals --------------------------------------------------------
+
+    def _reader(self, sql: str):
+        """
+        Result as an Arrow stream for riffq.
+
+        A table coming from Flight carries buffers that arrow-rs inside
+        riffq refuses to import ("pointer ... is not aligned"). So the result
+        is passed through IPC once: the reader allocates its own aligned
+        buffers.
+        """
+        if _is_transaction_control(sql):
+            return _empty_reader()
+
+        return self._arrow_reader(self._execute(sql))
+
+    def _arrow_reader(self, table: pa.Table):
+        """Table -> Arrow stream with aligned buffers (see arrow_align)."""
+        return aligned_reader(table)
+
+    def _login(self) -> None:
+        """Open a Flight session for the connection if there is none yet."""
+        if self._client is not None:
+            return
+
+        self._client = MdtpFlightClient(self.server.flight_client_location)
+
+        try:
+            self._session_id = self._client.login(
+                user=self.user,
+                password=self.password,
+                database=self.database,
+                client=self.client_addr,
+            )
+        except Exception as exc:
+            # A failed login must not leave a "half-open"
+            # client: the next request will try again.
+            self._client = None
+            self._session_id = None
+
+            if "too many sessions" in str(exc):
+                raise RuntimeError(f"53300: {exc}") from exc
+            raise
+
+        log.info(
+            "pg: opened flight session %s for user=%s",
+            self._session_id,
+            self.user,
+        )
+
+    def _handle_resource_request(self, request, callback) -> None:
+        try:
+            self._login()
+            result = self.server.apply_session_resources(
+                self._session_id,
+                self.user,
+                request,
+            )
+        except RewriteError as exc:
+            self.server.record_error()
+            callback(("ERROR", exc.code, str(exc)), is_error=True)
+            return
+        except ResourceLimitError as exc:
+            self.server.record_error()
+            callback(("ERROR", "22023", str(exc)), is_error=True)
+            return
+        except Exception as exc:
+            self.server.record_error()
+            code, message = _split_sqlstate(_first_line(exc))
+            callback(("ERROR", code, message), is_error=True)
+            return
+
+        table = pa.table(
+            {
+                "memory_limit_bytes": [result["memory_limit_bytes"]],
+                "threads": [result["threads"]],
+                "resource_mode": [result["resource_mode"]],
+                "requested_memory_bytes": [result["requested_memory_bytes"]],
+                "requested_threads": [result["requested_threads"]],
+            }
+        )
+
+        self.send_reader(self._arrow_reader(table), callback)
+
+    def _execute(self, sql: str) -> pa.Table:
+        with self._lock:
+            self._login()
+            return self._client.query(sql)
+
+
+_PG_TYPE_OIDS = {
+    "BOOLEAN": 16,
+    "TINYINT": 21,
+    "SMALLINT": 21,
+    "INTEGER": 23,
+    "BIGINT": 20,
+    "HUGEINT": 1700,
+    "UTINYINT": 21,
+    "USMALLINT": 23,
+    "UINTEGER": 20,
+    "UBIGINT": 20,
+    "REAL": 700,
+    "FLOAT": 701,
+    "DOUBLE": 701,
+    "DECIMAL": 1700,
+    "NUMERIC": 1700,
+    "VARCHAR": 1043,
+    "TEXT": 25,
+    "BLOB": 17,
+    "DATE": 1082,
+    "TIME": 1083,
+    "TIMESTAMP": 1114,
+    "TIMESTAMPTZ": 1184,
+    "INTERVAL": 1186,
+    "UUID": 2950,
+    "JSON": 114,
+}
+
+
+def _pg_type_oid(data_type: str) -> int:
+    name = (data_type or "").strip().upper().split("(")[0].strip()
+
+    for suffix in (" WITH TIME ZONE", " WITHOUT TIME ZONE"):
+        if name.endswith(suffix):
+            name = name[: -len(suffix)]
+
+    return _PG_TYPE_OIDS.get(name, 25)
+
+
+def _find(mapping: dict, name: str):
+    if name in mapping:
+        return mapping[name]
+
+    lowered = name.lower()
+    for key, value in mapping.items():
+        if key.lower() == lowered:
+            return value
+    return None
+
+
+class _PgCatalogSource:
+    """Live metadata source for the riffq pg_catalog/information_schema."""
+
+    def __init__(self, server) -> None:
+        self.server = server
+
+    def databases(self, callback) -> None:
+        metadata = self.server.snapshot()
+        callback(
+            [
+                {"oid": database.oid, "name": database.name}
+                for database in (metadata.databases.values() if metadata else [])
+            ]
+        )
+
+    def schemas(self, database, callback) -> None:
+        metadata = self.server.snapshot()
+        db = _find(metadata.databases, database) if metadata else None
+        callback(
+            [
+                {"oid": schema.oid, "name": schema.name}
+                for schema in (db.schemas.values() if db else [])
+            ]
+        )
+
+    def relations(self, database, schema, callback) -> None:
+        metadata = self.server.snapshot()
+        db = _find(metadata.databases, database) if metadata else None
+        schema_obj = _find(db.schemas, schema) if db else None
+
+        rows = [
+            {
+                "oid": table.oid,
+                "reltype_oid": table.oid + 1_000_000,
+                "name": table.name,
+                "kind": "table",
+                "has_index": False,
+            }
+            for table in (schema_obj.tables.values() if schema_obj else [])
+        ]
+
+        rows.extend(
+            {
+                "oid": view.oid,
+                "reltype_oid": view.oid + 1_000_000,
+                "name": view.name,
+                "kind": "view",
+                "has_index": False,
+            }
+            for view in (schema_obj.views.values() if schema_obj else [])
+        )
+
+        callback(rows)
+
+    def columns(self, database, schema, relation, callback) -> None:
+        metadata = self.server.snapshot()
+        db = _find(metadata.databases, database) if metadata else None
+        schema_obj = _find(db.schemas, schema) if db else None
+        table = _find(schema_obj.tables, relation) if schema_obj else None
+
+        callback(
+            [
+                {
+                    "name": column.name,
+                    "type_oid": _pg_type_oid(column.data_type),
+                    "nullable": bool(column.nullable),
+                }
+                for column in (table.columns if table else [])
+            ]
+        )
+
+
+class MdtpPostgresServer:
+    """PG listener on top of riffq."""
+
+    def __init__(self, server, host: str, port: int) -> None:
+        self.server = server
+        self.address = f"{host}:{port}"
+
+        connection_cls = type(
+            "BoundMdtpPostgresConnection",
+            (MdtpPostgresConnection,),
+            {"server": server},
+        )
+
+        self._server = riffq.RiffqServer(self.address, connection_cls)
+
+        # psql/BI clients read pg_catalog and information_schema, we serve them
+        # from the live catalog rather than from the session DuckDB.
+        self._server.set_lazy_catalog(_PgCatalogSource(server))
+
+    def serve(self) -> None:
+        log.info("pg: listening on %s", self.address)
+        self._server.start(catalog_emulation=True)

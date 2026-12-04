@@ -1,0 +1,601 @@
+"""
+Catalog operations: creating databases and schemas, registering parquet
+tables, inspecting state.
+
+They live in the parent process, which owns the DuckDB catalog. Sessions see
+changes through the snapshot (`MetadataStore`) published after every
+operation.
+"""
+
+import os
+import threading
+from pathlib import Path
+from uuid import uuid4
+
+import duckdb
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from mdtpdb.catalog.commands import (
+    CreateDatabase,
+    CreateSchema,
+    CreateView,
+    Drop,
+    Grant,
+    RegisterTable,
+    ShowDatabases,
+    ShowSchemas,
+    ShowTables,
+)
+from mdtpdb.catalog.metadata import (
+    DEFAULT_SCHEMA,
+    ColumnMetadata,
+    DatabaseMetadata,
+    GrantMetadata,
+    Metadata,
+    MetadataObject,
+    SchemaMetadata,
+    TableMetadata,
+    UserMetadata,
+    ViewMetadata,
+)
+from mdtpdb.core.logger import log
+from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
+from mdtpdb.storage.folder_parquet import ParquetFolderError, describe_parquet
+
+
+class CatalogError(Exception):
+    """The catalog operation is impossible: object exists/does not, bad path, etc."""
+
+
+def _lookup(mapping: dict, name: str):
+    """Name lookup: exact match first, then case-insensitive."""
+    if name in mapping:
+        return mapping[name]
+
+    lowered = name.lower()
+    for key, value in mapping.items():
+        if key.lower() == lowered:
+            return value
+    return None
+
+
+class CatalogService:
+    """
+    Repository plus snapshot publication in one place.
+
+    `publish` is a no-argument callback (reload the catalog and publish a new
+    snapshot version).
+    """
+
+    def __init__(
+        self,
+        repository,
+        publish,
+        default_database: str | None = None,
+        default_schema: str = DEFAULT_SCHEMA,
+    ) -> None:
+        self.repository = repository
+        self.publish = publish
+        self.default_database = default_database
+        self.default_schema = default_schema
+
+        self._lock = threading.RLock()
+        self._duck = duckdb.connect(":memory:")
+
+    # --- entry point ------------------------------------------------------
+
+    def execute(
+        self,
+        command,
+        database_hint: str | None = None,
+        user: str | None = None,
+    ) -> pa.Table | None:
+        with self._lock:
+            if isinstance(command, ShowDatabases):
+                return self._show_databases()
+            if isinstance(command, ShowSchemas):
+                return self._show_schemas(database_hint)
+            if isinstance(command, ShowTables):
+                return self._show_tables(database_hint)
+            if isinstance(command, CreateDatabase):
+                return self._create_database(command)
+            if isinstance(command, CreateSchema):
+                return self._create_schema(command, database_hint)
+            if isinstance(command, RegisterTable):
+                return self._register_table(command, database_hint)
+            if isinstance(command, CreateView):
+                return self._create_view(command, database_hint, user)
+            if isinstance(command, Drop):
+                return self._drop(command, database_hint, user)
+            if isinstance(command, Grant):
+                return self._grant(command, database_hint)
+
+            raise CatalogError(f"unsupported command: {type(command).__name__}")
+
+    # --- operations -------------------------------------------------------
+
+    def _create_database(self, command: CreateDatabase) -> None:
+        md = Metadata.get()
+
+        if command.name in md.databases:
+            if command.if_not_exists:
+                return None
+            raise CatalogError(f"database '{command.name}' already exists")
+
+        location = Path(command.location or Path("data") / command.name)
+
+        try:
+            location.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise CatalogError(
+                f"cannot create database folder '{location}': {exc}"
+            ) from exc
+
+        if not location.is_dir():
+            raise CatalogError(f"not a directory: {location}")
+
+        db = md.add_database(
+            DatabaseMetadata(name=command.name, location=str(location))
+        )
+        db.add_schema(SchemaMetadata(database_id=0, name=self.default_schema))
+
+        self._persist()
+        return None
+
+    def _create_schema(self, command: CreateSchema, database_hint: str | None) -> None:
+        db = self._database(database_hint)
+
+        if command.name in db.schemas:
+            if command.if_not_exists:
+                return None
+            raise CatalogError(
+                f"schema '{command.name}' already exists in database '{db.name}'"
+            )
+
+        db.add_schema(SchemaMetadata(database_id=db.id, name=command.name))
+
+        self._persist()
+        return None
+
+    def _register_table(
+        self,
+        command: RegisterTable,
+        database_hint: str | None,
+        files: list[str] | None = None,
+    ) -> None:
+        db, schema, table_name = self._table_scope(command.parts, database_hint)
+
+        if _lookup(schema.tables, table_name) is not None:
+            raise CatalogError(
+                f"table '{schema.name}.{table_name}' is already registered"
+            )
+
+        try:
+            columns = describe_parquet(self._duck, command.location)
+        except ParquetFolderError as exc:
+            raise CatalogError(str(exc)) from exc
+
+        table = TableMetadata(
+            schema_id=schema.id,
+            name=table_name,
+            location=command.location,
+            tags=list(command.tags),
+            files=list(files or []),
+        )
+        for index, column in enumerate(columns):
+            table.add_column(
+                ColumnMetadata(
+                    table_id=0,
+                    name=column["name"],
+                    data_type=column["data_type"],
+                    nullable=column["nullable"],
+                    ordinal=index,
+                )
+            )
+
+        schema.add_table(table)
+
+        self._persist()
+        return None
+
+    def _grant(self, command: Grant, database_hint: str | None) -> None:
+        db, schema, target, object_kind = self._grant_target(command, database_hint)
+
+        catalog = MetadataObject.catalog
+        user = next(
+            (
+                candidate
+                for candidate in catalog.get_all(UserMetadata)
+                if candidate.name.lower() == command.user.lower()
+            ),
+            None,
+        )
+        if user is None:
+            raise CatalogError(f"user '{command.user}' does not exist")
+
+        existing = {
+            (grant.object_oid, grant.privilege.upper())
+            for grant in catalog.get_all(GrantMetadata)
+            if grant.subject_oid == user.oid
+        }
+
+        # CONNECT on the database grants the right to request more resources.
+        allowed = ("SELECT", "INSERT", "CREATE", "DELETE", "CONNECT", "ALL")
+
+        for privilege in command.privileges:
+            name = privilege.upper()
+            if name not in allowed:
+                raise CatalogError(
+                    f"privilege '{name}' is not supported "
+                    f"(allowed: {', '.join(allowed)})"
+                )
+            if (target.oid, name) in existing:
+                continue
+            GrantMetadata(
+                subject_oid=user.oid,
+                object_kind=object_kind,
+                object_oid=target.oid,
+                privilege=name,
+            )
+
+        self._persist()
+        return None
+
+    def _grant_target(self, command: Grant, database_hint: str | None):
+        """Grant target: (database, schema|None, object, object kind)."""
+        if command.object_kind == "database":
+            name = command.parts[0] if command.parts else None
+            if not name:
+                raise CatalogError("GRANT ON DATABASE: name is required")
+
+            database = _lookup(Metadata.get().databases, name)
+            if database is None:
+                raise CatalogError(f"database '{name}' not found")
+
+            return database, None, database, "database"
+
+        if command.object_kind == "schema":
+            if len(command.parts) >= 2:
+                database_name, schema_name = command.parts[0], command.parts[1]
+                database = _lookup(Metadata.get().databases, database_name)
+                if database is None:
+                    raise CatalogError(f"database '{database_name}' not found")
+            else:
+                if not command.parts:
+                    raise CatalogError("GRANT ON SCHEMA: name is required")
+                database = self._database(database_hint)
+                schema_name = command.parts[0]
+
+            schema = _lookup(database.schemas, schema_name)
+            if schema is None:
+                raise CatalogError(
+                    f"schema '{schema_name}' not found in database "
+                    f"'{database.name}'"
+                )
+
+            return database, schema, schema, "schema"
+
+        database, schema, table_name = self._table_scope(
+            command.parts, database_hint
+        )
+        table = _lookup(schema.tables, table_name)
+        if table is None:
+            raise CatalogError(
+                f"table '{schema.name}.{table_name}' is not registered"
+            )
+
+        return database, schema, table, "table"
+
+    def _authorize(
+        self,
+        user: str | None,
+        privileges,
+        database,
+        schema,
+        obj=None,
+    ) -> None:
+        if not user:
+            return
+
+        checker = PermissionChecker(Metadata.get(), user)
+        try:
+            checker.check(privileges, database, schema, obj)
+        except RewriteError as exc:
+            raise CatalogError(str(exc)) from exc
+
+    def _create_view(
+        self,
+        command: CreateView,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        database, schema, name = self._table_scope(command.parts, database_hint)
+
+        if _lookup(schema.tables, name) or _lookup(schema.views, name):
+            raise CatalogError(f"'{schema.name}.{name}' already exists")
+
+        self._authorize(user, ("CREATE",), database, schema)
+
+        view = ViewMetadata(schema_id=schema.id, name=name, sql=command.sql)
+        schema.add_view(view)
+
+        self._persist()
+        return None
+
+    def _drop(
+        self,
+        command: Drop,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        database, schema, name = self._table_scope(command.parts, database_hint)
+
+        if command.kind == "view":
+            view = _lookup(schema.views, name)
+            if view is None:
+                if command.if_exists:
+                    return None
+                raise CatalogError(f"view '{schema.name}.{name}' does not exist")
+
+            self._authorize(user, ("DELETE",), database, schema, view)
+            self.repository.delete_object(ViewMetadata, view.id)
+            self.repository.load()
+            self.publish()
+            return None
+
+        table = _lookup(schema.tables, name)
+        if table is None:
+            if command.if_exists:
+                return None
+            raise CatalogError(f"table '{schema.name}.{name}' does not exist")
+
+        self._authorize(user, ("DELETE",), database, schema, table)
+
+        for column in table.columns:
+            self.repository.delete_object(ColumnMetadata, column.id)
+
+        self.repository.delete_object(TableMetadata, table.id)
+        self._remove_data(table)
+
+        self.repository.load()
+        self.publish()
+        return None
+
+    def _remove_data(self, table) -> None:
+        """Delete managed table files; leave an external folder untouched."""
+        if not table.files or not table.location:
+            return
+
+        folder = Path(table.location)
+        if not folder.is_dir():
+            return
+
+        for path in folder.glob("*.parquet"):
+            try:
+                path.unlink()
+            except OSError as exc:
+                log.warning("catalog: cannot remove %s: %s", path, exc)
+
+        try:
+            if not any(folder.iterdir()):
+                folder.rmdir()
+        except OSError:
+            pass
+
+    def ingest(
+        self,
+        parts: list[str],
+        data: pa.Table,
+        database_hint: str | None = None,
+        user: str | None = None,
+        mode: str = "append",
+    ) -> dict:
+        """
+        Write an Arrow table into the table's parquet folder.
+
+        `mode="append"` adds the file to the manifest; `mode="overwrite"`
+        makes it the only entry (atomically; old files are removed later by
+        compaction).
+
+        If the table is not registered yet, it is registered (columns are read
+        from the folder after writing). Privileges: CREATE on the schema for a
+        new table, INSERT for an existing one.
+        """
+        if mode not in ("append", "overwrite"):
+            raise CatalogError("mode must be 'append' or 'overwrite'")
+
+        # Permission check and folder selection are under the lock; the file
+        # write is outside it, otherwise parallel loads serialize on parquet IO.
+        with self._lock:
+            database, schema, table_name = self._table_scope(parts, database_hint)
+
+            existing = _lookup(schema.tables, table_name)
+            if existing is None:
+                self._authorize(user, ("CREATE",), database, schema)
+            else:
+                self._authorize(user, ("INSERT",), database, schema, existing)
+            if existing is not None and existing.location:
+                folder = Path(existing.location)
+            else:
+                folder = Path(database.location) / schema.name / table_name
+
+            if data.num_columns == 0:
+                raise CatalogError("cannot load a table without columns")
+
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise CatalogError(
+                    f"cannot create table folder '{folder}': {exc}"
+                ) from exc
+
+        token = uuid4().hex[:12]
+        file_path = folder / f"part-{token}.parquet"
+        temp_path = folder / f".part-{token}.parquet.tmp"
+
+        # Write to a temporary file and rename: readers and registration
+        # never see a partially written parquet file.
+        try:
+            pq.write_table(data, temp_path)
+            os.replace(temp_path, file_path)
+        except Exception as exc:
+            try:
+                temp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise CatalogError(
+                f"cannot write parquet '{file_path}': {exc}"
+            ) from exc
+
+        # The manifest is updated under the lock against fresh catalog state:
+        # parallel ingests into one table do not lose files.
+        with self._lock:
+            database, schema, table_name = self._table_scope(parts, database_hint)
+            existing = _lookup(schema.tables, table_name)
+
+            registered_now = existing is None
+            if registered_now:
+                self._register_table(
+                    RegisterTable(parts=parts, location=str(folder)),
+                    database_hint,
+                    files=[file_path.name],
+                )
+            elif mode == "overwrite":
+                existing.files = [file_path.name]
+                self._persist()
+            else:
+                if existing.files:
+                    if file_path.name not in existing.files:
+                        existing.files.append(file_path.name)
+                else:
+                    # External table (a ready dataset folder): the first
+                    # ingest switches it to managed mode with a manifest.
+                    existing.files = sorted(
+                        path.name for path in folder.glob("*.parquet")
+                    )
+                self._persist()
+
+            return {
+                "database": database.name,
+                "schema": schema.name,
+                "table": table_name,
+                "location": str(folder),
+                "file": file_path.name,
+                "rows": data.num_rows,
+                "columns": data.num_columns,
+                "registered": registered_now,
+                "mode": mode,
+            }
+
+    def apply_compaction(
+        self,
+        database: str,
+        schema: str,
+        table: str,
+        merged_from: list[str],
+        merged_to: list[str],
+    ) -> bool:
+        """
+        Atomically replace the table file set with the compaction result.
+
+        Returns False if the table changed while the merge was running (for
+        example, new data arrived); in that case the manifest must not be
+        updated.
+        """
+        with self._lock:
+            metadata = Metadata.get()
+            db = _lookup(metadata.databases, database)
+            schema_obj = _lookup(db.schemas, schema) if db else None
+            table_obj = _lookup(schema_obj.tables, table) if schema_obj else None
+
+            if table_obj is None or not table_obj.files:
+                return False
+
+            current = list(table_obj.files)
+            replaced = set(merged_from)
+
+            if not replaced.issubset(current):
+                return False
+
+            table_obj.files = [
+                name for name in current if name not in replaced
+            ] + list(merged_to)
+
+            self._persist()
+            return True
+
+    def _table_scope(self, parts: list[str], database_hint: str | None):
+        """[db.][schema.]table -> (database, schema, table_name)."""
+        md = Metadata.get()
+
+        if len(parts) == 3:
+            db_name, schema_name, table_name = parts
+            db = md.get_database(db_name)
+            if db is None:
+                raise CatalogError(f"database '{db_name}' not found")
+        elif len(parts) == 2:
+            schema_name, table_name = parts
+            db = self._database(database_hint)
+        elif len(parts) == 1:
+            schema_name, table_name = self.default_schema, parts[0]
+            db = self._database(database_hint)
+        else:
+            raise CatalogError(
+                "expected name, schema.name or db.schema.name"
+            )
+
+        schema = _lookup(db.schemas, schema_name)
+        if schema is None:
+            raise CatalogError(
+                f"schema '{schema_name}' not found in database '{db.name}'"
+            )
+
+        return db, schema, table_name
+
+    # --- SHOW -------------------------------------------------------------
+
+    def _show_databases(self) -> pa.Table:
+        names = sorted(Metadata.get().databases)
+        return pa.table({"database_name": pa.array(names, type=pa.string())})
+
+    def _show_schemas(self, database_hint: str | None) -> pa.Table:
+        db = self._database(database_hint)
+        names = sorted(db.schemas)
+        return pa.table({"schema_name": pa.array(names, type=pa.string())})
+
+    def _show_tables(self, database_hint: str | None) -> pa.Table:
+        db = self._database(database_hint)
+
+        schema = db.schemas.get(self.default_schema)
+        if schema is None:
+            schema = next(iter(db.schemas.values()), None)
+
+        names = sorted(schema.tables) if schema is not None else []
+        return pa.table({"table_name": pa.array(names, type=pa.string())})
+
+    # --- helpers ----------------------------------------------------------
+
+    def _database(self, hint: str | None) -> DatabaseMetadata:
+        md = Metadata.get()
+
+        if not md.databases:
+            raise CatalogError("no databases yet; run CREATE DATABASE first")
+
+        if hint and hint in md.databases:
+            return md.databases[hint]
+
+        if self.default_database and self.default_database in md.databases:
+            return md.databases[self.default_database]
+
+        if len(md.databases) == 1:
+            return next(iter(md.databases.values()))
+
+        raise CatalogError(
+            "no database selected; connect with database=<name> "
+            f"(available: {', '.join(sorted(md.databases))})"
+        )
+
+    def _persist(self) -> None:
+        self.repository.save(Metadata.get())
+        self.publish()

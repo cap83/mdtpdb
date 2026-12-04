@@ -3,9 +3,40 @@
 # Path to this file is picked via --config (default: config/server.yaml)
 # or the MDTPDB_CONFIG environment variable.
 
-# Path to the metadata catalog DuckDB file.
+# Path to the metadata catalog DuckDB file. If the file does not exist yet,
+# it is copied from `metadata_template` — an empty catalog with all tables.
 metadata_db: data/system.db
+metadata_template: config/catalog_template.duckdb
 
-# Arrow Flight bind address.
+# Database created on first start when the catalog has no databases yet.
+# MDTPDB_DB_NAME / MDTPDB_DB_PATH override these values.
+default_db_name: main
+default_db_path: data/main
+
+# Background compaction: merge small parquet files of tables loaded via Flight.
+compaction:
+  enabled: true
+  interval_seconds: 60
+  min_file_size_mb: 32      # files smaller than this count as small
+  min_files: 4              # how many small files are needed to start merging
+  target_file_size_mb: 128  # desired output file size
+  grace_seconds: 300        # delay before old files are deleted
+
+# User sessions and their resources.
+# A session is created on the first query of a connection.
+# Memory and threads are applied to the session's DuckDB connection.
+sessions:
+  max_sessions: 8            # concurrent sessions; over the limit -> error 53300
+  resource_shares: 5         # how many shares resources are split into
+  memory_fraction: 0.8       # share of server RAM given to sessions (0..1]
+  memory_per_session_mb: 0   # fixed share size in MB; 0 = auto
+  threads_per_session: 0     # threads per share; 0 = auto (cpu // resource_shares)
+
+# Bind address for both listeners.
 host: 0.0.0.0
-port: 8815
+
+# Postgres wire protocol: user connections and queries.
+pg_port: 5432
+
+# Arrow Flight: data loading, service calls, node-to-node traffic later.
+flight_port: 8815

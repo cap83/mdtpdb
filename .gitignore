@@ -14,6 +14,11 @@ venv/
 .venv/
 env/
 ENV/
+mdtpdbenv/
+
+# Local scratch (install temp/logs, manual server runs)
+.tmp/
+.runtime/
 
 # Environment / secrets
 .env
@@ -33,11 +38,13 @@ Thumbs.db
 
 # Testing / coverage
 .pytest_cache/
+.pytest_tmp/
+.pytest_work/
 .coverage
 htmlcov/
 
 # Jupyter
 .ipynb_checkpoints/
 
-# Data examples
-data/examples/
+# Runtime catalog and table data (use config/catalog_template.duckdb)
+data/

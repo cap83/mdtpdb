@@ -1,0 +1,317 @@
+import pytest
+
+from mdtpdb.catalog.metadata import (
+    ColumnMetadata,
+    DatabaseMetadata,
+    GrantMetadata,
+    Metadata,
+    SchemaMetadata,
+    TableMetadata,
+    UserMetadata,
+    ViewMetadata,
+)
+from mdtpdb.sql.rewrite import (
+    RewriteError,
+    SessionContext,
+    rewrite_sql,
+)
+
+
+def build_metadata():
+    Metadata.reset()
+    md = Metadata.get()
+
+    db = md.add_database(DatabaseMetadata(name="db", location="C:/data/db"))
+    schema = db.add_schema(SchemaMetadata(database_id=0, name="public"))
+
+    orders = schema.add_table(
+        TableMetadata(schema_id=0, name="orders", location="C:/data/orders")
+    )
+    customers = schema.add_table(
+        TableMetadata(schema_id=0, name="customers", location="C:/data/customers")
+    )
+
+    for table in (orders, customers):
+        table.add_column(
+            ColumnMetadata(
+                table_id=0,
+                name="id",
+                data_type="BIGINT",
+                ordinal=0,
+            )
+        )
+
+    return md, db, schema, orders, customers
+
+
+CONTEXT = SessionContext(database="db", schema="public")
+
+
+def rewritten(sql, metadata=None, **kwargs):
+    md = metadata or build_metadata()[0]
+    return rewrite_sql(sql, md, kwargs.pop("context", CONTEXT), **kwargs)
+
+
+def test_simple_table_is_replaced():
+    sql = rewritten("select * from orders")
+
+    assert sql.lower() == "select * from read_parquet('c:/data/orders')"
+
+
+def test_manifest_files_are_used():
+    md, db, schema, orders, _ = build_metadata()
+    orders.files = ["part-a.parquet", "part-b.parquet"]
+
+    sql = rewritten("select * from orders", md)
+
+    assert (
+        "read_parquet(['c:/data/orders/part-a.parquet', "
+        "'c:/data/orders/part-b.parquet'])"
+    ) in sql.lower()
+
+
+def test_alias_is_preserved():
+    sql = rewritten("select * from orders o")
+
+    assert "read_parquet('c:/data/orders') as o" in sql.lower()
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "select * from orders",
+        "select * from public.orders",
+        "select * from db.public.orders",
+    ],
+)
+def test_all_qualifications(sql):
+    assert "read_parquet('c:/data/orders')" in rewritten(sql).lower()
+
+
+def test_join_rewrites_every_table():
+    sql = rewritten(
+        "select * from orders o join customers c on o.id = c.id"
+    )
+
+    assert "read_parquet('c:/data/orders')" in sql.lower()
+    assert "read_parquet('c:/data/customers')" in sql.lower()
+
+
+def test_ctas_keeps_target_and_rewrites_source():
+    sql = rewritten("create temp table t as select * from orders")
+
+    assert sql.upper().startswith("CREATE TEMPORARY TABLE T AS")
+    assert "read_parquet('c:/data/orders')" in sql.lower()
+
+
+def test_temp_table_is_not_rewritten():
+    sql = rewritten("select * from t", temp_tables={"t"})
+
+    assert sql.lower() == "select * from t"
+
+
+def test_unknown_table_is_an_error():
+    with pytest.raises(RewriteError) as exc:
+        rewritten("select * from missing")
+
+    assert exc.value.code == "42P01"
+
+
+def test_unknown_schema_is_an_error():
+    with pytest.raises(RewriteError) as exc:
+        rewritten("select * from nope.orders")
+
+    assert exc.value.code == "3F000"
+
+
+def test_direct_file_access_is_blocked():
+    with pytest.raises(RewriteError) as exc:
+        rewritten("select * from read_parquet('C:/secret')")
+
+    assert exc.value.code == "42501"
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "select * from read_parquet('C:/secret')",
+        "select * from parquet_scan('C:/secret')",
+        "select * from query('select * from read_parquet(''C:/secret'')')",
+        "select * from query_table('orders')",
+        "select * from glob('C:/**')",
+        "select * from parquet_metadata('C:/secret.parquet')",
+        "select * from parquet_schema('C:/secret.parquet')",
+        "select * from read_duckdb('C:/secret.db')",
+        "select * from sniff_csv('C:/secret.csv')",
+        "select * from read_json_objects('C:/secret.json')",
+        "select * from read_text('C:/secret.txt')",
+        "select * from sqlite_scan('C:/secret.db', 't')",
+        "select json_execute_serialized_sql('x')",
+        "select json_deserialize_sql('x')",
+        "pragma enable_profiling='json'",
+        "pragma enable_logging='C:/log'",
+    ],
+)
+def test_forbidden_functions_are_blocked_everywhere(sql):
+    with pytest.raises(RewriteError) as exc:
+        rewritten(sql)
+
+    assert exc.value.code == "42501"
+    assert "is not allowed" in str(exc.value)
+
+
+def test_pg_get_keywords_is_stubbed():
+    sql = rewritten("select word from pg_catalog.pg_get_keywords()")
+
+    assert "where 1 = 0" in sql.lower()
+    assert "word" in sql.lower()
+
+
+def test_normal_functions_are_still_allowed():
+    sql = rewritten("select lower(category), count(*) from orders group by 1")
+
+    assert "read_parquet('c:/data/orders')" in sql.lower()
+
+
+def test_attach_is_not_allowed():
+    with pytest.raises(RewriteError) as exc:
+        rewritten("attach 'C:/x.db' as x")
+
+    assert exc.value.code == "0A000"
+
+
+def test_plain_create_table_requires_temp():
+    with pytest.raises(RewriteError) as exc:
+        rewritten("create table t as select * from orders")
+
+    assert exc.value.code == "0A000"
+
+
+def test_view_is_inlined():
+    md, db, schema, _, _ = build_metadata()
+    schema.add_view(
+        ViewMetadata(
+            schema_id=schema.id,
+            name="v",
+            sql="select id from orders",
+        )
+    )
+
+    sql = rewritten("select * from v", md).lower()
+
+    assert "read_parquet('c:/data/orders')" in sql
+    assert "as v" in sql
+
+
+def test_multiple_statements_are_rejected():
+    with pytest.raises(RewriteError) as exc:
+        rewritten("select 1; select 2")
+
+    assert exc.value.code == "42601"
+
+
+def test_grant_on_table_allows_access():
+    md, db, schema, orders, _ = build_metadata()
+    alice = UserMetadata(name="alice")
+    GrantMetadata(
+        subject_oid=alice.oid,
+        object_kind="table",
+        object_oid=orders.oid,
+        privilege="SELECT",
+    )
+
+    sql = rewritten(
+        "select * from orders",
+        md,
+        context=SessionContext(user="alice", database="db"),
+    )
+
+    assert "read_parquet('c:/data/orders')" in sql.lower()
+
+
+def test_grant_on_other_table_denies_access():
+    md, db, schema, orders, customers = build_metadata()
+    alice = UserMetadata(name="alice")
+    GrantMetadata(
+        subject_oid=alice.oid,
+        object_kind="table",
+        object_oid=customers.oid,
+        privilege="SELECT",
+    )
+
+    with pytest.raises(RewriteError) as exc:
+        rewritten(
+            "select * from orders",
+            md,
+            context=SessionContext(user="alice", database="db"),
+        )
+
+    assert exc.value.code == "42501"
+
+
+def test_grant_on_schema_allows_contained_tables():
+    md, db, schema, orders, _ = build_metadata()
+    alice = UserMetadata(name="alice")
+    GrantMetadata(
+        subject_oid=alice.oid,
+        object_kind="schema",
+        object_oid=schema.oid,
+        privilege="SELECT",
+    )
+
+    sql = rewritten(
+        "select * from orders",
+        md,
+        context=SessionContext(user="alice", database="db"),
+    )
+
+    assert "read_parquet('c:/data/orders')" in sql.lower()
+
+
+def test_superuser_ignores_grants():
+    md, db, schema, orders, customers = build_metadata()
+    bob = UserMetadata(name="bob", is_superuser=True)
+
+    # a foreign grant exists, so privileges are already enabled
+    GrantMetadata(
+        subject_oid=bob.oid,
+        object_kind="table",
+        object_oid=customers.oid,
+        privilege="SELECT",
+    )
+
+    sql = rewritten(
+        "select * from orders",
+        md,
+        context=SessionContext(user="bob", database="db"),
+    )
+
+    assert "read_parquet('c:/data/orders')" in sql.lower()
+
+
+def test_no_grants_keeps_access_open():
+    md, db, schema, orders, _ = build_metadata()
+    UserMetadata(name="alice")
+
+    sql = rewritten(
+        "select * from orders",
+        md,
+        context=SessionContext(user="alice", database="db"),
+    )
+
+    assert "read_parquet('c:/data/orders')" in sql.lower()
+
+
+def test_legacy_location_is_built_from_database():
+    md = Metadata.get()
+    db = md.add_database(DatabaseMetadata(name="db", location="C:/data/db"))
+    schema = db.add_schema(SchemaMetadata(database_id=0, name="public"))
+    schema.add_table(TableMetadata(schema_id=0, name="legacy"))
+
+    sql = rewritten(
+        "select * from legacy",
+        md,
+        context=SessionContext(database="db"),
+    )
+
+    assert "c:/data/db/public/legacy" in sql.lower()

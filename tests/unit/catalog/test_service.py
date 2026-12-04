@@ -1,0 +1,360 @@
+import threading
+from pathlib import Path
+
+import duckdb
+import pyarrow as pa
+import pytest
+
+from mdtpdb.catalog.commands import (
+    CreateDatabase,
+    CreateSchema,
+    CreateView,
+    Drop,
+    Grant,
+    RegisterTable,
+    ShowDatabases,
+    ShowSchemas,
+    ShowTables,
+)
+from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
+from mdtpdb.catalog.metadata import (
+    DEFAULT_SCHEMA,
+    GrantMetadata,
+    Metadata,
+    MetadataObject,
+    UserMetadata,
+)
+from mdtpdb.catalog.service import CatalogError, CatalogService
+
+
+@pytest.fixture
+def catalog():
+    Metadata.reset()
+
+    con = duckdb.connect(":memory:")
+    DuckDBMetadataRepository.ensure_catalog_db(con)
+
+    published = []
+    service = CatalogService(
+        DuckDBMetadataRepository(con),
+        lambda: published.append(1),
+        default_database="main",
+    )
+
+    try:
+        yield service, con, published
+    finally:
+        con.close()
+
+
+def make_parquet(workdir, name: str = "orders", query: str = "select 1 as id, 'a' as name"):
+    folder = workdir / name
+    folder.mkdir()
+
+    con = duckdb.connect(":memory:")
+    con.execute(
+        f"copy ({query}) to ? (format parquet)",
+        [str(folder / "part-0.parquet")],
+    )
+    con.close()
+
+    return folder
+
+
+def test_create_database(catalog, workdir):
+    service, con, published = catalog
+    location = workdir / "db1"
+
+    service.execute(CreateDatabase(name="db1", location=str(location)))
+
+    database = Metadata.get().get_database("db1")
+    assert database is not None
+    assert database.location == str(location)
+    assert location.is_dir()
+    assert DEFAULT_SCHEMA in database.schemas
+
+    assert published
+    assert con.execute("select count(*) from catalog_database").fetchone()[0] == 1
+
+
+def test_create_database_duplicate(catalog, workdir):
+    service, _, _ = catalog
+    location = str(workdir / "db1")
+
+    service.execute(CreateDatabase(name="db1", location=location))
+
+    with pytest.raises(CatalogError):
+        service.execute(CreateDatabase(name="db1", location=location))
+
+    # IF NOT EXISTS does not fail
+    service.execute(CreateDatabase(name="db1", location=location, if_not_exists=True))
+
+
+def test_create_schema(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+
+    service.execute(CreateSchema(name="marketing"))
+
+    assert "marketing" in Metadata.get().get_database("db1").schemas
+
+
+def test_register_table(catalog, workdir):
+    service, con, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    folder = make_parquet(workdir)
+
+    service.execute(RegisterTable(parts=["orders"], location=str(folder)))
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "orders")
+    assert table is not None
+    assert table.location == str(folder)
+    assert [column.name for column in table.columns] == ["id", "name"]
+    assert table.columns[0].data_type == "INTEGER"
+
+    assert con.execute("select count(*) from catalog_table").fetchone()[0] == 1
+    assert con.execute("select count(*) from catalog_column").fetchone()[0] == 2
+
+
+def test_register_missing_folder(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+
+    with pytest.raises(CatalogError):
+        service.execute(
+            RegisterTable(parts=["x"], location=str(workdir / "missing"))
+        )
+
+
+def test_register_duplicate_table(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    folder = make_parquet(workdir)
+
+    service.execute(RegisterTable(parts=["orders"], location=str(folder)))
+
+    with pytest.raises(CatalogError):
+        service.execute(RegisterTable(parts=["orders"], location=str(folder)))
+
+
+def test_grant_select(catalog, workdir):
+    service, con, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    folder = make_parquet(workdir)
+    service.execute(RegisterTable(parts=["orders"], location=str(folder)))
+    UserMetadata(name="alice")
+
+    service.execute(Grant(parts=["orders"], user="alice", privileges=["SELECT"]))
+
+    grants = MetadataObject.catalog.get_all(GrantMetadata)
+    assert len(grants) == 1
+    assert grants[0].privilege == "SELECT"
+    assert con.execute("select count(*) from catalog_grant").fetchone()[0] == 1
+
+    # a repeated grant does not create a duplicate
+    service.execute(Grant(parts=["orders"], user="alice", privileges=["SELECT"]))
+    assert len(MetadataObject.catalog.get_all(GrantMetadata)) == 1
+
+
+def test_grant_unknown_user(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    folder = make_parquet(workdir)
+    service.execute(RegisterTable(parts=["orders"], location=str(folder)))
+
+    with pytest.raises(CatalogError):
+        service.execute(
+            Grant(parts=["orders"], user="nobody", privileges=["SELECT"])
+        )
+
+
+def test_grant_unsupported_privilege(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    folder = make_parquet(workdir)
+    service.execute(RegisterTable(parts=["orders"], location=str(folder)))
+    UserMetadata(name="alice")
+
+    with pytest.raises(CatalogError):
+        service.execute(
+            Grant(parts=["orders"], user="alice", privileges=["UPDATE"])
+        )
+
+
+def test_ingest_creates_table_and_file(catalog, workdir):
+    service, con, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+
+    data = pa.table({"id": [1, 2], "name": ["a", "b"]})
+    result = service.ingest(["events"], data)
+
+    assert result["registered"] is True
+    assert result["rows"] == 2
+
+    folder = Path(result["location"])
+    assert folder.is_dir()
+    assert len(list(folder.glob("*.parquet"))) == 1
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    assert table is not None
+    assert [column.name for column in table.columns] == ["id", "name"]
+    assert table.columns[0].data_type == "BIGINT"
+    assert len(table.files) == 1
+
+    assert con.execute("select count(*) from catalog_table").fetchone()[0] == 1
+
+
+def test_ingest_appends_to_existing_table(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+
+    first = service.ingest(["events"], pa.table({"id": [1]}))
+    second = service.ingest(["events"], pa.table({"id": [2]}))
+
+    assert second["registered"] is False
+    assert len(list(Path(second["location"]).glob("*.parquet"))) == 2
+    assert first["location"] == second["location"]
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    assert len(table.files) == 2
+
+
+def test_ingest_into_missing_database(catalog):
+    service, _, _ = catalog
+
+    with pytest.raises(CatalogError):
+        service.ingest(["events"], pa.table({"id": [1]}))
+
+
+def test_create_view(catalog, workdir):
+    service, con, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    folder = make_parquet(workdir)
+    service.execute(RegisterTable(parts=["orders"], location=str(folder)))
+
+    service.execute(CreateView(parts=["v"], sql="select id from orders"))
+
+    schema = Metadata.get().get_database("db1").schemas[DEFAULT_SCHEMA]
+    assert "v" in schema.views
+    assert con.execute("select count(*) from catalog_view").fetchone()[0] == 1
+
+
+def test_drop_view(catalog, workdir):
+    service, con, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.execute(CreateView(parts=["v"], sql="select 1 as id"))
+
+    service.execute(Drop(parts=["v"], kind="view"))
+
+    schema = Metadata.get().get_database("db1").schemas[DEFAULT_SCHEMA]
+    assert "v" not in schema.views
+    assert con.execute("select count(*) from catalog_view").fetchone()[0] == 0
+
+
+def test_drop_table_removes_managed_data(catalog, workdir):
+    service, con, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.ingest(["events"], pa.table({"id": [1, 2]}))
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    folder = Path(table.location)
+    assert list(folder.glob("*.parquet"))
+
+    service.execute(Drop(parts=["events"], kind="table"))
+
+    assert Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events") is None
+    assert not folder.exists()
+    assert con.execute("select count(*) from catalog_table").fetchone()[0] == 0
+    assert con.execute("select count(*) from catalog_column").fetchone()[0] == 0
+
+
+def test_drop_if_exists(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+
+    service.execute(Drop(parts=["missing"], kind="table", if_exists=True))
+
+    with pytest.raises(CatalogError):
+        service.execute(Drop(parts=["missing"], kind="table"))
+
+
+def test_ingest_overwrite_replaces_manifest(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.ingest(["events"], pa.table({"id": [1, 2]}))
+    first = list(Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events").files)
+
+    service.ingest(["events"], pa.table({"id": [3]}), mode="overwrite")
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    assert len(table.files) == 1
+    assert table.files[0] not in first
+
+
+def test_parallel_ingest_keeps_all_files(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.ingest(["events"], pa.table({"id": [0]}))
+
+    def load(index: int) -> None:
+        service.ingest(["events"], pa.table({"id": [index]}))
+
+    threads = [
+        threading.Thread(target=load, args=(index,)) for index in range(1, 5)
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+
+    assert len(table.files) == 5
+    assert len(set(table.files)) == 5
+
+    folder = Path(table.location)
+    assert len(list(folder.glob("*.parquet"))) == 5
+
+
+def test_ingest_permissions(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.ingest(["events"], pa.table({"id": [1]}))
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    alice = UserMetadata(name="alice")
+    GrantMetadata(
+        subject_oid=alice.oid,
+        object_kind="table",
+        object_oid=table.oid,
+        privilege="SELECT",
+    )
+
+    # a new table requires CREATE
+    with pytest.raises(CatalogError):
+        service.ingest(["other"], pa.table({"id": [1]}), user="alice")
+
+    # append requires INSERT
+    with pytest.raises(CatalogError):
+        service.ingest(["events"], pa.table({"id": [2]}), user="alice")
+
+    GrantMetadata(
+        subject_oid=alice.oid,
+        object_kind="table",
+        object_oid=table.oid,
+        privilege="INSERT",
+    )
+
+    result = service.ingest(["events"], pa.table({"id": [2]}), user="alice")
+    assert result["registered"] is False
+
+
+def test_show_commands(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    folder = make_parquet(workdir)
+    service.execute(RegisterTable(parts=["orders"], location=str(folder)))
+
+    assert service.execute(ShowDatabases()).to_pylist() == [{"database_name": "db1"}]
+    assert service.execute(ShowSchemas()).to_pylist() == [{"schema_name": "public"}]
+    assert service.execute(ShowTables()).to_pylist() == [{"table_name": "orders"}]

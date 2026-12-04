@@ -1,4 +1,3 @@
-from build.lib.mdtpdb import sqlgate
 from mdtpdb.catalog.metadata import *
 from mdtpdb.catalog.duckdb_repository import *
 from mdtpdb.core.session.sql_session import SQLSession

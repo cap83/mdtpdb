@@ -1,41 +1,60 @@
-
-from build.lib.mdtpdb import sqlgate
-from mdtpdb.catalog.metadata import *
 import duckdb
-import mdtpdb.storage.folder_parquet as fp
-
-import json
-from dataclasses import asdict
-
 import pytest
 
-# @pytest.mark.parametrize(
-#     "sql_in",
-#     [
-#         "select * from orders",
-#         "select * from public.orders",
-#         "select * from test_db.public.orders",
-#     ],
-# )
+from mdtpdb.storage.folder_parquet import (
+    ParquetFolderError,
+    describe_parquet,
+    load_parquet_metadata,
+)
 
 
-def test_load_meta_from_folder():
-    con = duckdb.connect(":memory")
-    columns = fp.load_parquet_metadata(con, './data/examples/main/yellow_tripdata', True)
+def make_parquet(workdir, name: str = "orders"):
+    folder = workdir / name
+    folder.mkdir()
 
-    for col in columns:
-        col.table_id = 10
+    con = duckdb.connect(":memory:")
+    con.execute(
+        "copy (select 1 as id, 'a' as name) to ? (format parquet)",
+        [str(folder / "part-0.parquet")],
+    )
+    con.close()
 
-    print(columns)
-    # create_test_metadata()
-    #
-    # session = SQLSession()
-    # session.set_current_db("test_db")
-    #
-    # sqlgate = SQLGate(session)
-    #
-    # ast = sqlgate.get_first_ast(sql_in)
-    # sql = sqlgate.transform(ast)
-    #
-    # assert sql == "SELECT * FROM read_parquet('./test_db/public/orders')"
+    return folder
 
+
+def test_describe_parquet(workdir):
+    folder = make_parquet(workdir)
+    con = duckdb.connect(":memory:")
+
+    columns = describe_parquet(con, folder)
+
+    assert [column["name"] for column in columns] == ["id", "name"]
+    assert columns[0]["data_type"] == "INTEGER"
+    assert columns[1]["data_type"] == "VARCHAR"
+
+
+def test_empty_folder_is_an_error(workdir):
+    folder = workdir / "empty"
+    folder.mkdir()
+    con = duckdb.connect(":memory:")
+
+    with pytest.raises(ParquetFolderError):
+        describe_parquet(con, folder)
+
+
+def test_missing_folder_is_an_error(workdir):
+    con = duckdb.connect(":memory:")
+
+    with pytest.raises(ParquetFolderError):
+        describe_parquet(con, workdir / "missing")
+
+
+def test_load_parquet_metadata(workdir):
+    folder = make_parquet(workdir)
+    con = duckdb.connect(":memory:")
+
+    columns = load_parquet_metadata(con, folder)
+
+    assert [column.name for column in columns] == ["id", "name"]
+    assert [column.ordinal for column in columns] == [0, 1]
+    assert columns[0].table_id == -1

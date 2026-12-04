@@ -1,1 +1,26 @@
-The project started as Made with Duct Tape and Prayers. Surprisingly, it became Metadata-Driven Transaction Processing Database.
+# mdtpdb
+
+Metadata-Driven Transaction Processing Database: a PostgreSQL-wire + Arrow Flight
+server on a DuckDB catalog with parquet storage.
+
+- [User guide — русский / English](doc/user-guide.md)
+- [Architecture and roadmap](doc/arch.md)
+- [Supported types and functions (SQL reference)](doc/sql-reference.md)
+- [Full DuckDB function list](doc/functions-appendix.md)
+- [Benchmark: load and queries](doc/benchmark.md)
+- [Deploy on Linux (Docker)](doc/deploy.md)
+
+Quick start (Windows, project venv):
+
+```powershell
+.\.venv\Scripts\python.exe src\server.py
+```
+
+The server listens on PostgreSQL (`5432`) and Arrow Flight (`8815`). The metadata
+catalog lives in `data/system.db`; data is stored as folders of parquet files.
+See the user guide for catalog commands, data loading, permissions and
+compaction.
+
+---
+
+Originally started as "Made with Duct Tape and Prayers".

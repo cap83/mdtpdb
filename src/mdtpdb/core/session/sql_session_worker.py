@@ -3,21 +3,39 @@ from mdtpdb.core.session.sql_session import SQLSession
 import multiprocessing as mp
 from multiprocessing import shared_memory
 import struct
+import threading
+import time
+from datetime import datetime
 import duckdb
 import pyarrow as pa
 import pyarrow.flight as flight
-from mdtpdb.catalog.metadata import MetadataCache
-
-import json
-from dataclasses import asdict
+from mdtpdb.catalog.metadata import DEFAULT_SCHEMA, MetadataCache
+from mdtpdb.core.proc_io import process_io
+from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
 
 SLOT_SIZE = 8 * 1024 * 1024
 SLOTS = 4
 
 class SQLSessionWorker:
 
-    def __init__(self, store):
-        self.session = SQLSession()
+    def __init__(
+        self,
+        store,
+        user: str | None = None,
+        database: str | None = None,
+        schema: str = DEFAULT_SCHEMA,
+        client: str | None = None,
+        memory_limit_bytes: int = 0,
+        threads: int = 0,
+    ):
+        self.session = SQLSession(
+            user=user,
+            database=database,
+            schema=schema,
+            client=client,
+            memory_limit_bytes=memory_limit_bytes,
+            threads=threads,
+        )
         self.pending = {}
         self.ctx = mp.get_context("spawn")
         self.shm = shared_memory.SharedMemory(create=True, name=self.session.session_id, size=SLOT_SIZE * SLOTS)
@@ -25,94 +43,333 @@ class SQLSessionWorker:
         self.ready_queue = self.ctx.Queue()
         self.command_queue = self.ctx.Queue()
 
+        # Session process I/O counters (updated by the child process).
+        self.io_read = self.ctx.Value("Q", 0)
+        self.io_write = self.ctx.Value("Q", 0)
+        self.io_read_ops = self.ctx.Value("Q", 0)
+        self.io_write_ops = self.ctx.Value("Q", 0)
+
+        # Effective limits (the parent changes them, the child applies them).
+        self.limit_memory = self.ctx.Value("Q", 0)
+        self.limit_threads = self.ctx.Value("I", 0)
+
+        self._status_lock = threading.Lock()
+        self.state = "idle"
+        self.current_query: str | None = None
+        self.last_query: str | None = None
+        self.current_query_started_at: float | None = None
+        self.queries = 0
+
         for i in range(SLOTS):
             self.empty_queue.put(i)
 
-        worker = self.ctx.Process(
-            target=self.in_process_executor, args=(self.shm.name, self.command_queue, self.empty_queue, self.ready_queue, store)
+        self.worker = self.ctx.Process(
+            target=self.in_process_executor,
+            args=(
+                self.shm.name,
+                self.command_queue,
+                self.empty_queue,
+                self.ready_queue,
+                store,
+                self.session.user,
+                self.session.current_db,
+                self.session.current_schema,
+            ),
         )
 
-        worker.start()
+        self.worker.start()
+
+    def close(self) -> None:
+        """Stop the session process and release shared memory."""
+        try:
+            if self.worker.is_alive():
+                self.command_queue.put(None)
+                self.worker.join(timeout=2)
+        finally:
+            if self.worker.is_alive():
+                self.worker.terminate()
+                self.worker.join(timeout=2)
+
+            self.shm.close()
+            try:
+                self.shm.unlink()
+            except FileNotFoundError:
+                pass
+
+    # --- session status ---------------------------------------------------
+
+    def begin_query(self, sql: str) -> None:
+        with self._status_lock:
+            self.state = "running"
+            self.current_query = sql
+            self.current_query_started_at = time.time()
+            self.queries += 1
+
+    def end_query(self) -> None:
+        with self._status_lock:
+            self.state = "idle"
+            self.last_query = self.current_query
+            self.current_query = None
+            self.current_query_started_at = None
+
+    def set_effective_resources(
+        self,
+        memory_bytes: int,
+        threads: int,
+        mode: str,
+    ) -> None:
+        """Limits that will be applied to the next query."""
+        with self._status_lock:
+            self.session.memory_limit_bytes = int(memory_bytes)
+            self.session.threads = int(threads)
+            self.session.resource_mode = mode
+
+        self.limit_memory.value = int(memory_bytes)
+        self.limit_threads.value = int(threads)
+
+    def set_requested_resources(
+        self,
+        memory_bytes: int | None = None,
+        threads: int | None = None,
+        clear_memory: bool = False,
+        clear_threads: bool = False,
+    ) -> None:
+        """User request for more resources (or a reset)."""
+        with self._status_lock:
+            if clear_memory:
+                self.session.requested_memory_bytes = None
+            elif memory_bytes is not None:
+                self.session.requested_memory_bytes = int(memory_bytes)
+
+            if clear_threads:
+                self.session.requested_threads = None
+            elif threads is not None:
+                self.session.requested_threads = int(threads)
+
+    def _io_snapshot(self) -> dict:
+        return {
+            "read_bytes": int(self.io_read.value),
+            "write_bytes": int(self.io_write.value),
+            "read_ops": int(self.io_read_ops.value),
+            "write_ops": int(self.io_write_ops.value),
+        }
+
+    def status(self) -> dict:
+        with self._status_lock:
+            state = self.state
+            current_query = self.current_query
+            last_query = self.last_query
+            queries = self.queries
+            started_at = self.current_query_started_at
+
+        return {
+            "session_id": self.session.session_id,
+            "user_name": self.session.user,
+            "database_name": self.session.current_db,
+            "schema_name": self.session.current_schema,
+            "client": self.session.client,
+            "started_at": self.session.started_at,
+            "state": state,
+            "current_query": current_query,
+            "last_query": last_query,
+            "queries": queries,
+            "memory_limit_bytes": self.session.memory_limit_bytes,
+            "threads": self.session.threads,
+            "resource_mode": self.session.resource_mode,
+            "requested_memory_bytes": self.session.requested_memory_bytes,
+            "requested_threads": self.session.requested_threads,
+            "current_query_started_at": (
+                datetime.fromtimestamp(started_at) if started_at else None
+            ),
+            "io": self._io_snapshot(),
+        }
 
     def get_schema_and_generator(self):
 
-        first_slot = self.ready_queue.get()
+        try:
+            first = self.ready_queue.get()
+        except Exception:
+            self.end_query()
+            raise
 
-        if first_slot is None:
-            raise RuntimeError("No data")
+        # None — the command produced no result (DDL/SET etc.),
+        # a tuple ("error", message) — an execution error.
+        if first is None:
+            self.end_query()
+            raise RuntimeError("query returned no result")
 
-        first_batch = self.read_slot(first_slot)
+        if isinstance(first, tuple):
+            if first[0] == "empty":
+                # Command without a result (DROP/SET/DDL): empty schema.
+                self.end_query()
+                return pa.schema([]), flight.GeneratorStream(pa.schema([]), iter(()))
 
+            self.end_query()
+            raise RuntimeError(first[1])
+
+        first_batch = self.read_slot(first)
         schema = first_batch.schema
 
         def generator():
+            try:
+                yield first_batch
+                self.empty_queue.put(first)
 
-            # первый batch
+                while True:
+                    slot = self.ready_queue.get()
 
-            print("FLIGHT send", first_slot, first_batch.num_rows)
+                    if slot is None:
+                        break
+                    if isinstance(slot, tuple):
+                        raise RuntimeError(slot[1])
 
-            yield first_batch
-
-            self.empty_queue.put(first_slot)
-
-            while True:
-
-                slot = self.ready_queue.get()
-
-                if slot is None:
-                    break
-
-                batch = self.read_slot(slot)
-
-                print("FLIGHT send", slot, batch.num_rows)
-
-                yield batch
-
-                self.empty_queue.put(slot)
+                    batch = self.read_slot(slot)
+                    yield batch
+                    self.empty_queue.put(slot)
+            finally:
+                self.end_query()
 
         return schema, flight.GeneratorStream(schema, generator())
 
     def exec_sql(self, command):
+        self.begin_query(command)
         self.command_queue.put(command)
 
-    def in_process_executor(self, shm_name, command_queue, empty_queue, ready_queue, store):
+    def _publish_io(self) -> None:
+        """Update shared I/O counters (called in the child process)."""
+        stats = process_io()
+        if not stats:
+            return
+
+        self.io_read.value = stats["read_bytes"]
+        self.io_write.value = stats["write_bytes"]
+        self.io_read_ops.value = stats["read_ops"]
+        self.io_write_ops.value = stats["write_ops"]
+
+    def __getstate__(self):
+        """The process and the lock must not be serialized into the child."""
+        state = self.__dict__.copy()
+        state.pop("worker", None)
+        state.pop("_status_lock", None)
+        return state
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self._status_lock = threading.Lock()
+
+    def _temp_tables(self, conn) -> set[str]:
+        """Names of this session's temporary tables."""
+        try:
+            rows = conn.execute(
+                "SELECT table_name FROM duckdb_tables() "
+                "WHERE database_name = 'temp'"
+            ).fetchall()
+        except Exception:
+            return set()
+
+        return {row[0].lower() for row in rows}
+
+    def in_process_executor(
+        self,
+        shm_name,
+        command_queue,
+        empty_queue,
+        ready_queue,
+        store,
+        user,
+        database,
+        schema,
+    ):
+        context = SessionContext(user=user, database=database, schema=schema)
         mc = MetadataCache(store)
 
         shm = shared_memory.SharedMemory(name=shm_name)
         conn = duckdb.connect(database=':memory:')
 
-        while True:
+        # Never autoload/autoinstall DuckDB extensions on function use: an
+        # unknown name (sqlite_scan, read_xlsx, ...) could otherwise pull in
+        # code that reads external files.
+        for setting in (
+            "autoinstall_known_extensions",
+            "autoload_known_extensions",
+        ):
             try:
+                conn.execute(f"SET {setting}=false")
+            except Exception:
+                pass
 
-                mc.refresh()
-                #todo remove
-                s = json.dumps(
-                    asdict(mc.metadata),
-                    indent=2,
-                    ensure_ascii=False
+        applied_memory = -1
+        applied_threads = -1
+
+        def apply_limits() -> None:
+            """Apply limits assigned by the parent (see core/resources)."""
+            nonlocal applied_memory, applied_threads
+
+            memory = int(self.limit_memory.value)
+            threads = int(self.limit_threads.value)
+
+            if memory > 0 and memory != applied_memory:
+                conn.execute(f"SET memory_limit='{memory}B'")
+                applied_memory = memory
+
+            if threads > 0 and threads != applied_threads:
+                conn.execute(f"SET threads={threads}")
+                applied_threads = threads
+
+        apply_limits()
+
+        # Baseline process counters before the first query.
+        self._publish_io()
+
+        while True:
+            # Blocks indefinitely until an item is available
+            command = command_queue.get()
+
+            if command is None:
+                break
+
+            # Refresh the snapshot right before executing the command: the
+            # catalog may have changed while the session was waiting.
+            mc.refresh()
+
+            # Limits may have changed between queries (shares/resource request).
+            apply_limits()
+
+            produced = False
+            try:
+                if mc.metadata is None:
+                    raise RewriteError("catalog is not ready", "57P03")
+
+                sql = rewrite_sql(
+                    command,
+                    mc.metadata,
+                    context,
+                    temp_tables=self._temp_tables(conn),
                 )
-
-                print(s)
-
-                # Blocks indefinitely until an item is available
-                command = command_queue.get()
-
-                reader = conn.execute(command).fetch_record_batch(5000)
+                reader = conn.execute(sql).to_arrow_reader(5000)
 
                 for batch in reader:
+                    produced = True
                     slot = empty_queue.get()
-
-                    print("WORKER write", slot, batch.num_rows)
-
-                    self.write_slot( slot, batch)
-
+                    self.write_slot(slot, batch)
                     ready_queue.put(slot)
 
-                ready_queue.put(None)
+            except RewriteError as e:
+                # The client receives SQLSTATE and text; the session survives.
+                ready_queue.put(("error", f"{e.code}: {e}"))
 
             except Exception as e:
                 print(f"Error: {e}")
-                break
+                ready_queue.put(("error", f"XX000: {e}"))
+
+            else:
+                ready_queue.put(None if produced else ("empty",))
+
+            finally:
+                # Session process I/O metrics for mdtpdb.session_metrics.
+                self._publish_io()
+
+        conn.close()
 
     def slot_offset(self, slot):
         return slot * SLOT_SIZE
@@ -139,12 +396,12 @@ class SQLSessionWorker:
 
         offset = self.slot_offset(slot)
 
-        # размер блока
+        # block size
         struct.pack_into("I", self.shm.buf, offset, size)
 
         dst = self.shm.buf[offset + 4 : offset + 4 + size]
 
-        # важно для Python 3.14
+        # important for Python 3.14
         dst[:] = memoryview(ipc).cast("B")
 
 

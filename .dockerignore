@@ -1,0 +1,13 @@
+.git
+.gitignore
+.venv
+.idea
+.pytest_cache
+.pytest_work
+.tmp
+build
+riffq-*.whl
+data
+*.pyc
+__pycache__
+**/__pycache__

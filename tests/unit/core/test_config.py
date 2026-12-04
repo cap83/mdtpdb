@@ -1,0 +1,165 @@
+import pytest
+
+from mdtpdb.core.config import (
+    DEFAULT_COMPACTION_MIN_FILES,
+    DEFAULT_FLIGHT_PORT,
+    DEFAULT_HOST,
+    DEFAULT_METADATA_DB,
+    DEFAULT_PG_PORT,
+    ServerConfig,
+)
+from mdtpdb.core.errors import StartupError
+
+
+def write_config(workdir, text: str) -> str:
+    path = workdir / "server.yaml"
+    path.write_text(text, encoding="utf-8")
+    return str(path)
+
+
+def test_defaults_when_file_missing(workdir):
+    cfg = ServerConfig.load(str(workdir / "missing.yaml"))
+
+    assert cfg.metadata_db == DEFAULT_METADATA_DB
+    assert cfg.host == DEFAULT_HOST
+    assert cfg.pg_port == DEFAULT_PG_PORT
+    assert cfg.flight_port == DEFAULT_FLIGHT_PORT
+
+
+def test_two_ports_and_flight_location(workdir):
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "metadata_db: data/x.db\n"
+            "host: 127.0.0.1\n"
+            "pg_port: 6432\n"
+            "flight_port: 9815\n",
+        )
+    )
+
+    assert cfg.metadata_db == "data/x.db"
+    assert cfg.pg_port == 6432
+    assert cfg.flight_port == 9815
+    assert cfg.flight_location == "grpc://127.0.0.1:9815"
+
+
+def test_legacy_single_port_maps_to_flight(workdir):
+    cfg = ServerConfig.load(write_config(workdir, "port: 9915\n"))
+
+    assert cfg.flight_port == 9915
+    assert cfg.pg_port == DEFAULT_PG_PORT
+
+
+def test_port_must_be_integer(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(write_config(workdir, "pg_port: not-a-number\n"))
+
+
+def test_port_must_be_in_range(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(write_config(workdir, "pg_port: 70000\n"))
+
+
+def test_invalid_yaml_is_a_startup_error(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(write_config(workdir, "pg_port: [\n"))
+
+
+def test_host_must_be_non_empty(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(write_config(workdir, "host: ''\n"))
+
+
+def test_compaction_defaults(workdir):
+    cfg = ServerConfig.load(str(workdir / "missing.yaml"))
+
+    assert cfg.compaction.enabled is True
+    assert cfg.compaction.min_files == DEFAULT_COMPACTION_MIN_FILES
+
+
+def test_compaction_is_parsed(workdir):
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "compaction:\n"
+            "  enabled: false\n"
+            "  interval_seconds: 5\n"
+            "  min_file_size_mb: 1\n"
+            "  min_files: 3\n"
+            "  target_file_size_mb: 64\n"
+            "  grace_seconds: 0\n",
+        )
+    )
+
+    assert cfg.compaction.enabled is False
+    assert cfg.compaction.interval_seconds == 5
+    assert cfg.compaction.min_file_size_mb == 1
+    assert cfg.compaction.min_files == 3
+    assert cfg.compaction.target_file_size_mb == 64
+    assert cfg.compaction.grace_seconds == 0
+
+
+def test_compaction_min_files_range(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(write_config(workdir, "compaction:\n  min_files: 1\n"))
+
+
+def test_compaction_enabled_must_be_boolean(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(workdir, "compaction:\n  enabled: yes-please\n")
+        )
+
+
+def test_sessions_defaults(workdir):
+    cfg = ServerConfig.load(str(workdir / "missing.yaml"))
+
+    assert cfg.sessions.max_sessions == 8
+    assert cfg.sessions.resource_shares == 5
+    assert cfg.sessions.memory_fraction == 0.8
+    assert cfg.sessions.memory_per_session_mb == 0
+    assert cfg.sessions.threads_per_session == 0
+
+
+def test_sessions_are_parsed(workdir):
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "sessions:\n"
+            "  max_sessions: 3\n"
+            "  resource_shares: 4\n"
+            "  memory_fraction: 0.5\n"
+            "  memory_per_session_mb: 256\n"
+            "  threads_per_session: 2\n",
+        )
+    )
+
+    assert cfg.sessions.max_sessions == 3
+    assert cfg.sessions.resource_shares == 4
+    assert cfg.sessions.memory_fraction == 0.5
+    assert cfg.sessions.memory_per_session_mb == 256
+    assert cfg.sessions.threads_per_session == 2
+
+
+def test_sessions_max_sessions_must_be_positive(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(write_config(workdir, "sessions:\n  max_sessions: 0\n"))
+
+
+def test_sessions_resource_shares_must_be_positive(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(workdir, "sessions:\n  resource_shares: 0\n")
+        )
+
+
+def test_sessions_memory_fraction_range(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(workdir, "sessions:\n  memory_fraction: 1.5\n")
+        )
+
+
+def test_sessions_must_be_mapping(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(write_config(workdir, "sessions: 5\n"))

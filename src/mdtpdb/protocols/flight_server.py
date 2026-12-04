@@ -1,6 +1,9 @@
+import json
+
 import pyarrow as pa
 from pyarrow import flight
 
+from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
 from mdtpdb.core.session.sql_session import SQLSession
 from mdtpdb.core.session.sql_session_worker import SQLSessionWorker
 from mdtpdb.core.logger import log
@@ -55,9 +58,40 @@ class MdtpFlightServer(flight.FlightServerBase):
 
     def do_action(self, context, action):
 
-        # LOGIN
+        # LOGIN: body is optional JSON {"user", "database", "schema"}
         if action.type == "login":
-            worker = SQLSessionWorker(self.server.metadata_store)
+            payload = self._json_payload(action, "login")
+
+            user = payload.get("user")
+            password = payload.get("password")
+
+            # When the catalog has users, the Flight port also requires a
+            # user/password pair; otherwise PG authentication could be bypassed.
+            if self.server.users_configured():
+                if not user:
+                    raise flight.FlightServerError(
+                        "login requires user/password"
+                    )
+                if not self.server.authenticate(user, password or ""):
+                    raise flight.FlightServerError("authentication failed")
+
+            plan = self.server.resource_manager.plan
+
+            with self.lock:
+                if len(self.workers) >= plan.max_sessions:
+                    raise flight.FlightServerError(
+                        f"too many sessions (max {plan.max_sessions})"
+                    )
+
+            worker = SQLSessionWorker(
+                self.server.metadata_store,
+                user=user,
+                database=payload.get("database"),
+                schema=payload.get("schema") or DEFAULT_SCHEMA,
+                client=payload.get("client"),
+                memory_limit_bytes=plan.memory_per_share_bytes,
+                threads=plan.threads_per_share,
+            )
 
             with self.lock:
                 self.workers[worker.session.session_id] = worker
@@ -65,7 +99,55 @@ class MdtpFlightServer(flight.FlightServerBase):
             yield flight.Result(worker.session.session_id.encode())
             return
 
-        # Все остальные команды требуют session-id
+        # HEALTH: server status and counters.
+        if action.type == "health":
+            yield flight.Result(json.dumps(self.server.health()).encode())
+            return
+
+        # COMPACT: manual compaction run.
+        if action.type == "compact":
+            payload = self._json_payload(action, "compact")
+
+            if self.server.users_configured():
+                mw = context.get_middleware("session")
+                session_id = mw.session_id if mw is not None else None
+
+                with self.lock:
+                    worker = self.workers.get(session_id) if session_id else None
+
+                if worker is None:
+                    raise flight.FlightServerError(
+                        "compact requires an authenticated session"
+                    )
+                if not self.server.is_superuser(worker.session.user):
+                    raise flight.FlightServerError(
+                        "compact requires a superuser"
+                    )
+
+            try:
+                result = self.server.compact(payload)
+            except Exception as exc:
+                log.info("flight: compact failed: %s", exc)
+                raise flight.FlightServerError(str(exc)) from exc
+
+            yield flight.Result(json.dumps(result).encode())
+            return
+
+        # LOGOUT: body is session_id; closes the session process.
+        if action.type == "logout":
+            session_id = action.body.to_pybytes().decode()
+
+            with self.lock:
+                worker = self.workers.pop(session_id, None)
+
+            if worker is not None:
+                worker.close()
+                log.info("flight: closed session %s", session_id)
+
+            yield flight.Result(b"")
+            return
+
+        # All other commands require a session-id
         # middleware = context.get_middleware("session")
         #
         # session_id = middleware.session_id
@@ -84,11 +166,95 @@ class MdtpFlightServer(flight.FlightServerBase):
         #
         #     yield flight.Result(result.encode())
 
+    @staticmethod
+    def _json_payload(action, what: str) -> dict:
+        raw = action.body.to_pybytes()
+        if not raw:
+            return {}
+
+        try:
+            payload = json.loads(raw)
+        except (TypeError, ValueError) as exc:
+            raise flight.FlightServerError(
+                f"{what} payload must be JSON: {exc}"
+            ) from exc
+
+        if not isinstance(payload, dict):
+            raise flight.FlightServerError(
+                f"{what} payload must be a JSON object"
+            )
+
+        return payload
+
+    def list_actions(self, context):
+        return [
+            flight.ActionType(
+                "login",
+                "Open a session. Body: JSON {user, database, schema}",
+            ),
+            flight.ActionType("logout", "Close a session. Body: session_id"),
+            flight.ActionType("health", "Server status and counters"),
+            flight.ActionType(
+                "compact",
+                "Run compaction now. Body: JSON {database, schema, table, force}",
+            ),
+        ]
+
+    def do_put(self, context, descriptor, reader, writer):
+        """
+        Data loading: the command body is JSON {"database", "schema", "table"}.
+
+        Accepts an Arrow stream, writes parquet into the table folder and
+        registers the table in the catalog if it is not there yet.
+        """
+        try:
+            payload = json.loads(descriptor.command.decode() or "{}")
+        except (TypeError, ValueError) as exc:
+            raise flight.FlightServerError(
+                f"do_put: command must be JSON: {exc}"
+            ) from exc
+
+        if not isinstance(payload, dict):
+            raise flight.FlightServerError("do_put: command must be a JSON object")
+
+        mw = context.get_middleware("session")
+        session_id = mw.session_id if mw is not None else None
+
+        with self.lock:
+            worker = self.workers.get(session_id) if session_id else None
+
+        if self.server.users_configured() and worker is None:
+            raise flight.FlightServerError(
+                "do_put requires an authenticated session: "
+                "login with user/password first"
+            )
+
+        user = worker.session.user if worker is not None else None
+
+        try:
+            data = reader.read_all()
+            result = self.server.ingest_table(payload, data, user=user)
+        except Exception as exc:
+            log.info("flight: ingest failed: %s", exc)
+            raise flight.FlightServerError(str(exc)) from exc
+
+        writer.write(json.dumps(result).encode())
+        log.info(
+            "flight: ingested %s row(s) into %s.%s",
+            result.get("rows"),
+            result.get("schema"),
+            result.get("table"),
+        )
+
     def get_flight_info(self, context, descriptor):
         mw = context.get_middleware("session")
         session_id = mw.session_id
         worker = self.workers[session_id]
         sql = descriptor.command.decode()
+
+        # The resource share depends on the number of concurrently running queries.
+        self.server.assign_session_resources(worker)
+
         worker.exec_sql(sql)
 
         schema, generator = worker.get_schema_and_generator()

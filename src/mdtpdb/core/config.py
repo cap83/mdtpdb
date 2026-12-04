@@ -1,15 +1,14 @@
 """
 Server configuration.
 
-Server-level settings (where the metadata catalog lives, what
-host/port to bind) come from a YAML config file - not from
-environment variables or ad-hoc CLI values. Environment variables
-are reserved for per-run bootstrap secrets/paths (see
-MdtpServer.bootstrap_from_env), the same split Postgres' docker
-image makes between postgresql.conf and POSTGRES_* / PGDATA.
+Server-level settings (metadata catalog location, listening ports) are read
+from a YAML file, not from environment variables. Environment variables are
+reserved for one-shot secret/path bootstrap (see
+MdtpServer.bootstrap_from_env), similarly to how the official Postgres image
+splits postgresql.conf and POSTGRES_* / PGDATA.
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import yaml
@@ -19,15 +18,185 @@ from mdtpdb.core.logger import log
 
 DEFAULT_CONFIG_PATH = "config/server.yaml"
 DEFAULT_METADATA_DB = "data/system.db"
+DEFAULT_METADATA_TEMPLATE = "config/catalog_template.duckdb"
 DEFAULT_HOST = "0.0.0.0"
-DEFAULT_PORT = 8815
+DEFAULT_PG_PORT = 5432
+DEFAULT_FLIGHT_PORT = 8815
+DEFAULT_DB_NAME = "main"
+DEFAULT_DB_PATH = "data/main"
+
+DEFAULT_COMPACTION_INTERVAL = 60
+DEFAULT_COMPACTION_MIN_FILE_SIZE_MB = 32
+DEFAULT_COMPACTION_MIN_FILES = 4
+DEFAULT_COMPACTION_TARGET_FILE_SIZE_MB = 128
+DEFAULT_COMPACTION_GRACE_SECONDS = 300
+
+DEFAULT_MAX_SESSIONS = 8
+DEFAULT_RESOURCE_SHARES = 5
+DEFAULT_MEMORY_FRACTION = 0.8
+
+
+@dataclass
+class SessionsConfig:
+    """Limits for user sessions and their resources."""
+
+    max_sessions: int = DEFAULT_MAX_SESSIONS
+    resource_shares: int = DEFAULT_RESOURCE_SHARES
+    memory_fraction: float = DEFAULT_MEMORY_FRACTION
+    memory_per_session_mb: int = 0
+    threads_per_session: int = 0
+
+
+def _sessions_config(data: dict, config_path) -> SessionsConfig:
+    raw = data.get("sessions")
+
+    if raw is None:
+        return SessionsConfig()
+
+    if not isinstance(raw, dict):
+        raise StartupError(
+            f"Config file '{config_path}': 'sessions' must be a mapping"
+        )
+
+    def _int(key: str, default: int, minimum: int) -> int:
+        try:
+            value = int(raw.get(key, default))
+        except (TypeError, ValueError) as e:
+            raise StartupError(
+                f"Config file '{config_path}': 'sessions.{key}' must be an integer"
+            ) from e
+
+        if value < minimum:
+            raise StartupError(
+                f"Config file '{config_path}': 'sessions.{key}' must be >= {minimum}"
+            )
+
+        return value
+
+    try:
+        fraction = float(raw.get("memory_fraction", DEFAULT_MEMORY_FRACTION))
+    except (TypeError, ValueError) as e:
+        raise StartupError(
+            f"Config file '{config_path}': 'sessions.memory_fraction' "
+            "must be a number"
+        ) from e
+
+    if not 0 < fraction <= 1:
+        raise StartupError(
+            f"Config file '{config_path}': 'sessions.memory_fraction' "
+            "must be in (0, 1]"
+        )
+
+    return SessionsConfig(
+        max_sessions=_int("max_sessions", DEFAULT_MAX_SESSIONS, 1),
+        resource_shares=_int(
+            "resource_shares", DEFAULT_RESOURCE_SHARES, 1
+        ),
+        memory_fraction=fraction,
+        memory_per_session_mb=_int("memory_per_session_mb", 0, 0),
+        threads_per_session=_int("threads_per_session", 0, 0),
+    )
+
+
+@dataclass
+class CompactionConfig:
+    """Background compaction of small parquet files."""
+
+    enabled: bool = True
+    interval_seconds: int = DEFAULT_COMPACTION_INTERVAL
+    min_file_size_mb: int = DEFAULT_COMPACTION_MIN_FILE_SIZE_MB
+    min_files: int = DEFAULT_COMPACTION_MIN_FILES
+    target_file_size_mb: int = DEFAULT_COMPACTION_TARGET_FILE_SIZE_MB
+    grace_seconds: int = DEFAULT_COMPACTION_GRACE_SECONDS
+
+    @property
+    def min_file_size_bytes(self) -> int:
+        return self.min_file_size_mb * 1024 * 1024
+
+    @property
+    def target_file_size_bytes(self) -> int:
+        return self.target_file_size_mb * 1024 * 1024
+
+
+def _compaction_config(data: dict, config_path) -> CompactionConfig:
+    raw = data.get("compaction")
+
+    if raw is None:
+        return CompactionConfig()
+
+    if not isinstance(raw, dict):
+        raise StartupError(
+            f"Config file '{config_path}': 'compaction' must be a mapping"
+        )
+
+    def _int(key: str, default: int, minimum: int) -> int:
+        try:
+            value = int(raw.get(key, default))
+        except (TypeError, ValueError) as e:
+            raise StartupError(
+                f"Config file '{config_path}': 'compaction.{key}' must be an integer"
+            ) from e
+
+        if value < minimum:
+            raise StartupError(
+                f"Config file '{config_path}': 'compaction.{key}' must be >= {minimum}"
+            )
+
+        return value
+
+    enabled = raw.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise StartupError(
+            f"Config file '{config_path}': 'compaction.enabled' must be a boolean"
+        )
+
+    return CompactionConfig(
+        enabled=enabled,
+        interval_seconds=_int(
+            "interval_seconds", DEFAULT_COMPACTION_INTERVAL, 1
+        ),
+        min_file_size_mb=_int(
+            "min_file_size_mb", DEFAULT_COMPACTION_MIN_FILE_SIZE_MB, 1
+        ),
+        min_files=_int("min_files", DEFAULT_COMPACTION_MIN_FILES, 2),
+        target_file_size_mb=_int(
+            "target_file_size_mb", DEFAULT_COMPACTION_TARGET_FILE_SIZE_MB, 1
+        ),
+        grace_seconds=_int(
+            "grace_seconds", DEFAULT_COMPACTION_GRACE_SECONDS, 0
+        ),
+    )
+
+
+def _as_port(data: dict, key: str, default: int) -> int:
+    try:
+        port = int(data.get(key, default))
+    except (TypeError, ValueError) as e:
+        raise StartupError(f"Config: '{key}' must be an integer") from e
+
+    if not 1 <= port <= 65535:
+        raise StartupError(f"Config: '{key}' must be in 1..65535 (got {port})")
+
+    return port
 
 
 @dataclass
 class ServerConfig:
+    """Two ports: Postgres wire (users) and Arrow Flight (data)."""
+
     metadata_db: str = DEFAULT_METADATA_DB
+    metadata_template: str = DEFAULT_METADATA_TEMPLATE
+    default_db_name: str = DEFAULT_DB_NAME
+    default_db_path: str = DEFAULT_DB_PATH
     host: str = DEFAULT_HOST
-    port: int = DEFAULT_PORT
+    pg_port: int = DEFAULT_PG_PORT
+    flight_port: int = DEFAULT_FLIGHT_PORT
+    compaction: CompactionConfig = field(default_factory=CompactionConfig)
+    sessions: SessionsConfig = field(default_factory=SessionsConfig)
+
+    @property
+    def flight_location(self) -> str:
+        return f"grpc://{self.host}:{self.flight_port}"
 
     @classmethod
     def load(cls, path: str = DEFAULT_CONFIG_PATH) -> "ServerConfig":
@@ -71,15 +240,39 @@ class ServerConfig:
                 f"(got {type(data).__name__})"
             )
 
-        try:
-            port = int(data.get("port", DEFAULT_PORT))
-        except (TypeError, ValueError) as e:
+        host = data.get("host", DEFAULT_HOST)
+        if not isinstance(host, str) or not host:
             raise StartupError(
-                f"Config file '{config_path}': 'port' must be an integer"
-            ) from e
+                f"Config file '{config_path}': 'host' must be a non-empty string"
+            )
+
+        def _string(key: str, default: str) -> str:
+            value = data.get(key, default)
+            if not isinstance(value, str) or not value:
+                raise StartupError(
+                    f"Config file '{config_path}': '{key}' must be a non-empty string"
+                )
+            return value
+
+        metadata_db = _string("metadata_db", DEFAULT_METADATA_DB)
+        metadata_template = _string("metadata_template", DEFAULT_METADATA_TEMPLATE)
+        default_db_name = _string("default_db_name", DEFAULT_DB_NAME)
+        default_db_path = _string("default_db_path", DEFAULT_DB_PATH)
+
+        # Backward compatibility: the old name of the single port.
+        if "flight_port" in data:
+            flight_port = _as_port(data, "flight_port", DEFAULT_FLIGHT_PORT)
+        else:
+            flight_port = _as_port(data, "port", DEFAULT_FLIGHT_PORT)
 
         return cls(
-            metadata_db=data.get("metadata_db", DEFAULT_METADATA_DB),
-            host=data.get("host", DEFAULT_HOST),
-            port=port,
+            metadata_db=metadata_db,
+            metadata_template=metadata_template,
+            default_db_name=default_db_name,
+            default_db_path=default_db_path,
+            host=host,
+            pg_port=_as_port(data, "pg_port", DEFAULT_PG_PORT),
+            flight_port=flight_port,
+            compaction=_compaction_config(data, config_path),
+            sessions=_sessions_config(data, config_path),
         )

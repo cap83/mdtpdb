@@ -1,0 +1,47 @@
+from decimal import Decimal
+
+import pyarrow as pa
+
+from mdtpdb.core.arrow_align import aligned_reader, align_batch
+
+
+def _assert_aligned(batch, width: int):
+    for index in range(batch.num_columns):
+        for buffer in batch.column(index).buffers():
+            if buffer is not None:
+                assert buffer.address % width == 0
+
+
+def test_decimal_buffer_is_aligned():
+    value = Decimal("12345678901234567890")
+    table = pa.table({"total": pa.array([value], pa.decimal128(38, 0))})
+
+    batch = next(iter(aligned_reader(table)))
+
+    assert batch.column(0).to_pylist() == [value]
+    _assert_aligned(batch, 16)
+
+
+def test_nullable_decimal_is_aligned():
+    values = [Decimal("1"), None, Decimal("3")]
+    table = pa.table({"v": pa.array(values, pa.decimal128(38, 0))})
+
+    batch = next(iter(aligned_reader(table)))
+
+    assert batch.column(0).to_pylist() == values
+    assert batch.column(0).null_count == 1
+    _assert_aligned(batch, 16)
+
+
+def test_plain_columns_are_untouched():
+    table = pa.table({"id": [1, 2], "name": ["a", "b"]})
+
+    batch = next(iter(aligned_reader(table)))
+
+    assert batch.to_pydict() == {"id": [1, 2], "name": ["a", "b"]}
+
+
+def test_align_batch_without_wide_types_returns_same_batch():
+    batch = pa.table({"id": [1]}).to_batches()[0]
+
+    assert align_batch(batch) is batch

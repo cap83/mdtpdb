@@ -1,10 +1,29 @@
-import duckdb
-from .metadata import Metadata, MetadataCatalog, MetadataEntity, MetadataRegistry, ColumnMetadata, SchemaMetadata, TableMetadata, DatabaseMetadata, ViewMetadata
-from .repository import MetadataRepository
-from dataclasses import fields, is_dataclass
-from typing import get_type_hints, get_args, get_origin
+"""
+Metadata catalog storage in DuckDB.
 
-DUCKDB_TYPES = {
+`catalog_*` tables are derived from dataclass fields:
+
+- field type -> SQL type (`int` -> INTEGER, `str` -> VARCHAR, etc.);
+- `Optional[...]` and `int | AutoID` are unwrapped to the "useful" type;
+- `list[str]` is stored as JSON text in VARCHAR;
+- fields with `metadata={"storage": False}` are not stored (they are
+  in-process navigation: tables/views/schemas dicts, the columns list).
+
+The list of types comes from the class tree `MetadataEntity.all()`: there is
+no separate registry that could be accidentally cleared.
+"""
+
+import json
+import types as pytypes
+from dataclasses import fields
+from typing import Union, get_args, get_origin
+
+import duckdb
+
+from mdtpdb.catalog.metadata import Metadata, MetadataEntity, MetadataObject
+from mdtpdb.catalog.repository import MetadataRepository
+
+SCALAR_TYPES = {
     int: "INTEGER",
     str: "VARCHAR",
     bytes: "BLOB",
@@ -12,140 +31,120 @@ DUCKDB_TYPES = {
     bool: "BOOLEAN",
 }
 
-def resolve_type(tp):
-    """
-    int | AutoID -> int
-    """
 
+def _unwrap(tp):
+    """`Optional[int]`, `int | AutoID` -> `int`; everything else as is."""
     origin = get_origin(tp)
-
-    if origin is not None:
-        args = get_args(tp)
-
-        for arg in args:
-            if arg is not type(None):
-                return arg
-
+    if origin is Union or origin is pytypes.UnionType:
+        for arg in get_args(tp):
+            if arg is type(None) or getattr(arg, "__name__", "") == "AutoID":
+                continue
+            return arg
+        return None
     return tp
 
-def is_metadata_type(tp):
-    try:
-        return issubclass(tp, MetadataEntity)
-    except TypeError:
-        return False
 
-def duckdb_type(tp):
+def is_string_list(tp) -> bool:
+    """`list[str]` (including inside Optional) -> JSON in VARCHAR."""
+    tp = _unwrap(tp)
+    return get_origin(tp) is list and get_args(tp) == (str,)
 
-    origin = get_origin(tp)
 
-    # list[ColumnMetadata], dict[str, TableMetadata]
-    if origin is not None:
-        args = get_args(tp)
-
-        for arg in args:
-            if is_metadata_type(arg):
-                return None
-
-    tp = resolve_type(tp)
-
-    # ColumnMetadata | None
-    if is_metadata_type(tp):
+def column_type(tp):
+    """SQL type for a field type, or None if the type is not stored."""
+    tp = _unwrap(tp)
+    if tp is None:
         return None
+    if is_string_list(tp):
+        return "VARCHAR"
+    if get_origin(tp) is not None:
+        return None
+    return SCALAR_TYPES.get(tp)
 
-    if tp not in DUCKDB_TYPES:
-        raise TypeError(
-            f"Unsupported type: {tp}"
-        )
 
-    return DUCKDB_TYPES[tp]
+def encode_value(field, value):
+    if value is None:
+        return None
+    if is_string_list(field.type):
+        return json.dumps(list(value), ensure_ascii=False)
+    return value
+
+
+def decode_value(field, value):
+    if value is None:
+        return None
+    if is_string_list(field.type):
+        if isinstance(value, str):
+            try:
+                parsed = json.loads(value)
+            except (TypeError, ValueError):
+                return [value] if value else []
+            return parsed if isinstance(parsed, list) else [parsed]
+        return list(value)
+    return value
+
 
 class SQLGenerator:
+    """DDL/DML generation for catalog tables."""
+
+    @staticmethod
+    def storage_fields(entity_cls) -> list:
+        """Fields that are actually stored in the database."""
+        result = []
+        for f in fields(entity_cls):
+            if f.metadata.get("storage", True) is False:
+                continue
+            if column_type(f.type) is None:
+                raise TypeError(
+                    f"{entity_cls.__name__}.{f.name}: "
+                    f"unsupported storage type {f.type!r}"
+                )
+            result.append(f)
+        return result
 
     @classmethod
-    def create_table(cls, entity_cls):
+    def _column_defs(cls, entity_cls) -> list[str]:
+        defs = []
+        for f in cls.storage_fields(entity_cls):
+            column = f"{f.name} {column_type(f.type)}"
+            if f.name == "id":
+                column += " PRIMARY KEY"
+            defs.append(column)
+        return defs
 
+    @classmethod
+    def create_table(cls, entity_cls) -> str:
+        """Destructive: DROP + CREATE (tests, explicit reset)."""
         table = entity_cls.__tablename__
-
-        columns = []
-
-        for field in fields(entity_cls):
-
-            if duckdb_type(field.type):
-                column = (
-                    f"{field.name} "
-                    f"{duckdb_type(field.type)}"
-                )
-
-                if field.name == "id":
-                    column += " PRIMARY KEY"
-
-                columns.append(column)
-
-
         sep = ",\n    "
-
         return f"""
 BEGIN TRANSACTION;
 DROP TABLE IF EXISTS {table};
-CREATE TABLE  {table} (
-    {sep.join(columns)}
+CREATE TABLE {table} (
+    {sep.join(cls._column_defs(entity_cls))}
 );
 COMMIT;
 """.strip()
 
     @classmethod
-    def create_table_if_not_exists(cls, entity_cls):
-        """
-        Non-destructive variant of create_table(): used on normal server
-        startup so an existing catalog database is completed, never dropped.
-        """
-
+    def create_table_if_not_exists(cls, entity_cls) -> str:
+        """Non-destructive: CREATE only if the table is missing (normal start)."""
         table = entity_cls.__tablename__
-
-        columns = []
-
-        for field in fields(entity_cls):
-
-            if duckdb_type(field.type):
-                column = (
-                    f"{field.name} "
-                    f"{duckdb_type(field.type)}"
-                )
-
-                if field.name == "id":
-                    column += " PRIMARY KEY"
-
-                columns.append(column)
-
         sep = ",\n    "
-
         return f"""
 CREATE TABLE IF NOT EXISTS {table} (
-    {sep.join(columns)}
+    {sep.join(cls._column_defs(entity_cls))}
 );
 """.strip()
 
     @classmethod
-    def upsert(cls, entity_cls):
-
+    def upsert(cls, entity_cls) -> str:
         table = entity_cls.__tablename__
 
-        names = [
-            f.name
-            for f in cls.storage_fields(entity_cls)
-        ]
+        names = [f.name for f in cls.storage_fields(entity_cls)]
+        values = ", ".join("?" for _ in names)
 
-        values = ", ".join(
-            "?"
-            for _ in names
-        )
-
-        updates = [
-            f"{name} = excluded.{name}"
-            for name in names
-            if name != "id"
-        ]
-
+        updates = [f"{name} = excluded.{name}" for name in names if name != "id"]
         checks = [
             f"{table}.{name} IS DISTINCT FROM excluded.{name}"
             for name in names
@@ -168,54 +167,47 @@ WHERE
 """.strip()
 
     @classmethod
-    def select(cls, entity_cls):
-
+    def select(cls, entity_cls) -> str:
         table = entity_cls.__tablename__
-
-        columns = [
-            f.name
-            for f in cls.storage_fields(entity_cls)
-        ]
-
+        columns = [f.name for f in cls.storage_fields(entity_cls)]
         return f"""
 SELECT
     {", ".join(columns)}
 FROM {table}
 """.strip()
 
-    @staticmethod
-    def storage_fields(entity_cls):
-        return [
-            f
-            for f in fields(entity_cls)
-            if duckdb_type(f.type)
-        ]
 
 class DuckDBMetadataRepository(MetadataRepository):
 
-    def __init__(self, connection):
+    def __init__(self, connection) -> None:
         self.con = connection
 
+    # --- catalog schema ---------------------------------------------------
+
     @classmethod
-    def reset_catalog_db(cls, con):
-        """
-        Destructive: drops and recreates every catalog table.
-        Only for tests / explicit resets - never called on normal
-        server startup (see ensure_catalog_db for that).
-        """
-        for kind, metadata_cls in MetadataRegistry.all():
+    def entity_classes(cls) -> list[type]:
+        return MetadataEntity.all()
+
+    @classmethod
+    def reset_catalog_db(cls, con) -> None:
+        """Destructively recreates all catalog tables (tests)."""
+        for metadata_cls in cls.entity_classes():
             con.execute(SQLGenerator.create_table(metadata_cls))
 
     @classmethod
-    def ensure_catalog_db(cls, con):
+    def ensure_catalog_db(cls, con) -> tuple[list[str], list[str]]:
         """
-        Non-destructive schema bootstrap for normal server startup.
+        Non-destructive catalog schema bootstrap.
 
-        Creates any catalog table that doesn't exist yet, and adds any
-        column a table is missing (e.g. after a new metadata field was
-        added to a dataclass), without ever dropping existing data.
+        Creates missing tables and adds missing columns (for example, after a
+        new dataclass field appears). Deletes nothing.
+
+        Returns (created tables, added columns).
         """
-        for kind, metadata_cls in MetadataRegistry.all():
+        created: list[str] = []
+        altered: list[str] = []
+
+        for metadata_cls in cls.entity_classes():
             table = metadata_cls.__tablename__
 
             exists = con.execute(
@@ -225,12 +217,14 @@ class DuckDBMetadataRepository(MetadataRepository):
 
             if not exists:
                 con.execute(SQLGenerator.create_table_if_not_exists(metadata_cls))
+                created.append(table)
                 continue
 
             existing_columns = {
                 row[0]
                 for row in con.execute(
-                    "SELECT column_name FROM information_schema.columns WHERE table_name = ?",
+                    "SELECT column_name FROM information_schema.columns "
+                    "WHERE table_name = ?",
                     [table],
                 ).fetchall()
             }
@@ -241,33 +235,63 @@ class DuckDBMetadataRepository(MetadataRepository):
 
                 con.execute(
                     f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS "
-                    f"{field.name} {duckdb_type(field.type)}"
+                    f"{field.name} {column_type(field.type)}"
                 )
+                altered.append(f"{table}.{field.name}")
 
-    def save_object(self, obj):
+        return created, altered
+
+    # --- data -------------------------------------------------------------
+
+    def delete_object(self, entity_cls, obj_id: int) -> None:
+        """Delete a single catalog row (used by DROP)."""
+        table = entity_cls.__tablename__
+        self.con.execute(f"DELETE FROM {table} WHERE id = ?", [obj_id])
+
+    def save_object(self, obj) -> None:
         sql = SQLGenerator.upsert(type(obj))
-        values = [getattr(obj, f.name) for f in fields(obj) if duckdb_type(f.type)]
+        values = [
+            encode_value(f, getattr(obj, f.name))
+            for f in SQLGenerator.storage_fields(type(obj))
+        ]
         self.con.execute(sql, values)
 
-    def load_objects(self, metadata_cls):
-        sql = SQLGenerator.select(metadata_cls)
-        cursor = self.con.execute(sql)
-        columns = [x[0] for x in cursor.description]
-        rows = cursor.fetchall()
-        for row in rows:
+    def load_objects(self, metadata_cls) -> None:
+        cursor = self.con.execute(SQLGenerator.select(metadata_cls))
+        columns = [description[0] for description in cursor.description]
+
+        for row in cursor.fetchall():
             data = dict(zip(columns, row))
+            for field in SQLGenerator.storage_fields(metadata_cls):
+                if field.name in data:
+                    data[field.name] = decode_value(field, data[field.name])
             metadata_cls(**data)
 
-    def save(self, metadata):
-        for _, cls in MetadataRegistry.all():
-            for obj in cls.catalog.get_all(cls):
+    def save(self, metadata=None) -> None:
+        catalog = MetadataObject.catalog
+        if catalog is None:
+            return
+
+        for metadata_cls in MetadataEntity.all():
+            for obj in catalog.get_all(metadata_cls):
                 self.save_object(obj)
 
-    def load(self):
-        Metadata.reset()
-        md = Metadata.get()
+    def load(self) -> Metadata:
+        metadata = Metadata.reset()
 
-        for cls in MetadataEntity.all():
-            self.load_objects(cls)
+        for metadata_cls in MetadataEntity.all():
+            self.load_objects(metadata_cls)
 
-        md.resolve_links()
+        metadata.resolve_links()
+        return metadata
+
+
+# Backward compatibility: old code imported these names from this module.
+__all__ = [
+    "DuckDBMetadataRepository",
+    "SQLGenerator",
+    "column_type",
+    "decode_value",
+    "encode_value",
+    "is_string_list",
+]

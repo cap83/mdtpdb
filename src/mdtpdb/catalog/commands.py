@@ -1,0 +1,346 @@
+"""
+Parsing of catalog management commands.
+
+Parsing uses a custom sqlglot dialect (`mdtpdb.sql.dialect`), so catalog
+commands and regular SQL go through the same parser: with positions, proper
+error messages, and no regular expressions.
+
+Supported syntax:
+
+    CREATE DATABASE [IF NOT EXISTS] <name> [LOCATION '<path>']
+    CREATE SCHEMA   [IF NOT EXISTS] <name>
+    REGISTER TABLE  <name> | <schema>.<name> | <db>.<schema>.<name>
+                    FROM '<folder>' [TAGS ('a', 'b')]
+    SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
+"""
+
+import re
+from dataclasses import dataclass, field
+from typing import Optional, Union
+
+import sqlglot
+from sqlglot import exp
+from sqlglot.errors import SqlglotError
+
+from mdtpdb.sql.dialect import MdtpDuckDB
+from mdtpdb.sql.dialect import RegisterTable as RegisterTableExpression
+
+
+class CommandError(Exception):
+    """A catalog command was recognized but is malformed."""
+
+
+@dataclass
+class CreateDatabase:
+    name: str
+    location: Optional[str] = None
+    if_not_exists: bool = False
+
+
+@dataclass
+class CreateSchema:
+    name: str
+    if_not_exists: bool = False
+
+
+@dataclass
+class RegisterTable:
+    parts: list[str] = field(default_factory=list)
+    location: str = ""
+    tags: list[str] = field(default_factory=list)
+
+
+@dataclass
+class CreateView:
+    parts: list[str] = field(default_factory=list)
+    sql: str = ""
+
+
+@dataclass
+class Drop:
+    parts: list[str] = field(default_factory=list)
+    kind: str = "table"
+    if_exists: bool = False
+
+
+@dataclass
+class Grant:
+    parts: list[str] = field(default_factory=list)
+    user: str = ""
+    privileges: list[str] = field(default_factory=list)
+    object_kind: str = "table"
+
+
+@dataclass
+class ShowDatabases:
+    pass
+
+
+@dataclass
+class ShowSchemas:
+    pass
+
+
+@dataclass
+class ShowTables:
+    pass
+
+
+CatalogCommand = Union[
+    CreateDatabase,
+    CreateSchema,
+    CreateView,
+    RegisterTable,
+    Drop,
+    Grant,
+    ShowDatabases,
+    ShowSchemas,
+    ShowTables,
+]
+
+_REGISTER = re.compile(r"^register\b", re.IGNORECASE)
+_CATALOG_CREATE = re.compile(r"^create\s+(database|schema)\b", re.IGNORECASE)
+
+
+def _create_name(expression: exp.Create) -> str:
+    """Name for CREATE DATABASE/SCHEMA (stored differently in the AST)."""
+    target = expression.this
+
+    if isinstance(target, exp.Table):
+        # In the AST, CREATE SCHEMA keeps the name in args["db"], not in "this".
+        for key in ("this", "db"):
+            part = target.args.get(key)
+            if part is not None and part.name:
+                return part.name
+
+    name = getattr(target, "name", "")
+    if not name:
+        raise CommandError(f"cannot determine name in: {expression.sql()}")
+    return name
+
+
+def _location(expression: exp.Create) -> Optional[str]:
+    properties = expression.args.get("properties")
+    if not properties:
+        return None
+
+    for prop in properties.expressions:
+        if isinstance(prop, exp.LocationProperty):
+            return prop.this.this
+
+    return None
+
+
+def _show_target(expression: exp.Show) -> str:
+    target = expression.this
+    if isinstance(target, exp.Var):
+        return target.name.upper()
+    return str(target).upper()
+
+
+def _table_parts(table: exp.Table) -> list[str]:
+    return [
+        part.name
+        for part in (
+            table.args.get("catalog"),
+            table.args.get("db"),
+            table.this,
+        )
+        if part is not None
+    ]
+
+
+def _grant_command(expression: exp.Grant) -> Grant:
+    """GRANT <priv> ON [TABLE|SCHEMA|DATABASE] <object> TO user."""
+    securable = expression.args.get("securable")
+
+    if not isinstance(securable, exp.Table) or not isinstance(
+        securable.this, exp.Identifier
+    ):
+        raise CommandError(
+            "GRANT: expected GRANT <priv> ON [SCHEMA|DATABASE] <object> TO <user>"
+        )
+
+    raw_kind = expression.args.get("kind")
+    kind = "table"
+
+    if isinstance(raw_kind, str):
+        if raw_kind.upper() == "SCHEMA":
+            kind = "schema"
+        elif raw_kind.upper() == "DATABASE":
+            kind = "database"
+        elif raw_kind.upper() not in ("TABLE", ""):
+            raise CommandError(f"GRANT: unsupported object kind '{raw_kind}'")
+
+    parts = [
+        part.name
+        for part in (
+            securable.args.get("catalog"),
+            securable.args.get("db"),
+            securable.this,
+        )
+        if part is not None
+    ]
+
+    principals = expression.args.get("principals") or []
+    if len(principals) != 1:
+        raise CommandError("GRANT: exactly one user is supported")
+
+    principal = principals[0]
+    user = principal.this.name if isinstance(principal.this, exp.Identifier) else ""
+    if not user:
+        raise CommandError("GRANT: user name is required")
+
+    privileges = []
+    for item in expression.args.get("privileges") or []:
+        value = item.this
+        name = value.name if hasattr(value, "name") else str(value)
+        privileges.append(name.upper())
+
+    if not privileges:
+        raise CommandError("GRANT: at least one privilege is required")
+
+    return Grant(
+        parts=parts,
+        user=user,
+        privileges=privileges,
+        object_kind=kind,
+    )
+
+
+def parse_command(sql: str) -> Optional[CatalogCommand]:
+    """
+    A catalog command, or None for regular SQL.
+
+    CommandError is raised when the statement clearly looks like a catalog
+    command but cannot be parsed (for example `register table x` without FROM).
+    """
+    text = sql.strip().rstrip(";").strip()
+    if not text:
+        return None
+
+    try:
+        expression = sqlglot.parse_one(text, read=MdtpDuckDB)
+    except SqlglotError as exc:
+        if _REGISTER.match(text):
+            raise CommandError(
+                "REGISTER TABLE syntax: "
+                "REGISTER TABLE [db.]schema.name FROM '<folder>' [TAGS ('a', 'b')]"
+            ) from exc
+        if _CATALOG_CREATE.match(text):
+            raise CommandError(f"cannot parse catalog command: {exc}") from exc
+        return None
+
+    if isinstance(expression, RegisterTableExpression):
+        return RegisterTable(
+            parts=expression.parts,
+            location=expression.location,
+            tags=expression.tag_values,
+        )
+
+    if isinstance(expression, exp.Create):
+        kind = (expression.kind or "").upper()
+
+        if kind == "DATABASE":
+            return CreateDatabase(
+                name=_create_name(expression),
+                location=_location(expression),
+                if_not_exists=bool(expression.args.get("exists")),
+            )
+
+        if kind == "SCHEMA":
+            return CreateSchema(
+                name=_create_name(expression),
+                if_not_exists=bool(expression.args.get("exists")),
+            )
+
+        if kind == "TABLE":
+            properties = expression.args.get("properties")
+            is_external = bool(
+                properties
+                and any(
+                    isinstance(prop, exp.ExternalProperty)
+                    for prop in properties.expressions
+                )
+            )
+
+            if not is_external:
+                return None
+
+            target = expression.this
+            if not isinstance(target, exp.Table) or not isinstance(
+                target.this, exp.Identifier
+            ):
+                raise CommandError(
+                    "CREATE EXTERNAL TABLE syntax: "
+                    "CREATE EXTERNAL TABLE <name> "
+                    "STORED AS PARQUET LOCATION '<folder>'"
+                )
+
+            location = None
+            for prop in properties.expressions:
+                if isinstance(prop, exp.LocationProperty):
+                    location = prop.this.this
+
+                if isinstance(prop, exp.FileFormatProperty):
+                    fmt = getattr(prop.this, "name", str(prop.this))
+                    if fmt and fmt.lower() not in ("parquet", ""):
+                        raise CommandError(
+                            "CREATE EXTERNAL TABLE: only PARQUET is supported"
+                        )
+
+            if not location:
+                raise CommandError(
+                    "CREATE EXTERNAL TABLE: LOCATION '<folder>' is required"
+                )
+
+            return RegisterTable(
+                parts=_table_parts(target),
+                location=location,
+                tags=[],
+            )
+
+        if kind == "VIEW":
+            target = expression.this
+            if not isinstance(target, exp.Table) or expression.expression is None:
+                raise CommandError(
+                    "CREATE VIEW syntax: CREATE VIEW <name> AS SELECT ..."
+                )
+
+            return CreateView(
+                parts=_table_parts(target),
+                sql=expression.expression.sql(dialect=MdtpDuckDB),
+            )
+
+    if isinstance(expression, exp.Drop):
+        kind = (expression.kind or "").upper()
+
+        if kind not in ("TABLE", "VIEW"):
+            raise CommandError(f"DROP {kind} is not supported")
+
+        target = expression.this
+        if not isinstance(target, exp.Table) or not isinstance(
+            target.this, exp.Identifier
+        ):
+            raise CommandError(f"DROP {kind} syntax: DROP {kind} [db.]schema.name")
+
+        return Drop(
+            parts=_table_parts(target),
+            kind=kind.lower(),
+            if_exists=bool(expression.args.get("exists")),
+        )
+
+    if isinstance(expression, exp.Grant):
+        return _grant_command(expression)
+
+    if isinstance(expression, exp.Show):
+        what = _show_target(expression)
+        command = {
+            "DATABASES": ShowDatabases,
+            "SCHEMAS": ShowSchemas,
+            "TABLES": ShowTables,
+        }.get(what)
+        if command is not None:
+            return command()
+
+    return None

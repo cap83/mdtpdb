@@ -1,0 +1,30 @@
+services:
+  mdtpdb:
+    build: .
+    image: mdtpdb:dev
+    # Each session reserves 4 x 8 MiB of shared memory; the Docker default
+    # (/dev/shm = 64 MiB) is too small for more than one session.
+    shm_size: "1gb"
+    ports:
+      - "55432:5432"
+      - "58815:8815"
+    environment:
+      MDTPDB_USER: admin
+      MDTPDB_PASSWORD: secret
+    volumes:
+      - mdtpdb-data:/app/data
+    # Give the server time to close sessions and the catalog on SIGTERM.
+    stop_grace_period: 15s
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - tools/smoke_test.py
+        - grpc://127.0.0.1:8815
+      interval: 30s
+      timeout: 10s
+      retries: 3
+    restart: unless-stopped
+
+volumes:
+  mdtpdb-data:

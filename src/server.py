@@ -1,21 +1,61 @@
+"""
+MDTPDB server entry point.
+
+The server listens on two ports:
+
+- Postgres wire (`pg_port`) — user connections and queries;
+- Arrow Flight (`flight_port`) — data loading, service calls and (in the
+  future) exchange between nodes.
+
+The metadata catalog lives in a separate DuckDB database (`metadata_db`) and
+is the source of truth. User sessions are separate processes with their own
+DuckDB; the parent process only accepts connections and hands out sessions.
+"""
+
 import argparse
 import multiprocessing as mp
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 
-from mdtpdb.protocols.flight_server import MdtpFlightServer
-from mdtpdb.catalog.metadata import *
-from mdtpdb.catalog.duckdb_repository import *
-from mdtpdb.core.auth import hash_password
-from mdtpdb.core.config import ServerConfig, DEFAULT_CONFIG_PATH
-from mdtpdb.core.errors import StartupError
-from mdtpdb.core.paths import ensure_writable_dir
-from mdtpdb.core.logger import log
+import duckdb
 
-# for dump metadata
-import json
-from dataclasses import asdict
+from mdtpdb import __version__
+from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
+from mdtpdb.catalog.metadata import (
+    DEFAULT_SCHEMA,
+    DatabaseMetadata,
+    Metadata,
+    MetadataObject,
+    MetadataStore,
+    SchemaMetadata,
+    UserMetadata,
+)
+from mdtpdb.catalog.service import CatalogService
+from mdtpdb.core.resources import (
+    MIN_SESSION_MEMORY,
+    ResourceLimitError,
+    ResourceManager,
+    ResourceRequest,
+)
+from mdtpdb.core.sessions_view import execute_system_query
+from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
+from mdtpdb.storage.compaction import CompactionWorker
+from mdtpdb.catalog.template import (
+    CATALOG_SCHEMA_VERSION,
+    ensure_meta_table,
+    prepare_catalog,
+    read_schema_version,
+)
+from mdtpdb.core.auth import hash_password, verify_password
+from mdtpdb.core.config import DEFAULT_CONFIG_PATH, ServerConfig
+from mdtpdb.core.errors import StartupError
+from mdtpdb.core.logger import log
+from mdtpdb.core.paths import ensure_writable_dir
+from mdtpdb.protocols.flight_server import MdtpFlightServer
+from mdtpdb.protocols.pg_server import MdtpPostgresServer
 
 
 def parse_args(argv=None):
@@ -35,17 +75,46 @@ def parse_args(argv=None):
 
 class MdtpServer:
 
-    def __init__(self, config: ServerConfig):
+    def __init__(self, config: ServerConfig) -> None:
         self.config = config
 
         self.manager = mp.Manager()
         self.metadata_store = MetadataStore(self.manager)
+        self._lock = threading.RLock()
+        self._auth_open_warned = False
+
+        self.resource_manager = ResourceManager(config.sessions)
+        resources = self.resource_manager.snapshot()
+        log.info(
+            "resources: %d CPU, %s RAM, max sessions=%d, shares=%d "
+            "(%s / %d thread(s) each)",
+            resources["total_cpus"],
+            resources["total_memory_human"],
+            resources["max_sessions"],
+            resources["resource_shares"],
+            resources["memory_per_share_human"],
+            resources["threads_per_share"],
+        )
 
         metadata_path = Path(config.metadata_db)
         ensure_writable_dir(
             metadata_path.parent or Path("."),
             "metadata database directory",
         )
+
+        # Starting from scratch: an empty catalog is copied from the template.
+        if prepare_catalog(config.metadata_db, config.metadata_template):
+            log.info(
+                "catalog: created '%s' from template '%s'",
+                config.metadata_db,
+                config.metadata_template,
+            )
+        elif not metadata_path.exists():
+            log.warning(
+                "catalog: template '%s' not found, creating empty catalog at '%s'",
+                config.metadata_template,
+                config.metadata_db,
+            )
 
         try:
             self.conn = duckdb.connect(config.metadata_db)
@@ -54,71 +123,460 @@ class MdtpServer:
                 f"Cannot open metadata database '{config.metadata_db}': {e}"
             ) from e
 
-        # First run (or after a new metadata field was added): make sure
-        # the catalog tables exist, without touching data already there.
-        DuckDBMetadataRepository.ensure_catalog_db(self.conn)
+        # First run (or a new field in the dataclass): bring the catalog
+        # schema up to date non-destructively, without touching the data.
+        created, altered = DuckDBMetadataRepository.ensure_catalog_db(self.conn)
+        ensure_meta_table(self.conn)
+        if created:
+            log.info("catalog: created tables %s", ", ".join(created))
+        if altered:
+            log.info("catalog: added columns %s", ", ".join(altered))
 
+        version = read_schema_version(self.conn)
+        if version > CATALOG_SCHEMA_VERSION:
+            raise StartupError(
+                f"Catalog schema version {version} is newer than supported "
+                f"{CATALOG_SCHEMA_VERSION}: upgrade mdtpdb"
+            )
+
+        self.repository = DuckDBMetadataRepository(self.conn)
         self.load_metadata()
         self.bootstrap_from_env()
         self.refresh_metadata()
 
-        self.flight_server = MdtpFlightServer(
-            self, f"grpc://{config.host}:{config.port}"
+        self.catalog = CatalogService(
+            self.repository,
+            self.refresh_metadata,
+            default_database=config.default_db_name,
+            default_schema=DEFAULT_SCHEMA,
         )
 
-    def load_metadata(self):
-        DuckDBMetadataRepository(self.conn).load()
+        self.compaction = CompactionWorker(
+            self.catalog,
+            self.snapshot,
+            config.compaction,
+        )
 
-    def bootstrap_from_env(self):
+        try:
+            self.flight_server = MdtpFlightServer(self, config.flight_location)
+        except (OSError, RuntimeError) as e:
+            raise StartupError(
+                f"Cannot start flight server on {config.flight_location}: {e}"
+            ) from e
+
+        try:
+            self.pg_server = MdtpPostgresServer(self, config.host, config.pg_port)
+        except Exception as e:
+            raise StartupError(
+                f"Cannot start postgres wire server on "
+                f"{config.host}:{config.pg_port}: {e}"
+            ) from e
+
+        self._flight_thread = threading.Thread(
+            target=self._serve_flight,
+            name="mdtpdb-flight",
+            daemon=True,
+        )
+        self._stopped = threading.Event()
+
+        self._stats_lock = threading.Lock()
+        self.stats = {"queries": 0, "errors": 0, "started_at": time.time()}
+
+    # --- properties -------------------------------------------------------
+
+    @property
+    def flight_client_location(self) -> str:
+        """Address that the PG frontend uses to reach its own Flight server."""
+        return f"grpc://127.0.0.1:{self.config.flight_port}"
+
+    # --- metadata ---------------------------------------------------------
+
+    def load_metadata(self) -> None:
+        self.metadata = self.repository.load()
+
+    def refresh_metadata(self) -> None:
+        """Reload the catalog from the DB and publish a snapshot for sessions."""
+        with self._lock:
+            self.metadata = self.repository.load()
+            version = self.metadata_store.publish(self.metadata)
+
+        log.info(
+            "catalog: %d database(s), snapshot version %d",
+            len(self.metadata.databases),
+            version,
+        )
+
+    def users_configured(self) -> bool:
+        with self._lock:
+            return bool(self.metadata.users) if self.metadata else False
+
+    def is_superuser(self, user: str | None) -> bool:
+        if not user or not self.metadata:
+            return False
+
+        with self._lock:
+            return any(
+                candidate.is_superuser
+                and candidate.name.lower() == user.lower()
+                for candidate in self.metadata.users
+            )
+
+    def authenticate(self, user: str, password: str) -> bool:
         """
-        Per-run bootstrap, read from the environment (not the YAML config -
-        this is meant for things like container env vars / secrets, the
-        same role POSTGRES_DB / POSTGRES_USER / POSTGRES_PASSWORD / PGDATA
-        play for the official Postgres image):
+        Check login/password against the user catalog.
+
+        While the catalog has no users, login is open: otherwise a fresh
+        server could not be connected to at all. Once a user is
+        created (for example via MDTPDB_USER), password verification turns on.
+        """
+        with self._lock:
+            catalog = MetadataObject.catalog
+            if catalog is None:
+                return False
+
+            users = catalog.get_all(UserMetadata)
+            if not users:
+                if not self._auth_open_warned:
+                    log.warning(
+                        "catalog: no users configured — authentication is open; "
+                        "set MDTPDB_USER/MDTPDB_PASSWORD to enable passwords"
+                    )
+                    self._auth_open_warned = True
+                return True
+
+            for candidate in users:
+                if candidate.name != user:
+                    continue
+                if candidate.password_hash is None:
+                    return True
+                return verify_password(password or "", candidate.password_hash)
+
+        return False
+
+    # --- state and health ------------------------------------------------
+
+    def snapshot(self):
+        """Current catalog snapshot (read by the PG catalog and health)."""
+        return self.metadata
+
+    def record_query(self) -> None:
+        with self._stats_lock:
+            self.stats["queries"] += 1
+
+    def record_error(self) -> None:
+        with self._stats_lock:
+            self.stats["errors"] += 1
+
+    def health(self) -> dict:
+        with self._stats_lock:
+            started_at = self.stats["started_at"]
+            queries = self.stats["queries"]
+            errors = self.stats["errors"]
+
+        sessions = (
+            len(self.flight_server.workers)
+            if getattr(self, "flight_server", None) is not None
+            else 0
+        )
+
+        compaction = (
+            self.compaction.stats_snapshot()
+            if getattr(self, "compaction", None) is not None
+            else {}
+        )
+
+        return {
+            "status": "ok",
+            "version": __version__,
+            "uptime_seconds": round(time.time() - started_at, 3),
+            "sessions": sessions,
+            "catalog_snapshot": self.metadata_store.version,
+            "databases": len(self.metadata.databases) if self.metadata else 0,
+            "queries": queries,
+            "errors": errors,
+            "compaction": compaction,
+            "resources": self.resources_snapshot(),
+        }
+
+    def sessions_snapshot(self, user: str | None = None):
+        """
+        Snapshot of sessions and their I/O metrics.
+
+        A regular user sees only their own sessions, a superuser sees all.
+        """
+        flight_server = getattr(self, "flight_server", None)
+        if flight_server is None:
+            return [], []
+
+        with flight_server.lock:
+            workers = list(flight_server.workers.values())
+
+        sessions = []
+        metrics = []
+
+        for worker in workers:
+            status = worker.status()
+
+            if user and not self.is_superuser(user):
+                if (status["user_name"] or "").lower() != user.lower():
+                    continue
+
+            sessions.append(
+                {
+                    "session_id": status["session_id"],
+                    "user_name": status["user_name"],
+                    "database_name": status["database_name"],
+                    "schema_name": status["schema_name"],
+                    "client": status["client"],
+                    "started_at": status["started_at"],
+                    "state": status["state"],
+                    "current_query": status["current_query"],
+                    "last_query": status["last_query"],
+                    "queries": status["queries"],
+                    "memory_limit_bytes": status["memory_limit_bytes"],
+                    "threads": status["threads"],
+                    "resource_mode": status["resource_mode"],
+                    "requested_memory_bytes": status["requested_memory_bytes"],
+                    "requested_threads": status["requested_threads"],
+                    "current_query_started_at": status["current_query_started_at"],
+                }
+            )
+            metrics.append(
+                {"session_id": status["session_id"], **status["io"]}
+            )
+
+        return sessions, metrics
+
+    def resources_snapshot(self) -> dict:
+        """Resource plan plus current load (for mdtpdb.resources and health)."""
+        snapshot = dict(self.resource_manager.snapshot())
+
+        flight_server = getattr(self, "flight_server", None)
+        active_sessions = 0
+        active_queries = 0
+
+        if flight_server is not None:
+            with flight_server.lock:
+                workers = list(flight_server.workers.values())
+
+            active_sessions = len(workers)
+            active_queries = sum(
+                1 for worker in workers if worker.status()["state"] == "running"
+            )
+
+        snapshot["active_sessions"] = active_sessions
+        snapshot["active_queries"] = active_queries
+        return snapshot
+
+    def assign_session_resources(self, worker) -> dict:
+        """Assign limits before a query (share / OS / user request)."""
+        flight_server = getattr(self, "flight_server", None)
+        if flight_server is None:
+            return {}
+
+        with flight_server.lock:
+            workers = list(flight_server.workers.values())
+
+        active = 1
+        for other in workers:
+            if other is worker:
+                continue
+            if other.status()["state"] == "running":
+                active += 1
+
+        limits = self.resource_manager.limits_for(
+            active,
+            worker.session.requested_memory_bytes,
+            worker.session.requested_threads,
+        )
+
+        worker.set_effective_resources(
+            limits.memory_bytes,
+            limits.threads,
+            limits.mode,
+        )
+
+        return {
+            "memory_limit_bytes": limits.memory_bytes,
+            "threads": limits.threads,
+            "resource_mode": limits.mode,
+            "active_queries": active,
+        }
+
+    def apply_session_resources(
+        self,
+        session_id: str,
+        user: str | None,
+        request: ResourceRequest,
+    ) -> dict:
+        """Give a session more resources (RESOURCE privilege or superuser)."""
+        flight_server = getattr(self, "flight_server", None)
+        worker = None
+
+        if flight_server is not None:
+            with flight_server.lock:
+                worker = flight_server.workers.get(session_id)
+
+        if worker is None:
+            raise RuntimeError("session not found")
+
+        database_name = worker.session.current_db or self.config.default_db_name
+        metadata = Metadata.get()
+        database = metadata.get_database(database_name)
+
+        if database is None:
+            raise RewriteError(f"database '{database_name}' not found", "3D000")
+
+        # Permission to request resources is CONNECT on the database (or ALL/superuser).
+        checker = PermissionChecker(metadata, user)
+        checker.check(("CONNECT",), database)
+
+        plan = self.resource_manager.plan
+
+        if request.memory_bytes is not None:
+            if request.memory_bytes < MIN_SESSION_MEMORY:
+                raise ResourceLimitError(
+                    f"memory must be at least "
+                    f"{MIN_SESSION_MEMORY // (1024 * 1024)} MiB"
+                )
+            if (
+                plan.total_memory_bytes
+                and request.memory_bytes > plan.total_memory_bytes
+            ):
+                raise ResourceLimitError(
+                    "memory request exceeds total server memory"
+                )
+
+        if request.threads is not None:
+            if not 1 <= request.threads <= plan.total_cpus:
+                raise ResourceLimitError(
+                    f"threads must be in 1..{plan.total_cpus}"
+                )
+
+        worker.set_requested_resources(
+            request.memory_bytes,
+            request.threads,
+            clear_memory=request.clear_memory,
+            clear_threads=request.clear_threads,
+        )
+
+        self.assign_session_resources(worker)
+        status = worker.status()
+
+        return {
+            "memory_limit_bytes": status["memory_limit_bytes"],
+            "threads": status["threads"],
+            "resource_mode": status["resource_mode"],
+            "requested_memory_bytes": status["requested_memory_bytes"],
+            "requested_threads": status["requested_threads"],
+        }
+
+    def system_query(self, sql: str, user: str | None = None):
+        """Query against the mdtpdb.* system tables."""
+        sessions, metrics = self.sessions_snapshot(user)
+        return execute_system_query(
+            sql,
+            sessions,
+            metrics,
+            [self.resources_snapshot()],
+        )
+
+    def ingest_table(self, payload: dict, data, user: str | None = None) -> dict:
+        """Load a table via Flight: parquet + registration in the catalog."""
+        name = (payload.get("table") or "").strip()
+        if not name:
+            raise ValueError("do_put: 'table' is required")
+
+        mode = (payload.get("mode") or "append").lower()
+        if mode not in ("append", "overwrite"):
+            raise ValueError("do_put: mode must be 'append' or 'overwrite'")
+
+        database = payload.get("database") or None
+        schema = payload.get("schema") or None
+
+        if database and schema:
+            parts = [database, schema, name]
+        elif schema:
+            parts = [schema, name]
+        else:
+            parts = [name]
+
+        return self.catalog.ingest(
+            parts,
+            data,
+            database_hint=database,
+            user=user,
+            mode=mode,
+        )
+
+    def compact(self, payload: dict) -> dict:
+        """Manual compaction run (Flight action `compact`)."""
+        return self.compaction.compact(
+            database=payload.get("database") or None,
+            schema=payload.get("schema") or None,
+            table=payload.get("table") or None,
+            force=bool(payload.get("force", True)),
+        )
+
+    def bootstrap_from_env(self) -> None:
+        """
+        One-time bootstrap from environment variables (not from YAML — this is
+        the POSTGRES_* role in the official image):
 
         MDTPDB_DB_PATH / MDTPDB_DB_NAME
-            Together they provision a new user database on first startup:
-            MDTPDB_DB_PATH is where its data lives on disk (like PGDATA),
-            MDTPDB_DB_NAME is its logical name in the catalog (like
-            POSTGRES_DB). Both must be set together; if the database
-            already exists in the catalog, this is a no-op.
+            Together they create a new database in the catalog: the path on disk
+            and the name. If the database already exists, it does nothing.
+            If they are not set, an empty catalog gets the default database
+            from the config (default_db_name / default_db_path).
 
         MDTPDB_USER / MDTPDB_PASSWORD
-            Provisions/updates a catalog user with a hashed password.
-            Independent of MDTPDB_DB_PATH/MDTPDB_DB_NAME.
+            Create a catalog user, or update the existing one,
+            storing the password hash.
 
-        Note: login() doesn't check this password yet - this only
-        provisions/updates the catalog records.
+        MDTPDB_SUPERUSER
+            If set (1/true/yes/on), the user from MDTPDB_USER becomes a
+            superuser. Needed for manual compaction when the catalog has users.
         """
-        db_path = os.environ.get("MDTPDB_DB_PATH")
-        db_name = os.environ.get("MDTPDB_DB_NAME")
+        env_path = os.environ.get("MDTPDB_DB_PATH")
+        env_name = os.environ.get("MDTPDB_DB_NAME")
         user_name = os.environ.get("MDTPDB_USER")
         password = os.environ.get("MDTPDB_PASSWORD")
 
+        raw_superuser = os.environ.get("MDTPDB_SUPERUSER")
+        superuser = None
+        if raw_superuser is not None:
+            superuser = raw_superuser.strip().lower() in ("1", "true", "yes", "on")
+
+        if bool(env_name) != bool(env_path):
+            log.warning(
+                "MDTPDB_DB_NAME and MDTPDB_DB_PATH must be set together; "
+                "falling back to configured defaults"
+            )
+
+        explicit = bool(env_name and env_path)
+        db_name = env_name or self.config.default_db_name
+        db_path = env_path or self.config.default_db_path
+
         md = Metadata.get()
+        catalog = MetadataObject.catalog
         changed = False
 
-        if db_path or db_name:
-            if not (db_path and db_name):
-                log.warning(
-                    "MDTPDB_DB_PATH and MDTPDB_DB_NAME must be set "
-                    "together; skipping database bootstrap"
-                )
-            elif md.get_database(db_name) is None:
-                ensure_writable_dir(
-                    db_path, f"data directory for database '{db_name}'"
-                )
-
-                db = DatabaseMetadata(name=db_name, location=db_path)
-                md.add_database(db)
-
-                log.info("Bootstrapped database '%s' at '%s'", db_name, db_path)
-                changed = True
+        # The database is created if the catalog is empty (first run) or if it
+        # was explicitly requested via env. Otherwise the catalog is untouched.
+        if md.get_database(db_name) is None and (explicit or not md.databases):
+            ensure_writable_dir(
+                db_path, f"data directory for database '{db_name}'"
+            )
+            db = md.add_database(DatabaseMetadata(name=db_name, location=db_path))
+            db.add_schema(SchemaMetadata(database_id=0, name=DEFAULT_SCHEMA))
+            log.info("catalog: bootstrapped database '%s' at '%s'", db_name, db_path)
+            changed = True
 
         if user_name:
             user = next(
                 (
-                    u for u in MetadataObject.catalog.get_all(UserMetadata)
+                    u
+                    for u in catalog.get_all(UserMetadata)
                     if u.name == user_name
                 ),
                 None,
@@ -131,57 +589,99 @@ class MdtpServer:
                         "skipping user creation"
                     )
                 else:
-                    UserMetadata(name=user_name, password_hash=hash_password(password))
-                    log.info("Bootstrapped user '%s'", user_name)
+                    UserMetadata(
+                        name=user_name,
+                        password_hash=hash_password(password),
+                        is_superuser=bool(superuser),
+                    )
+                    log.info("catalog: bootstrapped user '%s'", user_name)
                     changed = True
-            elif password:
-                user.password_hash = hash_password(password)
-                log.info("Updated password for user '%s'", user_name)
-                changed = True
+            else:
+                if password:
+                    user.password_hash = hash_password(password)
+                    log.info("catalog: updated password for user '%s'", user_name)
+                    changed = True
+
+                if superuser is not None and user.is_superuser != superuser:
+                    user.is_superuser = superuser
+                    log.info(
+                        "catalog: superuser=%s for user '%s'",
+                        superuser,
+                        user_name,
+                    )
+                    changed = True
 
         if changed:
-            DuckDBMetadataRepository(self.conn).save(md)
+            self.repository.save(md)
 
-    def refresh_metadata(self):
-        rep = DuckDBMetadataRepository(self.conn)
-        rep.load()
-        md = Metadata.get()
+    # --- startup ----------------------------------------------------------
 
-        s = json.dumps(
-            asdict(md),
-            indent=2,
-            ensure_ascii=False
+    def _serve_flight(self) -> None:
+        try:
+            self.flight_server.serve()
+        except Exception:
+            log.exception("flight: server loop stopped unexpectedly")
+
+    def run(self) -> None:
+        log.info(
+            "mdtpdb: catalog=%s, postgres=%s:%d, flight=%s:%d",
+            self.config.metadata_db,
+            self.config.host,
+            self.config.pg_port,
+            self.config.host,
+            self.config.flight_port,
         )
 
-        print(s)
+        if self.config.compaction.enabled:
+            self.compaction.start()
 
-        self.metadata_store.publish(md)
+        self._flight_thread.start()
 
-    def run(self):
-        self.flight_server.serve()
+        try:
+            self.pg_server.serve()
+        except KeyboardInterrupt:
+            log.info("mdtpdb: interrupted")
+        finally:
+            self.stop()
+
+    def stop(self) -> None:
+        if self._stopped.is_set():
+            return
+        self._stopped.set()
+
+        log.info("mdtpdb: shutting down")
+
+        self.compaction.stop()
+        self.compaction.join(timeout=5)
+
+        try:
+            self.flight_server.shutdown()
+        except Exception:
+            log.exception("flight: shutdown failed")
+
+        self._flight_thread.join(timeout=5)
+        try:
+            self.conn.close()
+        except Exception:
+            pass
 
 
-def main(argv=None):
+def main(argv=None) -> int:
     args = parse_args(argv)
 
     try:
         config = ServerConfig.load(args.config)
-
-        print("Server init...")
         server = MdtpServer(config)
     except StartupError as e:
         log.error("Startup failed: %s", e)
         return 1
     except OSError as e:
-        # Anything filesystem-related that wasn't already wrapped into
-        # a StartupError - still fail with a clean message, not a
-        # traceback.
+        # Any file error not wrapped in StartupError is also reported without a
+        # traceback, but with a return code.
         log.error("Startup failed: %s", e)
         return 1
 
-    print("Try run flight...")
     server.run()
-
     return 0
 
 
