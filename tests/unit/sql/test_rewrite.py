@@ -97,10 +97,12 @@ def test_join_rewrites_every_table():
     assert "read_parquet('c:/data/customers')" in sql.lower()
 
 
-def test_ctas_keeps_target_and_rewrites_source():
+def test_ctas_persists_target_and_rewrites_source():
     sql = rewritten("create temp table t as select * from orders")
 
-    assert sql.upper().startswith("CREATE TEMPORARY TABLE T AS")
+    # TEMP is dropped: the table is stored in the per-session DuckDB file.
+    assert sql.upper().startswith("CREATE TABLE T AS")
+    assert "TEMPORARY" not in sql.upper()
     assert "read_parquet('c:/data/orders')" in sql.lower()
 
 

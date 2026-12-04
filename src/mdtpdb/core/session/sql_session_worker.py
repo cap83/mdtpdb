@@ -3,10 +3,12 @@ from mdtpdb.core.session.sql_session import SQLSession
 import multiprocessing as mp
 from multiprocessing import shared_memory
 import os
+import shutil
 import struct
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 import duckdb
 import pyarrow as pa
 import pyarrow.flight as flight
@@ -28,6 +30,7 @@ class SQLSessionWorker:
         client: str | None = None,
         memory_limit_bytes: int = 0,
         threads: int = 0,
+        sessions_dir: str | None = None,
     ):
         self.session = SQLSession(
             user=user,
@@ -38,11 +41,8 @@ class SQLSessionWorker:
             threads=threads,
         )
         self.pending = {}
+        self.store = store
         self.ctx = mp.get_context("spawn")
-        self.shm = shared_memory.SharedMemory(create=True, name=self.session.session_id, size=SLOT_SIZE * SLOTS)
-        self.empty_queue = self.ctx.Queue()
-        self.ready_queue = self.ctx.Queue()
-        self.command_queue = self.ctx.Queue()
 
         # Session process I/O counters (updated by the child process).
         self.io_read = self.ctx.Value("Q", 0)
@@ -59,14 +59,47 @@ class SQLSessionWorker:
         self.query_running = self.ctx.Value("i", 0)
 
         self._status_lock = threading.Lock()
+        self._lifecycle_lock = threading.RLock()
         self.state = "idle"
         self.current_query: str | None = None
         self.last_query: str | None = None
         self.current_query_started_at: float | None = None
         self.queries = 0
+        self.last_activity = time.monotonic()
 
-        for i in range(SLOTS):
-            self.empty_queue.put(i)
+        # Temporary tables live in a per-session DuckDB file, so the child
+        # process can be closed and reopened without losing them.
+        self.session_dir = (
+            Path(sessions_dir or "data/sessions") / self.session.session_id
+        )
+        self.session_dir.mkdir(parents=True, exist_ok=True)
+        self.db_path = (self.session_dir / "session.duckdb").resolve()
+
+        self.worker = None
+        self.shm = None
+        self.empty_queue = None
+        self.ready_queue = None
+        self.command_queue = None
+        self._start_process()
+
+    # --- process lifecycle ------------------------------------------------
+
+    def _start_process(self) -> None:
+        # A suspend sets the event to unwind the old child; it must not cancel
+        # the first query in the reopened session.
+        self.cancel_event.clear()
+
+        self.shm = shared_memory.SharedMemory(
+            create=True,
+            name=self.session.session_id,
+            size=SLOT_SIZE * SLOTS,
+        )
+        self.empty_queue = self.ctx.Queue()
+        self.ready_queue = self.ctx.Queue()
+        self.command_queue = self.ctx.Queue()
+
+        for slot in range(SLOTS):
+            self.empty_queue.put(slot)
 
         self.worker = self.ctx.Process(
             target=self.in_process_executor,
@@ -75,33 +108,69 @@ class SQLSessionWorker:
                 self.command_queue,
                 self.empty_queue,
                 self.ready_queue,
-                store,
+                self.store,
                 self.session.user,
                 self.session.current_db,
                 self.session.current_schema,
+                str(self.db_path),
             ),
         )
 
         self.worker.start()
 
-    def close(self) -> None:
-        """Stop the session process and release shared memory."""
-        try:
-            if self.worker.is_alive():
-                # Let a running query unwind before asking the loop to stop.
-                self.cancel_event.set()
-                self.command_queue.put(None)
-                self.worker.join(timeout=2)
-        finally:
-            if self.worker.is_alive():
-                self.worker.terminate()
-                self.worker.join(timeout=2)
+    def _stop_process(self) -> None:
+        worker = self.worker
+        if worker is not None and worker.is_alive():
+            # Let a running query unwind before asking the loop to stop.
+            self.cancel_event.set()
+            self.command_queue.put(None)
+            worker.join(timeout=3)
 
+            if worker.is_alive():
+                worker.terminate()
+                worker.join(timeout=2)
+
+        self.worker = None
+        self.pending.clear()
+
+        if self.shm is not None:
             self.shm.close()
             try:
                 self.shm.unlink()
             except FileNotFoundError:
                 pass
+
+        self.shm = None
+        self.empty_queue = None
+        self.ready_queue = None
+        self.command_queue = None
+
+    def ensure_started(self) -> None:
+        """Start the child process if it was suspended."""
+        with self._lifecycle_lock:
+            if self.worker is not None and self.worker.is_alive():
+                return
+            self._start_process()
+
+    def is_started(self) -> bool:
+        return self.worker is not None and self.worker.is_alive()
+
+    def suspend(self) -> bool:
+        """Close the child process, keeping the session DuckDB file."""
+        with self._lifecycle_lock:
+            if not self.is_started():
+                return False
+            if self.state != "idle":
+                return False
+
+            self._stop_process()
+            return True
+
+    def close(self) -> None:
+        """Stop the session process and remove its temporary database."""
+        with self._lifecycle_lock:
+            self._stop_process()
+            shutil.rmtree(self.session_dir, ignore_errors=True)
 
     # --- session status ---------------------------------------------------
 
@@ -121,11 +190,15 @@ class SQLSessionWorker:
         The result never passes through the parent: the child writes a
         temporary parquet file and atomically renames it. Returns row count.
         """
-        self.begin_query(select_sql)
-        try:
+        with self._lifecycle_lock:
+            if self.worker is None or not self.worker.is_alive():
+                self._start_process()
+            self.begin_query(select_sql)
             self.command_queue.put(
                 ("export", select_sql, temp_path, final_path)
             )
+
+        try:
             response = self.ready_queue.get()
 
             if isinstance(response, tuple) and response[0] == "exported":
@@ -142,6 +215,7 @@ class SQLSessionWorker:
             self.state = "running"
             self.current_query = sql
             self.current_query_started_at = time.time()
+            self.last_activity = time.monotonic()
             self.queries += 1
 
     def end_query(self) -> None:
@@ -150,6 +224,7 @@ class SQLSessionWorker:
             self.last_query = self.current_query
             self.current_query = None
             self.current_query_started_at = None
+            self.last_activity = time.monotonic()
 
     def set_effective_resources(
         self,
@@ -271,8 +346,11 @@ class SQLSessionWorker:
         return schema, flight.GeneratorStream(schema, generator())
 
     def exec_sql(self, command):
-        self.begin_query(command)
-        self.command_queue.put(command)
+        with self._lifecycle_lock:
+            if self.worker is None or not self.worker.is_alive():
+                self._start_process()
+            self.begin_query(command)
+            self.command_queue.put(command)
 
     def _publish_io(self) -> None:
         """Update shared I/O counters (called in the child process)."""
@@ -286,22 +364,25 @@ class SQLSessionWorker:
         self.io_write_ops.value = stats["write_ops"]
 
     def __getstate__(self):
-        """The process and the lock must not be serialized into the child."""
+        """Locks and the process must not be serialized into the child."""
         state = self.__dict__.copy()
         state.pop("worker", None)
         state.pop("_status_lock", None)
+        state.pop("_lifecycle_lock", None)
         return state
 
     def __setstate__(self, state):
         self.__dict__.update(state)
         self._status_lock = threading.Lock()
+        self._lifecycle_lock = threading.RLock()
 
     def _temp_tables(self, conn) -> set[str]:
-        """Names of this session's temporary tables."""
+        """Names of tables in the per-session DuckDB file."""
         try:
             rows = conn.execute(
                 "SELECT table_name FROM duckdb_tables() "
-                "WHERE database_name = 'temp'"
+                "WHERE database_name = current_database() "
+                "AND schema_name = 'main'"
             ).fetchall()
         except Exception:
             return set()
@@ -318,12 +399,13 @@ class SQLSessionWorker:
         user,
         database,
         schema,
+        db_path,
     ):
         context = SessionContext(user=user, database=database, schema=schema)
         mc = MetadataCache(store)
 
         shm = shared_memory.SharedMemory(name=shm_name)
-        conn = duckdb.connect(database=':memory:')
+        conn = duckdb.connect(database=db_path)
 
         # Never autoload/autoinstall DuckDB extensions on function use: an
         # unknown name (sqlite_scan, read_xlsx, ...) could otherwise pull in

@@ -63,6 +63,8 @@ cd C:\code\mdtpdb
 | `sessions.resource_shares` | `5` | на сколько долей делятся ресурсы |
 | `sessions.memory_per_session_mb` | `0` | фиксированный размер доли в МБ (0 = авто) |
 | `sessions.threads_per_session` | `0` | ядер на долю (0 = авто) |
+| `sessions.idle_timeout_seconds` | `900` | закрыть процесс сессии после простоя (0 = никогда) |
+| `sessions.storage_dir` | `data/sessions` | каталог DuckDB-файлов сессий |
 
 Переменные окружения (разовый bootstrap, не для постоянной настройки):
 
@@ -233,6 +235,9 @@ CREATE TEMP TABLE top AS SELECT * FROM events ORDER BY amount DESC LIMIT 10;
 SELECT * FROM top;
 ```
 
+Временные таблицы хранятся в DuckDB-файле сессии, поэтому переживают
+приостановку процесса по простою (см. раздел 10).
+
 Таблицы каталога прозрачно заменяются на чтение parquet — пути и файлы
 пользователю знать не нужно.
 
@@ -358,6 +363,18 @@ Windows `GetProcessIoCounters`, Linux `/proc/self/io`).
 Права: обычный пользователь видит только свои сессии, суперпользователь — все.
 Долгий запрос не блокирует мониторинг: запросы разных подключений
 обрабатываются параллельно.
+
+### Приостановка простаивающих сессий
+
+Временные таблицы сессии хранятся в отдельном DuckDB-файле
+`<sessions.storage_dir>/<session_id>/session.duckdb`. Если сессия не
+выполняла запросов дольше `sessions.idle_timeout_seconds` (по умолчанию
+900 секунд, `0` — не приостанавливать), процесс сессии закрывается и
+освобождает память. При следующем запросе процесс открывается заново,
+файл переоткрывается — временные таблицы остаются на месте.
+
+При выходе клиента каталог сессии удаляется; каталоги, оставшиеся после
+падения сервера, удаляются при старте и периодической уборкой.
 
 ### Остановка запроса
 
@@ -493,6 +510,8 @@ Default file: `config/server.yaml` (override with `--config <file>` or the
 | `sessions.resource_shares` | `5` | how many shares resources are split into |
 | `sessions.memory_per_session_mb` | `0` | fixed share size in MB (0 = auto) |
 | `sessions.threads_per_session` | `0` | threads per share (0 = auto) |
+| `sessions.idle_timeout_seconds` | `900` | close an idle session process after this time (0 = never) |
+| `sessions.storage_dir` | `data/sessions` | directory for per-session DuckDB files |
 
 Environment variables (one-shot bootstrap, not ongoing configuration):
 
@@ -664,6 +683,9 @@ CREATE TEMP TABLE top AS SELECT * FROM events ORDER BY amount DESC LIMIT 10;
 SELECT * FROM top;
 ```
 
+Temporary tables are stored in the session's DuckDB file, so they survive
+process suspension after idle time (see section 10).
+
 Catalog tables are transparently replaced with parquet reads — you never need to
 know file paths.
 
@@ -788,6 +810,18 @@ Windows `GetProcessIoCounters`, Linux `/proc/self/io`).
 Permissions: a regular user sees only their own sessions, a superuser sees all.
 A long query does not block monitoring: queries from different connections are
 processed in parallel.
+
+### Suspending idle sessions
+
+Temporary tables live in a separate DuckDB file
+`<sessions.storage_dir>/<session_id>/session.duckdb`. If a session has not run
+a query for longer than `sessions.idle_timeout_seconds` (900 seconds by
+default, `0` disables suspension), its process is closed and its memory is
+released. The next query starts a new process and reopens the file; temporary
+tables are still there.
+
+The session directory is removed when the client disconnects. Directories left
+behind by a crash are removed on server start and by periodic cleanup.
 
 ### Cancelling a query
 

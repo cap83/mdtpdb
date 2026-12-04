@@ -24,6 +24,7 @@ from sqlglot import exp
 
 from mdtpdb.catalog.commands import (
     CommandError,
+    Drop,
     parse_command,
     parse_create_table_as,
 )
@@ -264,7 +265,7 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         # Catalog commands run in the parent process: it owns the
         # catalog and publishes a new snapshot after a change.
         if command is not None:
-            self._handle_catalog(command, callback)
+            self._handle_catalog(command, callback, sql=sql)
             return
 
         # `CREATE TABLE ... AS SELECT` promotes a session result (often a
@@ -330,7 +331,12 @@ class MdtpPostgresConnection(riffq.BaseConnection):
 
         self.send_reader(reader, callback)
 
-    def _handle_catalog(self, command, callback: Callable[..., None]) -> None:
+    def _handle_catalog(
+        self,
+        command,
+        callback: Callable[..., None],
+        sql: str | None = None,
+    ) -> None:
         try:
             table = self.server.catalog.execute(
                 command,
@@ -338,6 +344,28 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                 user=self.user,
             )
         except CatalogError as exc:
+            message = str(exc).lower()
+            missing = "not found" in message or "does not exist" in message
+
+            # A temporary table lives in the session database, not in the
+            # catalog: let the session process handle its DROP.
+            if (
+                sql is not None
+                and isinstance(command, Drop)
+                and command.kind == "table"
+                and missing
+            ):
+                try:
+                    reader = self._reader(sql)
+                except Exception as inner:
+                    self.server.record_error()
+                    code, text = _split_sqlstate(_first_line(inner))
+                    callback(("ERROR", code, text), is_error=True)
+                    return
+
+                self.send_reader(reader, callback)
+                return
+
             log.info("pg: catalog command failed: %s", exc)
             self.server.record_error()
             callback(("ERROR", "XX000", str(exc)), is_error=True)

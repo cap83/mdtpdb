@@ -91,6 +91,7 @@ class MdtpFlightServer(flight.FlightServerBase):
                 client=payload.get("client"),
                 memory_limit_bytes=plan.memory_per_share_bytes,
                 threads=plan.threads_per_share,
+                sessions_dir=str(self.server.sessions_dir),
             )
 
             with self.lock:

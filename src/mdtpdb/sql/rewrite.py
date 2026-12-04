@@ -445,6 +445,38 @@ def _check_functions(expression: exp.Expression) -> None:
             )
 
 
+def _persist_temp_create(expression: exp.Expression) -> None:
+    """
+    Turn `CREATE TEMP TABLE` into a regular table in the session database.
+
+    Temporary tables live in a per-session DuckDB file, so the process can be
+    closed on idle and reopened with the same tables.
+    """
+    if not isinstance(expression, exp.Create):
+        return
+    if (expression.kind or "").upper() != "TABLE":
+        return
+
+    properties = expression.args.get("properties")
+    if not properties:
+        return
+
+    expressions = properties.expressions
+    kept = [
+        prop
+        for prop in expressions
+        if not isinstance(prop, exp.TemporaryProperty)
+    ]
+    if len(kept) == len(expressions):
+        return
+
+    expression.set(
+        "properties",
+        exp.Properties(expressions=kept) if kept else None,
+    )
+    expression.meta["mdtpdb_temp_table"] = True
+
+
 def _check_statement(expression: exp.Expression, temp_tables: set[str]) -> None:
     """Only analytical queries and temporary tables are allowed."""
 
@@ -456,20 +488,13 @@ def _check_statement(expression: exp.Expression, temp_tables: set[str]) -> None:
         if kind != "TABLE":
             raise RewriteError(f"CREATE {kind} is not supported", "0A000")
 
-        properties = expression.args.get("properties")
-        temporary = bool(
-            properties
-            and any(
-                isinstance(prop, exp.TemporaryProperty)
-                for prop in properties.expressions
-            )
+        if expression.meta.get("mdtpdb_temp_table"):
+            return
+
+        raise RewriteError(
+            "only CREATE TEMP TABLE ... AS SELECT is supported",
+            "0A000",
         )
-        if not temporary:
-            raise RewriteError(
-                "only CREATE TEMP TABLE ... AS SELECT is supported",
-                "0A000",
-            )
-        return
 
     if isinstance(expression, exp.Drop):
         return
@@ -531,6 +556,7 @@ def rewrite_sql(
         raise RewriteError("only one statement per query is supported", "42601")
 
     expression = statements[0]
+    _persist_temp_create(expression)
     _check_statement(expression, temp)
     _check_functions(expression)
 

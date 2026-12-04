@@ -34,6 +34,8 @@ DEFAULT_COMPACTION_GRACE_SECONDS = 300
 DEFAULT_MAX_SESSIONS = 8
 DEFAULT_RESOURCE_SHARES = 5
 DEFAULT_MEMORY_FRACTION = 0.8
+DEFAULT_IDLE_TIMEOUT_SECONDS = 900
+DEFAULT_SESSIONS_DIR = "data/sessions"
 
 
 @dataclass
@@ -45,6 +47,8 @@ class SessionsConfig:
     memory_fraction: float = DEFAULT_MEMORY_FRACTION
     memory_per_session_mb: int = 0
     threads_per_session: int = 0
+    idle_timeout_seconds: int = DEFAULT_IDLE_TIMEOUT_SECONDS
+    storage_dir: str = DEFAULT_SESSIONS_DIR
 
 
 def _sessions_config(data: dict, config_path) -> SessionsConfig:
@@ -87,6 +91,13 @@ def _sessions_config(data: dict, config_path) -> SessionsConfig:
             "must be in (0, 1]"
         )
 
+    storage_dir = raw.get("storage_dir", DEFAULT_SESSIONS_DIR)
+    if not isinstance(storage_dir, str) or not storage_dir:
+        raise StartupError(
+            f"Config file '{config_path}': 'sessions.storage_dir' "
+            "must be a non-empty string"
+        )
+
     return SessionsConfig(
         max_sessions=_int("max_sessions", DEFAULT_MAX_SESSIONS, 1),
         resource_shares=_int(
@@ -95,6 +106,10 @@ def _sessions_config(data: dict, config_path) -> SessionsConfig:
         memory_fraction=fraction,
         memory_per_session_mb=_int("memory_per_session_mb", 0, 0),
         threads_per_session=_int("threads_per_session", 0, 0),
+        idle_timeout_seconds=_int(
+            "idle_timeout_seconds", DEFAULT_IDLE_TIMEOUT_SECONDS, 0
+        ),
+        storage_dir=storage_dir,
     )
 
 

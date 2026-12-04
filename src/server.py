@@ -34,6 +34,7 @@ from mdtpdb.catalog.metadata import (
     UserMetadata,
 )
 from mdtpdb.catalog.service import CatalogService
+from mdtpdb.core.session.reaper import SessionReaper, cleanup_session_storage
 from mdtpdb.core.resources import (
     MIN_SESSION_MEMORY,
     ResourceLimitError,
@@ -156,6 +157,12 @@ class MdtpServer:
             self.snapshot,
             config.compaction,
         )
+
+        self.sessions_dir = Path(config.sessions.storage_dir)
+        ensure_writable_dir(self.sessions_dir, "sessions directory")
+        removed = cleanup_session_storage(self.sessions_dir)
+        if removed:
+            log.info("sessions: removed %d stale session dir(s)", removed)
 
         try:
             self.flight_server = MdtpFlightServer(self, config.flight_location)
@@ -699,6 +706,16 @@ class MdtpServer:
         if self.config.compaction.enabled:
             self.compaction.start()
 
+        idle_timeout = self.config.sessions.idle_timeout_seconds
+        interval = max(1, min(30, idle_timeout // 4)) if idle_timeout else 30
+        self.reaper = SessionReaper(
+            self.flight_server,
+            self.sessions_dir,
+            idle_timeout,
+            interval_seconds=interval,
+        )
+        self.reaper.start()
+
         self._flight_thread.start()
 
         try:
@@ -714,6 +731,10 @@ class MdtpServer:
         self._stopped.set()
 
         log.info("mdtpdb: shutting down")
+
+        if getattr(self, "reaper", None) is not None:
+            self.reaper.stop()
+            self.reaper.join(timeout=5)
 
         self.compaction.stop()
         self.compaction.join(timeout=5)

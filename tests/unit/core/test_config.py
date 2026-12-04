@@ -111,6 +111,40 @@ def test_compaction_enabled_must_be_boolean(workdir):
         )
 
 
+def test_sessions_idle_defaults(workdir):
+    cfg = ServerConfig.load(write_config(workdir, "default_db_path: data/main"))
+
+    assert cfg.sessions.idle_timeout_seconds == 900
+    assert cfg.sessions.storage_dir == "data/sessions"
+
+
+def test_sessions_idle_overrides(workdir):
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "default_db_path: data/main\n"
+            "sessions:\n"
+            "  idle_timeout_seconds: 30\n"
+            "  storage_dir: .runtime/sessions\n",
+        )
+    )
+
+    assert cfg.sessions.idle_timeout_seconds == 30
+    assert cfg.sessions.storage_dir == ".runtime/sessions"
+
+
+def test_sessions_storage_dir_must_be_string(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(
+                workdir,
+                "default_db_path: data/main\n"
+                "sessions:\n"
+                "  storage_dir: 42\n",
+            )
+        )
+
+
 def test_sessions_defaults(workdir):
     cfg = ServerConfig.load(str(workdir / "missing.yaml"))
 

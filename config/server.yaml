@@ -31,6 +31,8 @@ sessions:
   memory_fraction: 0.8       # share of server RAM given to sessions (0..1]
   memory_per_session_mb: 0   # fixed share size in MB; 0 = auto
   threads_per_session: 0     # threads per share; 0 = auto (cpu // resource_shares)
+  idle_timeout_seconds: 900  # close DuckDB process after idle; 0 = never
+  storage_dir: data/sessions  # per-session DuckDB files (temporary tables)
 
 # Bind address for both listeners.
 host: 0.0.0.0
