@@ -69,10 +69,22 @@ Requires administrator rights (UAC). It:
   - `logs\service.log` — service stdout/stderr;
 - installs **NSSM** (`nssm.exe`, public domain) and registers the `MDTPDB`
   Windows service with automatic startup as LocalSystem;
+- adds inbound Windows Firewall rules `MDTPDB PostgreSQL` and `MDTPDB Flight`
+  for the selected ports (removed on uninstall);
+- shows a **Server ports** wizard page (defaults `5432` and `8815`, prefilled
+  from an existing config on upgrade); the chosen ports are written to
+  `server.yaml`;
 - starts the service after installation; if ports are busy, setup reports it
   and the files remain installed;
-- on uninstall stops and removes the service, but keeps `%ProgramData%\MDTPDB`
-  (config and data).
+- on uninstall stops and removes the service and firewall rules, but keeps
+  `%ProgramData%\MDTPDB` (config and data).
+
+For unattended installation the ports can be passed explicitly:
+
+```powershell
+MDTPDB-AllUsers-Setup-0.1.0.exe /VERYSILENT /SUPPRESSMSGBOXES `
+    /PGPORT=55432 /FLIGHTPORT=58815
+```
 
 Service management:
 
