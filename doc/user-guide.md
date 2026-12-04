@@ -8,9 +8,12 @@
 
 # Русский
 
-MDTPDB — аналитическая СУБД: каталог метаданных в DuckDB, данные — папки с
-parquet-файлами. Пользователь подключается по протоколу PostgreSQL и пишет
-обычный SQL (диалект DuckDB); данные загружаются по Arrow Flight.
+MDTPDB (Metadata-Driven Tabular Platform, DuckDB Backend) — платформа для
+аналитической работы с табличными данными: каталог метаданных в DuckDB,
+данные — папки с parquet-файлами. Каталог определяет, какие таблицы есть, где
+лежат их данные и кому разрешён доступ; SQL переписывается по каталогу перед
+выполнением. Пользователь подключается по протоколу PostgreSQL и пишет обычный
+SQL (диалект DuckDB); данные загружаются по Arrow Flight.
 
 > **Ранняя стадия разработки.** Проект активно развивается и **не
 > рекомендуется для production**: API, схема каталога, поведение SQL и
@@ -402,7 +405,7 @@ print(flight.health())
 
 ```python
 {
-  "status": "ok", "version": "0.1.0", "uptime_seconds": 125.4,
+  "status": "ok", "version": "0.0.1", "uptime_seconds": 125.4,
   "sessions": 1, "catalog_snapshot": 7, "databases": 2,
   "queries": 42, "errors": 1,
   "compaction": {"runs": 4, "tables_compacted": 2, "files_removed": 8,
@@ -478,9 +481,12 @@ SELECT arr[1], len(arr), st.a, mp['k'], json_extract(doc, '$.a') FROM ...;
 
 # English
 
-MDTPDB is an analytical database: metadata lives in a DuckDB catalog, data lives
-in folders of parquet files. Users connect over the PostgreSQL wire protocol and
-write plain SQL (DuckDB dialect); data is loaded over Arrow Flight.
+MDTPDB (Metadata-Driven Tabular Platform, DuckDB Backend) is an analytical
+platform for tabular data: metadata lives in a DuckDB catalog, data lives in
+folders of parquet files. The catalog defines which tables exist, where their
+data lives and who may access it; SQL is rewritten from the catalog before
+execution. Users connect over the PostgreSQL wire protocol and write plain SQL
+(DuckDB dialect); data is loaded over Arrow Flight.
 
 > **Early-stage project.** MDTPDB is under active development and is **not
 > recommended for production use**: APIs, the catalog schema, SQL behavior and
@@ -872,7 +878,7 @@ print(flight.health())
 
 ```python
 {
-  "status": "ok", "version": "0.1.0", "uptime_seconds": 125.4,
+  "status": "ok", "version": "0.0.1", "uptime_seconds": 125.4,
   "sessions": 1, "catalog_snapshot": 7, "databases": 2,
   "queries": 42, "errors": 1,
   "compaction": {"runs": 4, "tables_compacted": 2, "files_removed": 8,

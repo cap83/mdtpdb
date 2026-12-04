@@ -1,7 +1,13 @@
-# mdtpdb
+# MDTPDB
 
-Metadata-Driven Transaction Processing Database: a PostgreSQL-wire + Arrow Flight
-server on a DuckDB catalog with parquet storage.
+**M**etadata-**D**riven **T**abular **P**latform, **D**uckDB **B**ackend:
+a PostgreSQL-wire + Arrow Flight server for analytical tabular data. Table data
+is stored as parquet; DuckDB provides both the metadata catalog and the
+per-session query engine. The catalog defines which tables exist, where their
+data lives and who may access them, and SQL is rewritten from that catalog
+before execution.
+
+Version: **0.0.1**.
 
 > [!WARNING]
 > **Early-stage project.** MDTPDB is under active development and is **not

@@ -1,6 +1,8 @@
 # MDTPDB — поддерживаемые типы и функции (SQL reference)
 
-> Снимок: 2026-12-04 · ветка `master`, коммит `905fe16` · DuckDB **1.5.4** ·
+Metadata-Driven Tabular Platform, DuckDB Backend.
+
+> Снимок: 2026-12-04 · ветка `main`, версия `0.0.1` · DuckDB **1.5.4** ·
 > Python 3.12.10 · Windows.
 >
 > Документ отвечает на вопрос «что из SQL реально работает в MDTPDB».

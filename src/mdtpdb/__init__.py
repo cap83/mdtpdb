@@ -1,3 +1,3 @@
-"""MDTPDB — Postgres wire + Arrow Flight server with a DuckDB backend."""
+"""MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend."""
 
-__version__ = "0.1.0"
+__version__ = "0.0.1"

@@ -1,5 +1,7 @@
 # Windows build and installer
 
+MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend.
+
 Two artifacts are produced:
 
 - **Portable bundle** — `dist\mdtpdb\mdtpdb.exe` with all dependencies; copy the
@@ -82,7 +84,7 @@ Requires administrator rights (UAC). It:
 For unattended installation the ports can be passed explicitly:
 
 ```powershell
-MDTPDB-AllUsers-Setup-0.1.0.exe /VERYSILENT /SUPPRESSMSGBOXES `
+MDTPDB-AllUsers-Setup-0.0.1.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /PGPORT=55432 /FLIGHTPORT=58815
 ```
 

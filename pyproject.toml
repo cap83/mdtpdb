@@ -5,8 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 
 name = "mdtpdb"
-version = "0.1.0"
-description = "Postgres wire + Arrow Flight server with DuckDB backend"
+version = "0.0.1"
+description = "Metadata-Driven Tabular Platform, DuckDB Backend (PostgreSQL wire + Arrow Flight + parquet)"
 requires-python = ">=3.10"
 
 dependencies = [
