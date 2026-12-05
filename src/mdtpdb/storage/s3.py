@@ -20,8 +20,11 @@ def is_s3_uri(value: str | None) -> bool:
 
 
 def s3_glob(location: str) -> str:
-    """Glob for read_parquet over an S3 prefix."""
-    return f"{str(location).rstrip('/')}/**/*.parquet"
+    """Glob for read_parquet over an S3 prefix or a single parquet object."""
+    value = str(location).rstrip("/")
+    if value.lower().endswith(".parquet"):
+        return value
+    return f"{value}/**/*.parquet"
 
 
 def _sql_literal(value: str) -> str:

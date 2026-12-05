@@ -21,6 +21,10 @@ def test_s3_uri_detection():
 def test_s3_glob():
     assert s3_glob("s3://bucket/prefix/") == "s3://bucket/prefix/**/*.parquet"
     assert s3_glob("s3://bucket/prefix") == "s3://bucket/prefix/**/*.parquet"
+    assert (
+        s3_glob("s3://bucket/prefix/part-000.parquet")
+        == "s3://bucket/prefix/part-000.parquet"
+    )
 
 
 def test_configure_s3_sets_credentials_and_loads_httpfs():
