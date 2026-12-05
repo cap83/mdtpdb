@@ -159,7 +159,9 @@ SELECT * FROM recent;
 | `mdtpdb_is_superuser()` | является ли пользователь суперпользователем |
 
 ```sql
-SELECT mdtpdb_version(), mdtpdb_session_id(), mdtpdb_current_user();
+SELECT mdtpdb_version();
+SELECT mdtpdb_session_id();
+SELECT mdtpdb_current_user();
 
 SELECT mdtpdb_version() AS version;
 ```

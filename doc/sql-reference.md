@@ -162,7 +162,9 @@ statements.
 | `mdtpdb_is_superuser()` | whether the current user is a superuser |
 
 ```sql
-SELECT mdtpdb_version(), mdtpdb_session_id(), mdtpdb_current_user();
+SELECT mdtpdb_version();
+SELECT mdtpdb_session_id();
+SELECT mdtpdb_current_user();
 
 SELECT mdtpdb_version() AS version;
 ```
