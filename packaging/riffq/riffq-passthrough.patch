@@ -1,0 +1,215 @@
+diff --git a/pysrc/riffq/connection.py b/pysrc/riffq/connection.py
+index 099a8a3..c29822f 100644
+--- a/pysrc/riffq/connection.py
++++ b/pysrc/riffq/connection.py
+@@ -182,6 +182,15 @@ class RiffqServer:
+ 
+         self._server.set_tls(crt, key)
+ 
++    def set_query_passthrough(self, enabled: bool = True) -> None:
++        """Send non-catalog user SQL directly to the host.
++
++        Catalog queries and parameterized statements stay on the DataFusion
++        router. This is an MDTPDB-oriented escape hatch for parser/planner
++        limitations and is opt-in.
++        """
++        self._server.set_query_passthrough(enabled)
++
+     def set_lazy_catalog(self, source: Any) -> None:
+         """Install a lazy (callback-driven) catalog source for catalog emulation.
+ 
+diff --git a/src/lib.rs b/src/lib.rs
+index 518ade5..59540ba 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1874,6 +1874,59 @@ struct RouterQueryRunner {
+     py_worker: Arc<PythonWorker>,
+     /// The connection's catalog context, empty until its database is known.
+     catalog_ctx: Arc<Mutex<Option<Arc<SessionContext>>>>,
++    /// Bypass DataFusion planning for non-catalog user queries.
++    passthrough: bool,
++}
++
++/// Conservative query classifier for the passthrough path.
++///
++/// Everything that may touch PostgreSQL catalogs or session settings stays on
++/// DataFusion. User SQL (SELECT/WITH/DML/DDL) goes to the host.
++fn should_passthrough(query: &str) -> bool {
++    let q = query.trim_start().to_ascii_lowercase();
++    if q.is_empty() {
++        return false;
++    }
++    if q.contains("pg_catalog") || q.contains("information_schema") {
++        return false;
++    }
++    // PostgreSQL session/version functions are answered by DataFusion's
++    // catalog emulation with the client database/user, not by DuckDB.
++    for needle in [
++        "current_database",
++        "current_user",
++        "session_user",
++        "current_setting",
++        "current_catalog",
++        "version(",
++        "pg_backend_pid",
++    ] {
++        if q.contains(needle) {
++            return false;
++        }
++    }
++    for prefix in [
++        "show",
++        "set ",
++        "reset ",
++        "discard",
++        "deallocate",
++        "begin",
++        "start transaction",
++        "commit",
++        "rollback",
++        "end",
++        "abort",
++        "explain",
++        "pragma",
++    ] {
++        if q.starts_with(prefix) {
++            return false;
++        }
++    }
++    ["select", "with", "insert", "update", "delete"]
++        .iter()
++        .any(|prefix| q.starts_with(*prefix))
+ }
+ 
+ #[async_trait]
+@@ -1893,6 +1946,17 @@ impl QueryRunner for RouterQueryRunner {
+         do_describe: bool,
+         connection_id: u64,
+     ) -> datafusion::error::Result<QueryResult> {
++        // User SQL that does not depend on PostgreSQL catalog/session plumbing
++        // can go straight to the host; this avoids DataFusion parser/planner
++        // limitations (ASOF, CTE joins, trailing comments, ...).
++        if self.passthrough && params.is_none() && should_passthrough(&query) {
++            return Ok(
++                self.py_worker
++                    .on_query(query, params, param_types, do_describe, connection_id)
++                    .await,
++            );
++        }
++
+         // pgwire delivers the startup message, which names the database, before
+         // any query, so this is a protocol violation rather than a state a
+         // well-behaved client can reach.
+@@ -3567,6 +3631,8 @@ pub struct Server {
+     lazy_catalog_source: Arc<Mutex<Option<Py<PyAny>>>>,
+     connection_metadata: ConnectionMetadataStore,
+     connection_contexts: ConnectionContextStore,
++    /// Send user queries straight to the host instead of DataFusion planning.
++    query_passthrough: bool,
+ }
+ 
+ #[pymethods]
+@@ -3591,6 +3657,7 @@ impl Server {
+             lazy_catalog_source: Arc::new(Mutex::new(None)),
+             connection_metadata: Arc::new(Mutex::new(HashMap::new())),
+             connection_contexts: Arc::new(Mutex::new(HashMap::new())),
++            query_passthrough: false,
+         }
+     }
+ 
+@@ -3604,6 +3671,16 @@ impl Server {
+         *self.on_query_cb.lock().unwrap() = Some(cb);
+     }
+ 
++    /// Send non-catalog user queries directly to the host, bypassing DataFusion.
++    ///
++    /// Catalog queries (`pg_catalog`, `information_schema`, `SHOW`, `SET`, ...)
++    /// still go through the catalog router. Parameterized statements stay on the
++    /// DataFusion path for now so parameter binding remains unchanged.
++    #[pyo3(signature = (enabled = true))]
++    fn set_query_passthrough(&mut self, enabled: bool) {
++        self.query_passthrough = enabled;
++    }
++
+     /// Install the connect handler, called as `cb(connection_id, ip, port,
+     /// callback=..., server_name=..., metadata=...)` once a client finishes
+     /// the handshake.
+@@ -3981,6 +4058,7 @@ impl Server {
+                 py_worker.clone(),
+                 catalog,
+                 server_version,
++                self.query_passthrough,
+             ));
+ 
+             wait_for_shutdown_signal().await;
+@@ -4078,6 +4156,7 @@ async fn accept_connections(
+     py_worker: Arc<PythonWorker>,
+     catalog: Option<Arc<CatalogContexts>>,
+     server_version: String,
++    passthrough: bool,
+ ) {
+     loop {
+         let (socket, addr) = match listener.accept().await {
+@@ -4101,6 +4180,7 @@ async fn accept_connections(
+             Arc::new(RouterQueryRunner {
+                 py_worker: py_worker.clone(),
+                 catalog_ctx: conn_ctx.clone(),
++                passthrough,
+             })
+         } else {
+             Arc::new(DirectQueryRunner {
+diff --git a/src/sql_batch.rs b/src/sql_batch.rs
+index b3e2211..f6338de 100644
+--- a/src/sql_batch.rs
++++ b/src/sql_batch.rs
+@@ -57,11 +57,34 @@ pub fn split_statements(sql: &str) -> Vec<&str> {
+ /// Add a statement to the batch unless it is blank.
+ fn push_statement<'a>(statements: &mut Vec<&'a str>, candidate: &'a str) {
+     let trimmed = candidate.trim();
+-    if !trimmed.is_empty() {
++    if !trimmed.is_empty() && !is_comment_only(trimmed) {
+         statements.push(trimmed);
+     }
+ }
+ 
++/// Whether a candidate is only SQL comments and whitespace.
++///
++/// A simple-query batch may end with `; -- note`; the text after the last
++/// semicolon is then a comment, not a statement. Passing it to the host would
++/// make DataFusion report a second statement.
++fn is_comment_only(candidate: &str) -> bool {
++    let bytes = candidate.as_bytes();
++    let mut index = 0;
++    while index < bytes.len() {
++        match bytes[index] {
++            byte if byte.is_ascii_whitespace() => index += 1,
++            b'-' if bytes.get(index + 1) == Some(&b'-') => {
++                index = skip_line_comment(bytes, index);
++            }
++            b'/' if bytes.get(index + 1) == Some(&b'*') => {
++                index = skip_block_comment(bytes, index);
++            }
++            _ => return false,
++        }
++    }
++    true
++}
++
+ /// Report whether the quote at `index` opens an `E'...'` escape string.
+ ///
+ /// In an escape string a backslash escapes the following character, including
+@@ -328,6 +351,14 @@ mod tests {
+         );
+     }
+ 
++    /// A trailing comment after the final semicolon is not a statement.
++    #[test]
++    fn trailing_comment_is_not_a_statement() {
++        assert_eq!(split_statements("SELECT 1; -- tail"), vec!["SELECT 1"]);
++        assert_eq!(split_statements("SELECT 1; /* tail */"), vec!["SELECT 1"]);
++        assert_eq!(split_statements("-- only a comment"), Vec::<&str>::new());
++    }
++
+     /// A semicolon inside `/* */` is ignored until the comment closes.
+     #[test]
+     fn semicolon_inside_a_block_comment_does_not_split() {
