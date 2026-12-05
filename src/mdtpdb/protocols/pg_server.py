@@ -12,6 +12,7 @@ work goes through a single channel (Flight). When SQL rewriting by the
 catalog and permission checks appear, the PG layer will not notice.
 """
 
+import os
 import re
 import socket
 import threading
@@ -1079,6 +1080,25 @@ class MdtpPostgresServer:
         # psql/BI clients read pg_catalog and information_schema, we serve them
         # from the live catalog rather than from the session DuckDB.
         self._server.set_lazy_catalog(_PgCatalogSource(server))
+
+        # Experimental: the forked riffq can send non-catalog user SQL straight
+        # to the host, bypassing DataFusion parser/planner limitations. The
+        # official wheel has no such method, so this is a safe opt-in.
+        if os.environ.get("MDTPDB_RIFFQ_PASSTHROUGH", "").lower() in {
+            "1",
+            "true",
+            "yes",
+            "on",
+        }:
+            setter = getattr(self._server, "set_query_passthrough", None)
+            if setter is None:
+                log.warning(
+                    "pg: MDTPDB_RIFFQ_PASSTHROUGH is set but riffq has no "
+                    "passthrough support"
+                )
+            else:
+                setter(True)
+                log.info("pg: riffq query passthrough enabled")
 
     def _serve_backend(self) -> None:
         try:
