@@ -36,6 +36,24 @@ MDTPDB keeps DuckDB as the execution engine and adds those pieces, so a
 PostgreSQL client can work with analytical data without every user having to
 open the same embedded DuckDB file.
 
+### Built on existing components
+
+The project deliberately reuses mature components instead of reimplementing
+low-level infrastructure:
+
+- **riffq** — PostgreSQL wire protocol, prepared statements and catalog
+  emulation;
+- **DuckDB** — query execution, catalog metadata and local session databases;
+- **pyarrow / parquet** — Arrow data interchange and columnar storage;
+- **sqlglot** — SQL parsing, validation and rewriting;
+- **Python 3.12** — the orchestration, session protocol and catalog logic.
+
+As a result, almost all project code is high-level Python and stays small
+enough to audit and extend. The performance-critical work — protocol handling,
+DuckDB execution and Arrow/parquet IO — happens inside the native libraries.
+The trade-off is that deep protocol or planner changes require changes in
+riffq or DuckDB rather than in MDTPDB itself.
+
 ## Why MDTPDB?
 
 ### Not a plain DuckDB server
