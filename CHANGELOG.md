@@ -1,0 +1,65 @@
+# Changelog
+
+Notable changes in each released version. The same notes are published on the
+[GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
+
+## [0.0.3] — 2026-12-05
+
+### Added
+
+- `SELECT mdtpdb_query('<sql>')` / `SELECT * FROM mdtpdb_query('<sql>')` — a
+  raw-SQL escape hatch for queries that the PostgreSQL frontend cannot parse.
+  The inner SQL is still checked by the normal rewrite, catalog and privilege
+  layer. The first use case is DuckDB `ASOF JOIN` with `ON`.
+- Documentation for unusual join forms and the ASOF limitation.
+- README keywords, architecture diagram, a comparison with a plain DuckDB
+  server / PostgreSQL proxy, and the project motivation.
+
+### Published artifacts
+
+- Docker image `cap83/mdtpdb:0.0.3` (`latest` points to the same digest).
+- Windows installers `MDTPDB-Setup-0.0.3.exe` and
+  `MDTPDB-AllUsers-Setup-0.0.3.exe`.
+
+## [0.0.2] — 2026-12-05
+
+### Added
+
+- PostgreSQL-style **default privileges** for future tables/views and schemas,
+  stored in the catalog and applied when objects are created:
+  `SELECT mdtpdb_alter_default_privileges(...)`.
+- Quick start in English and Russian with start/connect/INSERT/SELECT examples.
+- Documentation split into an English root (`doc/`) and Russian translations
+  (`doc/ru/`).
+- Windows per-user and all-users installers for 0.0.2; Docker Hub image
+  `cap83/mdtpdb:0.0.2`.
+
+### Fixed
+
+- `CREATE TEMP TABLE t (...)` with a column list was treated as a catalog table
+  reference.
+- `INSERT INTO temp_table (columns) VALUES ...` was rejected as a non-temporary
+  table.
+
+### Removed
+
+- Legacy `sqlgate` implementation and its test.
+- Old `src/client.py` example (replaced by `tools/flight_demo.py`).
+
+## [0.0.1] — 2026-12-04
+
+Initial public release.
+
+### Added
+
+- PostgreSQL-wire and Arrow Flight endpoints; DuckDB catalog and parquet
+  storage.
+- Catalog commands, SQL rewriting, grants and database/schema management.
+- Per-session DuckDB processes, Flight `do_put` ingestion, compaction and
+  monitoring views.
+- Promotion of temporary tables to permanent parquet tables (session-side
+  `COPY`), idle-session suspension with persistent temporary databases, and
+  query cancellation.
+- Nested types (`LIST`, `STRUCT`, `MAP`, `JSON`) over PostgreSQL and Flight.
+- Prepared statements and pg_catalog compatibility for psql/DBeaver.
+- Windows per-user and all-users installers.

@@ -9,6 +9,7 @@
 - [DuckDB functions appendix](functions-appendix.md) — generated function list;
 - [Benchmark](benchmark.md) — load and query measurements;
 - [Deploy on Linux](deploy.md) — Docker build, tests, compose, troubleshooting.
+- [Changelog](../CHANGELOG.md) — release notes for every version.
 - [Russian documentation](ru/README.md)
 
 The project is at an early stage and is not recommended for production.

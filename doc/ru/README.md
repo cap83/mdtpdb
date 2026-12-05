@@ -9,6 +9,7 @@
 - [Приложение: функции DuckDB](functions-appendix.md) — сгенерированный список функций;
 - [Бенчмарк](benchmark.md) — замеры загрузки и запросов;
 - [Деплой на Linux](deploy.md) — Docker, тесты, compose, диагностика.
+- [История версий](CHANGELOG.md) — release notes для каждой версии.
 - [English documentation](../README.md)
 
 Проект находится на ранней стадии разработки и не рекомендуется для

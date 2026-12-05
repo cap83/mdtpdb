@@ -189,6 +189,7 @@ Windows project virtual environment:
 - [SQL reference (EN)](doc/sql-reference.md) · [SQL reference (RU)](doc/ru/sql-reference.md)
 - [Deploy on Linux (EN)](doc/deploy.md) · [Deploy on Linux (RU)](doc/ru/deploy.md)
 - [Windows build and installer](packaging/windows/README.md)
+- [Changelog](CHANGELOG.md) · [История версий](doc/ru/CHANGELOG.md)
 
 ---
 
