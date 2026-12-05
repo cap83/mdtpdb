@@ -1,0 +1,911 @@
+# MDTPDB — архитектура
+
+Metadata-Driven Tabular Platform, DuckDB Backend.
+
+> Снимок: 2026-12-04, ветка `main`, версия `0.0.1`, окружение Windows + Python 3.12.10.
+> Документ описывает **целевую архитектуру** (видение) и то, **что уже
+> реализовано** из неё. Расхождения помечены явно.
+
+- Репозиторий: `https://github.com/cap83/mdtpdb`
+- Версия: `0.0.1`
+- Стадия: **ранняя разработка**, не для production
+- Окружение: `.venv`, Python 3.12.10, Windows
+- Тесты: `187 passed`
+
+---
+
+## 1. Видение
+
+MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой **два фронта**:
+
+| Порт | Протокол | Для чего |
+|---|---|---|
+| `pg_port` | Postgres wire | пользователи: запросы, BI-клиенты, psql |
+| `flight_port` | Arrow Flight | загрузка данных, служебные вызовы, в будущем — обмен между нодами |
+
+Ключевые решения:
+
+1. **Postgres — обёртка над Flight.** PG-фронтенд не исполняет SQL сам: он
+   логинится в локальный Flight-сервер, получает сессию и проксирует туда
+   запросы. Это оставляет один канал работы с данными и упрощает будущую
+   распределённость: Flight станет протоколом обмена между нодами, а PG —
+   внешним интерфейсом.
+2. **Сессия = процесс.** На каждого пользователя поднимается отдельный процесс
+   с собственным экземпляром DuckDB (файл сессии). Он обслуживает все запросы
+   сессии и забирает на себя нагрузку.
+3. **Данные — parquet, метаданные — каталог.** Постоянная таблица — это папка
+   с parquet-файлами; для пользователя это невидимо. В каталоге у таблицы есть
+   имя, метаданные (колонки, формат, партиции) и путь.
+4. **Временные таблицы** создаются пользователем через CTAS и являются обычными
+   таблицами в DuckDB-файле сессии (переживают приостановку процесса);
+   таблицами DuckDB в файле сессии. В каталог они не попадают и живут,
+   пока жива сессия.
+5. **Переписывание SQL по каталогу** выполняется в процессе сессии: sqlglot
+   заменяет `db.schema.table` на чтение parquet-пути из метаданных, и запрос
+   исполняется в том же процессе.
+6. **Права** — пользователи, роли, гранты на объекты каталога.
+7. **Каталог метаданных** — отдельная DuckDB-база в родительском процессе
+   сервера, источник истины. Процесс сессии перед каждым запросом обновляет
+   свою копию метаданных.
+
+### Целевая схема
+
+```
+                    ┌──────────────────────────── родительский процесс ───────────────────────────┐
+   psql/psycopg ──► │  PG-листенер (riffq)                                                          │
+   (pg_port)        │      │ auth по каталогу                                               │
+                    │      └──── Flight-клиент ──┐                                                    │
+                    │                            ▼                                                    │
+   Flight-клиент ──►│  Flight-сервер (flight_port) ──► менеджер сессий ──► процесс сессии (DuckDB)     │
+   (загрузка данных)│                                                      ▲                        │
+                    │  каталог: DuckDB (metadata_db) ── MetadataStore ─────┘ снапшот каталога        │
+                    └───────────────────────────────────────────────────────────────────────────────┘
+                                                                  процесс сессии:
+                                                                    DuckDB файл сессии
+                                                                    sqlglot-переписывание
+                                                                    временные таблицы
+```
+
+Внизу страницы: процессы сессий живут отдельно от родителя, общаются через
+очереди, shared memory и снапшоты каталога.
+
+---
+
+## 2. Что уже реализовано
+
+| Компонент | Состояние |
+|---|---|
+| Каталог: модель, таблицы `catalog_*`, save/load | **работает** |
+| Каталог: grants, location таблицы, JSON-списки | **работает** |
+| `ensure_catalog_db` (неразрушающий bootstrap схемы) | **работает** |
+| Конфиг с двумя портами | **работает** |
+| Запуск сервера: каталог → метаданные → оба листенера | **работает** |
+| Bootstrap из env (база, пользователь + пароль) | **работает** |
+| Запуск с нуля: копирование эталона каталога | **работает** |
+| База по умолчанию при пустом каталоге | **работает** |
+| Команды каталога: `CREATE DATABASE/SCHEMA`, `REGISTER TABLE`, `SHOW` | **работает** |
+| Свой диалект sqlglot для команд каталога | **работает** |
+| Arrow Flight: login/query/stream | **работает** |
+| PG: handshake, auth по каталогу, SELECT, CTAS во временную таблицу | **работает** |
+| PG: читаемые ошибки, сессия переживает ошибку запроса | **работает** |
+| Временные таблицы в сессии (CTAS) | **работает** |
+| Переписывание SQL по каталогу в сессии | **работает** (SQLGate заменён на `sql/rewrite.py`) |
+| Права: проверка SELECT по грантам | **работает** (таблица/схема/база) |
+| `GRANT SELECT ON … TO user` | **работает** |
+| Права по умолчанию | **работает** через `mdtpdb_alter_default_privileges(...)`; синтаксис `ALTER DEFAULT PRIVILEGES` блокирует DataFusion |
+| Закрытие сессии по отключению (`logout`) | **работает** |
+| Загрузка данных через Flight (`do_put`) | **работает** (parquet + регистрация) |
+| Компактизация мелких parquet-файлов | **работает** (фон + ручной запуск) |
+| Overwrite и удаление данных (`mode=overwrite`, `DROP TABLE/VIEW`) | **работает** |
+| Вьюхи каталога (`CREATE VIEW`, inline при запросе) | **работает** |
+| Права на загрузку (`INSERT`/`CREATE`/`DELETE`) | **работает** |
+| Мониторинг сессий (`mdtpdb.sessions`, `mdtpdb.session_metrics`) | **работает** |
+| Лимит числа сессий и условное деление ресурсов (доли/ОС) | **работает** |
+| Запрос сессии больше ресурсов (`SET mdtpdb_*`, право `CONNECT`) | **работает** |
+| `pg_catalog` / `information_schema` для psql-клиентов | **работает** (lazy-каталог riffq) |
+| Health-check и счётчики (Flight action `health`) | **работает** |
+| SQL без результата (`DROP`, `SET`) | **работает** (пустой результат, не ошибка) |
+| Аутентификация на Flight-порту | **работает**, если в каталоге есть пользователи |
+| Отмена выполняющегося запроса | **работает** (`mdtpdb_cancel`, Flight action `cancel`) |
+| Приостановка простаивающих сессий | **работает** (DuckDB-файл сессии) |
+| Сложные типы (`LIST`, `STRUCT`, `MAP`, `JSON`) | **работает**: Flight — нативно; PG — `text[]`/JSON-текст |
+| Prepared statements (pgJDBC/DBeaver) | **работает**; describe-фаза без side effects |
+| TTL сессий | **нет** (приостановка по простою есть) |
+
+---
+
+## 3. Модули
+
+| Файл | Роль |
+|---|---|
+| `src/server.py` | точка входа: каталог, bootstrap, оба листенера, `run`/`stop` |
+| `src/mdtpdb/core/config.py` | `ServerConfig`: `host`, `pg_port`, `flight_port`, `metadata_db` |
+| `src/mdtpdb/core/paths.py` | `ensure_writable_dir` — понятные `StartupError` |
+| `src/mdtpdb/core/errors.py` | `StartupError` |
+| `src/mdtpdb/core/logger.py` | `log` (stdout) |
+| `src/mdtpdb/core/auth.py` | PBKDF2-SHA256, 200k итераций |
+| `src/mdtpdb/core/session/sql_session.py` | `SQLSession`: id, `current_db`, `default_catalog` |
+| `src/mdtpdb/core/session/sql_session_worker.py` | процесс-воркер, shared memory, протокол слотов, suspend/resume |
+| `src/mdtpdb/core/session/reaper.py` | приостановка простаивающих сессий, уборка осиротевших каталогов |
+| `src/mdtpdb/core/pg_types.py` | вложенные Arrow-типы → JSON/`text[]` для PG |
+| `src/mdtpdb/catalog/metadata.py` | модель каталога, grants, `MetadataStore`/`Cache` |
+| `src/mdtpdb/catalog/duckdb_repository.py` | DDL/DML из dataclass, save/load |
+| `src/mdtpdb/catalog/sequence_manager.py` | `oid` и `id` (на тип) |
+| `src/mdtpdb/catalog/service.py` | операции каталога: создать базу/схему, зарегистрировать таблицу, SHOW |
+| `src/mdtpdb/catalog/commands.py` | разбор команд каталога (AST → dataclass) |
+| `src/mdtpdb/catalog/template.py` | эталон каталога, копирование при старте, версия схемы |
+| `src/mdtpdb/sql/dialect.py` | диалект sqlglot: `REGISTER TABLE`, `SHOW DATABASES/SCHEMAS`, `LOCATION` |
+| `tools/build_catalog_template.py` | пересобрать эталон каталога |
+| `src/mdtpdb/protocols/pg_server.py` | PG-фронтенд поверх riffq |
+| `src/mdtpdb/protocols/flight_server.py` | `MdtpFlightServer`, middleware `session-id` |
+| `src/mdtpdb/protocols/flight_client.py` | `MdtpFlightClient` |
+| `src/mdtpdb/storage/folder_parquet.py` | интроспекция колонок parquet-папки |
+
+---
+
+## 4. Каталог метаданных
+
+### 4.1 Модель
+
+```
+Metadata (корень)
+└── databases: dict[str, DatabaseMetadata]
+    └── schemas: dict[str, SchemaMetadata]
+        ├── tables: dict[str, TableMetadata] -> columns: list[ColumnMetadata]
+        ├── views: dict[str, ViewMetadata]
+        └── functions: dict[str, FunctionMetadata]
+
+Плоско в каталоге (таблицы catalog_*):
+  users, roles, role_user, grants — доступ и права
+```
+
+Все сущности — dataclass-наследники `MetadataEntity` (`id`, `oid`,
+`owner_oid`). `id` — локальный счётчик на тип, `oid` — глобальный.
+`SequenceManager.sync_*` при загрузке поднимает счётчики выше максимальных
+id, поэтому новые объекты не конфликтуют.
+
+Типы таблиц **выводятся из дерева классов** `MetadataEntity.all()`, отдельного
+реестра нет (это была причина бага: `Metadata.reset()` чистил реестр, и
+после загрузки `save()` молча ничего не писал).
+
+### 4.2 Таблицы каталога
+
+`catalog_user`, `catalog_role`, `catalog_role_user`, `catalog_grant`,
+`catalog_column`, `catalog_table`, `catalog_view`, `catalog_function`,
+`catalog_schema`, `catalog_database`.
+
+### 4.3 Типы и хранение
+
+- скаляры: `int → INTEGER`, `str → VARCHAR`, `bytes → BLOB`, `float → DOUBLE`,
+  `bool → BOOLEAN`;
+- `Optional[...]` и `int | AutoID` разворачиваются до полезного типа;
+- `list[str]` (`tags`, `partition_columns`) хранится **JSON-текстом** в
+  VARCHAR и разбирается обратно при загрузке;
+- поля с `metadata={"storage": False}` в БД не попадают: `columns`,
+  `schemas`, `tables`, `views`, `functions` — это навигация в памяти.
+
+У таблицы есть **`location`** — путь к папке parquet. Если не задан, путь
+собирается из расположения базы (схема в раскладке участвует: см. раздел 9).
+
+### 4.4 Права
+
+- `UserMetadata`: `name`, `password_hash`, `is_superuser`;
+- `RoleMetadata`: `name`;
+- `RoleUserMetadata`: членство пользователя в роли;
+- `GrantMetadata`: `subject_oid` (пользователь или роль), `object_kind`
+  (`database`/`schema`/`table`/`view`/`function`), `object_oid`, `privilege`,
+  `grantable`;
+- `DefaultPrivilegeMetadata`: `owner_oid` (создатель), `database_oid`,
+  `schema_oid` (`0` — все схемы), `object_kind` (`table`/`schema`),
+  `subject_oid`, `privilege`, `grantable`. Шаблон применяется в момент
+  создания объекта и превращается в `GrantMetadata`.
+
+### 4.5 DDL/DML
+
+- `create_table_if_not_exists` — нормальный старт;
+- `create_table` — деструктивно, только тесты;
+- `upsert` — `INSERT ... ON CONFLICT(id) DO UPDATE ... WHERE <поля изменились>`;
+- `ensure_catalog_db` — создаёт отсутствующие таблицы и добавляет недостающие
+  колонки через `ALTER TABLE ... ADD COLUMN IF NOT EXISTS`, ничего не удаляет;
+- `save`/`load` — обход `MetadataEntity.all()`, JSON-кодеки, `resolve_links()`
+  после загрузки.
+
+### 4.6 Команды каталога (DDL)
+
+Разбираются собственным диалектом sqlglot (`mdtpdb.sql.dialect.MdtpDuckDB`),
+исполняются в родительском процессе (`CatalogService`); после изменения каталог
+сохраняется, и публикуется новый снапшот для сессий.
+
+```sql
+CREATE DATABASE [IF NOT EXISTS] <name> [LOCATION '<path>']
+CREATE SCHEMA   [IF NOT EXISTS] <name>
+CREATE EXTERNAL TABLE <name> STORED AS PARQUET LOCATION '<folder>'
+CREATE VIEW     [<schema>.]<name> AS SELECT ...
+DROP TABLE|VIEW [IF EXISTS] [<schema>.]<name>
+GRANT <priv> ON [TABLE|SCHEMA|DATABASE] <object> TO <user>
+ALTER DEFAULT PRIVILEGES [FOR ROLE <owner>] [IN SCHEMA <schema>]
+    GRANT|REVOKE <priv> ON TABLES|SCHEMAS TO|FROM <user>
+SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
+```
+
+Права: `SELECT`, `INSERT`, `CREATE`, `DELETE`, `CONNECT`, `ALL`; объект
+гранта — таблица, схема или база (`GRANT CREATE ON SCHEMA public TO alice`,
+`GRANT CONNECT ON DATABASE analytics TO alice` — разрешает и запрос ресурсов).
+
+- `CREATE DATABASE` без `LOCATION` создаёт папку `data/<name>`; в новой базе
+  сразу есть схема `public`.
+- `CREATE EXTERNAL TABLE` читает папку (глоб `**/*.parquet`, `union_by_name`),
+  берёт имена/типы/nullable колонок и пишет `TableMetadata` + `ColumnMetadata`.
+  Данные не копируются — в каталоге остаётся путь. `STORED AS PARQUET`
+  необязателен.
+  Внутренний диалект знает и `REGISTER TABLE … FROM …`, но riffq парсит запросы
+  через DataFusion и такой оператор отклоняет — на PG-порту доступен только
+  `CREATE EXTERNAL TABLE`.
+- `GRANT … TO user` создаёт запись в `catalog_grant` (повторный грант не
+  дублируется; пользователь должен существовать); права на таблицу, схему,
+  базу — по `oid`.
+- Права по умолчанию пишут шаблон в `catalog_default_privilege`
+  (владелец/база/схема/вид объекта/получатель/право). При создании таблицы,
+  вьюхи или схемы `CatalogService` применяет подходящие шаблоны: добавляет
+  `GrantMetadata`; `REVOKE` удаляет только шаблон, выданные ранее гранты
+  остаются. Как и в PostgreSQL, на существующие объекты шаблон не действует.
+  Парсер `ALTER DEFAULT PRIVILEGES` есть, но PG-фронтенд (DataFusion внутри
+  riffq) отклоняет этот синтаксис до MDTPDB, поэтому на PG-порту используется
+  `SELECT mdtpdb_alter_default_privileges(...)`.
+- `SHOW` отвечает таблицей: `database_name` / `schema_name` / `table_name`.
+- Ошибки (дубль, нет папки, нет схемы, нет базы) возвращаются как PG-ошибка.
+- Команды каталога обрабатывает PG-фронтенд; Flight-путь их не исполняет
+  (кроме загрузки `do_put`, которая сама регистрирует таблицу).
+
+---
+
+## 5. Публикация метаданных между процессами
+
+- `MetadataStore` — `mp.Manager().dict()` с ключами `version` и `metadata`
+  (полный снапшот графа). Публикация: сначала данные, потом версия.
+- `MetadataCache` в процессе сессии сравнивает версию и при изменении
+  забирает снапшот.
+- Воркер вызывает `mc.refresh()` **перед каждой командой**.
+
+Публикация двух ключей не атомарна; при нескольких писателях возможна
+потеря версии. Пока писатель один (родительский процесс).
+
+---
+
+## 6. Протоколы
+
+### 6.1 Arrow Flight
+
+- `login` (`do_action`): тело — необязательный JSON
+  `{"user", "password", "database", "schema"}`. Создаёт `SQLSessionWorker`
+  (процесс + shared memory) с этим контекстом и возвращает `session_id`.
+  Если в каталоге есть пользователи, пара логин/пароль обязательна и
+  проверяется — иначе PG-аутентификацию можно было обойти через Flight.
+- `logout`: тело — `session_id`; закрывает процесс сессии и освобождает
+  shared memory.
+- `get_flight_info` — берёт `session-id` из middleware, передаёт SQL воркеру,
+  ждёт первый батч, возвращает тикет.
+- `do_get` — отдаёт `GeneratorStream` по тикету.
+- `do_put` — загрузка данных: тело команды — JSON
+  `{"database", "schema", "table", "mode"}`; принимает Arrow-поток, пишет
+  parquet в папку таблицы, при первом появлении регистрирует её в каталоге и
+  возвращает в метаданных `{database, schema, table, location, file, rows,
+  columns, registered, mode}`. `mode="overwrite"` заменяет манифест (старые
+  файлы потом убирает компактизация). Если в каталоге есть пользователи,
+  `do_put` требует сессию (`session-id`) и проверяет права: `CREATE` для новой
+  таблицы, `INSERT` для существующей.
+- `health` — JSON со статусом: версия, uptime, число сессий, версия снапшота
+  каталога, число баз, счётчики запросов/ошибок, компактизация и
+  `resources` (память/ядра, лимит сессий, лимиты на сессию).
+- `compact` — ручной запуск компактизации: тело JSON
+  `{"database", "schema", "table", "force"}` (пустое тело — вся база).
+  `force=true` (по умолчанию) игнорирует порог `min_files`; возвращает
+  отчёт по каждой таблице: `compacted`, `files`, `merged_from`, `merged_to`,
+  `bytes_before`, `bytes_after`. При настроенных пользователях требует
+  суперпользователя.
+- `list_actions` перечисляет `login`, `logout`, `health`, `compact`.
+
+### 6.2 Postgres wire (riffq)
+
+- Соединение → одна Flight-сессия; создаётся при первом не-каталожном запросе
+  с контекстом `{user, database}`; пароль, полученный при PG-аутентификации,
+  передаётся в Flight-login.
+- `handle_auth` проверяет пользователя по каталогу (`verify_password`).
+- riffq 0.4.1: `handle_connect` получает `metadata` (user/database/
+  application_name), неизвестная база отклоняется при подключении,
+  `current_schema()` отдаёт `public`, а запрос DBeaver к
+  `pg_namespace`/`pg_description` с `::REGCLASS` выполняется (в 0.1.11 он падал
+  в DataFusion).
+- `pg_catalog` и `information_schema` обслуживает riffq (`catalog_emulation=True`)
+  из живого каталога: `databases/schemas/relations/columns` читаются из
+  снапшота, типы DuckDB маппятся в OID PostgreSQL. Поэтому `psql \dt`,
+  `information_schema.tables` и `pg_tables` показывают зарегистрированные
+  таблицы.
+- `handle_query` вызывается riffq в одном потоке, поэтому тело уходит в
+  `ThreadPoolExecutor` (`_run_query`): иначе долгий запрос блокирует остальные
+  соединения, включая мониторинг.
+- `handle_query`:
+  - команды каталога (`CREATE DATABASE/SCHEMA/VIEW`,
+    `CREATE EXTERNAL TABLE`, `DROP`, `GRANT`, `SHOW …`) исполняет
+    `CatalogService` в родительском процессе — до Flight они не доходят;
+  - запросы к `mdtpdb.sessions` / `mdtpdb.session_metrics` перехватываются и
+    исполняются в родительском процессе над снимком сессий (см. 6.3);
+  - команды транзакций (`BEGIN`/`COMMIT`/`ROLLBACK`/`START TRANSACTION` …)
+    обрабатываются локально и возвращают пустой результат — сессия транзакций
+    не держит;
+  - остальное проксируется в Flight, где сессия переписывает SQL по каталогу;
+  - таблица результата приводится к выровненным буферам (`core/arrow_align`):
+    IPC-перепаковка для обычных типов и копирование широких (decimal128/256) в
+    собственные буферы. arrow-rs внутри riffq отвергает буферы, выровненные
+    только по 8 байт («pointer … is not aligned»);
+  - ошибка возвращается через `callback(("ERROR", code, message),
+    is_error=True)`: сообщение воркера формата `42P01: relation …` разбирается
+    на SQLSTATE и текст; исключение из `handle_query` ломает воркер соединения;
+  - при отключении клиента вызывается `logout` — процесс сессии закрывается.
+
+Проверено end-to-end: `select count(*) from trips` (переписан в
+`read_parquet`), `create temp table … as select`, ошибка `42P01`, запрет
+`read_parquet` → `42501`, отказ по гранту → `42501`.
+
+Ограничения текущего PG-слоя:
+
+- «текущая схема» не переключается: `SET search_path` не влияет на
+  переписывание, всегда `default_schema`;
+- отмена запроса есть (`SELECT mdtpdb_cancel('<session_id>')`), нет
+  таймаутов и лимитов на выполнение.
+
+### 6.3 Мониторинг сессий
+
+Схема `mdtpdb` (три таблицы, читаются обычным SQL):
+
+- `mdtpdb.sessions`: `session_id`, `user_name`, `database_name`,
+  `schema_name`, `client`, `started_at`, `state` (`running`/`idle`),
+  `current_query`, `last_query`, `queries`, `memory_limit_bytes`, `threads`,
+  `resource_mode` (`share`/`os`/`requested`), `requested_memory_bytes`,
+  `requested_threads`, `current_query_started_at`;
+- `mdtpdb.session_metrics`: `session_id`, `read_bytes`, `write_bytes`,
+  `read_ops`, `write_ops` — накопительные счётчики процесса сессии;
+- `mdtpdb.resources`: одна строка — всего памяти/ядер, `resource_shares`,
+  размер доли, лимиты режима `os`, `max_sessions`, `active_sessions`,
+  `active_queries`.
+
+Данные живут в родительском процессе, поэтому запросы к этим таблицам
+перехватывает PG-фронтенд (`core/sessions_view.is_system_query`), складывает
+снимок в Arrow-таблицы, регистрирует их в отдельном in-memory DuckDB под
+именами `mdtpdb.sessions` / `mdtpdb.session_metrics` / `mdtpdb.resources` и
+исполняет запрос там — поэтому работают `WHERE`, `JOIN`, `ORDER BY` и
+агрегаты.
+
+Источники:
+
+- состояние сессии — `SQLSessionWorker.begin_query/end_query` (`current_query`
+  выставляется перед отправкой команды, сбрасывается в `finally` генератора);
+- I/O — `core/proc_io.process_io()`: Windows `GetProcessIoCounters`, Linux
+  `/proc/self/io`; дочерний процесс обновляет `mp.Value` после каждой команды;
+- `client` — PG передаёт `ip:port` в Flight-login;
+- ресурсы — `assign_session_resources` перед запросом (см. 7.1); запрос
+  пользователя — `SET mdtpdb_memory_limit` / `SET mdtpdb_threads`.
+
+Видимость: суперпользователь видит все сессии, остальные — только свои
+(`server.sessions_snapshot(user)`).
+
+---
+
+## 7. Сессия и воркер
+
+`SQLSessionWorker`:
+
+- на сессию: `SharedMemory` = 4 слота × 8 МБ, имя = `session_id`;
+- очереди: `command_queue` (SQL), `empty_queue` (свободные слоты),
+  `ready_queue` (заполненные слоты);
+- процесс (`spawn`) открывает `duckdb.connect(session.duckdb)` — временные
+  таблицы хранятся в файле сессии, а `CREATE TEMP TABLE` переписывается в
+  обычный `CREATE TABLE` (TEMP снимается); в цикле:
+  ждёт команду → `mc.refresh()` (снапшот обновляется **после** получения
+  команды, иначе изменения каталога, сделанные пока сессия ждала, не видны) →
+  собирает имена временных таблиц (`duckdb_tables() WHERE database_name =
+  current_database()`; файл сессии) → **переписывает SQL** (`mdtpdb.sql.rewrite`) →
+  `execute(...).to_arrow_reader(5000)` → каждый батч в свободный слот
+  (uint32 длина + Arrow IPC) → `ready_queue`;
+- конец потока — `None` (батчи есть) или `("empty",)` (команда без
+  результата: `DROP`, `SET`); ошибка — `("error", "42P01: текст")`;
+- статус сессии: `state` (`running`/`idle`), `current_query`, `last_query`,
+  `queries`, `current_query_started_at` — под `threading.Lock`, который
+  исключается из pickle; I/O — `mp.Value` (`read/write` bytes и ops),
+  обновляются дочерним процессом после каждой команды;
+- prepared statements: riffq вызывает `handle_query` дважды — с
+  `do_describe=True` (только схема) и `False` (исполнение); describe-фаза
+  возвращает схему через `LIMIT 0`/пустой результат и **не выполняет**
+  DDL/DML. Пустые результаты сохраняют схему (один zero-row batch), иначе
+  pgwire теряет RowDescription;
+- `worker.status()` отдаёт снимок для `mdtpdb.sessions` / `session_metrics`;
+- отмена: `worker.cancel()` ставит `mp.Event`; дочерний watcher-поток при
+  `query_running=1` вызывает `conn.interrupt()`, DuckDB бросает
+  `InterruptException` → клиенту уходит `57014`, сессия продолжает работу.
+  Если сессия простаивает, `server.cancel_query()` возвращает
+  `cancelled=false`; команда `SELECT mdtpdb_cancel('<id>')` и Flight action
+  `cancel` проверяют права (своя сессия или суперпользователь);
+- жизненный цикл: `SQLSessionWorker` хранит путь
+  `<sessions.storage_dir>/<session_id>/session.duckdb`; `suspend()` закрывает
+  процесс и освобождает `SharedMemory`, оставляя файл; `ensure_started()`
+  поднимает новый процесс и переоткрывает файл, поэтому временные таблицы
+  переживают простой; `SessionReaper` раз в
+  `max(1, min(30, idle_timeout/4))` секунд приостанавливает сессии с
+  `state=idle` и `last_activity` старше `sessions.idle_timeout_seconds`
+  (0 — отключено), а также удаляет каталоги сессий, которых нет среди
+  активных (после grace-периода); на старте сервера каталог
+  `sessions.storage_dir` очищается целиком.
+
+Родитель читает первый элемент: `None` → «no result», кортеж → ошибка с
+SQLSTATE в тексте, число → схема и `GeneratorStream`.
+
+Ошибка команды **не убивает сессию**; `close()` шлёт `None`, ждёт процесс,
+освобождает shared memory и удаляет каталог сессии.
+
+Ограничения: нет TTL (есть приостановка по простою) и пула сессий; лимит
+числа сессий есть, отмена запроса — через `mdtpdb_cancel` / Flight action
+`cancel`.
+
+---
+
+### 7.1 Менеджер ресурсов
+
+`core/resources.py` — «условное» деление ресурсов:
+
+- `detect_total_memory()` — Windows `GlobalMemoryStatusEx`, Linux
+  `/proc/meminfo`; `detect_cpu_count()` — `os.cpu_count()`;
+- `plan_resources()` считает доли:
+  - `resource_shares` (по умолчанию 5) — на сколько частей делятся ресурсы;
+  - доля памяти: `memory_per_session_mb * MB` или
+    `total_memory * memory_fraction / resource_shares` (не меньше 64 МиБ);
+  - доля ядер: `threads_per_session` или `max(1, cpus // resource_shares)`;
+  - режим `os`: 80% памяти (как дефолт DuckDB), ядра делятся между активными
+    запросами (`max(1, cpus // active_queries)`);
+- `ResourcePlan.limits_for(active_queries, requested_memory, requested_threads)`:
+  - `active_queries <= resource_shares` → доля (`mode="share"`);
+  - больше → лимиты режима `os`, фактическое деление у ОС;
+  - если пользователь запросил память/ядра → `mode="requested"`.
+
+Применение:
+
+- `get_flight_info` перед каждым запросом зовёт
+  `server.assign_session_resources(worker)`: считает выполняющиеся запросы и
+  кладёт лимиты в `mp.Value` воркера;
+- дочерний процесс перед выполнением команды применяет изменившиеся лимиты:
+  `SET memory_limit='<bytes>B'`, `SET threads=N`;
+- Flight `login` под локом проверяет `len(workers) >= max_sessions` и бросает
+  `too many sessions (max N)`; PG-фронтенд превращает это в SQLSTATE `53300`
+  и сбрасывает полуоткрытый клиент, чтобы следующий запрос мог повториться.
+
+Запрос ресурсов пользователем:
+
+- `SET mdtpdb_memory_limit = '2GB' | 'auto'`, `SET mdtpdb_threads = N | 0` —
+  перехватываются PG-фронтендом (`parse_resource_setting`), до DuckDB не
+  доходят;
+- право: суперпользователь или грант `CONNECT` на базу (`ALL` тоже подходит);
+  иначе `42501`; значения проверяются (≥ 64 МиБ, ≤ всей памяти, 1..CPU) —
+  иначе `22023`;
+- запрос хранится в сессии и переживает запросы; `auto`/`0` возвращают
+  автоматический режим;
+- действующие и запрошенные лимиты видны в `mdtpdb.sessions`
+  (`memory_limit_bytes`, `threads`, `resource_mode`,
+  `requested_memory_bytes`, `requested_threads`), настройки — в
+  `mdtpdb.resources` и `health.resources`.
+
+Ограничения: доли не перераспределяются между сессиями, а в режиме `os`
+память не резервируется (каждая сессия может занять до 80% RAM — за это
+отвечает ОС); отдельного учёта фактически занятой памяти нет.
+
+## 8. Переписывание SQL и права
+
+`src/mdtpdb/sql/rewrite.py` — то, что раньше должен был делать SQLGate, но
+уже подключено к процессу сессии.
+
+Разбор — диалектом `MdtpDuckDB`. Разрешённые операторы:
+
+- `SELECT` / `UNION`;
+- `CREATE TEMP TABLE … AS SELECT` (обычный `CREATE TABLE` без `AS SELECT` —
+  `0A000`);
+- `CREATE [OR REPLACE] TABLE … AS SELECT` на PG-порту: дочерний процесс
+  сессии сам выполняет `COPY (select) TO '<tmp>.parquet'` и атомарно
+  переименовывает файл, родитель только обновляет манифест
+  (`begin_promotion` / `finish_promotion`) — данные не проходят через
+  shared memory и память родителя; `IF NOT EXISTS` — no-op, повтор имени —
+  `42P07`, нужен грант `CREATE` на схему;
+- `DROP` (временных), `INSERT`/`UPDATE`/`DELETE` — только для временных таблиц;
+- `SHOW` / `DESCRIBE` / `EXPLAIN` / `SET` / `PRAGMA`.
+
+Остальное — `0A000`. Прямое чтение файлов (`read_parquet`, `read_csv`,
+`parquet_scan`, …) запрещено (`42501`) — обход каталога закрыт.
+
+`FORBIDDEN_FUNCTIONS` проверяется для **любого** вызова в запросе (не только
+`FROM`): файловые читатели, метаданные parquet, `query`/`query_table` и
+`json_execute_serialized_sql` (динамический SQL), профилирование/логи,
+`read_duckdb`/`copy_database`, внешние `*_scan`. Дополнительно процесс
+сессии отключает автозагрузку расширений
+(`autoload_known_extensions=false`, `autoinstall_known_extensions=false`),
+чтобы незнакомое имя функции не подтянуло код чтения файлов.
+
+Переписывание таблиц:
+
+- имя разрешается как `<name>`, `<schema>.<name>`, `<db>.<schema>.<name>` по
+  контексту сессии;
+- если имя есть среди временных таблиц сессии — не трогаем;
+- иначе ищем в каталоге и заменяем на `read_parquet('<location>')`
+  (алиас сохраняется; `location` может быть вычислен из базы);
+- обрабатываются **все** таблицы, включая JOIN и подзапросы;
+- если таблицы нет, но есть вьюха — её SQL разбирается и переписывается
+  рекурсивно, затем подставляется подзапросом `(SELECT …) AS v`.
+
+Ошибки с SQLSTATE: `3D000` (нет базы), `3F000` (нет схемы), `42P01`
+(нет таблицы), `42501` (нет прав / прямой доступ к файлу), `0A000`
+(оператор не поддержан), `42601` (синтаксис).
+
+Права (`PermissionChecker`) считаются по снапшоту каталога
+(`users`/`roles`/`role_users`/`grants` публикуются в `Metadata`):
+
+- superuser — всё;
+- иначе грант нужного права (`SELECT`, `INSERT`, `CREATE`, `DELETE`,
+  `CONNECT`, `ALL`) на объект или его предка (таблица → схема → база;
+  сравнение по `oid`);
+- если у пользователя нет ни одного гранта — доступ открыт (переходный режим).
+
+Права проверяются и на запись: `do_put` (INSERT/CREATE), `DROP`
+(DELETE), `CREATE VIEW`/`CREATE TABLE` (CREATE), `compact` (superuser),
+`SET mdtpdb_*` (CONNECT на базу).
+
+Legacy-модуль `sqlgate` и его тест удалены: единственная реализация
+переписывания теперь `sql/rewrite.py`.
+
+---
+
+## 9. Хранилище parquet
+
+Раскладка: `<location базы>/<схема>/<таблица>/*.parquet`.
+Пример: `C:/data/examples/main/yellow_tripdata/*.parquet` → база
+`C:/data/examples`, схема `main`, таблица `yellow_tripdata`. Тестовый датасет
+лежит вне репозитория (на этой машине — `C:\code\mdtpdb-data\examples`).
+
+`folder_parquet.describe_parquet` читает колонки по глобу
+`папка/**/*.parquet` с `union_by_name = true`; `load_parquet_metadata`
+возвращает их как объекты каталога.
+
+Загрузка данных (Flight `do_put`):
+
+- папка таблицы: `location` из каталога или `<location базы>/<схема>/<таблица>`;
+- файл: `part-<12 hex>.parquet`; пишется **вне лока каталога** во временный
+  `.tmp` и атомарно переименовывается (`os.replace`), чтобы параллельные
+  загрузки не сериализовались на записи и читатели не видели недописанный
+  parquet; под локом — только обновление манифеста и публикация снапшота;
+- новая таблица регистрируется по фактическим колонкам папки;
+- повторная загрузка в ту же таблицу добавляет файл (append); параллельные
+  append в одну таблицу не теряют файлы (манифест обновляется по свежему
+  состоянию под локом);
+- `mode="overwrite"` заменяет манифест одним новым файлом (старые файлы
+  убирает компактизация);
+- `DROP TABLE` удаляет метаданные и файлы управляемой таблицы; внешнюю папку
+  (таблица без манифеста) не трогает.
+
+Компактизация (`storage/compaction.py`):
+
+- у управляемой таблицы есть манифест `files` (имена файлов внутри
+  `location`); пустой манифест — читается вся папка (внешняя таблица);
+- фоновый поток раз в `interval_seconds` находит таблицы, где мелких файлов
+  (`< min_file_size_mb`) не меньше `min_files`, и склеивает их батчами по
+  `target_file_size_mb` в `merged-*.parquet`;
+- манифест заменяется атомарно (`apply_compaction`), поэтому сессии видят
+  либо старый набор файлов, либо новый — без дублей;
+- старые файлы удаляются после `grace_seconds` (уже стартовавшие запросы
+  успевают дочитать); подчистка выполняется на каждом проходе по таблице,
+  поэтому хвосты от прошлых склеек убираются и без новой склейки;
+- ручной запуск — Flight action `compact` (одна таблица или вся база); он
+  работает и при `compaction.enabled: false` и обходит порог `min_files`,
+  но уважает `grace_seconds`;
+- внешние таблицы без манифеста не компактизируются: подмена набора файлов
+  была бы неатомарной.
+
+---
+
+## 10. Запуск и конфигурация
+
+`config/server.yaml`:
+
+```yaml
+metadata_db: data/system.db
+metadata_template: config/catalog_template.duckdb
+default_db_name: main
+default_db_path: data/main
+host: 0.0.0.0
+pg_port: 5432
+flight_port: 8815
+compaction:
+  enabled: true
+  interval_seconds: 60
+  min_file_size_mb: 32
+  min_files: 4
+  target_file_size_mb: 128
+  grace_seconds: 300
+sessions:
+  max_sessions: 8
+  resource_shares: 5
+  memory_fraction: 0.8
+  memory_per_session_mb: 0
+  threads_per_session: 0
+```
+
+Загрузка (`ServerConfig.load`): дефолты при отсутствии файла, проверка типов
+и диапазона портов, поддержка старого ключа `port` (маппится в `flight_port`).
+
+Порядок старта (`MdtpServer.__init__`):
+
+1. `ResourceManager` — определяет память/ядра и считает лимиты сессий;
+2. `mp.Manager()` + `MetadataStore`;
+3. проверка/создание папки каталога;
+4. **если файла каталога нет — он копируется из эталона**
+   (`config/catalog_template.duckdb`; пересобирается
+   `tools/build_catalog_template.py`);
+5. `duckdb.connect(metadata_db)`;
+6. `ensure_catalog_db` (создаёт таблицы, добавляет колонки),
+   `ensure_meta_table` (версия схемы), проверка «каталог не новее сервера»;
+7. `load_metadata`;
+8. `bootstrap_from_env`: база — из `MDTPDB_DB_NAME`/`MDTPDB_DB_PATH`, иначе из
+   `default_db_name`/`default_db_path`, но только если каталог пуст; пользователь —
+   из `MDTPDB_USER`/`MDTPDB_PASSWORD`; сохранение;
+9. `refresh_metadata` (перечитать и опубликовать снапшот);
+10. `MdtpFlightServer` (bind), `MdtpPostgresServer` (bind), `CatalogService`;
+11. `run`: запускается поток компактизации (если включена), Flight — в
+    отдельном потоке, PG — в основном (riffq блокирует и сам обрабатывает
+    сигналы); `stop` останавливает компактизацию, гасит Flight и закрывает
+    каталог.
+
+Аутентификация: пока в каталоге нет ни одного пользователя, вход открыт (в лог
+пишется предупреждение). Как только пользователь создан (например,
+`MDTPDB_USER`/`MDTPDB_PASSWORD` при первом запуске), включается проверка пароля.
+
+Проверено на чистом каталоге: сервер скопировал эталон, создал базу `main`
+в `data/main`, поднял оба порта; через psycopg прошли `CREATE DATABASE`,
+`CREATE SCHEMA`, `REGISTER TABLE` (20 колонок из папки `yellow_tripdata`),
+`SHOW DATABASES/SCHEMAS/TABLES`, а после перезапуска всё осталось в каталоге.
+
+---
+
+## 11. Окружение и ограничения Windows
+
+- `.venv` Python 3.12.10; `pip install -e .` работает из метаданных.
+- Версии: duckdb 1.5.4, pyarrow 24.0.0, pandas 3.0.3, numpy 2.5.5,
+  sqlglot 30.12.0, pytest 9.1.1, riffq 0.4.1, PyYAML 6.0.4.
+- `riffq 0.4.1` имеет cp312-wheel только под Windows; под Linux cp312 wheel
+  нет, поэтому Dockerfile собирает его из sdist в отдельной Rust-стадии,
+  а CI ставит Rust перед `pip install .`.
+- Для ручной проверки PG поставлен `psycopg 3.3.9` (в зависимости проекта не
+  входит).
+- Песочница DSH:
+  - `pip install` падает на приватных временных каталогах — нужен разовый
+    полный доступ;
+  - `multiprocessing.Manager()` использует именованные каналы, которые
+    песочница блокирует — **сервер запускается только вне песочницы**;
+  - `pytest tmp_path` создаёт каталоги с приватными правами, недоступные
+    ограниченному токену — в `tests/conftest.py` своя фикстура `workdir`
+    внутри проекта;
+  - тесты в остальном работают в песочнице.
+
+---
+
+## 12. Тесты
+
+`187 passed`:
+
+- `tests/unit/catalog/test_metadata.py` — типы из дерева классов, roundtrip
+  каталога (JSON-списки, grants, location), регрессия «save после load»,
+  PRIMARY KEY, отсутствие навигационных полей в DDL;
+- `tests/unit/catalog/test_commands.py` — разбор команд каталога (включая
+  `CREATE VIEW`, `CREATE TABLE … AS SELECT`, `DROP`, `GRANT … ON SCHEMA`,
+  `ALTER DEFAULT PRIVILEGES`), обычный SQL не перехватывается,
+  roundtrip `REGISTER TABLE`/`CREATE DATABASE` в диалекте;
+- `tests/unit/catalog/test_service.py` — создание базы/схемы, регистрация
+  parquet-таблицы (колонки, пути), загрузка Arrow (`ingest`: новый файл,
+  append, overwrite, отсутствующая база), параллельный ingest (манифест не
+  теряет файлы), вьюхи, `DROP` (метаданные + данные), права на загрузку,
+  дубли, `SHOW`, права по умолчанию (применение, `REVOKE`, схема, права
+  владельца);
+- `tests/unit/catalog/test_template.py` — эталон каталога, копирование при
+  старте, версия схемы;
+- `tests/unit/core/test_config.py` — дефолты, два порта, legacy `port`,
+  ошибки портов/YAML/host, блок `sessions` (значения, диапазоны, тип);
+- `tests/unit/core/test_resources.py` — доли ресурсов, режим `os` при
+  превышении, запрошенные лимиты, минимум на сессию, неизвестная память,
+  `parse_size`, разбор `SET mdtpdb_*`, `format_bytes`;
+- `tests/unit/core/test_reaper.py` — приостановка idle-сессии (активная не
+  трогается), удаление осиротевших каталогов, полная очистка storage;
+- `tests/unit/core/test_pg_types.py` — STRUCT/MAP → JSON, вложенные MAP,
+  NULL, примитивные списки → `text[]`, строковые списки без изменений;
+- `tests/unit/protocols/test_pg_default_privileges.py` — разбор
+  `mdtpdb_alter_default_privileges(...)`, владелец/схема, ошибки вида;
+- `tests/unit/protocols/test_pg_cancel.py` — разбор
+  `SELECT mdtpdb_cancel('<id>')` (включая `SELECT * FROM ...`), отказ для
+  прочего SQL;
+- `tests/unit/protocols/test_pg_settings.py` — клиентские `SET`
+  (`application_name`, `extra_float_digits`, `SET TIME ZONE`) не уходят в
+  DuckDB, а обычные `SET threads`/`SET mdtpdb_*` не перехватываются;
+- `tests/unit/core/test_sessions_view.py` — распознавание системных запросов,
+  схема пустых таблиц, JOIN/FILTER по `mdtpdb.sessions`, форма I/O-метрик;
+- `tests/unit/core/test_arrow_align.py` — выравнивание decimal128 (включая
+  nullable), сохранение схемы пустого результата и обычных колонок;
+- `tests/unit/sql/test_rewrite.py` — переписывание таблиц (квалификации, JOIN,
+  CTAS, временные), запрет файлов/операторов, проверка прав, SQLSTATE;
+- `tests/unit/storage/test_folder_parquet.py` — интроспекция parquet-папки,
+  ошибки пустой/отсутствующей папки;
+- `tests/unit/storage/test_compaction.py` — склейка мелких файлов, манифест,
+  порог `min_files`, `grace`, отказ при устаревшем манифесте, пропуск
+  внешних таблиц, ручной запуск (`force`, неизвестная таблица, выбор базы).
+
+Интеграционная проверка PG+Flight выполнялась вручную (см. раздел 6.2).
+
+---
+
+## 13. Нюансы и дефекты
+
+### Исправлено в этой итерации
+
+| № | Было | Стало |
+|---|---|---|
+| П0-1 | `Metadata.reset()` чистил реестр → `save()` после `load()` ничего не писал | реестра нет, типы из `MetadataEntity.all()`; добавлен regression-тест |
+| П0-3 | ошибка команды в воркере делала `break` и вешала клиента | ошибка передаётся кортежем, сессия продолжает жить; текст ошибки доходит до клиента |
+| П1-1 | `metadata={"storage": False}` игнорировался, `tags`/`partition_columns` ломали тип | флаг учитывается, списки — JSON |
+| П1-3 | `MetadataEntity` регистрировался как тип → мусорная таблица | таблица не создаётся (10 таблиц, не 11) |
+| П1-7 | отладочный JSON-дамп каталога в stdout на каждый запрос | убран |
+| П2-1 | `values()` с неимпортированным `fields` | метод удалён |
+| — | PG: `BEGIN` от psycopg ломал воркер | транзакционные команды обрабатываются локально |
+| — | PG: буферы Flight не принимались arrow-rs | результат проходит через IPC |
+| — | запуск с нуля: каталог не создавался, базы не было | эталон каталога + база по умолчанию |
+| — | DDL каталога отсутствовал | `CREATE DATABASE/SCHEMA`, `REGISTER TABLE`, `GRANT`, `SHOW` + свой диалект |
+| П1-9 | `folder_parquet.py`: ветка с подпапками падала | модуль переписан: глоб `**/*.parquet`, `union_by_name`, понятные ошибки |
+| П0-2 | SQL шёл в DuckDB без переписывания, файлы были доступны | `sql/rewrite.py`: переписывание всех таблиц, allowlist операторов, запрет `read_parquet`/`read_csv`/… |
+| П0-4 | SQLGate: только первая таблица, без JOIN | заменён на `sql/rewrite.py` (JOIN, подзапросы, CTAS); legacy-модуль удалён |
+| П1-4 | сессии не закрывались | `logout` при отключении PG, `close()` останавливает процесс и освобождает shared memory |
+| — | проверка прав в сессии не видела пользователей (их не было в снапшоте) | `users`/`roles`/`role_users`/`grants` публикуются в `Metadata` |
+| — | права были только структурой | `GRANT SELECT … TO user` + проверка при переписывании (`42501`) |
+| — | данные можно было только зарегистрировать из готовой папки | Flight `do_put`: parquet + регистрация + append |
+| — | psql/BI не видели каталог | `pg_catalog`/`information_schema` через lazy-каталог riffq |
+| — | не было health-check и метрик | Flight action `health`, счётчики запросов/ошибок |
+| — | `DROP`/`SET` в сессии были ошибкой «no result» | маркер `("empty",)` → пустой результат |
+| — | мелкие загрузки копили файлы | фоновый воркер склеивает их в `merged-*.parquet`; манифест даёт атомарную подмену |
+| П1-8 | Flight-порт можно было обойти без пароля | `login` требует пару логин/пароль, когда в каталоге есть пользователи |
+| П1-16 | `do_put` не проверял права | `CREATE` для новой таблицы, `INSERT` для существующей; требуется сессия |
+| П1-15 | не было overwrite/удаления | `mode="overwrite"` и `DROP TABLE/VIEW` (данные управляемой таблицы удаляются) |
+| П1-17 | вьюхи не попадали в `pg_catalog` и не исполнялись | `CREATE VIEW`, inline-подстановка при запросе, `kind=view` в каталоге |
+| П1-13 | гранты только на таблицу | `GRANT … ON SCHEMA/DATABASE`, права `INSERT/CREATE/DELETE/ALL` |
+| — | изменение каталога «пока сессия спала» не подхватывалось | снапшот обновляется после получения команды, а не перед ожиданием |
+| — | `sum(bigint)` (decimal128) ронял воркер riffq паникой выравнивания | `core/arrow_align` копирует широкие буферы в выровненные; IPC для остальных |
+| — | долгий запрос блокировал все PG-соединения (riffq зовёт обработчик в одном потоке) | `handle_query` уходит в `ThreadPoolExecutor` |
+| — | `REGISTER TABLE` не проходил парсер riffq (DataFusion) | пользовательский синтаксис — `CREATE EXTERNAL TABLE … LOCATION` |
+| — | не было мониторинга сессий | `mdtpdb.sessions` / `mdtpdb.session_metrics`, I/O процесса, текущий запрос |
+| — | не было лимита числа сессий | `sessions.max_sessions`, ошибка `53300`, слот освобождается при logout |
+| — | не было лимитов памяти/ядер на сессию | `ResourceManager` + `SET memory_limit`/`SET threads` в воркере |
+| — | деление ресурсов было фиксированным по `max_sessions` | доли (`resource_shares`), при превышении — режим `os` |
+| — | нельзя было запросить больше ресурсов | `SET mdtpdb_memory_limit` / `SET mdtpdb_threads`, право `CONNECT`, видно в мониторинге |
+| — | параллельная загрузка сериализовалась на записи parquet | запись вне лока каталога (`.tmp` + `os.replace`), манифест под локом |
+| — | режим `os` давал каждой сессии все ядра (96 потоков на 12 ядер) | `threads = max(1, cpus // active_queries)` |
+| — | повторный запрос после отказа login падал | клиент сбрасывается, следующий запрос логинится заново |
+
+### Осталось
+
+| № | Где | Суть | Приоритет |
+|---|---|---|---|
+| П1-2 | `duckdb_repository.py` | `list[ColumnMetadata]`/`dict` не поддерживаются (сейчас отсечены флагом storage) | П1 |
+| П1-5 | `sql_session_worker.py` | полный снапшот каталога перед каждым запросом | П1 |
+| П1-6 | `metadata.py` | публикация снапшота не атомарна (норм, пока писатель один) | П1 |
+| П1-10 | сессия / `service.py` | путь из каталога (и `LOCATION`) не ограничен разрешённым корнем | П1 |
+| П1-11 | `service.py` | `CREATE DATABASE` без `LOCATION` создаёт папку относительно CWD (`data/<name>`) | П1 |
+| П1-12 | `sql_session_worker.py` | `SET search_path` не влияет на схему переписывания (всегда `default_schema`) | П1 |
+| П1-14 | `server.py` | лимит числа сессий добавлен; простой закрывается reaper'ом, TTL нет | П1 |
+| П1-18 | `storage/compaction.py` | подчистка старых файлов идёт только в проходах компактизации: при выключенном фоне и без ручных запусков хвосты остаются | П1 |
+| П1-19 | `storage/compaction.py` | внешние таблицы (без манифеста) не компактизируются; `merged-*` и `part-*` не различаются по политике | П1 |
+| П1-20 | `storage/compaction.py` | один воркер на сервер: большие таблицы обрабатываются последовательно, без приоритетов | П1 |
+| П1-21 | `service.py` | после `overwrite` старые файлы лежат до ближайшего прохода компактизации | П1 |
+| П1-22 | `pg_server.py` | у вьюх в `information_schema.columns` нет колонок (они не хранятся) | П1 |
+| П1-23 | `service.py` | грант нельзя выдать на вьюху напрямую (только на таблицу/схему/базу) | П1 |
+| П1-24 | `service.py` | `DROP TABLE` внешней таблицы удаляет только метаданные — данные в чужой папке остаются (осознанно) | П2 |
+| П1-25 | `sessions_view.py` | PG-соединение без запросов не видно: Flight-сессия создаётся при первом SQL | П1 |
+| П1-26 | `sql_session_worker.py` | `state`/`current_query` меняются на границе команд, а не по батчам | П2 |
+| П1-27 | `proc_io.py` | I/O-метрики — на процесс целиком, без разбивки по запросам | П2 |
+| П1-28 | `resources.py` | доли не перераспределяются: простаивающая сессия не отдаёт свою долю | П1 |
+| П1-29 | `resources.py` | нет учёта фактически занятой памяти; лимит — только `memory_limit` процесса | П2 |
+| П1-30 | `resources.py` | в режиме `share` ядра (`cpu // shares`) могут простаивать при неполной загрузке | П2 |
+| П1-31 | `flight_server.py` | сессия занимает слот, пока открыто соединение, даже без запросов | П2 |
+| П1-32 | `server.py` | запрошенные ресурсы действуют до `auto`/переподключения, лимита времени на «повышение» нет | П2 |
+| П1-33 | `server.py` | режим `os` не резервирует память: несколько сессий могут суммарно запросить больше RAM | П1 |
+| П2-4 | `sqlgate/sql_gate.py` | legacy-модуль и тест удалены | — |
+| П2-8 | `tests/.../test_metadata.py` | деструктивный тест на живом `data/system.db` заменён на in-memory | — |
+| П2-10 | `pyproject.toml` | нет `[build-system]`; описание протокола обновлено | П2 |
+
+---
+
+## 14. Дорожная карта
+
+**Фаза 1 — фундамент (сделано).**
+Каталог метаданных (модель, grants, location), конфиг с двумя портами,
+запуск «с нуля» (эталон каталога, база по умолчанию), команды каталога
+(`CREATE DATABASE/SCHEMA`, `REGISTER TABLE`, `SHOW`) на собственном диалекте
+sqlglot, PG-листенер с auth, проксирование PG → Flight, устойчивость воркера,
+тесты.
+
+**Фаза 2 — сессии и каталог в исполнении (сделано).**
+
+- контекст сессии (`user`, `database`) через Flight login, `logout` при
+  отключении;
+- переписывание SQL по каталогу в процессе сессии (JOIN, CTAS, временные
+  таблицы), allowlist операторов, запрет прямого доступа к файлам;
+- проверка прав по `catalog_grant` + команда `GRANT SELECT … TO user`;
+- ошибки с SQLSTATE.
+
+Осталось из фазы 2: `SET search_path`, гранты на
+схему/базу через SQL.
+
+**Фаза 3 — данные и совместимость (сделано).**
+
+- загрузка данных через Flight (`do_put` → parquet + регистрация, append);
+- `pg_catalog`/`information_schema` через lazy-каталог riffq (`psql \dt`);
+- health-check и счётчики (Flight action `health`);
+- SQL без результата (`DROP`, `SET`) — пустой результат, не ошибка;
+- фоновая компактизация мелких parquet-файлов с манифестом и ручной запуск
+  (`Flight action compact`);
+- overwrite и удаление данных (`mode="overwrite"`, `DROP TABLE/VIEW`);
+- права на загрузку (`INSERT`/`CREATE`) и удаление (`DELETE`), гранты на
+  схему и базу;
+- вьюхи каталога (`CREATE VIEW`, inline-подстановка, `kind=view` в `pg_catalog`);
+- пароль в Flight-login, обязательная сессия для `do_put`/`compact`;
+- мониторинг сессий: `mdtpdb.sessions` / `mdtpdb.session_metrics` (старт,
+  текущий запрос, I/O процесса);
+- лимит числа сессий и условное деление ресурсов: доли, режим `os`, запрос
+  ресурсов командой с правом `CONNECT` (`health.resources`,
+  `mdtpdb.resources`).
+
+Осталось из фазы 3: структурные логи, колонки вьюх в `information_schema`,
+гранты на вьюхи, ограничение разрешённых путей.
+
+**Фаза 4 — распределённость (следующая).**
+
+- Flight как протокол между нодами (обмен снапшотами каталога и данными);
+- несколько узлов исполнения, маршрутизация сессий;
+- репликация/кэш каталога.
+
+---
+
+## 15. Открытые вопросы
+
+1. **Права.** Гранулярность: объект/колонка? Что значит `GRANT ALL`? Как
+   хранить наследование ролей (сейчас только плоские `RoleUser`)?
+2. **Временные таблицы.** Нужно ли их видеть в `pg_catalog` сессии (да) и
+   как отличать от постоянных при переписывании: проверка по каталогу +
+   список временных в сессии?
+3. **Запись.** Постоянные таблицы — parquet (immutable). Нужны ли
+   INSERT/UPDATE/DELETE, или только загрузка через Flight?
+4. **Транзакции.** Сейчас `BEGIN/COMMIT` — пустышки. Нужны ли реальные
+   транзакции в сессии (DuckDB поддерживает) и что считать атомарным при
+   записи parquet?
+5. **Аутентификация Flight.** Пароль через `do_action("login", body=JSON)`?
+   Общие пользователи с PG?
+6. **Жизненный цикл сессии.** TTL, лимит одновременных сессий, пул
+   процессов.
+7. **Загрузка данных.** Формат `do_put`: один файл = одна таблица? Кто
+   создаёт запись в каталоге — клиент или сервер?
+8. **Каталог.** Остаётся локальной DuckDB или выносится в отдельный сервис?
+   Нужна ли версионность метаданных?
+9. **pg_catalog.** Включать эмуляцию riffq (просто) или отдавать каталог
+   глазами DuckDB?
+10. **Мультиузловой режим.** Кто владеет каталогом, как раздаются сессии.
+
+---
+
+## Приложение: термины
+
+| Термин | Значение |
+|---|---|
+| каталог | база метаданных (DuckDB, `metadata_db`) |
+| сессия | процесс с DuckDB-файлом сессии, обслуживающий пользователя |
+| постоянная таблица | запись каталога + папка parquet |
+| временная таблица | таблица в DuckDB-файле сессии (CTAS), вне каталога; переживает приостановку |
+| снапшот | сериализованный граф `Metadata` в `MetadataStore` |
+| слот | сегмент shared memory (8 МБ) для одного Arrow-батча |
+| oid | глобальный id объекта; `id` — локальный в пределах типа |

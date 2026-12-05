@@ -1,0 +1,13 @@
+# MDTPDB documentation
+
+**Metadata-Driven Tabular Platform, DuckDB Backend.**
+
+- [User guide](user-guide.md) — connection, SQL, catalog, data loading, permissions, sessions;
+- [Architecture](arch.md) — catalog, sessions, rewriting, storage, roadmap;
+- [SQL reference](sql-reference.md) — supported statements, types and functions;
+- [DuckDB functions appendix](functions-appendix.md) — generated function list;
+- [Benchmark](benchmark.md) — load and query measurements;
+- [Deploy on Linux](deploy.md) — Docker build, tests, compose, troubleshooting.
+- [Russian documentation](ru/README.md)
+
+The project is at an early stage and is not recommended for production.

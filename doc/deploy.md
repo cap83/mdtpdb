@@ -1,39 +1,39 @@
-# Деплой и тестирование на Linux
+# Deployment and Testing on Linux
 
 MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend.
 
-> **Ранняя стадия разработки.** Проект не рекомендуется для production:
-> API, схема каталога и форматы могут меняться; гарантий стабильности и
-> безопасности нет. Раздел описывает тестовый деплой.
+> **Early stage of development.** The project is not recommended for production:
+> the API, catalog schema and formats may change; there are no guarantees of
+> stability or security. This section describes a test deployment.
 
-Пока основной сценарий — Docker-контейнер: он фиксирует версию Python и
-зависимости и одинаково работает на любом Linux-хосте.
+For now the main scenario is a Docker container: it pins the Python version and
+dependencies and works the same on any Linux host.
 
-## 1. Требования
+## 1. Requirements
 
-- Docker Engine 24+ (проверено на 29.9.3) с плагином `docker compose`;
-- доступ к PyPI при сборке (duckdb, pyarrow, riffq, sqlglot, pandas, PyYAML);
-- для запуска — минимум 1 GiB `/dev/shm` на пару сессий (см. ниже).
+- Docker Engine 24+ (verified on 29.9.3) with the `docker compose` plugin;
+- access to PyPI during the build (duckdb, pyarrow, riffq, sqlglot, pandas, PyYAML);
+- for running — at least 1 GiB of `/dev/shm` per couple of sessions (see below).
 
-## 2. Сборка и тесты
+## 2. Build and Tests
 
 ```bash
 cd mdtpdb
 docker build -t mdtpdb:dev .
 
-# полный набор тестов внутри контейнера
+# full test suite inside the container
 docker run --rm mdtpdb:dev python -m pytest tests -q
 ```
 
-`Dockerfile` ставит пакет из `pyproject.toml` (`pip install .`), поэтому
-зависимости фиксированы в одном месте. Тесты лежат в образе и запускаются
-без сети.
+The `Dockerfile` installs the package from `pyproject.toml` (`pip install .`), so
+the dependencies are pinned in one place. The tests are included in the image and run
+without network access.
 
-Образ работает от непривилегированного пользователя `mdtpdb`
-(uid/gid `10001`); `/app/data` и `/app/.pytest_work` принадлежат ему, поэтому
-и сервер, и тесты пишут только в свои каталоги.
+The image runs as the unprivileged user `mdtpdb`
+(uid/gid `10001`); `/app/data` and `/app/.pytest_work` belong to it, so
+both the server and the tests write only to their own directories.
 
-## 3. Запуск сервера
+## 3. Starting the Server
 
 ```bash
 docker run -d --name mdtpdb \
@@ -44,19 +44,19 @@ docker run -d --name mdtpdb \
   mdtpdb:dev
 ```
 
-Порты: `5432` — PostgreSQL wire, `8815` — Arrow Flight. Каталог и данные
-живут в томе `/app/data` (`data/system.db`, папки баз). Том создаётся с
-владельцем `mdtpdb`, поэтому контейнер не требует root.
+Ports: `5432` — PostgreSQL wire, `8815` — Arrow Flight. The catalog and data
+live in the `/app/data` volume (`data/system.db`, database directories). The volume is created with
+the owner `mdtpdb`, so the container does not require root.
 
-Проверка:
+Verification:
 
 ```bash
 docker exec mdtpdb python tools/smoke_test.py grpc://127.0.0.1:8815 admin secret
 docker exec mdtpdb python -m pytest tests -q
 ```
 
-`tools/smoke_test.py` делает `health`, `login`, `select 42` и `logout` — он же
-используется как healthcheck в `docker-compose.yml`.
+`tools/smoke_test.py` performs `health`, `login`, `select 42` and `logout` — it is also
+used as the healthcheck in `docker-compose.yml`.
 
 ## 4. docker compose
 
@@ -67,112 +67,112 @@ docker compose exec mdtpdb python -m pytest tests -q
 docker compose down
 ```
 
-В `docker-compose.yml`:
+In `docker-compose.yml`:
 
-- `shm_size: "1gb"` — **обязательно**: сессия резервирует 4 слота × 8 MiB
-  разделяемой памяти, а Docker по умолчанию даёт 64 MiB; без этого вторая
-  сессия падает;
-- порты `55432`/`58815` на хосте (чтобы не конфликтовать с локальным
-  PostgreSQL), внутри — стандартные;
-- том `mdtpdb-data` для каталога и parquet;
-- `restart: unless-stopped` и healthcheck.
+- `shm_size: "1gb"` — **mandatory**: a session reserves 4 slots × 8 MiB
+  of shared memory, while Docker by default provides 64 MiB; without this the second
+  session crashes;
+- ports `55432`/`58815` on the host (to avoid a conflict with a local
+  PostgreSQL), standard ones inside;
+- the `mdtpdb-data` volume for the catalog and parquet;
+- `restart: unless-stopped` and a healthcheck.
 
-## 5. Конфигурация
+## 5. Configuration
 
-Конфиг — `config/server.yaml` внутри образа. Для своего файла:
+The config is `config/server.yaml` inside the image. To use your own file:
 
 ```bash
 docker run ... -v /srv/mdtpdb/server.yaml:/app/config/server.yaml:ro mdtpdb:dev
 ```
 
-Переменные разового bootstrap: `MDTPDB_USER`, `MDTPDB_PASSWORD`,
+One-time bootstrap variables: `MDTPDB_USER`, `MDTPDB_PASSWORD`,
 `MDTPDB_SUPERUSER`, `MDTPDB_DB_NAME`, `MDTPDB_DB_PATH`.
 
-## 6. Что проверить на Linux
+## 6. What to Check on Linux
 
-1. `pytest` — 153 теста; отдельно убедиться, что нет пропусков из-за ОС.
-2. Smoke: `health` + `select 42` через Flight.
+1. `pytest` — 153 tests; additionally make sure there are no skips caused by the OS.
+2. Smoke: `health` + `select 42` via Flight.
 3. PostgreSQL: `psql -h 127.0.0.1 -p 55432 -U admin -d postgres` —
    `CREATE DATABASE`, `CREATE EXTERNAL TABLE`, `SELECT`, `GRANT`.
-4. Загрузка через Flight (`do_put`) и запрос к загруженной таблице.
-5. Компактизация: Flight action `compact` и `mdtpdb.resources`.
-6. Мониторинг: `mdtpdb.sessions` / `session_metrics` во время запроса.
-7. Ресурсы: лимит сессий (`53300`), `SET mdtpdb_*`, режим `os`.
+4. Loading via Flight (`do_put`) and querying the loaded table.
+5. Compaction: Flight action `compact` and `mdtpdb.resources`.
+6. Monitoring: `mdtpdb.sessions` / `session_metrics` during a query.
+7. Resources: session limit (`53300`), `SET mdtpdb_*`, `os` mode.
 
-## 7. Linux-специфика
+## 7. Linux Specifics
 
-- `multiprocessing` использует `spawn`; сервер запускается как скрипт
-  `src/server.py`, поэтому дочерние процессы импортируют `__main__` из файла —
-  работает, но запускать сервер нужно именно файлом, не `python -c`.
-- `SharedMemory` на Linux живёт в `/dev/shm`; размер тома задаётся
-  `--shm-size` (Docker) или `--shm-size` в compose.
-- `core/proc_io.py` на Linux читает `/proc/self/io` — метрики
-  `session_metrics.read_bytes/write_bytes` работают.
-- Пути в конфиге и каталоге — POSIX (`/app/data`); Windows-пути в данных
-  не используются.
-- `riffq==0.4.1`: под Windows есть готовый cp312-wheel, под Linux cp312
-  wheel нет. Dockerfile собирает riffq из sdist в отдельной Rust-стадии
-  (`python:3.12-slim` + rustup), поэтому первый `docker build` занимает
-  несколько минут; CI ставит Rust перед `pip install .`.
+- `multiprocessing` uses `spawn`; the server is started as the script
+  `src/server.py`, so child processes import `__main__` from the file —
+  this works, but the server must be started specifically as a file, not via `python -c`.
+- `SharedMemory` on Linux lives in `/dev/shm`; the volume size is set by
+  `--shm-size` (Docker) or `--shm-size` in compose.
+- `core/proc_io.py` on Linux reads `/proc/self/io` — the metrics
+  `session_metrics.read_bytes/write_bytes` work.
+- Paths in the config and catalog are POSIX (`/app/data`); Windows paths in the data
+  are not used.
+- `riffq==0.4.1`: on Windows there is a ready-made cp312 wheel, on Linux there is no
+  cp312 wheel. The Dockerfile builds riffq from sdist in a separate Rust stage
+  (`python:3.12-slim` + rustup), so the first `docker build` takes
+  several minutes; CI installs Rust before `pip install .`.
 
-## 8. Ограничения текущего деплоя
+## 8. Limitations of the Current Deployment
 
-- один процесс сервера и один файл каталога: горизонтального
-  масштабирования нет;
-- контейнер работает от `mdtpdb` (uid 10001), но `/app` принадлежит ему же —
-  это нужно для `.pytest_work`. Для production можно сделать код read-only и
-  запускать тесты в отдельном образе;
-- `riffq` слушает PG-порт без TLS — не публикуйте его в интернет;
-- каталог и данные — общий том, резервная копия делается на уровне тома
+- one server process and one catalog file: there is no horizontal
+  scaling;
+- the container runs as `mdtpdb` (uid 10001), but `/app` also belongs to it —
+  this is needed for `.pytest_work`. For production you can make the code read-only and
+  run the tests in a separate image;
+- `riffq` listens on the PG port without TLS — do not expose it to the internet;
+- the catalog and data are a shared volume; backup is done at the volume level
   (`docker run --rm -v mdtpdb-data:/data ... tar`).
 
-## 9. Проверено на Linux
+## 9. Verified on Linux
 
-Хост: Manjaro, kernel 6.18, 12 CPU, 14 GiB RAM, Docker 29.9.3 (legacy builder,
-плагин `docker compose` не установлен — запуск через `docker run`).
+Host: Manjaro, kernel 6.18, 12 CPU, 14 GiB RAM, Docker 29.9.3 (legacy builder,
+the `docker compose` plugin is not installed — started via `docker run`).
 
-| Проверка | Результат |
+| Check | Result |
 |---|---|
-| `docker build -t mdtpdb:dev .` | образ собран; riffq 0.4.1 собирается из sdist в Rust-стадии (~10 мин на 12 CPU) |
+| `docker build -t mdtpdb:dev .` | image built; riffq 0.4.1 is built from sdist in the Rust stage (~10 min on 12 CPU) |
 | `docker run --rm mdtpdb:dev python -m pytest tests -q` | **187 passed** (3.9 s) |
 | `docker run --rm mdtpdb:dev id -u` | `10001` (non-root) |
-| `docker compose up -d --no-build`, healthcheck | `healthy`, порты `55432`/`58815` доступны снаружи |
-| `docker compose exec mdtpdb python -m pytest tests -q` | **187 passed** (3.8 s, от `mdtpdb`) |
-| DBeaver-запрос `pg_namespace` + `pg_description` с `::REGCLASS` | 5 строк, ошибки DataFusion нет |
+| `docker compose up -d --no-build`, healthcheck | `healthy`, ports `55432`/`58815` reachable from outside |
+| `docker compose exec mdtpdb python -m pytest tests -q` | **187 passed** (3.8 s, as `mdtpdb`) |
+| DBeaver query `pg_namespace` + `pg_description` with `::REGCLASS` | 5 rows, no DataFusion error |
 | `current_schema()` | `public` |
-| `pg_catalog.pg_get_keywords()` (DBeaver autocomplete) | 0 строк, без ошибки (совместимая заглушка) |
-| Отмена запроса: `mdtpdb_cancel('<sid>')` / Flight `cancel` | долгий запрос → `57014`, сессия жива; idle → `cancelled=false`; неизвестный id → `42704` |
-| `docker compose exec mdtpdb sh -c 'touch /app/data/x'` | том принадлежит `mdtpdb:mdtpdb` |
+| `pg_catalog.pg_get_keywords()` (DBeaver autocomplete) | 0 rows, no error (compatibility stub) |
+| Query cancellation: `mdtpdb_cancel('<sid>')` / Flight `cancel` | long query → `57014`, session alive; idle → `cancelled=false`; unknown id → `42704` |
+| `docker compose exec mdtpdb sh -c 'touch /app/data/x'` | the volume belongs to `mdtpdb:mdtpdb` |
 | `docker run --shm-size=1g ...` + `tools/smoke_test.py` | `SMOKE OK: version=0.0.1` |
-| PG: `CREATE DATABASE`, `CREATE EXTERNAL TABLE`, `CREATE VIEW`, `SHOW TABLES` | работает |
-| Права: `SET mdtpdb_threads` без `CONNECT` → `42501`, после гранта → `requested` | работает |
+| PG: `CREATE DATABASE`, `CREATE EXTERNAL TABLE`, `CREATE VIEW`, `SHOW TABLES` | works |
+| Privileges: `SET mdtpdb_threads` without `CONNECT` → `42501`, after the grant → `requested` | works |
 | `mdtpdb.resources` | `(shares=5, threads_per_share=2, active_queries=0)` |
-| Flight `do_put` + запрос; PG видит загруженную таблицу | работает |
-| Лимит сессий: 9-я сессия при `max_sessions=8` | `53300` |
-| Компактизация: 4 файла → merged, 400 строк, старые файлы ждут `grace_seconds` | работает |
-| Мониторинг: `sessions` (`idle`/`running`), JOIN с `session_metrics` | работает |
+| Flight `do_put` + query; PG sees the loaded table | works |
+| Session limit: the 9th session at `max_sessions=8` | `53300` |
+| Compaction: 4 files → merged, 400 rows, old files wait for `grace_seconds` | works |
+| Monitoring: `sessions` (`idle`/`running`), JOIN with `session_metrics` | works |
 
-Linux-специфичных падений не обнаружено: `spawn`, `/dev/shm`, `/proc/self/io`
-и пути работают как ожидается.
+No Linux-specific failures were found: `spawn`, `/dev/shm`, `/proc/self/io`
+and paths work as expected.
 
-### Оговорка про DNS на этом хосте
+### A Note About DNS on This Host
 
-На 192.168.0.195 контейнерный DNS (резолвер роутера `192.168.0.1`) периодически
-не резолвит `files.pythonhosted.org`, хотя на самом хосте и через
-`--dns 8.8.8.8` всё работает. Поэтому `docker compose up --build` на этом
-хосте падал на шаге `pip install`; compose проверялся как
-`docker compose up -d --no-build` с non-root образом, собранным из уже
-готового `mdtpdb:dev`. В CI (GitHub Actions) сеть обычная, и сборка идёт
-штатным `docker build`.
+On 192.168.0.195 the container DNS (the router's resolver `192.168.0.1`) periodically
+fails to resolve `files.pythonhosted.org`, although on the host itself and via
+`--dns 8.8.8.8` everything works. That is why `docker compose up --build` on this
+host failed at the `pip install` step; compose was tested as
+`docker compose up -d --no-build` with a non-root image built from the already
+existing `mdtpdb:dev`. In CI (GitHub Actions) the network is normal, and the build runs
+with the standard `docker build`.
 
 ## 10. CI
 
 `.github/workflows/ci.yml` (GitHub Actions):
 
-- job **tests**: Python 3.12, `pip install .`, `pytest -q`;
-- job **docker**: `docker build`, проверка `id -u == 10001`, `pytest` внутри
-  образа, запуск сервера, ожидание smoke-теста, логи и очистка.
+- **tests** job: Python 3.12, `pip install .`, `pytest -q`;
+- **docker** job: `docker build`, check `id -u == 10001`, `pytest` inside
+  the image, starting the server, waiting for the smoke test, logs and cleanup.
 
-Триггеры: `push`, `pull_request`, `workflow_dispatch`. YAML проверен локально
-(`yaml.safe_load`), но в GitHub Actions ещё не запускался — репозиторий пока
-локальный.
+Triggers: `push`, `pull_request`, `workflow_dispatch`. The YAML has been verified locally
+(`yaml.safe_load`), but has not yet run in GitHub Actions — the repository is still
+local.

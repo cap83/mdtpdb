@@ -1,382 +1,383 @@
-# MDTPDB — поддерживаемые типы и функции (SQL reference)
+# MDTPDB — supported types and functions (SQL reference)
 
 Metadata-Driven Tabular Platform, DuckDB Backend.
 
-> Снимок: 2026-12-04 · ветка `main`, версия `0.0.1` · DuckDB **1.5.4** ·
+> Snapshot: 2026-12-04 · branch `main`, version `0.0.1` · DuckDB **1.5.4** ·
 > Python 3.12.10 · Windows.
 >
-> Документ отвечает на вопрос «что из SQL реально работает в MDTPDB».
-> Речь не о «чистом» DuckDB: между клиентом и движком стоит слой
-> переписывания, который меняет и набор допустимых операторов, и то, как
-> типы доезжают до клиента.
+> This document answers the question "what of SQL actually works in MDTPDB".
+> It is not about "pure" DuckDB: between the client and the engine there is a
+> rewriting layer that changes both the set of allowed statements and the way
+> types reach the client.
 
-Связанные документы:
+Related documents:
 
-- [руководство пользователя](user-guide.md) — подключение, команды каталога,
-  загрузка данных, права;
-- [архитектура](arch.md) — как устроены сессии, каталог и переписывание SQL;
-- [приложение: все функции DuckDB 1.5.4](functions-appendix.md) — полный
-  список из `duckdb_functions()` с пометками.
+- [user guide](user-guide.md) — connection, catalog commands,
+  data loading, privileges;
+- [architecture](arch.md) — how sessions, the catalog and SQL rewriting are arranged;
+- [appendix: all DuckDB 1.5.4 functions](functions-appendix.md) — the complete
+  list from `duckdb_functions()` with annotations.
 
 ---
 
-## 1. Введение
+## 1. Introduction
 
-MDTPDB — аналитическая СУБД: метаданные лежат в DuckDB-каталоге
-(`data/system.db`), данные — в папках parquet. **Своего SQL-движка и своего
-диалекта у MDTPDB нет**: SQL исполняет DuckDB 1.5.4 внутри процесса сессии
-(версия зафиксирована в `pyproject.toml`). Поэтому доступны типы и функции
-DuckDB 1.5.4 — но с ограничениями, которые добавляет обвязка.
+MDTPDB is an analytical DBMS: metadata lives in a DuckDB catalog
+(`data/system.db`), data lives in parquet folders. **MDTPDB has no SQL engine of its own
+and no dialect of its own**: SQL is executed by DuckDB 1.5.4 inside the session
+process (the version is pinned in `pyproject.toml`). Therefore the types and functions of
+DuckDB 1.5.4 are available — but with restrictions added by the wrapper.
 
-### 1.1. Путь запроса
+### 1.1. Query path
 
 ```
-psql / psycopg / BI-клиент
+psql / psycopg / BI client
    │  PostgreSQL wire
    ▼
 riffq (src/mdtpdb/protocols/pg_server.py)
-   ├── команды каталога ──► родительский процесс: каталог DuckDB
+   ├── catalog commands ──► parent process: DuckDB catalog
    │                        (CREATE DATABASE, GRANT, SHOW TABLES, …)
    │  Arrow Flight
    ▼
-процесс сессии (свой DuckDB 1.5.4, база `:memory:`)
-   │  sqlglot: разбор → замена таблиц каталога на read_parquet('<папка>')
-   │           → генерация SQL обратно
+session process (its own DuckDB 1.5.4, `:memory:` database)
+   │  sqlglot: parse → replace catalog tables with read_parquet('<folder>')
+   │           → generate SQL back
    ▼
 DuckDB 1.5.4 ──► Arrow (`to_arrow_reader`) ──► riffq ──► PostgreSQL wire
 ```
 
-Что из этого следует:
+What follows from this:
 
-1. **Имена таблиц каталога — виртуальные.** `orders` в запросе до исполнения
-   заменяется на `read_parquet('C:/data/.../orders')`; путь и список файлов
-   берутся из каталога. Пользователю не нужно (и нельзя) знать путь.
-2. **Два разных источника типов.** Колонки каталога в `pg_catalog`/`information_schema`
-   описываются словарём `_PG_TYPE_OIDS` из `pg_server.py`, а колонки
-   результата запроса riffq выводит из Arrow-схемы. Эти отображения
-   не совпадают (см. раздел 3).
-3. **Каталог команд и транзакций — только на PG-порту.** Прямой вызов
-   Flight (`get_flight_info`) отправляет SQL в тот же rewrite, но без
-   каталог-команд, без no-op транзакций и без системных вьюх `mdtpdb.*`.
+1. **Catalog table names are virtual.** `orders` in a query is replaced, before
+   execution, with `read_parquet('C:/data/.../orders')`; the path and the file list
+   come from the catalog. The user does not need to (and cannot) know the path.
+2. **Two different sources of types.** Catalog columns in `pg_catalog`/`information_schema`
+   are described by the `_PG_TYPE_OIDS` dictionary from `pg_server.py`, while the columns of
+   the query result are derived by riffq from the Arrow schema. These mappings
+   do not match (see section 3).
+3. **The catalog of commands and transactions exists only on the PG port.** A direct
+   Flight call (`get_flight_info`) sends SQL into the same rewrite, but without
+   catalog commands, without no-op transactions and without the `mdtpdb.*` system
+   views.
 
-### 1.2. Ограничения — коротко
+### 1.2. Limitations — in brief
 
-| № | Ограничение | Подробнее |
+| № | Limitation | Details |
 |---|---|---|
-| 1 | Один оператор на запрос, скрипты и `;`-цепочки не поддерживаются | 2.2 |
-| 2 | Создавать можно только **временные** таблицы; постоянные — через каталог и Flight | 2.2, 5.1 |
-| 3 | Прямое чтение файлов (`read_parquet`, `read_csv`, …) заблокировано | 4.3 |
-| 4 | `ATTACH`, `COPY`, `INSTALL`, `LOAD` запрещены | 2.2 |
-| 5 | Транзакций нет: `BEGIN`/`COMMIT`/`ROLLBACK` на PG-порту — no-op | 5.1 |
-| 6 | `SET search_path` не влияет на выбор схемы каталога | 5.1 |
-| 7 | Запрос пересобирается sqlglot: часть синтаксиса теряется (`EXPLAIN`, `TABLESAMPLE`, CTE) | 2.4 |
-| 8 | `TIME`/`INTERVAL` теряются на пути Arrow → PostgreSQL; `STRUCT`/`MAP` отдаются JSON-текстом, `LIST` — `text[]` | 3.4 |
-| 9 | Пользовательские функции и макросы создать нельзя | 4.5 |
+| 1 | One statement per query, scripts and `;` chains are not supported | 2.2 |
+| 2 | Only **temporary** tables can be created; persistent ones — via the catalog and Flight | 2.2, 5.1 |
+| 3 | Direct reading of files (`read_parquet`, `read_csv`, …) is blocked | 4.3 |
+| 4 | `ATTACH`, `COPY`, `INSTALL`, `LOAD` are forbidden | 2.2 |
+| 5 | There are no transactions: `BEGIN`/`COMMIT`/`ROLLBACK` on the PG port are no-ops | 5.1 |
+| 6 | `SET search_path` does not affect catalog schema selection | 5.1 |
+| 7 | The query is reassembled by sqlglot: some syntax is lost (`EXPLAIN`, `TABLESAMPLE`, CTE) | 2.4 |
+| 8 | `TIME`/`INTERVAL` are lost on the Arrow → PostgreSQL path; `STRUCT`/`MAP` are returned as JSON text, `LIST` — as `text[]` | 3.4 |
+| 9 | User-defined functions and macros cannot be created | 4.5 |
 
-### 1.3. Термины
+### 1.3. Terms
 
-| Термин | Значение |
+| Term | Meaning |
 |---|---|
-| Каталог | Метаданные MDTPDB: базы, схемы, таблицы, колонки, вьюхи, права |
-| Таблица каталога | Постоянная таблица: папка parquet + запись в каталоге |
-| Временная таблица | Таблица в DuckDB-файле сессии; в каталог не попадает, переживает приостановку процесса |
-| Rewrite | `src/mdtpdb/sql/rewrite.py`: разбор SQL, подмена таблиц, проверка прав |
-| Сессия | Процесс с собственным DuckDB-файлом; может приостанавливаться и переоткрываться |
+| Catalog | MDTPDB metadata: databases, schemas, tables, columns, views, privileges |
+| Catalog table | Persistent table: a parquet folder + a catalog entry |
+| Temporary table | A table in the session's DuckDB file; it does not get into the catalog and survives a suspension of the process |
+| Rewrite | `src/mdtpdb/sql/rewrite.py`: SQL parsing, table substitution, privilege checks |
+| Session | A process with its own DuckDB file; it can be suspended and reopened |
 
 ---
 
-## 2. Поддерживаемые операторы
+## 2. Supported statements
 
-Проверка идёт в два шага. Сначала `parse_command`
-(`src/mdtpdb/catalog/commands.py`) ищет команду каталога — если нашёл,
-исполняет её родительский процесс. Иначе `rewrite_sql` сверяет тип узла
-sqlglot с белым списком (`SELECT`, `UNION`, `SHOW`, `DESCRIBE`, `EXPLAIN`,
-`SET`, `PRAGMA`, `CREATE`, `DROP`, `INSERT`, `UPDATE`, `DELETE`) и отдельно
-разбирает `CREATE`/`DROP`/DML. Всё остальное отклоняется с SQLSTATE `0A000`.
+The check proceeds in two steps. First `parse_command`
+(`src/mdtpdb/catalog/commands.py`) looks for a catalog command — if it finds one,
+the parent process executes it. Otherwise `rewrite_sql` compares the sqlglot
+node type against a whitelist (`SELECT`, `UNION`, `SHOW`, `DESCRIBE`, `EXPLAIN`,
+`SET`, `PRAGMA`, `CREATE`, `DROP`, `INSERT`, `UPDATE`, `DELETE`) and separately
+parses `CREATE`/`DROP`/DML. Everything else is rejected with SQLSTATE `0A000`.
 
-### 2.1. Разрешённые операторы
+### 2.1. Allowed statements
 
-| Оператор | Пример | Поведение и ограничения |
+| Statement | Example | Behavior and limitations |
 |---|---|---|
-| `SELECT` | `SELECT region, sum(amount) FROM events GROUP BY region` | Полный SELECT DuckDB: `WHERE`, `GROUP BY`, `HAVING`, `QUALIFY`, `WINDOW`, `ORDER BY`, `LIMIT/OFFSET`, JOIN, подзапросы, `PIVOT`/`UNPIVOT`, `FROM t` без `SELECT`. Таблицы каталога переписываются |
-| `UNION` / `INTERSECT` / `EXCEPT` | `SELECT 1 UNION ALL SELECT 2` | Верхнеуровневый `UNION` разрешён; ветви переписываются как обычно |
-| Подзапрос в `FROM`, `VALUES` | `SELECT * FROM (VALUES (1),(2)) v(x)` | Работает |
-| `WITH` (CTE) | `WITH x AS (SELECT 1) SELECT * FROM x` | ⚠️ Формально проходит, фактически не работает — см. 2.4 |
-| `CREATE TEMP TABLE … AS SELECT` | `CREATE TEMP TABLE top AS SELECT * FROM events` | Источники переписываются, цель — нет. Допустим и `CREATE TEMP TABLE t (a INT)` |
-| `CREATE [OR REPLACE] TABLE … AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Сессия пишет parquet через `COPY`, родитель регистрирует таблицу; нужен `CREATE` на схему. `IF NOT EXISTS` — no-op, `OR REPLACE` — замена, повтор имени — `42P07` |
-| `INSERT` | `INSERT INTO top SELECT * FROM events` | Только во временную таблицу |
-| `UPDATE` | `UPDATE top SET amount = 0 WHERE …` | Только временная таблица |
-| `DELETE` | `DELETE FROM top WHERE …` | Только временная таблица |
-| `DESCRIBE` | `DESCRIBE orders`, `DESCRIBE SELECT 1` | Цель переписывается, поэтому схема таблицы каталога видна |
-| `SET` | `SET threads = 2`, `SET mdtpdb_memory_limit = '2GB'` | Применяется к DuckDB сессии; `SET mdtpdb_*` обрабатывает сервер (5.1) |
-| `PRAGMA` | `PRAGMA version` | Только про DuckDB-сессию, не про каталог MDTPDB (5.1) |
-| `SHOW DATABASES` / `SHOW SCHEMAS` / `SHOW TABLES` | `SHOW TABLES` | Команды каталога, см. 2.3 |
-| `SELECT mdtpdb_alter_default_privileges(…)` | `SELECT mdtpdb_alter_default_privileges('GRANT','TABLES','SELECT','alice')` | Штатная команда прав по умолчанию, см. 2.3.1 |
-| Команды каталога | `CREATE DATABASE`, `GRANT`, … | См. 2.3 |
+| `SELECT` | `SELECT region, sum(amount) FROM events GROUP BY region` | Full DuckDB SELECT: `WHERE`, `GROUP BY`, `HAVING`, `QUALIFY`, `WINDOW`, `ORDER BY`, `LIMIT/OFFSET`, JOIN, subqueries, `PIVOT`/`UNPIVOT`, `FROM t` without `SELECT`. Catalog tables are rewritten |
+| `UNION` / `INTERSECT` / `EXCEPT` | `SELECT 1 UNION ALL SELECT 2` | Top-level `UNION` is allowed; the branches are rewritten as usual |
+| Subquery in `FROM`, `VALUES` | `SELECT * FROM (VALUES (1),(2)) v(x)` | Works |
+| `WITH` (CTE) | `WITH x AS (SELECT 1) SELECT * FROM x` | ⚠️ Formally passes, in fact does not work — see 2.4 |
+| `CREATE TEMP TABLE … AS SELECT` | `CREATE TEMP TABLE top AS SELECT * FROM events` | The sources are rewritten, the target is not. `CREATE TEMP TABLE t (a INT)` is also allowed |
+| `CREATE [OR REPLACE] TABLE … AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | The session writes parquet via `COPY`, the parent registers the table; `CREATE` on the schema is required. `IF NOT EXISTS` — no-op, `OR REPLACE` — replacement, a repeated name — `42P07` |
+| `INSERT` | `INSERT INTO top SELECT * FROM events` | Temporary table only |
+| `UPDATE` | `UPDATE top SET amount = 0 WHERE …` | Temporary table only |
+| `DELETE` | `DELETE FROM top WHERE …` | Temporary table only |
+| `DESCRIBE` | `DESCRIBE orders`, `DESCRIBE SELECT 1` | The target is rewritten, so the schema of a catalog table is visible |
+| `SET` | `SET threads = 2`, `SET mdtpdb_memory_limit = '2GB'` | Applied to the session's DuckDB; `SET mdtpdb_*` is handled by the server (5.1) |
+| `PRAGMA` | `PRAGMA version` | Only about the DuckDB session, not about the MDTPDB catalog (5.1) |
+| `SHOW DATABASES` / `SHOW SCHEMAS` / `SHOW TABLES` | `SHOW TABLES` | Catalog commands, see 2.3 |
+| `SELECT mdtpdb_alter_default_privileges(…)` | `SELECT mdtpdb_alter_default_privileges('GRANT','TABLES','SELECT','alice')` | The standard default-privileges command, see 2.3.1 |
+| Catalog commands | `CREATE DATABASE`, `GRANT`, … | See 2.3 |
 
-### 2.2. Запрещённые операторы
+### 2.2. Forbidden statements
 
-| Оператор | Ошибка | Комментарий |
+| Statement | Error | Comment |
 |---|---|---|
-| `ATTACH` / `DETACH` | `0A000: statement is not supported: Attach` | Подключение чужих баз |
-| `COPY … TO` / `COPY … FROM` | `0A000: statement is not supported: Copy` | Файловый ввод-вывод; загрузка — только через Flight `do_put` |
-| `INSTALL` / `LOAD` | `0A000: statement is not supported: Install` | Расширения DuckDB не ставятся и не грузятся |
-| `CREATE TABLE` без `AS SELECT` | `0A000: only CREATE TEMP TABLE … AS SELECT is supported` | Постоянные таблицы — `CREATE TABLE … AS SELECT`, каталог или `do_put` |
-| `CREATE MACRO` / `CREATE INDEX` / `CREATE SEQUENCE` | `0A000: CREATE <вид> is not supported` | — |
-| `CREATE VIEW` как обычный SQL | `0A000: CREATE VIEW is not supported` | Но на PG-порту `CREATE VIEW` — команда каталога и разрешена (2.3) |
-| `INSERT` / `UPDATE` / `DELETE` по таблице каталога | `0A000: only temporary tables can be modified` | Каталог-таблицы только читаются |
-| `EXPLAIN` / `EXPLAIN ANALYZE` | `0A000: statement is not supported: Command` | sqlglot 30.12 разбирает `EXPLAIN` как `Command`; см. 2.4 |
-| `SELECT * FROM read_parquet(…)`, `query(…)`, `glob(…)` и другие функции из 4.3 | `42501: function READ_PARQUET() is not allowed` | Полный список — 4.3 |
-| `SELECT * FROM 'C:/x.parquet'` | `42P01: relation "public.C:/x.parquet" does not exist` | Путь не является именем таблицы |
-| `USE`, `CALL`, `ANALYZE`, `VACUUM`, `CHECKPOINT`, `TRUNCATE`, `PREPARE`, `EXECUTE`, `RESET`, `SUMMARIZE` | `0A000: statement is not supported: <узел>` | Не входят в белый список |
-| `EXPORT` / `IMPORT` | `42601: syntax error` или `0A000` | Не поддерживаются |
-| `BEGIN` / `COMMIT` / `ROLLBACK` | На PG-порту — no-op; на Flight — `0A000: Transaction` | См. 5.1 |
-| Несколько операторов в одной строке | `42601: only one statement per query is supported` | Разделять запросы нужно на клиенте |
-| Пустой запрос | `42601: empty statement` | — |
+| `ATTACH` / `DETACH` | `0A000: statement is not supported: Attach` | Attaching foreign databases |
+| `COPY … TO` / `COPY … FROM` | `0A000: statement is not supported: Copy` | File I/O; loading is only via Flight `do_put` |
+| `INSTALL` / `LOAD` | `0A000: statement is not supported: Install` | DuckDB extensions are neither installed nor loaded |
+| `CREATE TABLE` without `AS SELECT` | `0A000: only CREATE TEMP TABLE … AS SELECT is supported` | Persistent tables — `CREATE TABLE … AS SELECT`, the catalog or `do_put` |
+| `CREATE MACRO` / `CREATE INDEX` / `CREATE SEQUENCE` | `0A000: CREATE <kind> is not supported` | — |
+| `CREATE VIEW` as ordinary SQL | `0A000: CREATE VIEW is not supported` | But on the PG port `CREATE VIEW` is a catalog command and is allowed (2.3) |
+| `INSERT` / `UPDATE` / `DELETE` on a catalog table | `0A000: only temporary tables can be modified` | Catalog tables are read-only |
+| `EXPLAIN` / `EXPLAIN ANALYZE` | `0A000: statement is not supported: Command` | sqlglot 30.12 parses `EXPLAIN` as `Command`; see 2.4 |
+| `SELECT * FROM read_parquet(…)`, `query(…)`, `glob(…)` and other functions from 4.3 | `42501: function READ_PARQUET() is not allowed` | The full list is in 4.3 |
+| `SELECT * FROM 'C:/x.parquet'` | `42P01: relation "public.C:/x.parquet" does not exist` | The path is not a table name |
+| `USE`, `CALL`, `ANALYZE`, `VACUUM`, `CHECKPOINT`, `TRUNCATE`, `PREPARE`, `EXECUTE`, `RESET`, `SUMMARIZE` | `0A000: statement is not supported: <node>` | Not in the whitelist |
+| `EXPORT` / `IMPORT` | `42601: syntax error` or `0A000` | Not supported |
+| `BEGIN` / `COMMIT` / `ROLLBACK` | On the PG port — no-op; on Flight — `0A000: Transaction` | See 5.1 |
+| Several statements on a single line | `42601: only one statement per query is supported` | Queries must be split on the client |
+| Empty query | `42601: empty statement` | — |
 
-### 2.3. Команды каталога
+### 2.3. Catalog commands
 
-Выполняются **только через PostgreSQL-порт** (в `parse_command`); прямой
-Flight-канал их не знает и отклоняет как неподдерживаемый оператор.
+They are executed **only through the PostgreSQL port** (in `parse_command`); the direct
+Flight channel does not know them and rejects them as an unsupported statement.
 
-| Команда | Что делает | Права и замечания |
+| Command | What it does | Privileges and notes |
 |---|---|---|
-| `CREATE DATABASE [IF NOT EXISTS] <имя> [LOCATION '<папка>']` | Создаёт базу; папка по умолчанию `data/<имя>`, схема `public` — сразу | Папка создаётся на диске |
-| `CREATE SCHEMA [IF NOT EXISTS] <имя>` | Схема в текущей базе | — |
-| `REGISTER TABLE [db.]schema.name FROM '<папка>' [TAGS ('a','b')]` | Внутренний синтаксис диалекта; через PG-порт **недоступен** — riffq парсит запросы DataFusion и отклоняет `REGISTER` ещё до MDTPDB. Для пользователя — `CREATE EXTERNAL TABLE` | — |
-| `CREATE EXTERNAL TABLE <имя> STORED AS PARQUET LOCATION '<папка>'` | Регистрирует папку parquet как таблицу; колонки читаются `DESCRIBE read_parquet(…, union_by_name = true)`; `STORED AS PARQUET` можно опустить | Папка должна существовать и содержать `*.parquet`; данные не копируются; только parquet |
-| `CREATE VIEW <имя> AS SELECT …` | Сохраняет SQL вьюхи; при чтении подставляется подзапросом с переписыванием | `CREATE` на схему |
-| `DROP TABLE [IF EXISTS] <имя>` | Удаляет таблицу каталога и её запись | `DELETE`; файлы управляемой таблицы удаляются, внешняя папка — нет |
-| `DROP VIEW [IF EXISTS] <имя>` | Удаляет вьюху | `DELETE` |
-| `GRANT <права> ON [TABLE\|SCHEMA\|DATABASE] <объект> TO <пользователь>` | Выдаёт права | `SELECT`, `INSERT`, `CREATE`, `DELETE`, `CONNECT`, `ALL`; грант на предка действует на вложенное |
-| `SELECT mdtpdb_alter_default_privileges('<действие>', '<вид>', '<права>', '<получатель>'[, '<владелец>'[, '<схема>']])` | Шаблон прав для будущих объектов (таблицы/вьюхи или схемы) | `TABLES`: `SELECT`, `INSERT`, `DELETE`, `ALL`; `SCHEMAS`: `USAGE`, `CREATE`, `ALL`; меняет владелец или суперпользователь; существующие объекты не меняются. Синтаксис `ALTER DEFAULT PRIVILEGES` отклоняется DataFusion до MDTPDB |
-| `SHOW DATABASES` | Список баз | Колонка `database_name` |
-| `SHOW SCHEMAS` | Схемы текущей базы | Колонка `schema_name` |
-| `SHOW TABLES` | Таблицы схемы по умолчанию (`public`) | Колонка `table_name`; вьюх и временных таблиц в списке нет |
-| `SELECT mdtpdb_cancel('<session_id>')` | Отменяет запрос, выполняющийся в сессии | `session_id` из `mdtpdb.sessions`; `cancelled=false` для простаивающей; `42704` для неизвестной; чужую — только суперпользователь (`42501`) |
+| `CREATE DATABASE [IF NOT EXISTS] <name> [LOCATION '<folder>']` | Creates a database; the default folder is `data/<name>`, the schema `public` — immediately | The folder is created on disk |
+| `CREATE SCHEMA [IF NOT EXISTS] <name>` | A schema in the current database | — |
+| `REGISTER TABLE [db.]schema.name FROM '<folder>' [TAGS ('a','b')]` | Internal syntax of the dialect; through the PG port it is **unavailable** — riffq parses DataFusion queries and rejects `REGISTER` even before MDTPDB. For the user — `CREATE EXTERNAL TABLE` | — |
+| `CREATE EXTERNAL TABLE <name> STORED AS PARQUET LOCATION '<folder>'` | Registers a parquet folder as a table; columns are read by `DESCRIBE read_parquet(…, union_by_name = true)`; `STORED AS PARQUET` may be omitted | The folder must exist and contain `*.parquet`; data is not copied; parquet only |
+| `CREATE VIEW <name> AS SELECT …` | Stores the view's SQL; when read, it is substituted as a subquery with rewriting | `CREATE` on the schema |
+| `DROP TABLE [IF EXISTS] <name>` | Drops a catalog table and its entry | `DELETE`; the files of a managed table are deleted, an external folder is not |
+| `DROP VIEW [IF EXISTS] <name>` | Drops a view | `DELETE` |
+| `GRANT <privileges> ON [TABLE\|SCHEMA\|DATABASE] <object> TO <user>` | Grants privileges | `SELECT`, `INSERT`, `CREATE`, `DELETE`, `CONNECT`, `ALL`; a grant on an ancestor applies to nested objects |
+| `SELECT mdtpdb_alter_default_privileges('<action>', '<kind>', '<privileges>', '<grantee>'[, '<owner>'[, '<schema>']])` | A privileges template for future objects (tables/views or schemas) | `TABLES`: `SELECT`, `INSERT`, `DELETE`, `ALL`; `SCHEMAS`: `USAGE`, `CREATE`, `ALL`; the owner or a superuser can change it; existing objects are not changed. The `ALTER DEFAULT PRIVILEGES` syntax is rejected by DataFusion before MDTPDB |
+| `SHOW DATABASES` | List of databases | Column `database_name` |
+| `SHOW SCHEMAS` | Schemas of the current database | Column `schema_name` |
+| `SHOW TABLES` | Tables of the default schema (`public`) | Column `table_name`; views and temporary tables are not in the list |
+| `SELECT mdtpdb_cancel('<session_id>')` | Cancels a query executing in a session | `session_id` from `mdtpdb.sessions`; `cancelled=false` for an idle one; `42704` for an unknown one; someone else's — only a superuser (`42501`) |
 
-### 2.3.1. Права по умолчанию
+### 2.3.1. Default privileges
 
-Штатная команда — функция:
+The standard command is a function:
 
 ```sql
 SELECT mdtpdb_alter_default_privileges(
     'GRANT', 'TABLES', 'SELECT', 'alice', 'bob', 'public');
 ```
 
-| Аргумент | Значение |
+| Argument | Meaning |
 |---|---|
-| 1 | `GRANT` или `REVOKE` |
-| 2 | `TABLES` (таблицы и вьюхи) или `SCHEMAS` |
-| 3 | права через запятую: `'SELECT, INSERT'`, `'ALL'` |
-| 4 | получатель (пользователь) |
-| 5 | владелец объектов; `''` — текущий пользователь |
-| 6 | схема; `''` — все схемы текущей базы |
+| 1 | `GRANT` or `REVOKE` |
+| 2 | `TABLES` (tables and views) or `SCHEMAS` |
+| 3 | privileges separated by commas: `'SELECT, INSERT'`, `'ALL'` |
+| 4 | grantee (user) |
+| 5 | owner of the objects; `''` — the current user |
+| 6 | schema; `''` — all schemas of the current database |
 
-Примеры:
+Examples:
 
 ```sql
--- новые таблицы bob в public: alice получает SELECT
+-- new tables by bob in public: alice gets SELECT
 SELECT mdtpdb_alter_default_privileges(
     'GRANT', 'TABLES', 'SELECT', 'alice', 'bob', 'public');
 
--- новые схемы bob: alice получает USAGE
+-- new schemas by bob: alice gets USAGE
 SELECT mdtpdb_alter_default_privileges(
     'GRANT', 'SCHEMAS', 'USAGE', 'alice', 'bob', '');
 
--- отозвать шаблон (выданные ранее гранты остаются)
+-- revoke the template (previously issued grants remain)
 SELECT mdtpdb_alter_default_privileges(
     'REVOKE', 'TABLES', 'SELECT', 'alice', 'bob', 'public');
 ```
 
-Шаблон применяется при создании таблицы, вьюхи или схемы; на существующие
-объекты не действует. `TABLES`: `SELECT`, `INSERT`, `DELETE`, `ALL`;
-`SCHEMAS`: `USAGE`, `CREATE`, `ALL`. Менять может владелец или
-суперпользователь (`42501` иначе). Синтаксис `ALTER DEFAULT PRIVILEGES`
-DataFusion отклоняет до MDTPDB — используйте функцию.
+The template is applied when a table, view or schema is created; it does not
+affect existing objects. `TABLES`: `SELECT`, `INSERT`, `DELETE`, `ALL`;
+`SCHEMAS`: `USAGE`, `CREATE`, `ALL`. The owner or a
+superuser can change it (`42501` otherwise). DataFusion rejects the `ALTER DEFAULT PRIVILEGES`
+syntax before MDTPDB — use the function.
 
-Права включаются, как только у пользователя появляется хотя бы один грант:
-пока грантов нет, доступ открыт (переходный режим). Суперпользователь может
-всё.
+Privileges are enabled as soon as the user has at least one grant:
+while there are no grants, access is open (transitional mode). A superuser can
+do anything.
 
-### 2.4. Нюансы и известные дефекты
+### 2.4. Nuances and known defects
 
-1. **CTE не работает.** SQLglot видит в `WITH x AS (…) SELECT * FROM x`
-   таблицу `x` и пытается найти её в каталоге. Если имени нет — ошибка
-   `42P01: relation "public.x" does not exist`; если имя совпадает с таблицей
-   каталога — вместо CTE молча подставится эта таблица (неверный результат).
-   Используйте подзапрос `SELECT * FROM (SELECT …) x` или временную таблицу.
-2. **`EXPLAIN` не работает**, хотя указан в списке разрешённых узлов:
-   sqlglot 30.12 разбирает его как `Command`, и rewrite отвечает `0A000`.
-   Схему запроса смотрите через `DESCRIBE`, настройки — через
+1. **CTE does not work.** sqlglot sees a table `x` in `WITH x AS (…) SELECT * FROM x`
+   and tries to find it in the catalog. If the name is absent — the error
+   `42P01: relation "public.x" does not exist`; if the name matches a catalog
+   table — that table will be silently substituted instead of the CTE (wrong result).
+   Use the subquery `SELECT * FROM (SELECT …) x` or a temporary table.
+2. **`EXPLAIN` does not work**, although it is listed among the allowed nodes:
+   sqlglot 30.12 parses it as `Command`, and the rewrite responds with `0A000`.
+   Look at the query schema via `DESCRIBE`, and at the settings — via
    `SELECT * FROM duckdb_settings()`.
-3. **`DROP TABLE` временной таблицы перехватывается каталогом.** Команда
-   `DROP TABLE t` уходит в `catalog.Drop`, а не в rewrite: для временной
-   таблицы это ошибка «table does not exist», а `DROP TABLE IF EXISTS t`
-   вернёт успех, ничего не удалив. Временная таблица живёт до конца сессии.
-4. **`SHOW ALL`** приводит к внутренней ошибке `XX000: list index out of
-   range`; `SHOW` без аргумента — `0A000`. Используйте `SHOW TABLES`,
-   `duckdb_settings()` или `DESCRIBE`.
-5. **`TABLESAMPLE n%`** sqlglot отбрасывает — запрос молча выполнится по всей
-   таблице. `USING SAMPLE` сохраняется, но превращается в `SYSTEM`.
-6. **`ORDER BY … NULLS LAST`** отбрасывается при генерации (для `ASC` это
-   совпадает с поведением DuckDB по умолчанию, для `DESC` и `NULLS FIRST` —
-   нет).
-7. **`SELECT … INTO`** не поддерживается: `42P01`.
-8. **Имена баз — из каталога, а не из DuckDB.** `main.public.orders` даст
-   `3D000: database "main" does not exist`, даже если база каталога
-   называется иначе; используйте `orders`, `public.orders` или
+3. **`DROP TABLE` of a temporary table is intercepted by the catalog.** The command
+   `DROP TABLE t` goes to `catalog.Drop`, not to the rewrite: for a temporary
+   table this is the error "table does not exist", and `DROP TABLE IF EXISTS t`
+   will return success without dropping anything. A temporary table lives until the end of the session.
+4. **`SHOW ALL`** leads to the internal error `XX000: list index out of
+   range`; `SHOW` without an argument — `0A000`. Use `SHOW TABLES`,
+   `duckdb_settings()` or `DESCRIBE`.
+5. **`TABLESAMPLE n%`** is dropped by sqlglot — the query will silently execute over the whole
+   table. `USING SAMPLE` is preserved, but turns into `SYSTEM`.
+6. **`ORDER BY … NULLS LAST`** is dropped during generation (for `ASC` this
+   matches DuckDB's default behavior, for `DESC` and `NULLS FIRST` it
+   does not).
+7. **`SELECT … INTO`** is not supported: `42P01`.
+8. **Database names come from the catalog, not from DuckDB.** `main.public.orders` will give
+   `3D000: database "main" does not exist`, even if the catalog database
+   is named differently; use `orders`, `public.orders` or
    `db.schema.orders`.
-9. **Текст запроса пересобирается sqlglot.** Комментарии теряются,
-   `FROM orders` превращается в `SELECT * FROM …`, `list(x)` — в
-   `array_agg(x)`, идентификаторы могут быть заново расставлены по кавычкам.
-   Экзотический синтаксис может не пережить round-trip.
-10. **Временная таблица перекрывает таблицу каталога** с тем же именем:
-    односоставное имя сначала ищется среди временных таблиц сессии.
-11. **`SHOW TABLES` показывает только схему по умолчанию** и не показывает
-    вьюхи; для остальных схем используйте полные имена или `duckdb_*`
-    (там — только объекты сессии, см. 5.2).
+9. **The query text is reassembled by sqlglot.** Comments are lost,
+   `FROM orders` turns into `SELECT * FROM …`, `list(x)` — into
+   `array_agg(x)`, identifiers may be re-quoted.
+   Exotic syntax may not survive a round-trip.
+10. **A temporary table shadows a catalog table** with the same name:
+    a single-part name is first looked up among the session's temporary tables.
+11. **`SHOW TABLES` shows only the default schema** and does not show
+    views; for the other schemas use fully qualified names or `duckdb_*`
+    (there — only session objects, see 5.2).
 
 ---
 
-## 3. Типы данных
+## 3. Data types
 
-### 3.1. Как тип проходит путь
+### 3.1. How a type travels the path
 
-У типа в MDTPDB два независимых «потребителя», и это главный источник
-расхождений:
+A type in MDTPDB has two independent "consumers", and this is the main source of
+discrepancies:
 
 ```
-parquet-файл
-   │  DESCRIBE SELECT * FROM read_parquet('<папка>/**/*.parquet',
+parquet file
+   │  DESCRIBE SELECT * FROM read_parquet('<folder>/**/*.parquet',
    │                                      union_by_name = true)
    ▼
-DuckDB-тип строкой: "DECIMAL(18,4)", "TIMESTAMP WITH TIME ZONE", …
-   │  catalog_columns.data_type — это VARCHAR, тип хранится ТЕКСТОМ
+DuckDB type as a string: "DECIMAL(18,4)", "TIMESTAMP WITH TIME ZONE", …
+   │  catalog_columns.data_type is VARCHAR, the type is stored as TEXT
    ▼
-каталог метаданных ──► pg_catalog / information_schema
-   │                    _PG_TYPE_OIDS / _pg_type_oid() → OID (или 25)
+metadata catalog ──► pg_catalog / information_schema
+   │                    _PG_TYPE_OIDS / _pg_type_oid() → OID (or 25)
    ▼
-результат запроса: DuckDB → Arrow (to_arrow_reader(5000)) → riffq → PG
-                      OID в RowDescription выводит riffq из Arrow-типа
+query result: DuckDB → Arrow (to_arrow_reader(5000)) → riffq → PG
+              riffq derives the OID in RowDescription from the Arrow type
 ```
 
-Практические следствия:
+Practical consequences:
 
-- в каталоге **нет структурного описания типа**: только строка, которую
-  вернул `DESCRIBE`. Поэтому `DECIMAL(18,4)` в `pg_catalog` выглядит как
-  `numeric` без precision/scale, а `TIMESTAMP WITH TIME ZONE` — как
-  `timestamp` (см. 3.4);
-- OID колонок каталога считает `_pg_type_oid()`: имя приводится к верхнему
-  регистру, отбрасывается всё после `(`, затем срезаются суффиксы
-  ` WITH TIME ZONE` / ` WITHOUT TIME ZONE`; чего нет в словаре — получает
+- the catalog has **no structural description of the type**: only the string that
+  `DESCRIBE` returned. Therefore `DECIMAL(18,4)` in `pg_catalog` looks like
+  `numeric` without precision/scale, and `TIMESTAMP WITH TIME ZONE` — like
+  `timestamp` (see 3.4);
+- the OIDs of catalog columns are computed by `_pg_type_oid()`: the name is uppercased,
+  everything after `(` is dropped, then the suffixes
+  ` WITH TIME ZONE` / ` WITHOUT TIME ZONE` are stripped; anything not in the dictionary gets
   `25` (`text`);
-- OID колонок результата считает riffq по Arrow-типу; его таблица совпадает
-  с `_PG_TYPE_OIDS` для базовых типов, но не для вложенных и не для
-  `TIME`/`INTERVAL` (значения при этом теряются, см. 3.4).
+- the OIDs of result columns are computed by riffq from the Arrow type; its table matches
+  `_PG_TYPE_OIDS` for base types, but not for nested ones and not for
+  `TIME`/`INTERVAL` (the values themselves are lost, see 3.4).
 
-### 3.2. Таблица типов
+### 3.2. Type table
 
-Столбец «PG в `pg_catalog`» — то, что увидит psql/BI в описании колонки
-таблицы каталога (OID из `_PG_TYPE_OIDS`). Столбец «Arrow» — тип, который
-DuckDB 1.5.4 отдаёт в Arrow. «Parquet» — что остаётся после записи и
-обратного чтения тем же DuckDB.
+The column "PG in `pg_catalog`" is what psql/BI will see in the column description of a
+catalog table (the OID from `_PG_TYPE_OIDS`). The column "Arrow" is the type that
+DuckDB 1.5.4 returns in Arrow. "Parquet" is what remains after writing and
+reading back with the same DuckDB.
 
-| DuckDB | PG в `pg_catalog` (OID) | Arrow | Parquet (запись → чтение) | Примечание |
+| DuckDB | PG in `pg_catalog` (OID) | Arrow | Parquet (write → read) | Note |
 |---|---|---|---|---|
 | `BOOLEAN` | `boolean` (16) | `bool` | BOOLEAN | — |
-| `TINYINT` | `int2` (21) | `int8` | TINYINT | в PostgreSQL нет `int1` |
+| `TINYINT` | `int2` (21) | `int8` | TINYINT | PostgreSQL has no `int1` |
 | `SMALLINT` | `int2` (21) | `int16` | SMALLINT | — |
 | `INTEGER` | `int4` (23) | `int32` | INTEGER | — |
 | `BIGINT` | `int8` (20) | `int64` | BIGINT | — |
-| `HUGEINT` | `numeric` (1700) | `decimal128(38,0)` | **DOUBLE** | в parquet нет int128: точность теряется уже при записи |
-| `UHUGEINT` | `text` (25) | `decimal128(38,0)` | **DOUBLE** | нет в словаре OID |
+| `HUGEINT` | `numeric` (1700) | `decimal128(38,0)` | **DOUBLE** | parquet has no int128: precision is lost already on write |
+| `UHUGEINT` | `text` (25) | `decimal128(38,0)` | **DOUBLE** | not in the OID dictionary |
 | `UTINYINT` | `int2` (21) | `uint8` | UTINYINT | — |
 | `USMALLINT` | `int4` (23) | `uint16` | USMALLINT | — |
 | `UINTEGER` | `int8` (20) | `uint32` | UINTEGER | — |
-| `UBIGINT` | `int8` (20) | `uint64` | UBIGINT | значения > 2^63−1 приходят отрицательными |
-| `REAL` | `float8` (701) в каталоге; 700 в результате | `float` | FLOAT | `DESCRIBE` называет тип `FLOAT`, поэтому в каталоге 701 |
-| `FLOAT` (синоним `REAL`) | `float8` (701); 700 в результате | `float` | FLOAT | см. `REAL` |
+| `UBIGINT` | `int8` (20) | `uint64` | UBIGINT | values > 2^63−1 arrive negative |
+| `REAL` | `float8` (701) in the catalog; 700 in the result | `float` | FLOAT | `DESCRIBE` names the type `FLOAT`, therefore 701 in the catalog |
+| `FLOAT` (synonym of `REAL`) | `float8` (701); 700 in the result | `float` | FLOAT | see `REAL` |
 | `DOUBLE` | `float8` (701) | `double` | DOUBLE | — |
-| `DECIMAL(p,s)` / `NUMERIC` | `numeric` (1700) | `decimal128(p,s)` | DECIMAL(p,s) | `p` и `s` в `pg_catalog` не передаются |
+| `DECIMAL(p,s)` / `NUMERIC` | `numeric` (1700) | `decimal128(p,s)` | DECIMAL(p,s) | `p` and `s` are not conveyed in `pg_catalog` |
 | `VARCHAR` | `varchar` (1043) | `string` | VARCHAR | — |
-| `TEXT` (синоним) | `text` (25), но `DESCRIBE` вернёт `VARCHAR` | `string` | VARCHAR | запись словаря для `TEXT` на практике не срабатывает |
+| `TEXT` (synonym) | `text` (25), but `DESCRIBE` will return `VARCHAR` | `string` | VARCHAR | the dictionary entry for `TEXT` does not actually trigger |
 | `BLOB` | `bytea` (17) | `binary` | BLOB | — |
 | `DATE` | `date` (1082) | `date32[day]` | DATE | — |
-| `TIME` | `time` (1083) | `time64[us]` | TIME | в PG-результате `NULL` (riffq 0.4.1) |
-| `TIMETZ` | `time` (1083) | `time64[us]` без зоны | TIME WITH TIME ZONE | смещение теряется; в результате `NULL` |
+| `TIME` | `time` (1083) | `time64[us]` | TIME | `NULL` in the PG result (riffq 0.4.1) |
+| `TIMETZ` | `time` (1083) | `time64[us]` without a zone | TIME WITH TIME ZONE | the offset is lost; `NULL` in the result |
 | `TIMESTAMP` | `timestamp` (1114) | `timestamp[us]` | TIMESTAMP | — |
-| `TIMESTAMPTZ` | `timestamp` (1114) в каталоге; 1184 в результате | `timestamp[us, tz=…]` | TIMESTAMP WITH TIME ZONE | суффикс ` WITH TIME ZONE` срезается в `_pg_type_oid` |
-| `TIMESTAMP_S` | `text` (25) | `timestamp[s]` | TIMESTAMP | после parquet — микросекунды |
+| `TIMESTAMPTZ` | `timestamp` (1114) in the catalog; 1184 in the result | `timestamp[us, tz=…]` | TIMESTAMP WITH TIME ZONE | the suffix ` WITH TIME ZONE` is stripped in `_pg_type_oid` |
+| `TIMESTAMP_S` | `text` (25) | `timestamp[s]` | TIMESTAMP | after parquet — microseconds |
 | `TIMESTAMP_MS` | `text` (25) | `timestamp[ms]` | TIMESTAMP | — |
 | `TIMESTAMP_NS` | `text` (25) | `timestamp[ns]` | TIMESTAMP_NS | — |
-| `INTERVAL` | `interval` (1186) | `month_day_nano_interval` | INTERVAL | в PG-результате `NULL` |
-| `UUID` | `uuid` (2950) | `string` | UUID | в результате `varchar` (1043) |
-| `JSON` | `json` (114) | `string` | JSON | в результате `text` (25); `json_extract`/`json_type` работают |
-| `LIST` / `T[]` | `text` (25) | `list<T>` | LIST | в результате `text[]` (1015): примитивы — элементами-строками, вложенные — JSON-строками |
-| `STRUCT` | `text` (25) | `struct<…>` | STRUCT | в результате JSON-текст (`text`, 25) |
-| `MAP` | `text` (25) | `map<K,V>` | MAP | в результате JSON-объект текстом (`text`, 25) |
-| `ENUM` | `text` (25) | `dictionary<…>` | VARCHAR | в parquet теряется; в результате `NULL` |
-| `BIT` | `text` (25) | `binary` | VARCHAR | в результате `varchar` |
+| `INTERVAL` | `interval` (1186) | `month_day_nano_interval` | INTERVAL | `NULL` in the PG result |
+| `UUID` | `uuid` (2950) | `string` | UUID | `varchar` (1043) in the result |
+| `JSON` | `json` (114) | `string` | JSON | `text` (25) in the result; `json_extract`/`json_type` work |
+| `LIST` / `T[]` | `text` (25) | `list<T>` | LIST | `text[]` (1015) in the result: primitives as string elements, nested ones as JSON strings |
+| `STRUCT` | `text` (25) | `struct<…>` | STRUCT | JSON text in the result (`text`, 25) |
+| `MAP` | `text` (25) | `map<K,V>` | MAP | in the result a JSON object as text (`text`, 25) |
+| `ENUM` | `text` (25) | `dictionary<…>` | VARCHAR | lost in parquet; `NULL` in the result |
+| `BIT` | `text` (25) | `binary` | VARCHAR | `varchar` in the result |
 | `BIGNUM` (`VARINT`) | `text` (25) | opaque-extension | VARCHAR | — |
-| `NULL` (тип `NULL`) | `text` (25) | `null` | — | результат `varchar` + `NULL` |
+| `NULL` (type `NULL`) | `text` (25) | `null` | — | result `varchar` + `NULL` |
 
-### 3.3. Колонки каталога хранятся как текст
+### 3.3. Catalog columns are stored as text
 
-`catalog_columns.data_type` — обычный `VARCHAR` (`src/mdtpdb/catalog/
-duckdb_repository.py`): каталог хранит ровно ту строку, которую вернул
-`DESCRIBE` по parquet. Из этого следуют три вещи:
+`catalog_columns.data_type` is a plain `VARCHAR` (`src/mdtpdb/catalog/
+duckdb_repository.py`): the catalog stores exactly the string that
+`DESCRIBE` returned over parquet. Three things follow from this:
 
-1. **Тип в каталоге — не тип в PG.** `INTEGER[]`, `STRUCT(a INTEGER)`,
-   `MAP(VARCHAR, INTEGER)`, `ENUM('a','b')` не имеют записи в
-   `_PG_TYPE_OIDS` и отдаются как `text` (25).
-2. **Параметры типа теряются.** `DECIMAL(18,4)` в `pg_catalog` — просто
-   `numeric`; `TIMESTAMP_NS` — `text`.
-3. **Точность и масштаб не восстанавливаются** при чтении
-   `information_schema.columns` — riffq отдаёт только OID и nullable.
+1. **The type in the catalog is not the type in PG.** `INTEGER[]`, `STRUCT(a INTEGER)`,
+   `MAP(VARCHAR, INTEGER)`, `ENUM('a','b')` have no entry in
+   `_PG_TYPE_OIDS` and are returned as `text` (25).
+2. **Type parameters are lost.** `DECIMAL(18,4)` in `pg_catalog` is simply
+   `numeric`; `TIMESTAMP_NS` is `text`.
+3. **Precision and scale are not restored** when reading
+   `information_schema.columns` — riffq returns only the OID and nullable.
 
-### 3.4. Расхождения, о которых стоит знать
+### 3.4. Discrepancies worth knowing about
 
 - `TINYINT` → `int2` (21), `UTINYINT` → `int2`, `USMALLINT` → `int4`,
-  `UINTEGER`/`UBIGINT` → `int8`: беззнаковые значения живут в знаковых
-  PG-типах. `UBIGINT` больше 2^63−1 приходит отрицательным: проверено,
+  `UINTEGER`/`UBIGINT` → `int8`: unsigned values live in signed
+  PG types. `UBIGINT` greater than 2^63−1 arrives negative: verified,
   `18446744073709551615::UBIGINT` → `-1`.
-- `HUGEINT` → `numeric` (1700) и передаётся точно, но **в parquet пишется
-  как `DOUBLE`**: после регистрации папки колонка станет `DOUBLE` с потерей
-  точности. `UHUGEINT` — то же плюс `text` (25) в каталоге.
-- `TIMESTAMPTZ`: `_pg_type_oid` срезает ` WITH TIME ZONE` и получает
-  `TIMESTAMP` → **1114 в каталоге**, хотя реальный результат — 1184. BI-клиент,
-  читающий `pg_catalog`, увидит timestamp без зоны.
-- `REAL`/`FLOAT`: `DESCRIBE` возвращает `FLOAT`, поэтому в каталоге OID 701
-  (`float8`), а фактические значения — `float4` и OID результата 700.
-- `TIMESTAMP_S`/`TIMESTAMP_MS` в каталоге — `text` (25); в parquet они
-  становятся `TIMESTAMP` (микросекунды). `TIMESTAMP_NS` сохраняется.
-- `ENUM`, `BIT`, `BIGNUM` в parquet становятся `VARCHAR`; `UUID` и `JSON`
-  сохраняют логический тип parquet.
-- `TIME` и `INTERVAL`: Arrow-типы корректные, но riffq 0.4.1 отдаёт в PG
-  `NULL` (проверено end-to-end на DuckDB 1.5.4 + riffq 0.4.1).
-- Литералы `STRUCT`/`MAP` (`{'a': 1}`, `MAP {'k': 1}`) не проходят
-  PG-парсер riffq 0.4.1 (`SQL parse error`); через Flight они работают.
-  Конструкторы `struct_pack(a := 1)` и `map(['k'], [1])` выполняются на PG,
-  результат приходит JSON-текстом.
-- `TIMETZ` теряет смещение ещё на уровне Arrow (`time64[us]` без зоны).
-- `UUID`/`JSON` в результате — `varchar`/`text` (1043/25), а не `uuid`/`json`.
-- `LIST`: примитивные массивы приводятся к `text[]` (OID 1015), элементы —
-  строки (`['1','2','3']`); вложенные массивы — `text[]` из JSON-строк.
-  `STRUCT`/`MAP` — JSON-текст (OID 25); `ENUM` по-прежнему `NULL`.
-- Преобразование делает `core/pg_types.py`; Flight возвращает нативные
-  Arrow `list`/`struct`/`map` без потерь.
-- `NULL`-литерал (`SELECT NULL`) имеет Arrow-тип `null` и приходит как
+- `HUGEINT` → `numeric` (1700) and is transmitted exactly, but **is written to parquet
+  as `DOUBLE`**: after the folder is registered the column will become `DOUBLE` with a loss of
+  precision. `UHUGEINT` — the same plus `text` (25) in the catalog.
+- `TIMESTAMPTZ`: `_pg_type_oid` strips ` WITH TIME ZONE` and gets
+  `TIMESTAMP` → **1114 in the catalog**, although the actual result is 1184. A BI client
+  reading `pg_catalog` will see a timestamp without a zone.
+- `REAL`/`FLOAT`: `DESCRIBE` returns `FLOAT`, therefore OID 701
+  (`float8`) in the catalog, while the actual values are `float4` and the result OID is 700.
+- `TIMESTAMP_S`/`TIMESTAMP_MS` in the catalog are `text` (25); in parquet they
+  become `TIMESTAMP` (microseconds). `TIMESTAMP_NS` is preserved.
+- `ENUM`, `BIT`, `BIGNUM` in parquet become `VARCHAR`; `UUID` and `JSON`
+  preserve the parquet logical type.
+- `TIME` and `INTERVAL`: the Arrow types are correct, but riffq 0.4.1 returns
+  `NULL` to PG (verified end-to-end on DuckDB 1.5.4 + riffq 0.4.1).
+- `STRUCT`/`MAP` literals (`{'a': 1}`, `MAP {'k': 1}`) do not pass
+  riffq 0.4.1's PG parser (`SQL parse error`); through Flight they work.
+  The constructors `struct_pack(a := 1)` and `map(['k'], [1])` execute on PG,
+  and the result arrives as JSON text.
+- `TIMETZ` loses the offset already at the Arrow level (`time64[us]` without a zone).
+- `UUID`/`JSON` in the result are `varchar`/`text` (1043/25), not `uuid`/`json`.
+- `LIST`: primitive arrays are cast to `text[]` (OID 1015), the elements are
+  strings (`['1','2','3']`); nested arrays — `text[]` of JSON strings.
+  `STRUCT`/`MAP` — JSON text (OID 25); `ENUM` is still `NULL`.
+- The conversion is done by `core/pg_types.py`; Flight returns native
+  Arrow `list`/`struct`/`map` without losses.
+- The `NULL` literal (`SELECT NULL`) has the Arrow type `null` and arrives as
   `varchar`.
 
-### 3.5. Что реально увидит клиент
+### 3.5. What the client actually sees
 
-Проверено на `psycopg` через тестовый riffq-сервер с результатом из DuckDB:
+Verified on `psycopg` through a test riffq server with a result from DuckDB:
 
-| Тип DuckDB | Значение в Python |
+| DuckDB type | Value in Python |
 |---|---|
 | `BOOLEAN` | `bool` |
-| целые (`TINYINT` … `BIGINT`, беззнаковые до 2^63−1) | `int` |
+| integers (`TINYINT` … `BIGINT`, unsigned up to 2^63−1) | `int` |
 | `HUGEINT` | `decimal.Decimal` |
 | `REAL`, `DOUBLE` | `float` |
 | `DECIMAL` | `decimal.Decimal` |
@@ -384,245 +385,245 @@ duckdb_repository.py`): каталог хранит ровно ту строку
 | `BLOB` | `bytes` |
 | `DATE` | `datetime.date` |
 | `TIMESTAMP` | `datetime.datetime` |
-| `TIMESTAMPTZ` | `datetime.datetime` с зоной |
+| `TIMESTAMPTZ` | `datetime.datetime` with a zone |
 | `TIME`, `INTERVAL` | `None` |
-| `LIST` | `str` вида `'{1,2,3}'` |
+| `LIST` | `str` of the form `'{1,2,3}'` |
 | `STRUCT`, `MAP`, `ENUM` | `None` |
 | `NULL` | `None` |
 
-`psql` показывает всё текстом, поэтому потери `TIME`/`INTERVAL` там выглядят
-как пустые значения, а не как ошибка.
+`psql` shows everything as text, therefore the losses of `TIME`/`INTERVAL` there look
+like empty values rather than an error.
 
-### 3.6. Какие типы попадают в таблицы каталога
+### 3.6. Which types get into catalog tables
 
-Таблица каталога описывается по parquet-папке (`union_by_name = true`,
-файлы могут иметь разные наборы колонок), поэтому её типы — это типы
-parquet-читателя DuckDB:
+A catalog table is described from a parquet folder (`union_by_name = true`,
+files may have different sets of columns), therefore its types are the types of the
+DuckDB parquet reader:
 
-- базовые типы, `DECIMAL`, `DATE`/`TIME`/`TIMESTAMP`/`TIMESTAMPTZ`,
-  `INTERVAL`, `BLOB`, `UUID`, `JSON` поддерживаются;
-- вложенные `LIST`/`STRUCT`/`MAP` поддерживаются parquet и читаются, но в
-  PostgreSQL-результате теряются (3.4);
-- `HUGEINT`/`UHUGEINT` при записи в parquet становятся `DOUBLE`;
+- base types, `DECIMAL`, `DATE`/`TIME`/`TIMESTAMP`/`TIMESTAMPTZ`,
+  `INTERVAL`, `BLOB`, `UUID`, `JSON` are supported;
+- nested `LIST`/`STRUCT`/`MAP` are supported by parquet and are read, but in the
+  PostgreSQL result they are lost (3.4);
+- `HUGEINT`/`UHUGEINT` become `DOUBLE` when written to parquet;
 - `TIMESTAMP_S`/`TIMESTAMP_MS` — `TIMESTAMP`, `ENUM`/`BIT`/`BIGNUM` —
   `VARCHAR`;
-- **CTAS во временную таблицу** сохраняет полный тип DuckDB (`HUGEINT`,
-  `ENUM`, вложенные типы), но при выдаче клиенту действуют потери riffq;
-- каталог нельзя «наполнить» из временной таблицы: постоянные данные
-  попадают туда только через Flight `do_put` (Arrow → parquet) или
-  `REGISTER TABLE`/`CREATE EXTERNAL TABLE` по готовой папке.
+- **CTAS into a temporary table** preserves the full DuckDB type (`HUGEINT`,
+  `ENUM`, nested types), but when returning to the client the riffq losses apply;
+- the catalog cannot be "filled" from a temporary table: persistent data
+  gets there only via Flight `do_put` (Arrow → parquet) or
+  `REGISTER TABLE`/`CREATE EXTERNAL TABLE` over a ready folder.
 
 ---
 
-## 4. Функции
+## 4. Functions
 
-### 4.1. Что доступно
+### 4.1. What is available
 
-Доступны встроенные функции DuckDB 1.5.4 — ровно те, что перечисляет
+The built-in functions of DuckDB 1.5.4 are available — exactly those listed by
 `duckdb_functions()`:
 
-| `function_type` | Строк | Имён | Что это |
+| `function_type` | Rows | Names | What it is |
 |---|---:|---:|---|
-| `scalar` | 1464 | 616 | скалярные; сюда же операторы `+`, `\|\|`, `~~` |
-| `aggregate` | 1177 | 88 | агрегаты и оконные функции |
-| `macro` | 131 | 118 | встроенные SQL-макросы |
-| `table` | 127 | 87 | табличные функции для `FROM` |
-| `table_macro` | 4 | 4 | табличные макросы |
-| `pragma` | 45 | 45 | `PRAGMA <имя>(…)` |
-| **Итого** | **2948** | **945** | |
+| `scalar` | 1464 | 616 | scalar; also the operators `+`, `\|\|`, `~~` |
+| `aggregate` | 1177 | 88 | aggregates and window functions |
+| `macro` | 131 | 118 | built-in SQL macros |
+| `table` | 127 | 87 | table functions for `FROM` |
+| `table_macro` | 4 | 4 | table macros |
+| `pragma` | 45 | 45 | `PRAGMA <name>(…)` |
+| **Total** | **2948** | **945** | |
 
-Полный список с параметрами и возвращаемыми типами — в
-[functions-appendix.md](functions-appendix.md). Там же помечены 48
-заблокированных имён (⛔) и 1 не поддерживаемое (⚠️).
+The full list with parameters and return types is in
+[functions-appendix.md](functions-appendix.md). There, 48
+blocked names (⛔) and 1 unsupported one (⚠️) are also marked.
 
-Пользовательских функций нет: `CREATE FUNCTION`/`CREATE MACRO` запрещены,
-хотя в модели каталога есть `FunctionMetadata` — SQL-команды для неё нет.
+There are no user-defined functions: `CREATE FUNCTION`/`CREATE MACRO` are forbidden,
+although the catalog model has `FunctionMetadata` — there is no SQL command for it.
 
-### 4.2. Категории
+### 4.2. Categories
 
-Деление ниже — смысловое; в `duckdb_functions()` оконные функции отдельно не
-выделены, они лежат в `aggregate`.
+The division below is semantic; in `duckdb_functions()` window functions are not
+separated, they live in `aggregate`.
 
-| Категория | Примеры | Особенности в MDTPDB |
+| Category | Examples | Particularities in MDTPDB |
 |---|---|---|
-| Агрегатные | `sum`, `avg`, `count`, `min`, `max`, `stddev`, `median`, `quantile_cont`, `approx_count_distinct`, `list`/`array_agg`, `histogram`, `arg_max`, `string_agg`, `bool_and`, `corr` | Работают; `list`/`array_agg` возвращают `LIST` — в PG-результате это строка `{…}` |
-| Оконные | `row_number`, `rank`, `dense_rank`, `lag`, `lead`, `ntile`, `percent_rank`, `cume_dist`, `first_value`, `last_value`, `nth_value` | Вызываются с `OVER (…)`; в `duckdb_functions()` числятся как `aggregate` |
-| Строковые | `lower`, `upper`, `length`, `substr`, `concat`, `concat_ws`, `trim`, `lpad`, `replace`, `string_split`, `contains`, `starts_with`, `format`, `md5`, `sha256` | Работают; результат — `varchar` |
-| Числовые | `abs`, `ceil`, `floor`, `round`, `sqrt`, `pow`, `exp`, `ln`, `log`, `factorial`, `gcd`, `lcm`, `greatest`, `least`, `sign`, `random` | `HUGEINT`/`DECIMAL` считаются точно, но при записи в parquet теряются (3.4) |
-| Дата/время | `date_trunc`, `date_part`, `date_diff`, `strftime`, `strptime`, `epoch`, `make_date`, `make_timestamp`, `age`, `time_bucket`, `last_day`, `monthname`, `current_date`, `now` | `DATE`/`TIMESTAMP`/`TIMESTAMPTZ` — ок; `TIME`/`INTERVAL` в результате `NULL` |
-| Условные | `CASE`, `COALESCE`, `nullif`, `greatest`, `least` | `COALESCE` — синтаксис выражения, в `duckdb_functions()` его нет; `nullif` — макрос |
-| Регулярные выражения | `regexp_matches`, `regexp_replace`, `regexp_extract`, `regexp_full_match`, `regexp_split_to_array`, `like_escape`, операторы `~~`/`!~~` | Работают на `VARCHAR`; `SIMILAR TO` — синтаксис |
-| JSON | `json_extract`, `json_extract_string`, `json_value`, `json_type`, `json_valid`, `json_keys`, `from_json`, `to_json`, `json_array`, `json_object`, `json_each`, `json_tree`, `json_group_array` | `JSON` хранится как `VARCHAR` в parquet и приходит как `varchar`; часть `json_*` — макросы |
-| List/struct/map | `list_transform`, `list_filter`, `list_sort`, `list_aggregate`, `list_contains`, `list_value`, `unnest`, `flatten`, `array_length`, `struct_pack`, `struct_extract`, `map`, `map_extract`, `map_keys`, `map_values`, `cardinality` | Внутри запроса работают; наружу вложенные значения теряются (3.4) |
-| Табличные | `generate_series`, `range`, `unnest`, `repeat`, `json_each`, `json_tree`, `duckdb_*`, `pragma_*` | Разрешены, кроме файловых (4.3); `duckdb_*` видят только сессию, не каталог |
-| Макросы | `date_add`, `nullif`, `list_append`, `json_group_array`, `current_database`, `current_schema`, `list_*` агрегаты | Встроенные SQL-макросы; создать свой нельзя |
-| `PRAGMA` | `table_info`, `show_tables`, `database_size`, `version`, `platform` | Относятся к DuckDB-сессии: `PRAGMA table_info('orders')` вернёт ошибку «Table with name orders does not exist» |
+| Aggregate | `sum`, `avg`, `count`, `min`, `max`, `stddev`, `median`, `quantile_cont`, `approx_count_distinct`, `list`/`array_agg`, `histogram`, `arg_max`, `string_agg`, `bool_and`, `corr` | Work; `list`/`array_agg` return `LIST` — in the PG result this is the string `{…}` |
+| Window | `row_number`, `rank`, `dense_rank`, `lag`, `lead`, `ntile`, `percent_rank`, `cume_dist`, `first_value`, `last_value`, `nth_value` | Called with `OVER (…)`; in `duckdb_functions()` they are listed as `aggregate` |
+| String | `lower`, `upper`, `length`, `substr`, `concat`, `concat_ws`, `trim`, `lpad`, `replace`, `string_split`, `contains`, `starts_with`, `format`, `md5`, `sha256` | Work; the result is `varchar` |
+| Numeric | `abs`, `ceil`, `floor`, `round`, `sqrt`, `pow`, `exp`, `ln`, `log`, `factorial`, `gcd`, `lcm`, `greatest`, `least`, `sign`, `random` | `HUGEINT`/`DECIMAL` are computed exactly, but are lost when written to parquet (3.4) |
+| Date/time | `date_trunc`, `date_part`, `date_diff`, `strftime`, `strptime`, `epoch`, `make_date`, `make_timestamp`, `age`, `time_bucket`, `last_day`, `monthname`, `current_date`, `now` | `DATE`/`TIMESTAMP`/`TIMESTAMPTZ` — ok; `TIME`/`INTERVAL` are `NULL` in the result |
+| Conditional | `CASE`, `COALESCE`, `nullif`, `greatest`, `least` | `COALESCE` is expression syntax, it is not in `duckdb_functions()`; `nullif` is a macro |
+| Regular expressions | `regexp_matches`, `regexp_replace`, `regexp_extract`, `regexp_full_match`, `regexp_split_to_array`, `like_escape`, the operators `~~`/`!~~` | Work on `VARCHAR`; `SIMILAR TO` is syntax |
+| JSON | `json_extract`, `json_extract_string`, `json_value`, `json_type`, `json_valid`, `json_keys`, `from_json`, `to_json`, `json_array`, `json_object`, `json_each`, `json_tree`, `json_group_array` | `JSON` is stored as `VARCHAR` in parquet and arrives as `varchar`; some of the `json_*` are macros |
+| List/struct/map | `list_transform`, `list_filter`, `list_sort`, `list_aggregate`, `list_contains`, `list_value`, `unnest`, `flatten`, `array_length`, `struct_pack`, `struct_extract`, `map`, `map_extract`, `map_keys`, `map_values`, `cardinality` | Work inside a query; nested values are lost on the way out (3.4) |
+| Table | `generate_series`, `range`, `unnest`, `repeat`, `json_each`, `json_tree`, `duckdb_*`, `pragma_*` | Allowed, except the file ones (4.3); `duckdb_*` see only the session, not the catalog |
+| Macros | `date_add`, `nullif`, `list_append`, `json_group_array`, `current_database`, `current_schema`, `list_*` aggregates | Built-in SQL macros; you cannot create your own |
+| `PRAGMA` | `table_info`, `show_tables`, `database_size`, `version`, `platform` | Relate to the DuckDB session: `PRAGMA table_info('orders')` will return the error "Table with name orders does not exist" |
 
-### 4.3. Заблокированные функции
+### 4.3. Blocked functions
 
-`src/mdtpdb/sql/rewrite.py`, константа `FORBIDDEN_FUNCTIONS`. Проверка идёт
-по имени в **любом месте запроса**: как источник таблицы
-(`SELECT * FROM query(…)`), как вложенный вызов
-(`SELECT json_execute_serialized_sql(…)`, `json_serialize_sql(…)`) и для
-`PRAGMA enable_profiling` / `PRAGMA enable_logging`. Ответ — `42501:
-function <имя>() is not allowed`.
+`src/mdtpdb/sql/rewrite.py`, the `FORBIDDEN_FUNCTIONS` constant. The check is
+by name in **any place of the query**: as a table source
+(`SELECT * FROM query(…)`), as a nested call
+(`SELECT json_execute_serialized_sql(…)`, `json_serialize_sql(…)`) and for
+`PRAGMA enable_profiling` / `PRAGMA enable_logging`. The response is `42501:
+function <name>() is not allowed`.
 
-| Категория | Имена | Что закрывает |
+| Category | Names | What it closes |
 |---|---|---|
-| Чтение файлов | `read_parquet`, `parquet_scan`, `read_csv`, `read_csv_auto`, `read_json`, `read_json_auto`, `read_ndjson`, `read_text`, `read_blob`, `read_json_objects`, `read_json_objects_auto`, `read_ndjson_auto`, `read_ndjson_objects`, `sniff_csv`, `glob` | произвольные файлы и листинг папок |
-| Метаданные parquet | `parquet_metadata`, `parquet_schema`, `parquet_file_metadata`, `parquet_kv_metadata`, `parquet_bloom_probe`, `parquet_full_metadata`, `add_parquet_key` | чтение и изменение любых parquet |
-| Другие БД | `read_duckdb`, `copy_database`, `import_database` | чужие файлы DuckDB |
-| Внешние указатели | `arrow_scan`, `arrow_scan_dumb`, `pandas_scan` | данные из памяти другого процесса |
-| Профили и логи | `enable_profiling`, `enable_logging` | запись файлов на диск |
-| Динамический SQL | `query`, `query_table`, `json_execute_serialized_sql`, `json_deserialize_sql`, `json_serialize_sql` | исполнение SQL в обход rewrite |
-| Расширения | `sqlite_scan`/`sqlite_attach`, `postgres_scan`/`postgres_attach`/`postgres_query`, `mysql_scan`/`mysql_attach`/`mysql_query`, `delta_scan`, `iceberg_scan`/`iceberg_metadata`, `read_xlsx`, `st_read` | автозагрузка расширений и внешние источники |
+| File reading | `read_parquet`, `parquet_scan`, `read_csv`, `read_csv_auto`, `read_json`, `read_json_auto`, `read_ndjson`, `read_text`, `read_blob`, `read_json_objects`, `read_json_objects_auto`, `read_ndjson_auto`, `read_ndjson_objects`, `sniff_csv`, `glob` | arbitrary files and folder listings |
+| Parquet metadata | `parquet_metadata`, `parquet_schema`, `parquet_file_metadata`, `parquet_kv_metadata`, `parquet_bloom_probe`, `parquet_full_metadata`, `add_parquet_key` | reading and modifying any parquet |
+| Other DBs | `read_duckdb`, `copy_database`, `import_database` | foreign DuckDB files |
+| External pointers | `arrow_scan`, `arrow_scan_dumb`, `pandas_scan` | data from another process's memory |
+| Profiles and logs | `enable_profiling`, `enable_logging` | writing files to disk |
+| Dynamic SQL | `query`, `query_table`, `json_execute_serialized_sql`, `json_deserialize_sql`, `json_serialize_sql` | executing SQL bypassing the rewrite |
+| Extensions | `sqlite_scan`/`sqlite_attach`, `postgres_scan`/`postgres_attach`/`postgres_query`, `mysql_scan`/`mysql_attach`/`mysql_query`, `delta_scan`, `iceberg_scan`/`iceberg_metadata`, `read_xlsx`, `st_read` | autoloading of extensions and external sources |
 
-Дополнительно процесс сессии при старте выполняет
-`SET autoload_known_extensions=false` и `SET autoinstall_known_extensions=false`:
-незнакомое имя функции больше не подтягивает расширение с диска или из сети.
+Additionally, the session process at startup executes
+`SET autoload_known_extensions=false` and `SET autoinstall_known_extensions=false`:
+an unfamiliar function name no longer pulls an extension from disk or from the network.
 
-### 4.4. Остаточные риски
+### 4.4. Residual risks
 
-- Фильтр работает по списку имён: если в образе DuckDB уже загружено
-  расширение с функцией чтения файлов под другим именем, её нужно добавить
-  в `FORBIDDEN_FUNCTIONS` вручную.
-- Пользовательские `SET` меняют настройки DuckDB сессии (например,
-  `enable_external_access`), но не отменяют блокировку файловых функций и не
-  дают доступа к каталогу в обход rewrite.
-- `CALL`, `INSTALL`, `LOAD`, `ATTACH`, `COPY` запрещены на уровне операторов
-  (см. 2.2), поэтому расширения не устанавливаются и не загружаются.
-- Ограничение по слотам результата (8 МиБ на батч) остаётся: очень широкие
-  строки нужно ограничивать `LIMIT`/выбором колонок (5.3).
+- The filter works by a list of names: if the DuckDB image already has an
+  extension loaded with a file-reading function under a different name, it must be added
+  to `FORBIDDEN_FUNCTIONS` manually.
+- User `SET`s change the DuckDB session settings (for example,
+  `enable_external_access`), but do not cancel the blocking of file functions and do not
+  give access to the catalog bypassing the rewrite.
+- `CALL`, `INSTALL`, `LOAD`, `ATTACH`, `COPY` are forbidden at the statement level
+  (see 2.2), therefore extensions are neither installed nor loaded.
+- The limit on result slots (8 MiB per batch) remains: very wide
+  rows must be limited with `LIMIT`/column selection (5.3).
 
-### 4.5. Чего нет
+### 4.5. What is absent
 
-- `CREATE FUNCTION`, `CREATE MACRO`, `CREATE AGGREGATE` — запрещены;
-  добавить свою функцию в сессию нельзя.
-- Расширения: `INSTALL`/`LOAD` запрещены.
-- `CALL`, подготовленные выражения (`PREPARE`/`EXECUTE`) — запрещены.
-- Функции, читающие файлы, недоступны: имена из 4.3 блокируются, а новые
-  расширения не автозагружаются (`autoload_known_extensions=false`).
+- `CREATE FUNCTION`, `CREATE MACRO`, `CREATE AGGREGATE` — forbidden;
+  you cannot add your own function to the session.
+- Extensions: `INSTALL`/`LOAD` are forbidden.
+- `CALL`, prepared expressions (`PREPARE`/`EXECUTE`) — forbidden.
+- Functions that read files are unavailable: the names from 4.3 are blocked, and new
+  extensions are not autoloaded (`autoload_known_extensions=false`).
 
 ---
 
-## 5. Ограничения и советы
+## 5. Limitations and advice
 
-### 5.1. Чего нельзя и что делать вместо
+### 5.1. What is not allowed and what to do instead
 
-| Ограничение | Почему | Что делать |
+| Limitation | Why | What to do |
 |---|---|---|
-| Постоянные таблицы | `CREATE TABLE` без `TEMP` запрещён; каталог-таблицы создаются только командами каталога | `CREATE EXTERNAL TABLE`/`REGISTER TABLE` по готовой папке или загрузка Flight `do_put` |
-| Транзакции | Сессия не держит транзакций; на PG-порту `BEGIN`/`COMMIT`/`ROLLBACK`/`END`/`ABORT` перехватываются и возвращают пустой результат, на Flight — `0A000` | Атомарность обеспечивает загрузка (`mode="overwrite"`) и компактизация |
-| `SET search_path` | Rewrite берёт базу и схему из контекста сессии (`database`/`schema` при подключении), а не из `search_path` | Подключаться с нужными `database`/`schema` или писать `db.schema.table` |
-| `USE` | Не разрешён | То же: параметры подключения или полные имена |
-| `EXPLAIN` | sqlglot разбирает как `Command` | `DESCRIBE`; план — вне MDTPDB |
-| `DROP` временной таблицы | Перехватывается командой каталога | Временная таблица живёт до конца сессии; создавайте её заново в новой сессии |
-| CTE | Rewrite путает имя CTE с таблицей каталога | Подзапрос или временная таблица |
-| `SHOW ALL` | Внутренняя ошибка `XX000` | `SELECT * FROM duckdb_settings()` |
-| `PRAGMA table_info('…')` | Смотрит в DuckDB-каталог сессии и падает с «Table with name … does not exist» | `DESCRIBE <таблица>` |
-| Прямое чтение файлов | `FORBIDDEN_FUNCTIONS` + `42501` | `CREATE EXTERNAL TABLE` или Flight `do_put` |
-| Свои функции | `CREATE MACRO`/`CREATE FUNCTION` запрещены | Выразить запросом |
+| Persistent tables | `CREATE TABLE` without `TEMP` is forbidden; catalog tables are created only by catalog commands | `CREATE EXTERNAL TABLE`/`REGISTER TABLE` over a ready folder or loading via Flight `do_put` |
+| Transactions | The session holds no transactions; on the PG port `BEGIN`/`COMMIT`/`ROLLBACK`/`END`/`ABORT` are intercepted and return an empty result, on Flight — `0A000` | Atomicity is provided by loading (`mode="overwrite"`) and compaction |
+| `SET search_path` | The rewrite takes the database and schema from the session context (`database`/`schema` at connection time), and not from `search_path` | Connect with the required `database`/`schema` or write `db.schema.table` |
+| `USE` | Not allowed | Same: connection parameters or fully qualified names |
+| `EXPLAIN` | sqlglot parses it as `Command` | `DESCRIBE`; the plan — outside MDTPDB |
+| `DROP` of a temporary table | Intercepted by the catalog command | A temporary table lives until the end of the session; create it anew in a new session |
+| CTE | The rewrite confuses the CTE name with a catalog table | Subquery or temporary table |
+| `SHOW ALL` | Internal error `XX000` | `SELECT * FROM duckdb_settings()` |
+| `PRAGMA table_info('…')` | Looks into the session's DuckDB catalog and fails with "Table with name … does not exist" | `DESCRIBE <table>` |
+| Direct file reading | `FORBIDDEN_FUNCTIONS` + `42501` | `CREATE EXTERNAL TABLE` or Flight `do_put` |
+| Own functions | `CREATE MACRO`/`CREATE FUNCTION` are forbidden | Express it as a query |
 
-### 5.2. Бесполезные и опасные функции
+### 5.2. Useless and dangerous functions
 
-- **Заблокированы (42501):** все функции из 4.3 — `read_parquet`, `read_csv`,
+- **Blocked (42501):** all functions from 4.3 — `read_parquet`, `read_csv`,
   `read_json`, `glob`, `parquet_metadata`, `read_duckdb`, `query`,
   `query_table`, `json_execute_serialized_sql`, `enable_profiling`,
   `enable_logging`, `arrow_scan`/`pandas_scan`, `sqlite_scan`/`postgres_scan`/
-  `mysql_scan`, `delta_scan`/`iceberg_scan`, `read_xlsx`, `st_read` и др.
-  Вместо них — таблица каталога или загрузка через Flight `do_put`.
-- **Автозагрузка расширений отключена** (`autoload_known_extensions=false`,
-  `autoinstall_known_extensions=false`): неизвестная функция не подтянет
-  расширение с диска или из сети.
-- **Вводят в заблуждение** (но безопасны): `duckdb_tables()`,
-  `duckdb_views()`, `duckdb_databases()`, `duckdb_columns()` показывают
-  **сессию DuckDB**, а не каталог MDTPDB: таблиц каталога там нет, зато есть
-  временные. Для каталога — `SHOW TABLES`, `DESCRIBE`,
-  `information_schema` (эмуляция riffq).
-- **Вводят в заблуждение:** `duckdb_tables()`, `duckdb_views()`,
-  `duckdb_databases()`, `duckdb_columns()` показывают **сессию DuckDB**, а не
-  каталог MDTPDB: таблиц каталога там нет, зато есть временные. Для каталога —
-  `SHOW TABLES`, `DESCRIBE`, `information_schema` (эмуляция riffq).
-- **`PRAGMA database_size`** и подобные считают память/файлы сессии, а не
-  объём данных каталога.
+  `mysql_scan`, `delta_scan`/`iceberg_scan`, `read_xlsx`, `st_read`, etc.
+  Instead of them — a catalog table or loading via Flight `do_put`.
+- **Extension autoloading is disabled** (`autoload_known_extensions=false`,
+  `autoinstall_known_extensions=false`): an unknown function will not pull an
+  extension from disk or from the network.
+- **Misleading** (but safe): `duckdb_tables()`,
+  `duckdb_views()`, `duckdb_databases()`, `duckdb_columns()` show
+  the **DuckDB session**, not the MDTPDB catalog: catalog tables are not there, but
+  temporary ones are. For the catalog — `SHOW TABLES`, `DESCRIBE`,
+  `information_schema` (riffq emulation).
+- **Misleading:** `duckdb_tables()`, `duckdb_views()`,
+  `duckdb_databases()`, `duckdb_columns()` show the **DuckDB session**, not the
+  MDTPDB catalog: catalog tables are not there, but temporary ones are. For the catalog —
+  `SHOW TABLES`, `DESCRIBE`, `information_schema` (riffq emulation).
+- **`PRAGMA database_size`** and similar count the session's memory/files, and not the
+  volume of the catalog's data.
 
-### 5.3. Советы по типам и результатам
+### 5.3. Advice on types and results
 
-1. **Приводите «хрупкие» типы к переносимым.** `TIME` и `INTERVAL` приходят
-   как `NULL`; `STRUCT`/`MAP`/`ENUM` — тоже. Помогает явное приведение:
+1. **Cast "fragile" types to portable ones.** `TIME` and `INTERVAL` arrive
+   as `NULL`; `STRUCT`/`MAP`/`ENUM` — likewise. An explicit cast helps:
    `CAST(t AS VARCHAR)`, `epoch(t)`, `to_json(s)`.
-2. **`UBIGINT`** больше 2^63−1 искажается; приводите к `VARCHAR` или
-   `DECIMAL(38,0)` до выдачи клиенту.
-3. **`HUGEINT` в parquet — это `DOUBLE`.** Если нужна точность, храните
-   `DECIMAL(38,0)` или строку.
-4. **`TIMESTAMPTZ` в `pg_catalog` выглядит как `timestamp`** (1114). Если
-   BI-клиент опирается на `pg_catalog`, задавайте зону в самом запросе.
-5. **Не полагайтесь на `SELECT *` для вложенных колонок**: `LIST` придёт
-   строкой, `STRUCT`/`MAP` — `NULL`.
-6. **Результат передаётся батчами через разделяемую память, слот 8 МиБ**
-   (`SLOT_SIZE` в `core/session/sql_session_worker.py`): слишком широкие
-   строки в одном батче дают ошибку «Batch … bytes > slot». Ограничивайте
-   выборку (`LIMIT`, отбор колонок).
-7. **Один запрос — один оператор**: не добавляйте `;`-цепочки.
-8. **Временная таблица перекрывает таблицу каталога** с тем же именем —
-   удобно для подмены, но легко выстрелить в ногу.
-9. **Проверяйте схему через `DESCRIBE`**, а не через `PRAGMA table_info`.
-10. **Для ресурсов используйте `SET mdtpdb_memory_limit`/`SET mdtpdb_threads`.**
-    Они требуют права `CONNECT` на базу (или суперпользователя); память — не
-    меньше 64 МиБ и не больше памяти сервера, потоки — от 1 до числа CPUs.
-    Обычные `SET memory_limit`/`SET threads` тоже исполняются (это DuckDB), но
-    идут мимо менеджера ресурсов: сервер переустанавливает свои значения только
-    при пересчёте доли сессии, поэтому такой обход не рекомендуется.
-11. **Не меняйте настройки, на которые опирается rewrite** (например,
-    `SET enable_external_access = false` сломает чтение parquet-таблиц в
-    сессии).
+2. **`UBIGINT`** greater than 2^63−1 is distorted; cast to `VARCHAR` or
+   `DECIMAL(38,0)` before returning to the client.
+3. **`HUGEINT` in parquet is `DOUBLE`.** If precision is needed, store
+   `DECIMAL(38,0)` or a string.
+4. **`TIMESTAMPTZ` in `pg_catalog` looks like `timestamp`** (1114). If
+   the BI client relies on `pg_catalog`, set the zone in the query itself.
+5. **Do not rely on `SELECT *` for nested columns**: `LIST` will arrive as a
+   string, `STRUCT`/`MAP` — as `NULL`.
+6. **The result is transmitted in batches through shared memory, with an 8 MiB slot**
+   (`SLOT_SIZE` in `core/session/sql_session_worker.py`): overly wide
+   rows in one batch produce the error "Batch … bytes > slot". Limit the
+   fetch (`LIMIT`, column selection).
+7. **One query — one statement**: do not add `;` chains.
+8. **A temporary table shadows a catalog table** with the same name —
+   convenient for substitution, but easy to shoot yourself in the foot.
+9. **Check the schema via `DESCRIBE`**, and not via `PRAGMA table_info`.
+10. **For resources use `SET mdtpdb_memory_limit`/`SET mdtpdb_threads`.**
+    They require the `CONNECT` privilege on the database (or a superuser); memory — not
+    less than 64 MiB and not more than the server memory, threads — from 1 to the number of CPUs.
+    Ordinary `SET memory_limit`/`SET threads` are also executed (this is DuckDB), but
+    they bypass the resource manager: the server re-establishes its values only
+    when recalculating the session's share, therefore such a bypass is not recommended.
+11. **Do not change settings that the rewrite relies on** (for example,
+    `SET enable_external_access = false` will break reading parquet tables in
+    the session).
 
-### 5.4. Границы доверия
+### 5.4. Trust boundaries
 
-Обходы из прежних версий закрыты: `query`, `glob`, `parquet_metadata`,
-`read_duckdb`, `sniff_csv`, `read_json_objects`, `parquet_*` и другие имена
-из 4.3 теперь дают `42501` в любом месте запроса, а автозагрузка расширений
-отключена в процессе сессии. Проверено end-to-end: `SELECT * FROM
-query('SELECT * FROM read_parquet(…)')` и `SELECT * FROM glob(…)` больше не
-читают файлы.
+The bypasses from previous versions are closed: `query`, `glob`, `parquet_metadata`,
+`read_duckdb`, `sniff_csv`, `read_json_objects`, `parquet_*` and other names
+from 4.3 now give `42501` anywhere in the query, and extension autoloading
+is disabled in the session process. Verified end-to-end: `SELECT * FROM
+query('SELECT * FROM read_parquet(…)')` and `SELECT * FROM glob(…)` no longer
+read files.
 
-При этом SQL-фильтр — **не песочница**: он не изолирует процесс, память и
-сеть, не ограничивает пользовательские `SET` и не защищает от ошибок самого
-DuckDB. Настоящая изоляция — отдельный пользователь ОС, права на папки
-данных и контейнер; ограничивайте доступ к PG-порту.
+At the same time, the SQL filter is **not a sandbox**: it does not isolate the process, memory and
+network, does not restrict user `SET`s and does not protect against errors of
+DuckDB itself. Real isolation is a separate OS user, permissions on data
+folders and a container; restrict access to the PG port.
 
 ---
 
-## 6. Ссылки
+## 6. References
 
-- [doc/user-guide.md](user-guide.md) — подключение, команды каталога, загрузка
-  данных Flight, права, мониторинг сессий.
-- [doc/arch.md](arch.md) — архитектура: сессии-процессы, каталог, переписывание
-  SQL, хранилище parquet.
-- [doc/functions-appendix.md](functions-appendix.md) — все 2948 строк
-  `duckdb_functions()` (945 имён) с параметрами, возвращаемыми типами и
-  пометками ⛔/⚠️.
-- `src/mdtpdb/sql/rewrite.py` — белый список операторов, `FORBIDDEN_FUNCTIONS`,
-  переписывание таблиц и проверка прав.
-- `src/mdtpdb/sql/dialect.py` — команды каталога в диалекте sqlglot.
-- `src/mdtpdb/catalog/commands.py` — разбор `CREATE DATABASE/SCHEMA`,
+- [doc/user-guide.md](user-guide.md) — connection, catalog commands, loading
+  data via Flight, privileges, session monitoring.
+- [doc/arch.md](arch.md) — architecture: session processes, catalog, rewriting
+  of SQL, parquet storage.
+- [doc/functions-appendix.md](functions-appendix.md) — all 2948 rows of
+  `duckdb_functions()` (945 names) with parameters, return types and
+  ⛔/⚠️ marks.
+- `src/mdtpdb/sql/rewrite.py` — the statement whitelist, `FORBIDDEN_FUNCTIONS`,
+  table rewriting and privilege checks.
+- `src/mdtpdb/sql/dialect.py` — catalog commands in the sqlglot dialect.
+- `src/mdtpdb/catalog/commands.py` — parsing of `CREATE DATABASE/SCHEMA`,
   `REGISTER TABLE`, `CREATE EXTERNAL TABLE`, `CREATE VIEW`, `DROP`, `GRANT`,
   `SHOW`.
-- `src/mdtpdb/protocols/pg_server.py` — `_PG_TYPE_OIDS` и эмуляция `pg_catalog`.
-- `src/mdtpdb/storage/folder_parquet.py` — чтение колонок из папки parquet.
-- `src/mdtpdb/core/session/sql_session_worker.py` — исполнение в сессии,
-  `temp_tables`, слоты результата.
+- `src/mdtpdb/protocols/pg_server.py` — `_PG_TYPE_OIDS` and `pg_catalog` emulation.
+- `src/mdtpdb/storage/folder_parquet.py` — reading columns from a parquet folder.
+- `src/mdtpdb/core/session/sql_session_worker.py` — execution in the session,
+  `temp_tables`, result slots.
 
 ---
 
-## Приложение: как проверялось
+## Appendix: how it was verified
 
-- Версия и полный список функций — запросы к DuckDB 1.5.4 из `.venv`:
-  `duckdb_functions()`; типы и parquet-раундтрип — на временных таблицах
-  с `COPY … TO`, `DESCRIBE` и `read_parquet`.
-- OID колонок каталога — прямой вызов `_pg_type_oid()` из
-  `pg_server.py` на строках, которые возвращает `DESCRIBE`.
-- OID и значения колонок результата — тестовый riffq-сервер на
-  `127.0.0.1`, `handle_query` отдаёт Arrow из DuckDB, клиент — `psycopg`.
-- Операторы — прямой вызов `rewrite_sql()` на подготовленном каталоге
-  (SQLSTATE из `RewriteError`).
+- The version and the full list of functions — queries to DuckDB 1.5.4 from `.venv`:
+  `duckdb_functions()`; types and the parquet round-trip — on temporary tables
+  with `COPY … TO`, `DESCRIBE` and `read_parquet`.
+- OIDs of catalog columns — a direct call of `_pg_type_oid()` from
+  `pg_server.py` on the strings returned by `DESCRIBE`.
+- OIDs and values of result columns — a test riffq server on
+  `127.0.0.1`, `handle_query` returns Arrow from DuckDB, the client — `psycopg`.
+- Statements — a direct call of `rewrite_sql()` on a prepared catalog
+  (SQLSTATE from `RewriteError`).

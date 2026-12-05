@@ -1,27 +1,27 @@
-# Приложение: функции DuckDB 1.5.4
+# Appendix: DuckDB 1.5.4 functions
 
-> Справочник по всем функциям, которые видит сессия MDTPDB. Файл
-> сгенерирован из самого DuckDB, вручную его не редактируют.
+> A reference of all functions visible to an MDTPDB session. This file is
+> generated from DuckDB itself; it is not edited by hand.
 
-| Параметр | Значение |
+| Parameter | Value |
 |---|---|
-| Версия DuckDB | 1.5.4 (`select version()` → `v1.5.4`) |
+| DuckDB version | 1.5.4 (`select version()` → `v1.5.4`) |
 | Python | 3.12.10 |
-| Снимок | 2026-12-04 |
-| Источник | `duckdb_functions()` |
-| Запрос | `SELECT function_name, function_type, parameters, return_type FROM duckdb_functions()` |
-| Строк в `duckdb_functions()` | **2948** |
-| Уникальных имён | **945** |
-| Строк в таблицах приложения | **2948** (сгруппированы в строки по имени и набору параметров) |
+| Snapshot | 2026-12-04 |
+| Source | `duckdb_functions()` |
+| Query | `SELECT function_name, function_type, parameters, return_type FROM duckdb_functions()` |
+| Rows in `duckdb_functions()` | **2948** |
+| Unique names | **945** |
+| Rows in the appendix tables | **2948** (grouped into rows by name and parameter set) |
 
-## Как пересчитать
+## How to recalculate
 
 ```powershell
 cd C:\code\mdtpdb
 .\.venv\Scripts\python.exe -c "import duckdb; con = duckdb.connect(); print(con.execute('select count(*) from duckdb_functions()').fetchone()[0])"
 ```
 
-Полная выгрузка для сверки таблиц:
+Full dump for verifying the tables:
 
 ```python
 import duckdb
@@ -30,67 +30,67 @@ rows = duckdb.connect().execute(
     "SELECT function_name, function_type, parameters, return_type "
     "FROM duckdb_functions()"
 ).fetchall()
-print(len(rows))  # строк
-print(len({r[0] for r in rows}))  # уникальных имён
+print(len(rows))  # rows
+print(len({r[0] for r in rows}))  # unique names
 ```
 
-`duckdb_functions()` перечисляет **перегрузки**: у одного имени может
-быть много строк (например, `max_by` — 92). Поэтому «строк» в таблицах
-приложения ровно столько же, сколько строк в `duckdb_functions()`:
-перегрузки с одинаковыми именем и параметрами схлопнуты в одну строку,
-а их число указано в колонке «Строк».
+`duckdb_functions()` enumerates **overloads**: a single name can have
+many rows (for example, `max_by` — 92). Therefore the number of "rows" in
+the appendix tables is exactly the same as the number of rows in
+`duckdb_functions()`: overloads with the same name and parameters are
+collapsed into one row, and their count is given in the "Rows" column.
 
-## Обозначения
+## Legend
 
-| Метка | Значение |
+| Marker | Meaning |
 |---|---|
-| ⛔ | Имя входит в `FORBIDDEN_FUNCTIONS` (`src/mdtpdb/sql/rewrite.py`) и блокируется rewrite в любом месте запроса: `42501: function <имя>() is not allowed` |
-| ⚠️ | Формально не блокируется, но в MDTPDB не поддерживается: читает файлы/каталоги, пишет профиль, требует внешнего указателя или исполняет динамический SQL в обход rewrite (`query`) |
-| — в «Параметрах» | У функции нет параметров |
-| — в «Возвращает» | DuckDB не объявляет возвращаемый тип (для `macro`, `pragma` и табличных функций это норма) |
+| ⛔ | The name is in `FORBIDDEN_FUNCTIONS` (`src/mdtpdb/sql/rewrite.py`) and is blocked by rewrite anywhere in the query: `42501: function <name>() is not allowed` |
+| ⚠️ | Not formally blocked, but not supported in MDTPDB: it reads files/directories, writes the profile, requires an external pointer, or executes dynamic SQL bypassing rewrite (`query`) |
+| — in "Parameters" | The function has no parameters |
+| — in "Returns" | DuckDB does not declare a return type (normal for `macro`, `pragma` and table functions) |
 
-⛔ помечено **48 имён / 64 строки**, ⚠️ — **1 имя / 2 строки**.
-Фактически доступно 2884 строк из 2948.
+⛔ marks **48 names / 64 rows**, ⚠️ — **1 name / 2 rows**.
+Effectively available: 2884 of 2948 rows.
 
-Строки заблокированных функций оставлены в таблицах, чтобы список
-сходился с `duckdb_functions()`: они помечены ⛔ и не входят в число
-доступных. Других исключений нет — перечислены все строки.
+Rows of blocked functions are kept in the tables so that the list matches
+`duckdb_functions()`: they are marked ⛔ and are not counted as available.
+There are no other exclusions — all rows are listed.
 
-Список снят в окружении, где загружены только стандартные расширения
-(`core_functions`, `icu`, `json`, `parquet`). Если в вашей сборке
-DuckDB установлены дополнительные расширения (spatial, excel и т.п.),
-`duckdb_functions()` вернёт больше строк.
+The list was taken in an environment where only the standard extensions are
+loaded (`core_functions`, `icu`, `json`, `parquet`). If your DuckDB build
+has additional extensions installed (spatial, excel, etc.),
+`duckdb_functions()` will return more rows.
 
-## Сводка
+## Summary
 
-| `function_type` | Строк | Имён | Что это |
+| `function_type` | Rows | Names | What it is |
 |---|---:|---:|---|
-| `scalar` | 1464 | 616 | одно значение на строку |
-| `aggregate` | 1177 | 88 | агрегаты и оконные функции |
-| `macro` | 131 | 118 | встроенные SQL-макросы |
-| `table` | 127 | 87 | вызов в `FROM`, возвращают таблицу |
-| `table_macro` | 4 | 4 | табличные макросы |
-| `pragma` | 45 | 45 | `PRAGMA <имя>(...)` |
-| **Итого** | **2948** | **945** | |
+| `scalar` | 1464 | 616 | one value per row |
+| `aggregate` | 1177 | 88 | aggregates and window functions |
+| `macro` | 131 | 118 | built-in SQL macros |
+| `table` | 127 | 87 | called in `FROM`, return a table |
+| `table_macro` | 4 | 4 | table macros |
+| `pragma` | 45 | 45 | `PRAGMA <name>(...)` |
+| **Total** | **2948** | **945** | |
 
-## Содержание
+## Contents
 
-- [Скалярные функции (scalar)](#scalar) — 1464 строки, 616 имён
-- [Агрегатные и оконные функции (aggregate)](#aggregate) — 1177 строк, 88 имён
-- [Макросы (macro)](#macro) — 131 строка, 118 имён
-- [Табличные функции (table)](#table) — 127 строк, 87 имён
-- [Табличные макросы (table_macro)](#table_macro) — 4 строки, 4 имени
-- [PRAGMA-функции (pragma)](#pragma) — 45 строк, 45 имён
+- [Scalar functions (scalar)](#scalar) — 1464 rows, 616 names
+- [Aggregate and window functions (aggregate)](#aggregate) — 1177 rows, 88 names
+- [Macros (macro)](#macro) — 131 rows, 118 names
+- [Table functions (table)](#table) — 127 rows, 87 names
+- [Table macros (table_macro)](#table_macro) — 4 rows, 4 names
+- [PRAGMA functions (pragma)](#pragma) — 45 rows, 45 names
 
 <a id="scalar"></a>
 
-## Скалярные функции (scalar)
+## Scalar functions (scalar)
 
-1464 строки `duckdb_functions()`, 616 имён, 728 строк в таблице ниже. Возвращают одно значение на строку. Сюда же попадают операторы (`+`, `||`, `~~` и т.п.) — в DuckDB это тоже функции.
+1464 rows of `duckdb_functions()`, 616 names, 728 rows in the table below. They return one value per row. Operators (`+`, `||`, `~~`, etc.) are included here as well — in DuckDB they are also functions.
 
-### Операторные функции — 273 строки
+### Operator functions — 273 rows
 
-| Функция | Параметры | Возвращает | Строк |
+| Function | Parameters | Returns | Rows |
 |---|---|---|---:|
 | `!__postfix` | x | HUGEINT | 1 |
 | `!~~` | col0, col1 | BOOLEAN | 1 |
@@ -143,9 +143,9 @@ DuckDB установлены дополнительные расширения 
 | `~~*` | col0, col1 | BOOLEAN | 1 |
 | `~~~` | col0, col1 | BOOLEAN | 1 |
 
-### A — 128 строк
+### A — 128 rows
 
-| Функция | Параметры | Возвращает | Строк |
+| Function | Parameters | Returns | Rows |
 |---|---|---|---:|
 | `abs` | x | BIGINT, DECIMAL, DOUBLE, FLOAT, HUGEINT, INTEGER, SMALLINT, TINYINT, UBIGINT, UHUGEINT, UINTEGER, USMALLINT, UTINYINT | 13 |
 | `acos` | x | DOUBLE | 1 |
@@ -214,9 +214,9 @@ DuckDB установлены дополнительные расширения 
 | `atan2` | y, x | DOUBLE | 1 |
 | `atanh` | x | DOUBLE | 1 |
 
-### B–D — 156 строк
+### B–D — 156 rows
 
-| Функция | Параметры | Возвращает | Строк |
+| Function | Parameters | Returns | Rows |
 |---|---|---|---:|
 | `bar` | x, min, max | VARCHAR | 1 |
 | `bar` | x, min, max, width | VARCHAR | 1 |
@@ -284,9 +284,9 @@ DuckDB установлены дополнительные расширения 
 | `degrees` | x | DOUBLE | 1 |
 | `divide` | col0, col1 | BIGINT, DOUBLE, FLOAT, HUGEINT, INTEGER, SMALLINT, TINYINT, UBIGINT, UHUGEINT, UINTEGER, USMALLINT, UTINYINT | 12 |
 
-### E–I — 264 строки
+### E–I — 264 lines
 
-| Функция | Параметры | Возвращает | Строк |
+| Function | Parameters | Returns | Lines |
 |---|---|---|---:|
 | `editdist3` | s1, s2 | BIGINT | 1 |
 | `element_at` | map, key | V[] | 1 |
@@ -488,9 +488,9 @@ DuckDB установлены дополнительные расширения 
 | `isodow` | ts | BIGINT | 4 |
 | `isoyear` | ts | BIGINT | 4 |
 
-### J–L — 173 строки
+### J–L — 173 lines
 
-| Функция | Параметры | Возвращает | Строк |
+| Function | Parameters | Returns | Lines |
 |---|---|---|---:|
 | `jaccard` | s1, s2 | DOUBLE | 1 |
 | `jaro_similarity` | s1, s2 | DOUBLE | 1 |
@@ -604,9 +604,9 @@ DuckDB установлены дополнительные расширения 
 | `ltrim` | string | VARCHAR | 1 |
 | `ltrim` | string, characters | VARCHAR | 1 |
 
-### M–P — 126 строк
+### M–P — 126 lines
 
-| Функция | Параметры | Возвращает | Строк |
+| Function | Parameters | Returns | Lines |
 |---|---|---|---:|
 | `make_date` | col0 | DATE | 1 |
 | `make_date` | date-struct | DATE | 1 |
@@ -672,9 +672,9 @@ DuckDB установлены дополнительные расширения 
 | `prefix` | string, search_string | BOOLEAN | 1 |
 | `printf` | format | VARCHAR | 1 |
 
-### Q–S — 185 строк
+### Q–S — 185 lines
 
-| Функция | Параметры | Возвращает | Строк |
+| Function | Parameters | Returns | Lines |
 |---|---|---|---:|
 | `quarter` | ts | BIGINT | 4 |
 | `radians` | x | DOUBLE | 1 |
@@ -779,9 +779,9 @@ DuckDB установлены дополнительные расширения 
 | `switch` | key, map | V | 2 |
 | `switch` | key, map, value | V | 1 |
 
-### T–V — 127 строк
+### T–V — 127 lines
 
-| Функция | Параметры | Возвращает | Строк |
+| Function | Parameters | Returns | Lines |
 |---|---|---|---:|
 | `tan` | x | DOUBLE | 1 |
 | `tanh` | x | DOUBLE | 1 |
@@ -849,9 +849,9 @@ DuckDB установлены дополнительные расширения 
 | `vector_type` | col | VARCHAR | 1 |
 | `version` | — | VARCHAR | 1 |
 
-### W–Y — 32 строки
+### W–Y — 32 lines
 
-| Функция | Параметры | Возвращает | Строк |
+| Function | Parameters | Returns | Lines |
 |---|---|---|---:|
 | `week` | ts | BIGINT | 4 |
 | `weekday` | ts | BIGINT | 4 |
@@ -863,11 +863,11 @@ DuckDB установлены дополнительные расширения 
 
 <a id="aggregate"></a>
 
-## Агрегатные и оконные функции (aggregate)
+## Aggregate and window functions (aggregate)
 
-1177 строк `duckdb_functions()`, 88 имён, 109 строк в таблице ниже. Сюда DuckDB относит и оконные функции (`row_number`, `rank`, `lag`, `lead`, …): их можно вызывать с `OVER (...)`.
+1177 rows of `duckdb_functions()`, 88 names, 109 rows in the table below. DuckDB also counts window functions as this category (`row_number`, `rank`, `lag`, `lead`, …): they can be called with `OVER (...)`.
 
-| Функция | Параметры | Возвращает | Строк |
+| Function | Parameters | Returns | Rows |
 |---|---|---|---:|
 | `any_value` | arg | ANY, DECIMAL | 2 |
 | `approx_count_distinct` | any | BIGINT | 1 |
@@ -981,11 +981,11 @@ DuckDB установлены дополнительные расширения 
 
 <a id="macro"></a>
 
-## Макросы (macro)
+## Macros (macro)
 
-131 строка `duckdb_functions()`, 118 имён, 131 строка в таблице ниже. Встроенные SQL-макросы DuckDB. Пользовательские макросы создать нельзя (`CREATE MACRO` запрещён).
+131 rows of `duckdb_functions()`, 118 names, 131 rows in the table below. DuckDB built-in SQL macros. User macros cannot be created (`CREATE MACRO` is forbidden).
 
-| Функция | Параметры | Возвращает | Строк |
+| Function | Parameters | Returns | Rows |
 |---|---|---|---:|
 | `ago` | i | — | 1 |
 | `array_append` | arr, el | — | 1 |
@@ -1121,142 +1121,142 @@ DuckDB установлены дополнительные расширения 
 
 <a id="table"></a>
 
-## Табличные функции (table)
+## Table functions (table)
 
-127 строк `duckdb_functions()`, 87 имён, 109 строк в таблице ниже. Возвращают таблицу и вызываются в `FROM`. Служебные функции `duckdb_*` показывают внутреннее состояние DuckDB-сессии, а не каталог MDTPDB.
+127 rows of `duckdb_functions()`, 87 names, 109 rows in the table below. They return a table and are called in `FROM`. The service functions `duckdb_*` expose the internal state of the DuckDB session, not the MDTPDB catalog.
 
-| Функция | Параметры | Возвращает | Строк |
+| Function | Parameters | Returns | Rows |
 |---|---|---|---:|
-| ⛔ `arrow_scan` | col0, col1, col2 | таблица | 1 |
-| ⛔ `arrow_scan_dumb` | col0, col1, col2 | таблица | 1 |
-| `checkpoint` | — | таблица | 1 |
-| `checkpoint` | col0 | таблица | 1 |
-| `disable_logging` | — | таблица | 1 |
-| ⚠️ `disable_profiling` | — | таблица | 1 |
-| `duckdb_approx_database_count` | — | таблица | 1 |
-| `duckdb_columns` | — | таблица | 1 |
-| `duckdb_connection_count` | — | таблица | 1 |
-| `duckdb_constraints` | — | таблица | 1 |
-| `duckdb_coordinate_systems` | — | таблица | 1 |
-| `duckdb_databases` | — | таблица | 1 |
-| `duckdb_dependencies` | — | таблица | 1 |
-| `duckdb_extensions` | — | таблица | 1 |
-| `duckdb_external_file_cache` | — | таблица | 1 |
-| `duckdb_functions` | — | таблица | 1 |
-| `duckdb_indexes` | — | таблица | 1 |
-| `duckdb_keywords` | — | таблица | 1 |
-| `duckdb_log_contexts` | — | таблица | 1 |
-| `duckdb_logs` | denormalized_table | таблица | 1 |
-| `duckdb_memory` | — | таблица | 1 |
-| `duckdb_optimizers` | — | таблица | 1 |
-| `duckdb_prepared_statements` | — | таблица | 1 |
-| `duckdb_schemas` | — | таблица | 1 |
-| `duckdb_secret_types` | — | таблица | 1 |
-| `duckdb_secrets` | redact | таблица | 1 |
-| `duckdb_sequences` | — | таблица | 1 |
-| `duckdb_settings` | — | таблица | 1 |
-| `duckdb_table_sample` | col0 | таблица | 1 |
-| `duckdb_tables` | — | таблица | 1 |
-| `duckdb_temporary_files` | — | таблица | 1 |
-| `duckdb_types` | — | таблица | 1 |
-| `duckdb_variables` | — | таблица | 1 |
-| `duckdb_views` | — | таблица | 1 |
-| ⛔ `enable_logging` | level, storage, storage_config, storage_path, storage_normalize, storage_buffer_size | таблица | 1 |
-| ⛔ `enable_profiling` | format, coverage, save_location, mode, metrics | таблица | 1 |
-| `force_checkpoint` | — | таблица | 1 |
-| `force_checkpoint` | col0 | таблица | 1 |
-| `generate_series` | col0 | таблица | 1 |
-| `generate_series` | col0, col1 | таблица | 1 |
-| `generate_series` | col0, col1, col2 | таблица | 3 |
-| ⛔ `glob` | col0 | таблица | 2 |
-| `icu_calendar_names` | — | таблица | 1 |
-| `json_each` | col0 | таблица | 2 |
-| `json_each` | col0, col1 | таблица | 2 |
-| ⛔ `json_execute_serialized_sql` | col0 | таблица | 1 |
-| `json_tree` | col0 | таблица | 2 |
-| `json_tree` | col0, col1 | таблица | 2 |
-| ⛔ `pandas_scan` | col0 | таблица | 1 |
-| ⛔ `parquet_bloom_probe` | col0, col1, col2 | таблица | 2 |
-| ⛔ `parquet_file_metadata` | col0 | таблица | 2 |
-| ⛔ `parquet_full_metadata` | col0 | таблица | 2 |
-| ⛔ `parquet_kv_metadata` | col0 | таблица | 2 |
-| ⛔ `parquet_metadata` | col0 | таблица | 2 |
-| ⛔ `parquet_scan` | col0, filename, hive_partitioning, union_by_name, file_row_number, hive_types, binary_as_string, hive_types_autocast, debug_use_openssl, compression, explicit_cardinality, can_have_nan, schema, encryption_config, parquet_version | таблица | 1 |
-| ⛔ `parquet_scan` | col0, filename, hive_partitioning, union_by_name, hive_types, file_row_number, hive_types_autocast, binary_as_string, debug_use_openssl, compression, can_have_nan, explicit_cardinality, schema, encryption_config, parquet_version | таблица | 1 |
-| ⛔ `parquet_schema` | col0 | таблица | 2 |
-| `pg_timezone_names` | — | таблица | 1 |
-| `pragma_collations` | — | таблица | 1 |
-| `pragma_database_size` | — | таблица | 1 |
-| `pragma_metadata_info` | — | таблица | 1 |
-| `pragma_metadata_info` | col0 | таблица | 1 |
-| `pragma_platform` | — | таблица | 1 |
-| `pragma_show` | col0 | таблица | 1 |
-| `pragma_storage_info` | col0 | таблица | 1 |
-| `pragma_table_info` | col0 | таблица | 1 |
-| `pragma_user_agent` | — | таблица | 1 |
-| `pragma_version` | — | таблица | 1 |
-| `python_map_function` | col0, col1, col2 | таблица | 1 |
-| ⛔ `query` | col0 | таблица | 1 |
-| ⛔ `query_table` | col0 | таблица | 2 |
-| ⛔ `query_table` | col0, col1 | таблица | 1 |
-| `range` | col0 | таблица | 1 |
-| `range` | col0, col1 | таблица | 1 |
-| `range` | col0, col1, col2 | таблица | 3 |
-| ⛔ `read_blob` | col0 | таблица | 2 |
-| ⛔ `read_csv` | col0, comment, skip, filename, hive_partitioning, quote, rejects_limit, union_by_name, hive_types, hive_types_autocast, sep, delim, normalize_names, new_line, encoding, escape, parallel, nullstr, maximum_line_size, columns, strict_mode, column_names, auto_type_candidates, header, auto_detect, sample_size, all_varchar, dateformat, timestampformat, compression, thousands, max_line_size, ignore_errors, types, store_rejects, rejects_table, rejects_scan, files_to_sniff, force_not_null, buffer_size, decimal_separator, null_padding, allow_quoted_nulls, column_types, dtypes, names | таблица | 1 |
-| ⛔ `read_csv` | col0, filename, skip, comment, hive_partitioning, quote, union_by_name, rejects_limit, hive_types, hive_types_autocast, sep, delim, new_line, normalize_names, escape, encoding, nullstr, parallel, columns, maximum_line_size, auto_type_candidates, column_names, strict_mode, header, auto_detect, sample_size, all_varchar, dateformat, timestampformat, compression, max_line_size, thousands, ignore_errors, store_rejects, types, rejects_table, rejects_scan, force_not_null, files_to_sniff, buffer_size, decimal_separator, null_padding, allow_quoted_nulls, column_types, dtypes, names | таблица | 1 |
-| ⛔ `read_csv_auto` | col0, comment, skip, filename, hive_partitioning, quote, rejects_limit, union_by_name, hive_types, hive_types_autocast, sep, delim, normalize_names, new_line, encoding, escape, parallel, nullstr, maximum_line_size, columns, strict_mode, column_names, auto_type_candidates, header, auto_detect, sample_size, all_varchar, dateformat, timestampformat, compression, thousands, max_line_size, ignore_errors, types, store_rejects, rejects_table, rejects_scan, files_to_sniff, force_not_null, buffer_size, decimal_separator, null_padding, allow_quoted_nulls, column_types, dtypes, names | таблица | 1 |
-| ⛔ `read_csv_auto` | col0, filename, skip, comment, hive_partitioning, quote, union_by_name, rejects_limit, hive_types, hive_types_autocast, sep, delim, new_line, normalize_names, escape, encoding, nullstr, parallel, columns, maximum_line_size, auto_type_candidates, column_names, strict_mode, header, auto_detect, sample_size, all_varchar, dateformat, timestampformat, compression, max_line_size, thousands, ignore_errors, store_rejects, types, rejects_table, rejects_scan, force_not_null, files_to_sniff, buffer_size, decimal_separator, null_padding, allow_quoted_nulls, column_types, dtypes, names | таблица | 1 |
-| ⛔ `read_duckdb` | col0, filename, hive_partitioning, union_by_name, hive_types, hive_types_autocast, schema_name, table_name | таблица | 1 |
-| ⛔ `read_duckdb` | col0, filename, hive_partitioning, union_by_name, hive_types, table_name, schema_name, hive_types_autocast | таблица | 1 |
-| ⛔ `read_json` | col0, filename, format, date_format, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression, columns, auto_detect, sample_size, dateformat, timestampformat, maximum_depth, timestamp_format, records, maximum_sample_files, field_appearance_threshold, convert_strings_to_integers, map_inference_threshold | таблица | 1 |
-| ⛔ `read_json` | col0, format, filename, hive_partitioning, date_format, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression, columns, auto_detect, sample_size, dateformat, maximum_depth, timestampformat, timestamp_format, records, maximum_sample_files, field_appearance_threshold, convert_strings_to_integers, map_inference_threshold | таблица | 1 |
-| ⛔ `read_json_auto` | col0, filename, format, date_format, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression, columns, auto_detect, sample_size, dateformat, timestampformat, maximum_depth, timestamp_format, records, maximum_sample_files, field_appearance_threshold, convert_strings_to_integers, map_inference_threshold | таблица | 1 |
-| ⛔ `read_json_auto` | col0, format, filename, hive_partitioning, date_format, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression, columns, auto_detect, sample_size, dateformat, maximum_depth, timestampformat, timestamp_format, records, maximum_sample_files, field_appearance_threshold, convert_strings_to_integers, map_inference_threshold | таблица | 1 |
-| ⛔ `read_json_objects` | col0, filename, format, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression | таблица | 1 |
-| ⛔ `read_json_objects` | col0, format, filename, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression | таблица | 1 |
-| ⛔ `read_json_objects_auto` | col0, filename, format, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression | таблица | 1 |
-| ⛔ `read_json_objects_auto` | col0, format, filename, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression | таблица | 1 |
-| ⛔ `read_ndjson` | col0, filename, format, date_format, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression, columns, auto_detect, sample_size, dateformat, timestampformat, maximum_depth, timestamp_format, records, maximum_sample_files, field_appearance_threshold, convert_strings_to_integers, map_inference_threshold | таблица | 1 |
-| ⛔ `read_ndjson` | col0, format, filename, hive_partitioning, date_format, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression, columns, auto_detect, sample_size, dateformat, maximum_depth, timestampformat, timestamp_format, records, maximum_sample_files, field_appearance_threshold, convert_strings_to_integers, map_inference_threshold | таблица | 1 |
-| ⛔ `read_ndjson_auto` | col0, filename, format, date_format, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression, columns, auto_detect, sample_size, dateformat, timestampformat, maximum_depth, timestamp_format, records, maximum_sample_files, field_appearance_threshold, convert_strings_to_integers, map_inference_threshold | таблица | 1 |
-| ⛔ `read_ndjson_auto` | col0, format, filename, hive_partitioning, date_format, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression, columns, auto_detect, sample_size, dateformat, maximum_depth, timestampformat, timestamp_format, records, maximum_sample_files, field_appearance_threshold, convert_strings_to_integers, map_inference_threshold | таблица | 1 |
-| ⛔ `read_ndjson_objects` | col0, filename, format, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression | таблица | 1 |
-| ⛔ `read_ndjson_objects` | col0, format, filename, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression | таблица | 1 |
-| ⛔ `read_parquet` | col0, filename, hive_partitioning, union_by_name, file_row_number, hive_types, binary_as_string, hive_types_autocast, debug_use_openssl, compression, explicit_cardinality, can_have_nan, schema, encryption_config, parquet_version | таблица | 1 |
-| ⛔ `read_parquet` | col0, filename, hive_partitioning, union_by_name, hive_types, file_row_number, hive_types_autocast, binary_as_string, debug_use_openssl, compression, can_have_nan, explicit_cardinality, schema, encryption_config, parquet_version | таблица | 1 |
-| ⛔ `read_text` | col0 | таблица | 2 |
-| `repeat` | col0, col1 | таблица | 1 |
-| `repeat_row` | num_rows | таблица | 1 |
-| `seq_scan` | — | таблица | 1 |
-| ⛔ `sniff_csv` | col0, sep, delim, nullstr, parallel, quote, new_line, normalize_names, escape, encoding, columns, maximum_line_size, auto_type_candidates, column_names, strict_mode, header, auto_detect, sample_size, all_varchar, dateformat, timestampformat, compression, skip, comment, filename, max_line_size, thousands, ignore_errors, store_rejects, types, rejects_table, rejects_scan, rejects_limit, union_by_name, force_not_null, files_to_sniff, buffer_size, decimal_separator, null_padding, allow_quoted_nulls, column_types, dtypes, names, hive_partitioning, hive_types, hive_types_autocast, force_match | таблица | 1 |
-| `summary` | col0 | таблица | 1 |
-| `test_all_types` | use_large_enum, use_large_bignum | таблица | 1 |
-| `test_vector_types` | col0, all_flat | таблица | 1 |
-| `truncate_duckdb_logs` | — | таблица | 1 |
-| `unnest` | col0 | таблица | 1 |
-| `which_secret` | col0, col1 | таблица | 1 |
+| ⛔ `arrow_scan` | col0, col1, col2 | table | 1 |
+| ⛔ `arrow_scan_dumb` | col0, col1, col2 | table | 1 |
+| `checkpoint` | — | table | 1 |
+| `checkpoint` | col0 | table | 1 |
+| `disable_logging` | — | table | 1 |
+| ⚠️ `disable_profiling` | — | table | 1 |
+| `duckdb_approx_database_count` | — | table | 1 |
+| `duckdb_columns` | — | table | 1 |
+| `duckdb_connection_count` | — | table | 1 |
+| `duckdb_constraints` | — | table | 1 |
+| `duckdb_coordinate_systems` | — | table | 1 |
+| `duckdb_databases` | — | table | 1 |
+| `duckdb_dependencies` | — | table | 1 |
+| `duckdb_extensions` | — | table | 1 |
+| `duckdb_external_file_cache` | — | table | 1 |
+| `duckdb_functions` | — | table | 1 |
+| `duckdb_indexes` | — | table | 1 |
+| `duckdb_keywords` | — | table | 1 |
+| `duckdb_log_contexts` | — | table | 1 |
+| `duckdb_logs` | denormalized_table | table | 1 |
+| `duckdb_memory` | — | table | 1 |
+| `duckdb_optimizers` | — | table | 1 |
+| `duckdb_prepared_statements` | — | table | 1 |
+| `duckdb_schemas` | — | table | 1 |
+| `duckdb_secret_types` | — | table | 1 |
+| `duckdb_secrets` | redact | table | 1 |
+| `duckdb_sequences` | — | table | 1 |
+| `duckdb_settings` | — | table | 1 |
+| `duckdb_table_sample` | col0 | table | 1 |
+| `duckdb_tables` | — | table | 1 |
+| `duckdb_temporary_files` | — | table | 1 |
+| `duckdb_types` | — | table | 1 |
+| `duckdb_variables` | — | table | 1 |
+| `duckdb_views` | — | table | 1 |
+| ⛔ `enable_logging` | level, storage, storage_config, storage_path, storage_normalize, storage_buffer_size | table | 1 |
+| ⛔ `enable_profiling` | format, coverage, save_location, mode, metrics | table | 1 |
+| `force_checkpoint` | — | table | 1 |
+| `force_checkpoint` | col0 | table | 1 |
+| `generate_series` | col0 | table | 1 |
+| `generate_series` | col0, col1 | table | 1 |
+| `generate_series` | col0, col1, col2 | table | 3 |
+| ⛔ `glob` | col0 | table | 2 |
+| `icu_calendar_names` | — | table | 1 |
+| `json_each` | col0 | table | 2 |
+| `json_each` | col0, col1 | table | 2 |
+| ⛔ `json_execute_serialized_sql` | col0 | table | 1 |
+| `json_tree` | col0 | table | 2 |
+| `json_tree` | col0, col1 | table | 2 |
+| ⛔ `pandas_scan` | col0 | table | 1 |
+| ⛔ `parquet_bloom_probe` | col0, col1, col2 | table | 2 |
+| ⛔ `parquet_file_metadata` | col0 | table | 2 |
+| ⛔ `parquet_full_metadata` | col0 | table | 2 |
+| ⛔ `parquet_kv_metadata` | col0 | table | 2 |
+| ⛔ `parquet_metadata` | col0 | table | 2 |
+| ⛔ `parquet_scan` | col0, filename, hive_partitioning, union_by_name, file_row_number, hive_types, binary_as_string, hive_types_autocast, debug_use_openssl, compression, explicit_cardinality, can_have_nan, schema, encryption_config, parquet_version | table | 1 |
+| ⛔ `parquet_scan` | col0, filename, hive_partitioning, union_by_name, hive_types, file_row_number, hive_types_autocast, binary_as_string, debug_use_openssl, compression, can_have_nan, explicit_cardinality, schema, encryption_config, parquet_version | table | 1 |
+| ⛔ `parquet_schema` | col0 | table | 2 |
+| `pg_timezone_names` | — | table | 1 |
+| `pragma_collations` | — | table | 1 |
+| `pragma_database_size` | — | table | 1 |
+| `pragma_metadata_info` | — | table | 1 |
+| `pragma_metadata_info` | col0 | table | 1 |
+| `pragma_platform` | — | table | 1 |
+| `pragma_show` | col0 | table | 1 |
+| `pragma_storage_info` | col0 | table | 1 |
+| `pragma_table_info` | col0 | table | 1 |
+| `pragma_user_agent` | — | table | 1 |
+| `pragma_version` | — | table | 1 |
+| `python_map_function` | col0, col1, col2 | table | 1 |
+| ⛔ `query` | col0 | table | 1 |
+| ⛔ `query_table` | col0 | table | 2 |
+| ⛔ `query_table` | col0, col1 | table | 1 |
+| `range` | col0 | table | 1 |
+| `range` | col0, col1 | table | 1 |
+| `range` | col0, col1, col2 | table | 3 |
+| ⛔ `read_blob` | col0 | table | 2 |
+| ⛔ `read_csv` | col0, comment, skip, filename, hive_partitioning, quote, rejects_limit, union_by_name, hive_types, hive_types_autocast, sep, delim, normalize_names, new_line, encoding, escape, parallel, nullstr, maximum_line_size, columns, strict_mode, column_names, auto_type_candidates, header, auto_detect, sample_size, all_varchar, dateformat, timestampformat, compression, thousands, max_line_size, ignore_errors, types, store_rejects, rejects_table, rejects_scan, files_to_sniff, force_not_null, buffer_size, decimal_separator, null_padding, allow_quoted_nulls, column_types, dtypes, names | table | 1 |
+| ⛔ `read_csv` | col0, filename, skip, comment, hive_partitioning, quote, union_by_name, rejects_limit, hive_types, hive_types_autocast, sep, delim, new_line, normalize_names, escape, encoding, nullstr, parallel, columns, maximum_line_size, auto_type_candidates, column_names, strict_mode, header, auto_detect, sample_size, all_varchar, dateformat, timestampformat, compression, max_line_size, thousands, ignore_errors, store_rejects, types, rejects_table, rejects_scan, force_not_null, files_to_sniff, buffer_size, decimal_separator, null_padding, allow_quoted_nulls, column_types, dtypes, names | table | 1 |
+| ⛔ `read_csv_auto` | col0, comment, skip, filename, hive_partitioning, quote, rejects_limit, union_by_name, hive_types, hive_types_autocast, sep, delim, normalize_names, new_line, encoding, escape, parallel, nullstr, maximum_line_size, columns, strict_mode, column_names, auto_type_candidates, header, auto_detect, sample_size, all_varchar, dateformat, timestampformat, compression, thousands, max_line_size, ignore_errors, types, store_rejects, rejects_table, rejects_scan, files_to_sniff, force_not_null, buffer_size, decimal_separator, null_padding, allow_quoted_nulls, column_types, dtypes, names | table | 1 |
+| ⛔ `read_csv_auto` | col0, filename, skip, comment, hive_partitioning, quote, union_by_name, rejects_limit, hive_types, hive_types_autocast, sep, delim, new_line, normalize_names, escape, encoding, nullstr, parallel, columns, maximum_line_size, auto_type_candidates, column_names, strict_mode, header, auto_detect, sample_size, all_varchar, dateformat, timestampformat, compression, max_line_size, thousands, ignore_errors, store_rejects, types, rejects_table, rejects_scan, force_not_null, files_to_sniff, buffer_size, decimal_separator, null_padding, allow_quoted_nulls, column_types, dtypes, names | table | 1 |
+| ⛔ `read_duckdb` | col0, filename, hive_partitioning, union_by_name, hive_types, hive_types_autocast, schema_name, table_name | table | 1 |
+| ⛔ `read_duckdb` | col0, filename, hive_partitioning, union_by_name, hive_types, table_name, schema_name, hive_types_autocast | table | 1 |
+| ⛔ `read_json` | col0, filename, format, date_format, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression, columns, auto_detect, sample_size, dateformat, timestampformat, maximum_depth, timestamp_format, records, maximum_sample_files, field_appearance_threshold, convert_strings_to_integers, map_inference_threshold | table | 1 |
+| ⛔ `read_json` | col0, format, filename, hive_partitioning, date_format, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression, columns, auto_detect, sample_size, dateformat, maximum_depth, timestampformat, timestamp_format, records, maximum_sample_files, field_appearance_threshold, convert_strings_to_integers, map_inference_threshold | table | 1 |
+| ⛔ `read_json_auto` | col0, filename, format, date_format, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression, columns, auto_detect, sample_size, dateformat, timestampformat, maximum_depth, timestamp_format, records, maximum_sample_files, field_appearance_threshold, convert_strings_to_integers, map_inference_threshold | table | 1 |
+| ⛔ `read_json_auto` | col0, format, filename, hive_partitioning, date_format, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression, columns, auto_detect, sample_size, dateformat, maximum_depth, timestampformat, timestamp_format, records, maximum_sample_files, field_appearance_threshold, convert_strings_to_integers, map_inference_threshold | table | 1 |
+| ⛔ `read_json_objects` | col0, filename, format, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression | table | 1 |
+| ⛔ `read_json_objects` | col0, format, filename, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression | table | 1 |
+| ⛔ `read_json_objects_auto` | col0, filename, format, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression | table | 1 |
+| ⛔ `read_json_objects_auto` | col0, format, filename, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression | table | 1 |
+| ⛔ `read_ndjson` | col0, filename, format, date_format, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression, columns, auto_detect, sample_size, dateformat, timestampformat, maximum_depth, timestamp_format, records, maximum_sample_files, field_appearance_threshold, convert_strings_to_integers, map_inference_threshold | table | 1 |
+| ⛔ `read_ndjson` | col0, format, filename, hive_partitioning, date_format, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression, columns, auto_detect, sample_size, dateformat, maximum_depth, timestampformat, timestamp_format, records, maximum_sample_files, field_appearance_threshold, convert_strings_to_integers, map_inference_threshold | table | 1 |
+| ⛔ `read_ndjson_auto` | col0, filename, format, date_format, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression, columns, auto_detect, sample_size, dateformat, timestampformat, maximum_depth, timestamp_format, records, maximum_sample_files, field_appearance_threshold, convert_strings_to_integers, map_inference_threshold | table | 1 |
+| ⛔ `read_ndjson_auto` | col0, format, filename, hive_partitioning, date_format, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression, columns, auto_detect, sample_size, dateformat, maximum_depth, timestampformat, timestamp_format, records, maximum_sample_files, field_appearance_threshold, convert_strings_to_integers, map_inference_threshold | table | 1 |
+| ⛔ `read_ndjson_objects` | col0, filename, format, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression | table | 1 |
+| ⛔ `read_ndjson_objects` | col0, format, filename, hive_partitioning, union_by_name, maximum_object_size, hive_types, hive_types_autocast, ignore_errors, compression | table | 1 |
+| ⛔ `read_parquet` | col0, filename, hive_partitioning, union_by_name, file_row_number, hive_types, binary_as_string, hive_types_autocast, debug_use_openssl, compression, explicit_cardinality, can_have_nan, schema, encryption_config, parquet_version | table | 1 |
+| ⛔ `read_parquet` | col0, filename, hive_partitioning, union_by_name, hive_types, file_row_number, hive_types_autocast, binary_as_string, debug_use_openssl, compression, can_have_nan, explicit_cardinality, schema, encryption_config, parquet_version | table | 1 |
+| ⛔ `read_text` | col0 | table | 2 |
+| `repeat` | col0, col1 | table | 1 |
+| `repeat_row` | num_rows | table | 1 |
+| `seq_scan` | — | table | 1 |
+| ⛔ `sniff_csv` | col0, sep, delim, nullstr, parallel, quote, new_line, normalize_names, escape, encoding, columns, maximum_line_size, auto_type_candidates, column_names, strict_mode, header, auto_detect, sample_size, all_varchar, dateformat, timestampformat, compression, skip, comment, filename, max_line_size, thousands, ignore_errors, store_rejects, types, rejects_table, rejects_scan, rejects_limit, union_by_name, force_not_null, files_to_sniff, buffer_size, decimal_separator, null_padding, allow_quoted_nulls, column_types, dtypes, names, hive_partitioning, hive_types, hive_types_autocast, force_match | table | 1 |
+| `summary` | col0 | table | 1 |
+| `test_all_types` | use_large_enum, use_large_bignum | table | 1 |
+| `test_vector_types` | col0, all_flat | table | 1 |
+| `truncate_duckdb_logs` | — | table | 1 |
+| `unnest` | col0 | table | 1 |
+| `which_secret` | col0, col1 | table | 1 |
 
 <a id="table_macro"></a>
 
-## Табличные макросы (table_macro)
+## Table macros (table_macro)
 
-4 строки `duckdb_functions()`, 4 имени, 4 строки в таблице ниже. Табличные макросы DuckDB.
+4 rows of `duckdb_functions()`, 4 names, 4 rows in the table below. DuckDB table macros.
 
-| Функция | Параметры | Возвращает | Строк |
+| Function | Parameters | Returns | Rows |
 |---|---|---|---:|
-| `duckdb_logs_parsed` | log_type | таблица | 1 |
-| `duckdb_profiling_settings` | — | таблица | 1 |
-| `histogram` | source, col_name, bin_count, technique | таблица | 1 |
-| `histogram_values` | source, col_name, bin_count, technique | таблица | 1 |
+| `duckdb_logs_parsed` | log_type | table | 1 |
+| `duckdb_profiling_settings` | — | table | 1 |
+| `histogram` | source, col_name, bin_count, technique | table | 1 |
+| `histogram_values` | source, col_name, bin_count, technique | table | 1 |
 
 <a id="pragma"></a>
 
-## PRAGMA-функции (pragma)
+## PRAGMA functions (pragma)
 
-45 строк `duckdb_functions()`, 45 имён, 45 строк в таблице ниже. Вызываются через `PRAGMA <имя>(...)`; относятся к DuckDB-каталогу сессии, а не к каталогу MDTPDB.
+45 rows of `duckdb_functions()`, 45 names, 45 rows in the table below. They are called as `PRAGMA <name>(...)`; they belong to the DuckDB catalog of the session, not to the MDTPDB catalog.
 
-| Функция | Параметры | Возвращает | Строк |
+| Function | Parameters | Returns | Rows |
 |---|---|---|---:|
 | ⛔ `add_parquet_key` | col0, col1 | — | 1 |
 | `all_profiling_output` | — | — | 1 |
@@ -1306,12 +1306,11 @@ DuckDB установлены дополнительные расширения 
 
 ---
 
-## Чего в списке нет
+## What is not in the list
 
-- `INSTALL`, `LOAD`, `ATTACH`, `DETACH`, `COPY` — это операторы, а не
-  функции; в MDTPDB они запрещены (см. `doc/sql-reference.md`).
-- `COALESCE`, `NULLIF`, `CASE`, `CAST`, `EXISTS`, `IN` — синтаксис
-  выражений, а не записи `duckdb_functions()`; они работают.
-- Пользовательские функции и макросы: `CREATE FUNCTION`/`CREATE MACRO`
-  запрещены, поэтому в списке только встроенные.
-
+- `INSTALL`, `LOAD`, `ATTACH`, `DETACH`, `COPY` — these are statements, not
+  functions; they are prohibited in MDTPDB (see `doc/sql-reference.md`).
+- `COALESCE`, `NULLIF`, `CASE`, `CAST`, `EXISTS`, `IN` — expression
+  syntax, not `duckdb_functions()` entries; they work.
+- User-defined functions and macros: `CREATE FUNCTION`/`CREATE MACRO`
+  are prohibited, so the list contains only built-in ones.
