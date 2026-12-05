@@ -11,6 +11,8 @@ Notable changes in each released version. The same notes are published on the
 - Query, error, auth-failure, permission-denied and Flight-ingestion metrics.
 - Dynamic session, catalog, disk and process gauges.
 - TLS configuration for PostgreSQL, Arrow Flight and HTTPS metrics.
+- TLS-only PostgreSQL listener; plaintext PG startup is rejected.
+- Per-session Flight tokens; the session UUID alone is no longer enough.
 - Optional bearer token for the metrics endpoint.
 - Metrics and security documentation in English and Russian.
 

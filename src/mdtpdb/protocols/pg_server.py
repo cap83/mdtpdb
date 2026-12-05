@@ -13,6 +13,7 @@ catalog and permission checks appear, the PG layer will not notice.
 """
 
 import re
+import socket
 import threading
 import time
 from pathlib import Path
@@ -39,6 +40,7 @@ from mdtpdb.core.sessions_view import is_system_query
 from mdtpdb.sql.rewrite import RewriteError
 from mdtpdb.core.logger import log
 from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb.protocols.pg_tls import PgTlsProxy
 
 # Transaction control commands: a session holds no transactions, so
 # we answer the client "ok" with an empty result and skip Flight.
@@ -946,12 +948,23 @@ class _PgCatalogSource:
         )
 
 
+def _free_loopback_port() -> int:
+    probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        probe.bind(("127.0.0.1", 0))
+        return int(probe.getsockname()[1])
+    finally:
+        probe.close()
+
+
 class MdtpPostgresServer:
     """PG listener on top of riffq."""
 
     def __init__(self, server, host: str, port: int) -> None:
         self.server = server
         self.address = f"{host}:{port}"
+        self._tls_proxy = None
+        self._serve_thread = None
 
         connection_cls = type(
             "BoundMdtpPostgresConnection",
@@ -959,25 +972,46 @@ class MdtpPostgresServer:
             {"server": server},
         )
 
-        self._server = riffq.RiffqServer(self.address, connection_cls)
+        if server.config.tls.enabled:
+            backend_port = _free_loopback_port()
+            backend_address = f"127.0.0.1:{backend_port}"
+            self._server = riffq.RiffqServer(backend_address, connection_cls)
+            self._tls_proxy = PgTlsProxy(
+                host,
+                port,
+                "127.0.0.1",
+                backend_port,
+                server.config.tls.cert_file,
+                server.config.tls.key_file,
+            )
+        else:
+            self._server = riffq.RiffqServer(self.address, connection_cls)
 
         # psql/BI clients read pg_catalog and information_schema, we serve them
         # from the live catalog rather than from the session DuckDB.
         self._server.set_lazy_catalog(_PgCatalogSource(server))
 
-        if server.config.tls.enabled:
-            self._server.set_tls(
-                server.config.tls.cert_file,
-                server.config.tls.key_file,
-            )
+    def _serve_backend(self) -> None:
+        try:
+            self._server.start(tls=False, catalog_emulation=True)
+        except Exception:
+            log.exception("pg: backend listener stopped unexpectedly")
 
     def serve(self) -> None:
-        log.info(
-            "pg: listening on %s%s",
-            self.address,
-            " (TLS)" if self.server.config.tls.enabled else "",
-        )
-        self._server.start(
-            tls=self.server.config.tls.enabled,
-            catalog_emulation=True,
-        )
+        if self._tls_proxy is not None:
+            log.info("pg: TLS-only listener on %s", self.address)
+            self._serve_thread = threading.Thread(
+                target=self._serve_backend,
+                name="mdtpdb-pg-backend",
+                daemon=True,
+            )
+            self._serve_thread.start()
+            self._tls_proxy.serve_forever()
+            return
+
+        log.info("pg: listening on %s", self.address)
+        self._server.start(tls=False, catalog_emulation=True)
+
+    def stop(self) -> None:
+        if self._tls_proxy is not None:
+            self._tls_proxy.stop()

@@ -774,6 +774,11 @@ class MdtpServer:
             self.metrics_server.stop()
 
         try:
+            self.pg_server.stop()
+        except Exception:
+            log.exception("pg: shutdown failed")
+
+        try:
             self.flight_server.shutdown()
         except Exception:
             log.exception("flight: shutdown failed")

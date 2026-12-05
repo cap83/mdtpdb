@@ -10,7 +10,7 @@ Metadata-Driven Tabular Platform, DuckDB Backend.
 - Версия: `0.0.4`
 - Стадия: **ранняя разработка**, не для production
 - Окружение: `.venv`, Python 3.12.10, Windows
-- Тесты: `199 passed`
+- Тесты: `201 passed`
 
 ---
 
@@ -278,12 +278,12 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
 
 - `login` (`do_action`): тело — необязательный JSON
   `{"user", "password", "database", "schema"}`. Создаёт `SQLSessionWorker`
-  (процесс + shared memory) с этим контекстом и возвращает `session_id`.
+  (процесс + shared memory) с этим контекстом и возвращает JSON `{session_id, session_token}`.
   Если в каталоге есть пользователи, пара логин/пароль обязательна и
   проверяется — иначе PG-аутентификацию можно было обойти через Flight.
 - `logout`: тело — `session_id`; закрывает процесс сессии и освобождает
   shared memory.
-- `get_flight_info` — берёт `session-id` из middleware, передаёт SQL воркеру,
+- `get_flight_info` — берёт `session-id` и `session-token` из middleware, передаёт SQL воркеру,
   ждёт первый батч, возвращает тикет.
 - `do_get` — отдаёт `GeneratorStream` по тикету.
 - `do_put` — загрузка данных: тело команды — JSON
@@ -292,7 +292,7 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
   возвращает в метаданных `{database, schema, table, location, file, rows,
   columns, registered, mode}`. `mode="overwrite"` заменяет манифест (старые
   файлы потом убирает компактизация). Если в каталоге есть пользователи,
-  `do_put` требует сессию (`session-id`) и проверяет права: `CREATE` для новой
+  `do_put` требует сессию (`session-id` + `session-token`) и проверяет права: `CREATE` для новой
   таблицы, `INSERT` для существующей.
 - `health` — JSON со статусом: версия, uptime, число сессий, версия снапшота
   каталога, число баз, счётчики запросов/ошибок, компактизация и
@@ -693,7 +693,7 @@ sessions:
 
 ## 12. Тесты
 
-`199 passed`:
+`201 passed`:
 
 - `tests/unit/catalog/test_metadata.py` — типы из дерева классов, roundtrip
   каталога (JSON-списки, grants, location), регрессия «save после load»,

@@ -1,4 +1,6 @@
+import hmac
 import json
+import secrets
 import time
 from pathlib import Path
 
@@ -32,17 +34,21 @@ import threading
 
 
 class SessionMiddleware(flight.ServerMiddleware):
-    def __init__(self, session_id=None):
+    def __init__(self, session_id=None, session_token=None):
         self.session_id = session_id
+        self.session_token = session_token
 
 class SessionMiddlewareFactory(flight.ServerMiddlewareFactory):
 
     def start_call(self, info, headers):
         session_id = None
+        session_token = None
         if "session-id" in headers:
             session_id = headers["session-id"][0]
+        if "session-token" in headers:
+            session_token = headers["session-token"][0]
 
-        return SessionMiddleware(session_id)
+        return SessionMiddleware(session_id, session_token)
 
 class MdtpFlightServer(flight.FlightServerBase):
 
@@ -60,7 +66,24 @@ class MdtpFlightServer(flight.FlightServerBase):
         super().__init__(location, **kwargs)
 
         self.workers = {}
+        self.session_tokens = {}
         self.lock = threading.Lock()
+
+    def _session_worker(self, context, session_id=None):
+        """Resolve a session and verify its per-session secret."""
+        mw = context.get_middleware("session")
+        sid = session_id or (mw.session_id if mw is not None else None)
+        token = mw.session_token if mw is not None else None
+
+        with self.lock:
+            worker = self.workers.get(sid) if sid else None
+            expected = self.session_tokens.get(sid) if sid else None
+
+        if worker is None:
+            raise flight.FlightServerError("session not found")
+        if not expected or not token or not hmac.compare_digest(str(token), expected):
+            raise flight.FlightServerError("invalid session token")
+        return worker
 
     def do_action(self, context, action):
 
@@ -105,10 +128,20 @@ class MdtpFlightServer(flight.FlightServerBase):
                 sessions_dir=str(self.server.sessions_dir),
             )
 
+            session_id = worker.session.session_id
+            session_token = secrets.token_urlsafe(32)
             with self.lock:
-                self.workers[worker.session.session_id] = worker
+                self.workers[session_id] = worker
+                self.session_tokens[session_id] = session_token
 
-            yield flight.Result(worker.session.session_id.encode())
+            yield flight.Result(
+                json.dumps(
+                    {
+                        "session_id": session_id,
+                        "session_token": session_token,
+                    }
+                ).encode()
+            )
             return
 
         # HEALTH: server status and counters.
@@ -119,22 +152,14 @@ class MdtpFlightServer(flight.FlightServerBase):
         # COMPACT: manual compaction run.
         if action.type == "compact":
             payload = self._json_payload(action, "compact")
+            worker = self._session_worker(context)
 
-            if self.server.users_configured():
-                mw = context.get_middleware("session")
-                session_id = mw.session_id if mw is not None else None
-
-                with self.lock:
-                    worker = self.workers.get(session_id) if session_id else None
-
-                if worker is None:
-                    raise flight.FlightServerError(
-                        "compact requires an authenticated session"
-                    )
-                if not self.server.is_superuser(worker.session.user):
-                    raise flight.FlightServerError(
-                        "compact requires a superuser"
-                    )
+            if self.server.users_configured() and not self.server.is_superuser(
+                worker.session.user
+            ):
+                raise flight.FlightServerError(
+                    "compact requires a superuser"
+                )
 
             try:
                 result = self.server.compact(payload)
@@ -148,19 +173,10 @@ class MdtpFlightServer(flight.FlightServerBase):
         # CANCEL: stop the query running in a session.
         if action.type == "cancel":
             payload = self._json_payload(action, "cancel")
-            mw = context.get_middleware("session")
-            caller_id = mw.session_id if mw is not None else None
+            caller = self._session_worker(context)
+            target_id = payload.get("session_id") or caller.session.session_id
 
-            with self.lock:
-                caller = self.workers.get(caller_id) if caller_id else None
-                target_id = payload.get("session_id") or caller_id
-
-            if not target_id:
-                raise flight.FlightServerError(
-                    "cancel requires session_id or an active session"
-                )
-
-            requester = caller.session.user if caller is not None else None
+            requester = caller.session.user
 
             try:
                 result = self.server.cancel_query(target_id, requester)
@@ -175,13 +191,14 @@ class MdtpFlightServer(flight.FlightServerBase):
         # LOGOUT: body is session_id; closes the session process.
         if action.type == "logout":
             session_id = action.body.to_pybytes().decode()
+            worker = self._session_worker(context, session_id)
 
             with self.lock:
-                worker = self.workers.pop(session_id, None)
+                self.workers.pop(session_id, None)
+                self.session_tokens.pop(session_id, None)
 
-            if worker is not None:
-                worker.close()
-                log.info("flight: closed session %s", session_id)
+            worker.close()
+            log.info("flight: closed session %s", session_id)
 
             yield flight.Result(b"")
             return
@@ -260,19 +277,8 @@ class MdtpFlightServer(flight.FlightServerBase):
         if not isinstance(payload, dict):
             raise flight.FlightServerError("do_put: command must be a JSON object")
 
-        mw = context.get_middleware("session")
-        session_id = mw.session_id if mw is not None else None
-
-        with self.lock:
-            worker = self.workers.get(session_id) if session_id else None
-
-        if self.server.users_configured() and worker is None:
-            raise flight.FlightServerError(
-                "do_put requires an authenticated session: "
-                "login with user/password first"
-            )
-
-        user = worker.session.user if worker is not None else None
+        worker = self._session_worker(context)
+        user = worker.session.user
         metrics = getattr(self.server, "metrics", None)
         started = time.perf_counter()
 
@@ -304,9 +310,7 @@ class MdtpFlightServer(flight.FlightServerBase):
         )
 
     def get_flight_info(self, context, descriptor):
-        mw = context.get_middleware("session")
-        session_id = mw.session_id
-        worker = self.workers[session_id]
+        worker = self._session_worker(context)
         sql = descriptor.command.decode()
 
         # The resource share depends on the number of concurrently running queries.
@@ -349,10 +353,7 @@ class MdtpFlightServer(flight.FlightServerBase):
         )
 
     def do_get(self, context, ticket):
-        mw = context.get_middleware("session")
-
-        session_id = mw.session_id
-        worker = self.workers[session_id]
+        worker = self._session_worker(context)
 
         generator = worker.pending.pop(
             ticket.ticket.decode()

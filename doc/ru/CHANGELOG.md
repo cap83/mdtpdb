@@ -12,6 +12,8 @@
   Flight.
 - Динамические gauge сессий, каталога, диска и процесса.
 - TLS для PostgreSQL, Arrow Flight и HTTPS-метрик.
+- TLS-only listener для PostgreSQL; plaintext startup отклоняется.
+- Отдельные session tokens для Flight; одного UUID сессии больше недостаточно.
 - Опциональный bearer-токен для endpoint метрик.
 - Документация по метрикам и безопасности на английском и русском.
 

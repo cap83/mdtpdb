@@ -10,8 +10,8 @@
 
 | Критичность | Находка |
 |---|---|
-| **Высокая** | TLS в PostgreSQL оппортунистический: при включённом TLS клиент с `sslmode=disable` всё равно подключается по plaintext. |
-| **Высокая** | ID сессии Flight — bearer-токен. Клиент, узнавший UUID чужой сессии, может выполнять запросы в ней: заголовок `session-id` доверяется без отдельного секрета. |
+| **Закрыто** | TLS в PostgreSQL теперь принудительный: встроенный TLS-only listener отклоняет plaintext startup. |
+| **Закрыто** | Сессии Flight теперь требуют отдельный случайный `session-token` в дополнение к UUID сессии. |
 | **Высокая** | При пустом каталоге пользователей аутентификация открыта; Docker Compose содержит `admin` / `secret`. Такой сервер нельзя выставлять в сеть. |
 | **Средняя** | Метрики по умолчанию только на loopback, но bearer-токен опционален, TLS по умолчанию выключен. |
 | **Средняя** | Нет rate limiting/lockout для PG/Flight; пароли можно перебирать. |
@@ -61,11 +61,14 @@ psql "host=db.example.com port=5432 dbname=main user=admin sslmode=verify-full s
 `sslmode=require` шифрует, но не проверяет имя сервера. Лучше `verify-full` с
 нормальным CA и SAN, совпадающим с хостом.
 
-**Важно:** в протестированном riffq 0.4.1 клиент с `sslmode=disable` всё
-равно подключился при включённом TLS. Считайте TLS шифрованием по запросу, а
-не TLS-only listener. Чтобы принудить TLS, поставьте PostgreSQL за
-TLS-терминирующий proxy (stunnel/HAProxy), слушающий только TLS, привяжите
-порт MDTPDB к loopback или патчите riffq, чтобы он отклонял plaintext startup.
+Встроенный listener теперь TLS-only. Он принимает ровно один открытый пакет —
+8-байтовый PostgreSQL `SSLRequest`, отвечает `S`, завершает TLS и передаёт
+расшифрованный поток в riffq на loopback. Plaintext `StartupMessage` получает
+`FATAL: TLS is required` и соединение закрывается. Поэтому `sslmode=disable`
+отклоняется, а `sslmode=require` и `verify-full` работают.
+
+Это закрывает оппортунистический TLS без форка riffq. Внутренний порт riffq
+слушает только loopback.
 
 ### Arrow Flight
 
@@ -120,31 +123,39 @@ firewall. Токен задаётся через `metrics.token` или `MDTPDB_
   сертификатов в PG-listener не подключена.
 - Для метрик клиентский сертификат не требуется.
 
-## Проблема ID сессии Flight
+## Session tokens для Flight
 
-Login возвращает UUID сессии. Последующие вызовы Flight передают его в
-заголовке `session-id`, и сервер ищет worker без второго credential. Любой
-клиент, узнавший UUID, может использовать эту сессию, включая её
-пользователя и права. Это воспроизведено двумя Flight-клиентами.
+Login теперь возвращает JSON:
 
-Меры, по порядку:
+```json
+{"session_id": "...", "session_token": "..."}
+```
 
-1. Не выставляйте Flight (`8815`) за пределы доверенной сети; firewall.
-2. Считайте UUID сессии секретом; не логируйте его на INFO.
-3. Добавьте отдельный случайный session token (или подписанную cookie) и
-   требуйте его в `get_flight_info`/`do_get`/`do_put`/`compact`/`cancel`.
-4. Привяжите сессию к аутентифицированной transport identity (mTLS или
-   pyarrow auth handler).
+Каждая операция с сессией обязана передать оба заголовка:
 
-Изменение с токеном — это API-change, его нужно выпускать вместе с клиентом.
+```
+session-id: <uuid>
+session-token: <random secret>
+```
+
+Сервер проверяет токен перед `get_flight_info`, `do_get`, `do_put`, `compact`,
+`cancel` и `logout`. Одного UUID больше недостаточно; запрос без токена или с
+неверным токеном получает `invalid session token`.
+
+`MdtpFlightClient` передаёт оба значения автоматически. Старые клиенты,
+отправляющие только `session-id`, нужно обновить; это намеренный API-break.
+Сам session token не пишется в логи, UUID по-прежнему виден в
+`mdtpdb.sessions` для мониторинга.
+
+Для defence in depth оставьте Flight в доверенной сети/mTLS: токен тоже
+bearer-credential, просто не попадает в обычные логи.
 
 ## Чек-лист развёртывания
 
 - Задайте `MDTPDB_USER` и сильный `MDTPDB_PASSWORD`; не оставляйте каталог
   пользователей пустым на доступной сети.
 - Не используйте Compose-пару `admin`/`secret` вне локальной разработки.
-- Закройте firewall'ом `5432`, `8815`, `9090`; по возможности оставьте только
-  TLS-proxy.
+- Закройте firewall'ом `5432`, `8815`, `9090`; TLS встроен во все три listener'а.
 - Задайте `metrics.token` и слушайте метрики на `127.0.0.1`.
 - Используйте `sslmode=verify-full` для PG и `grpc+tls` с CA для Flight.
 - Храните сертификаты вне образа (read-only mount) и ротируйте их.
@@ -153,8 +164,7 @@ Login возвращает UUID сессии. Последующие вызов�
 
 ## Рекомендуемые следующие шаги
 
-1. Принудительный TLS-only для PG (патч riffq или stunnel sidecar).
-2. Session tokens для Flight вместо bearer session ID.
-3. Токен метрик по умолчанию, если bind не loopback.
-4. Rate limiting логина и statement timeout.
-5. Опциональный mutual TLS для Flight и метрик.
+1. Токен метрик по умолчанию, если bind не loopback.
+2. Rate limiting логина и statement timeout.
+3. Опциональный mutual TLS для Flight и метрик.
+4. Редактирование SQL-значений в INFO-логах по умолчанию.

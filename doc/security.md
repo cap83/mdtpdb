@@ -10,8 +10,8 @@ default deployment. It is not a formal penetration test.
 
 | Severity | Finding |
 |---|---|
-| **High** | PostgreSQL TLS is opportunistic: when TLS is enabled, `sslmode=disable` clients still connect in plaintext. |
-| **High** | Flight session IDs are bearer capabilities. A client that knows another session's UUID can execute queries in that session (`session-id` header is trusted without a separate secret). |
+| **Resolved** | PostgreSQL TLS is now enforced by a built-in TLS-only listener; plaintext startup is rejected. |
+| **Resolved** | Flight sessions now require a separate random `session-token` in addition to the session UUID. |
 | **High** | With an empty user catalog, authentication is open; Docker Compose also ships `admin` / `secret`. Never expose such an instance. |
 | **Medium** | Metrics are loopback-only by default, but the bearer token is optional and TLS is off by default. |
 | **Medium** | No login rate limiting or lockout on PG/Flight; passwords can be brute-forced. |
@@ -61,12 +61,14 @@ psql "host=db.example.com port=5432 dbname=main user=admin sslmode=verify-full s
 `sslmode=require` encrypts but does not verify the server name. Prefer
 `verify-full` with a proper CA and a certificate whose SAN matches the host.
 
-**Important:** in the tested riffq 0.4.1 build, a client using
-`sslmode=disable` still connected when TLS was enabled. Treat TLS as
-encryption-on-request, not as a TLS-only listener. To enforce it today, put
-PostgreSQL behind a TLS-terminating proxy (stunnel/HAProxy) that only accepts
-TLS, bind the MDTPDB port to loopback, or patch riffq to reject non-TLS startup
-packets.
+The built-in listener is TLS-only. It accepts exactly one clear-text packet,
+the 8-byte PostgreSQL `SSLRequest`, answers `S`, terminates TLS and forwards the
+decrypted stream to riffq on loopback. A plaintext `StartupMessage` receives
+`FATAL: TLS is required` and is closed. `sslmode=disable` is therefore rejected;
+`sslmode=require` and `verify-full` work.
+
+This closes the opportunistic-TLS gap without forking riffq. The internal riffq
+port is loopback-only.
 
 ### Arrow Flight
 
@@ -122,32 +124,39 @@ is the only access control. The token is configured as `metrics.token` or
   certificate verification is not wired into the PG listener.
 - Metrics has no client-certificate requirement.
 
-## Flight session-ID issue
+## Flight session tokens
 
-Login returns a session UUID. Subsequent Flight calls send it in the
-`session-id` header, and the server looks up the worker without a second
-credential. Any client that learns the UUID can use that session, including
-its user and privileges. This was reproduced with two Flight clients.
+Login now returns JSON:
 
-Mitigations, in order:
+```json
+{"session_id": "...", "session_token": "..."}
+```
 
-1. Do not expose Flight (`8815`) outside a trusted network; firewall it.
-2. Treat session UUIDs as secrets; do not log them at INFO.
-3. Add a separate random session token (or signed session cookie) and require
-   it on every `get_flight_info`/`do_get`/`do_put`/`compact`/`cancel`.
-4. Bind Flight sessions to an authenticated transport identity (mTLS or
-   pyarrow auth handler).
+Every session operation must send both headers:
 
-The token/session-binding change is an API change and should be released with
-a client update.
+```
+session-id: <uuid>
+session-token: <random secret>
+```
+
+The server verifies the token before `get_flight_info`, `do_get`, `do_put`,
+`compact`, `cancel` and `logout`. A UUID alone is no longer enough; a request
+with a missing or wrong token gets `invalid session token`.
+
+`MdtpFlightClient` handles both values transparently. Older clients that only
+send `session-id` must be upgraded; this is an intentional API break. The
+session token is not written to logs, while the UUID still appears in
+`mdtpdb.sessions` for monitoring.
+
+For defence in depth, keep Flight on a trusted network/mTLS as well; the token
+is a bearer credential too, just not one exposed in ordinary logs.
 
 ## Deployment checklist
 
 - Set `MDTPDB_USER` and a strong `MDTPDB_PASSWORD`; never leave the catalog
   empty on a reachable network.
 - Do not use the Compose `admin`/`secret` pair outside local development.
-- Firewall `5432`, `8815` and `9090`; expose only through a TLS proxy if
-  possible.
+- Firewall `5432`, `8815` and `9090`; TLS is built into all three listeners.
 - Set `metrics.token` and bind metrics to `127.0.0.1`.
 - Use `sslmode=verify-full` for PG and `grpc+tls` with a CA for Flight.
 - Keep certificates outside the image (read-only mount) and rotate them.
@@ -156,8 +165,8 @@ a client update.
 
 ## Recommended next changes
 
-1. Enforce TLS-only PG connections (riffq patch or stunnel sidecar).
-2. Add Flight session tokens and remove bearer session IDs.
-3. Require metrics token by default when binding to anything except loopback.
-4. Add login rate limiting and per-session statement timeouts.
-5. Add optional mutual TLS for Flight and metrics.
+1. Require the metrics token by default when binding to anything except
+   loopback.
+2. Add login rate limiting and per-session statement timeouts.
+3. Add optional mutual TLS for Flight and metrics.
+4. Redact SQL values from INFO logs by default.

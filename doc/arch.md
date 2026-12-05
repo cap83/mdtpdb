@@ -10,7 +10,7 @@ Metadata-Driven Tabular Platform, DuckDB Backend.
 - Version: `0.0.4`
 - Stage: **early development**, not for production
 - Environment: `.venv`, Python 3.12.10, Windows
-- Tests: `199 passed`
+- Tests: `201 passed`
 
 ---
 
@@ -278,12 +278,12 @@ loss is possible. For now there is one writer (the parent process).
 
 - `login` (`do_action`): body — optional JSON
   `{"user", "password", "database", "schema"}`. Creates `SQLSessionWorker`
-  (process + shared memory) with this context and returns `session_id`.
+  (process + shared memory) with this context and returns JSON `{session_id, session_token}`.
   If the catalog has users, the login/password pair is mandatory and
   verified — otherwise PG authentication could be bypassed via Flight.
 - `logout`: body — `session_id`; closes the session process and frees
   shared memory.
-- `get_flight_info` — takes `session-id` from the middleware, passes the SQL to the worker,
+- `get_flight_info` — takes `session-id` and `session-token` from the middleware, passes the SQL to the worker,
   waits for the first batch, returns a ticket.
 - `do_get` — serves a `GeneratorStream` for the ticket.
 - `do_put` — data loading: the command body is JSON
@@ -292,7 +292,7 @@ loss is possible. For now there is one writer (the parent process).
   returns in metadata `{database, schema, table, location, file, rows,
   columns, registered, mode}`. `mode="overwrite"` replaces the manifest (old
   files are later removed by compaction). If the catalog has users,
-  `do_put` requires a session (`session-id`) and checks privileges: `CREATE` for a new
+  `do_put` requires a session (`session-id` + `session-token`) and checks privileges: `CREATE` for a new
   table, `INSERT` for an existing one.
 - `health` — JSON with status: version, uptime, number of sessions, catalog snapshot
   version, number of databases, query/error counters, compaction and
@@ -692,7 +692,7 @@ in `data/main`, brought up both ports; via psycopg passed `CREATE DATABASE`,
 
 ## 12. Tests
 
-`199 passed`:
+`201 passed`:
 
 - `tests/unit/catalog/test_metadata.py` — types from the class tree, catalog
   roundtrip (JSON lists, grants, location), the “save after load” regression,

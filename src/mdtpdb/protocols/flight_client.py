@@ -12,12 +12,12 @@ class SessionClientMiddleware(
 
     def sending_headers(self):
 
+        headers = {}
         if self.factory.session_id:
-            return {
-                "session-id": self.factory.session_id
-            }
-
-        return {}
+            headers["session-id"] = self.factory.session_id
+        if self.factory.session_token:
+            headers["session-token"] = self.factory.session_token
+        return headers
 
     def received_headers(self, headers):
         pass
@@ -28,6 +28,7 @@ class SessionClientMiddlewareFactory(
 ):
     def __init__(self):
         self.session_id = None
+        self.session_token = None
 
     def start_call(self, info):
         return SessionClientMiddleware(self)
@@ -76,9 +77,19 @@ class MdtpFlightClient:
             )
         )
 
-        self.middleware.session_id = (
-            result.body.to_pybytes().decode()
-        )
+        raw = result.body.to_pybytes().decode()
+        try:
+            payload = json.loads(raw)
+        except (TypeError, ValueError):
+            payload = None
+
+        if isinstance(payload, dict) and payload.get("session_id"):
+            self.middleware.session_id = str(payload["session_id"])
+            self.middleware.session_token = payload.get("session_token")
+        else:
+            # Compatibility with pre-token servers.
+            self.middleware.session_id = raw
+            self.middleware.session_token = None
 
         return self.middleware.session_id
 
@@ -171,6 +182,7 @@ class MdtpFlightClient:
             pass
 
         self.middleware.session_id = None
+        self.middleware.session_token = None
 
     def query(self, sql: str) -> pa.Table:
 
