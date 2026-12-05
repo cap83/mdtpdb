@@ -1,6 +1,6 @@
 # MDTPDB
 
-<img src="assets/mascot-simple.png" alt="MDTPDB duck mascot" width="180" align="right">
+<img src="assets/mascot-original.png" alt="MDTPDB duck boss mascot" width="240" align="right">
 
 **Metadata-Driven Tabular Platform, DuckDB Backend** — an analytical database
 that speaks PostgreSQL on the client side, ingests data over Arrow Flight and
@@ -204,6 +204,9 @@ Windows project virtual environment:
 
 ## Mascot alternatives
 
+- [Original concept](assets/mascot-original.png) — the main duck-boss image;
+- [Simple vector draft](assets/mascot-simple.png) — simplified version, still being refined;
+- [Data duck](assets/mascot.png) — duck with parquet data blocks;
 - [Roast duck](assets/mascot-roast-duck.png) — golden roast duck character on a plate;
 - [Apple duck](assets/mascot-apple-duck.png) — cartoon duck with an apple in its beak.
 

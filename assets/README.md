@@ -68,3 +68,11 @@ Prompt:
 The model produced two visible agents instead of three, which keeps the mark
 readable at small sizes. This is the preferred project mascot; the detailed
 images remain as alternatives.
+
+
+## Original concept
+
+`mascot-original.png` is the duck-boss concept supplied by the project owner:
+a hooded cyberpunk duck at a control table, connected by glowing strings to a
+team of smaller duck agents. It is the current README mascot. The simplified
+vector draft remains in `mascot-simple.png` for a later iteration.
