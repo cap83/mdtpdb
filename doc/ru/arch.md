@@ -2,15 +2,15 @@
 
 Metadata-Driven Tabular Platform, DuckDB Backend.
 
-> Снимок: 2026-12-04, ветка `main`, версия `0.0.1`, окружение Windows + Python 3.12.10.
+> Снимок: 2026-12-04, ветка `main`, версия `0.0.2`, окружение Windows + Python 3.12.10.
 > Документ описывает **целевую архитектуру** (видение) и то, **что уже
 > реализовано** из неё. Расхождения помечены явно.
 
 - Репозиторий: `https://github.com/cap83/mdtpdb`
-- Версия: `0.0.1`
+- Версия: `0.0.2`
 - Стадия: **ранняя разработка**, не для production
 - Окружение: `.venv`, Python 3.12.10, Windows
-- Тесты: `187 passed`
+- Тесты: `189 passed`
 
 ---
 
@@ -693,7 +693,7 @@ sessions:
 
 ## 12. Тесты
 
-`187 passed`:
+`189 passed`:
 
 - `tests/unit/catalog/test_metadata.py` — типы из дерева классов, roundtrip
   каталога (JSON-списки, grants, location), регрессия «save после load»,

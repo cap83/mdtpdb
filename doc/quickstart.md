@@ -1,0 +1,115 @@
+# Quick start
+
+Five minutes from a running server to a table with rows.
+
+## 1. Start the server
+
+Windows, project virtual environment:
+
+```powershell
+$env:MDTPDB_USER = "admin"
+$env:MDTPDB_PASSWORD = "secret"
+.\.venv\Scripts\python.exe src\server.py
+```
+
+Linux, Docker Compose:
+
+```bash
+docker compose up -d
+```
+
+The server starts on PostgreSQL `5432` and Arrow Flight `8815`. The Compose
+stack publishes PostgreSQL on `55432` and Flight on `58815`.
+
+## 2. Connect
+
+Windows/source build:
+
+```bash
+psql "host=127.0.0.1 port=5432 user=admin dbname=main"
+```
+
+Docker Compose:
+
+```bash
+psql "host=127.0.0.1 port=55432 user=admin dbname=main"
+```
+
+In DBeaver use the PostgreSQL driver with the same host, port, database `main`,
+user `admin`, password `secret`, SSL disabled. Any database used in a connection
+must already exist in the catalog.
+
+## 3. Insert rows and select
+
+```sql
+-- smoke test
+SELECT 42 AS answer;
+
+-- temporary table: writes are allowed only here
+CREATE TEMP TABLE demo (
+    id INTEGER,
+    name VARCHAR,
+    amount DOUBLE
+);
+
+INSERT INTO demo (id, name, amount) VALUES
+    (1, 'alpha', 10.50),
+    (2, 'beta', 20.00),
+    (3, 'gamma', 7.25);
+
+SELECT id, name, amount
+FROM demo
+ORDER BY id;
+
+SELECT count(*) AS rows, sum(amount) AS total
+FROM demo;
+```
+
+Expected result:
+
+```
+ id |  name  | amount
+----+--------+--------
+  1 | alpha  |   10.5
+  2 | beta   |     20
+  3 | gamma  |   7.25
+
+ rows | total
+------+-------
+    3 | 37.75
+```
+
+## 4. Make it permanent
+
+```sql
+CREATE TABLE demo_archive AS
+SELECT * FROM demo;
+
+SELECT * FROM demo_archive ORDER BY id;
+```
+
+The new table is registered in the catalog and is visible to other connections
+to the same database. Permanent tables are read-only; new data arrives through
+Arrow Flight `do_put`, or by replacing the table:
+
+```sql
+CREATE OR REPLACE TABLE demo_archive AS
+SELECT * FROM demo;
+```
+
+## 5. Clean up
+
+```sql
+DROP TABLE demo_archive;
+DROP TABLE demo;
+```
+
+## Notes
+
+- `CREATE TEMP TABLE` is session-local and survives an idle session suspension.
+- `INSERT`/`UPDATE`/`DELETE` work on temporary tables only; catalog tables are
+  read-only.
+- A table created with `CREATE TABLE ... AS SELECT` is a normal catalog table;
+  `CREATE TABLE` without `AS SELECT` is not supported.
+- Data loading with a Python client is shown in
+  [`tools/flight_demo.py`](../tools/flight_demo.py) and the user guide.

@@ -1,0 +1,115 @@
+# Быстрый старт
+
+Пять минут от запущенного сервера до таблицы с данными.
+
+## 1. Запустить сервер
+
+Windows, проектное окружение:
+
+```powershell
+$env:MDTPDB_USER = "admin"
+$env:MDTPDB_PASSWORD = "secret"
+.\.venv\Scripts\python.exe src\server.py
+```
+
+Linux, Docker Compose:
+
+```bash
+docker compose up -d
+```
+
+Сервер слушает PostgreSQL `5432` и Arrow Flight `8815`. В Compose
+PostgreSQL опубликован на `55432`, Flight — на `58815`.
+
+## 2. Подключиться
+
+Windows/сборка из исходников:
+
+```bash
+psql "host=127.0.0.1 port=5432 user=admin dbname=main"
+```
+
+Docker Compose:
+
+```bash
+psql "host=127.0.0.1 port=55432 user=admin dbname=main"
+```
+
+В DBeaver — драйвер PostgreSQL, тот же host/port, база `main`, пользователь
+`admin`, пароль `secret`, SSL выключен. База в подключении должна существовать
+в каталоге.
+
+## 3. Вставить записи и выбрать
+
+```sql
+-- проверка соединения
+SELECT 42 AS answer;
+
+-- временная таблица: запись разрешена только в неё
+CREATE TEMP TABLE demo (
+    id INTEGER,
+    name VARCHAR,
+    amount DOUBLE
+);
+
+INSERT INTO demo (id, name, amount) VALUES
+    (1, 'alpha', 10.50),
+    (2, 'beta', 20.00),
+    (3, 'gamma', 7.25);
+
+SELECT id, name, amount
+FROM demo
+ORDER BY id;
+
+SELECT count(*) AS rows, sum(amount) AS total
+FROM demo;
+```
+
+Ожидаемый результат:
+
+```
+ id |  name  | amount
+----+--------+--------
+  1 | alpha  |   10.5
+  2 | beta   |     20
+  3 | gamma  |   7.25
+
+ rows | total
+------+-------
+    3 | 37.75
+```
+
+## 4. Сделать таблицу постоянной
+
+```sql
+CREATE TABLE demo_archive AS
+SELECT * FROM demo;
+
+SELECT * FROM demo_archive ORDER BY id;
+```
+
+Таблица регистрируется в каталоге и видна другим подключениям к той же базе.
+Постоянные таблицы только читаются; новые данные загружаются через Arrow
+Flight `do_put` или заменой таблицы:
+
+```sql
+CREATE OR REPLACE TABLE demo_archive AS
+SELECT * FROM demo;
+```
+
+## 5. Удалить
+
+```sql
+DROP TABLE demo_archive;
+DROP TABLE demo;
+```
+
+## Замечания
+
+- `CREATE TEMP TABLE` живёт в сессии и переживает приостановку по простою.
+- `INSERT`/`UPDATE`/`DELETE` работают только с временными таблицами; таблицы
+  каталога только читаются.
+- `CREATE TABLE ... AS SELECT` создаёт обычную таблицу каталога; `CREATE TABLE`
+  без `AS SELECT` не поддерживается.
+- Загрузка данных из Python — в [`tools/flight_demo.py`](../../tools/flight_demo.py)
+  и руководстве пользователя.

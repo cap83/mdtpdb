@@ -84,7 +84,7 @@ Requires administrator rights (UAC). It:
 For unattended installation the ports can be passed explicitly:
 
 ```powershell
-MDTPDB-AllUsers-Setup-0.0.1.exe /VERYSILENT /SUPPRESSMSGBOXES `
+MDTPDB-AllUsers-Setup-0.0.2.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /PGPORT=55432 /FLIGHTPORT=58815
 ```
 

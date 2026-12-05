@@ -2,6 +2,7 @@
 
 **Metadata-Driven Tabular Platform, DuckDB Backend.**
 
+- [Quick start](quickstart.md) — start, connect, INSERT/SELECT, make a table permanent;
 - [User guide](user-guide.md) — connection, SQL, catalog, data loading, permissions, sessions;
 - [Architecture](arch.md) — catalog, sessions, rewriting, storage, roadmap;
 - [SQL reference](sql-reference.md) — supported statements, types and functions;

@@ -97,6 +97,13 @@ def test_join_rewrites_every_table():
     assert "read_parquet('c:/data/customers')" in sql.lower()
 
 
+def test_temp_table_with_column_list_keeps_target():
+    sql = rewritten("create temp table t (a int, b varchar)")
+
+    assert sql.upper().startswith("CREATE TABLE T")
+    assert "read_parquet" not in sql.lower()
+
+
 def test_ctas_persists_target_and_rewrites_source():
     sql = rewritten("create temp table t as select * from orders")
 
@@ -111,6 +118,15 @@ def test_describe_is_rewritten_to_select():
 
     assert sql.upper().startswith("DESCRIBE SELECT * FROM")
     assert "read_parquet('c:/data/orders')" in sql.lower()
+
+
+def test_insert_into_temp_table_with_column_list():
+    sql = rewritten(
+        "insert into t (a) values (1)",
+        temp_tables={"t"},
+    )
+
+    assert "insert into t" in sql.lower()
 
 
 def test_temp_table_is_not_rewritten():

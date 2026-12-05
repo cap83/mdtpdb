@@ -501,6 +501,8 @@ def _check_statement(expression: exp.Expression, temp_tables: set[str]) -> None:
 
     if isinstance(expression, (exp.Insert, exp.Update, exp.Delete)):
         target = expression.this
+        if isinstance(target, exp.Schema):
+            target = target.this
         if isinstance(target, exp.Table) and target.name.lower() in temp_tables:
             return
         raise RewriteError("only temporary tables can be modified", "0A000")
@@ -511,11 +513,23 @@ def _check_statement(expression: exp.Expression, temp_tables: set[str]) -> None:
     )
 
 
+def _is_target_table(table: exp.Table) -> bool:
+    """True when the table is the target of CREATE/DROP/INSERT/..."""
+    node = table
+    parent = table.parent
+
+    # Column lists wrap the target: CREATE TABLE t (a INT), INSERT INTO t (a).
+    while isinstance(parent, exp.Schema):
+        node = parent
+        parent = parent.parent
+
+    return isinstance(parent, _TARGET_TYPES) and parent.this is node
+
+
 def _rewrite_tables(expression: exp.Expression, resolver: TableResolver) -> None:
     for table in list(expression.find_all(exp.Table)):
-        parent = table.parent
         # Do not rewrite the target of DDL/DML (CREATE TABLE x, INSERT INTO x...).
-        if isinstance(parent, _TARGET_TYPES) and parent.this is table:
+        if _is_target_table(table):
             continue
 
         replacement = resolver.resolve(table)

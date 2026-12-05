@@ -6,7 +6,7 @@ a metadata catalog and a DuckDB query engine. The catalog defines which tables
 exist, where their data lives and who may access them; SQL is rewritten from
 that catalog before execution.
 
-Version: **0.0.1**.
+Version: **0.0.2**.
 
 > [!WARNING]
 > **Early-stage project.** MDTPDB is under active development and is **not
@@ -18,6 +18,7 @@ Version: **0.0.1**.
 
 - [English documentation](doc/README.md)
 - [Russian documentation](doc/ru/README.md)
+- [Quick start (EN)](doc/quickstart.md) · [Quick start (RU)](doc/ru/quickstart.md)
 - [User guide (EN)](doc/user-guide.md) · [User guide (RU)](doc/ru/user-guide.md)
 - [Architecture (EN)](doc/arch.md) · [Architecture (RU)](doc/ru/arch.md)
 - [SQL reference (EN)](doc/sql-reference.md) · [SQL reference (RU)](doc/ru/sql-reference.md)
