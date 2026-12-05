@@ -172,6 +172,26 @@ def test_tls_enables_tls_flight_location(workdir):
     assert cfg.flight_location == "grpc+tls://127.0.0.1:9815"
 
 
+def test_s3_config_is_parsed(workdir):
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "s3:\n"
+            "  enabled: true\n"
+            "  region: eu-central-1\n"
+            "  endpoint: http://127.0.0.1:9000\n"
+            "  url_style: path\n"
+            "  use_ssl: false\n",
+        )
+    )
+
+    assert cfg.s3.enabled is True
+    assert cfg.s3.region == "eu-central-1"
+    assert cfg.s3.endpoint == "http://127.0.0.1:9000"
+    assert cfg.s3.url_style == "path"
+    assert cfg.s3.use_ssl is False
+
+
 def test_metrics_token_is_parsed(workdir):
     cfg = ServerConfig.load(
         write_config(workdir, "metrics:\n  token: secret\n")

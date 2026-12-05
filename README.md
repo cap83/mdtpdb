@@ -192,6 +192,7 @@ Windows project virtual environment:
 - [SQL reference (EN)](doc/sql-reference.md) · [SQL reference (RU)](doc/ru/sql-reference.md)
 - [Deploy on Linux (EN)](doc/deploy.md) · [Deploy on Linux (RU)](doc/ru/deploy.md)
 - [Metrics (EN)](doc/metrics.md) · [Метрики (RU)](doc/ru/metrics.md)
+- [S3 external tables (EN)](doc/s3.md) · [Внешние таблицы S3 (RU)](doc/ru/s3.md)
 - [Security review (EN)](doc/security.md) · [Обзор безопасности (RU)](doc/ru/security.md)
 - [Windows build and installer](packaging/windows/README.md)
 - [Changelog](CHANGELOG.md) · [История версий](doc/ru/CHANGELOG.md)

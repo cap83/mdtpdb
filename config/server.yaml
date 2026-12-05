@@ -43,6 +43,19 @@ metrics:
   # Optional bearer token. Leave empty to rely on loopback/firewall only.
   token: ""
 
+# Read-only S3 external tables. Managed tables still use local parquet folders.
+# Prefer environment/IAM credentials over secrets in this file.
+s3:
+  enabled: false
+  region: ""
+  endpoint: ""
+  access_key_id: ""
+  secret_access_key: ""
+  session_token: ""
+  url_style: vhost          # path for MinIO
+  use_ssl: true
+  install_extension: true   # false for air-gapped/preinstalled httpfs
+
 # TLS for PostgreSQL, Arrow Flight and the metrics endpoint.
 # When enabled, all three listeners use the same certificate. Clients must
 # use sslmode=require/verify-full (PG) or grpc+tls (Flight).

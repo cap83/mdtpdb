@@ -10,7 +10,7 @@ Metadata-Driven Tabular Platform, DuckDB Backend.
 - Версия: `0.0.4`
 - Стадия: **ранняя разработка**, не для production
 - Окружение: `.venv`, Python 3.12.10, Windows
-- Тесты: `201 passed`
+- Тесты: `206 passed`
 
 ---
 
@@ -693,7 +693,7 @@ sessions:
 
 ## 12. Тесты
 
-`201 passed`:
+`206 passed`:
 
 - `tests/unit/catalog/test_metadata.py` — типы из дерева классов, roundtrip
   каталога (JSON-списки, grants, location), регрессия «save после load»,

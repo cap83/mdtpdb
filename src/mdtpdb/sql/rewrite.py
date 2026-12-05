@@ -36,6 +36,7 @@ from mdtpdb.catalog.metadata import (
     UserMetadata,
 )
 from mdtpdb.sql.dialect import MdtpDuckDB
+from mdtpdb.storage.s3 import is_s3_uri, s3_glob
 
 # Function names that read/write files, execute dynamic SQL, or otherwise
 # bypass the catalog. Checked both as table sources and as nested calls.
@@ -358,8 +359,10 @@ class TableResolver:
                 ]
             )
         else:
-            # External table: read the whole folder.
-            source = exp.Literal.string(location)
+            # External table: read the whole folder (a glob for S3 prefixes).
+            source = exp.Literal.string(
+                s3_glob(location) if is_s3_uri(location) else location
+            )
 
         function = exp.Anonymous(
             this="read_parquet",

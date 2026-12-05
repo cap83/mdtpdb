@@ -15,6 +15,7 @@ import pyarrow.flight as flight
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA, MetadataCache
 from mdtpdb.core.proc_io import process_io
 from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
+from mdtpdb.storage.s3 import configure_duckdb_s3
 
 SLOT_SIZE = 8 * 1024 * 1024
 SLOTS = 4
@@ -31,6 +32,7 @@ class SQLSessionWorker:
         memory_limit_bytes: int = 0,
         threads: int = 0,
         sessions_dir: str | None = None,
+        s3_config=None,
     ):
         self.session = SQLSession(
             user=user,
@@ -42,6 +44,7 @@ class SQLSessionWorker:
         )
         self.pending = {}
         self.store = store
+        self.s3_config = s3_config
         self.ctx = mp.get_context("spawn")
 
         # Session process I/O counters (updated by the child process).
@@ -114,6 +117,7 @@ class SQLSessionWorker:
                 self.session.current_db,
                 self.session.current_schema,
                 str(self.db_path),
+                self.s3_config,
             ),
         )
 
@@ -403,6 +407,7 @@ class SQLSessionWorker:
         database,
         schema,
         db_path,
+        s3_config=None,
     ):
         context = SessionContext(user=user, database=database, schema=schema)
         mc = MetadataCache(store)
@@ -421,6 +426,9 @@ class SQLSessionWorker:
                 conn.execute(f"SET {setting}=false")
             except Exception:
                 pass
+
+        if s3_config is not None and getattr(s3_config, "enabled", False):
+            configure_duckdb_s3(conn, s3_config, install=False)
 
         applied_memory = -1
         applied_threads = -1

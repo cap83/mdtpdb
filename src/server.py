@@ -43,6 +43,7 @@ from mdtpdb.core.resources import (
 )
 from mdtpdb.core.sessions_view import execute_system_query
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
+from mdtpdb.storage.s3 import configure_duckdb_s3
 from mdtpdb.storage.compaction import CompactionWorker
 from mdtpdb.catalog.template import (
     CATALOG_SCHEMA_VERSION,
@@ -124,6 +125,12 @@ class MdtpServer:
             raise StartupError(
                 f"Cannot open metadata database '{config.metadata_db}': {e}"
             ) from e
+
+        if config.s3.enabled:
+            try:
+                configure_duckdb_s3(self.conn, config.s3, install=True)
+            except Exception as e:
+                raise StartupError(f"Cannot configure S3 access: {e}") from e
 
         # First run (or a new field in the dataclass): bring the catalog
         # schema up to date non-destructively, without touching the data.

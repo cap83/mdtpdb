@@ -28,6 +28,7 @@ import duckdb
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
 from mdtpdb.core.config import CompactionConfig
 from mdtpdb.core.logger import log
+from mdtpdb.storage.s3 import is_s3_uri
 
 
 def _quote(path: str) -> str:
@@ -259,6 +260,10 @@ class CompactionWorker(threading.Thread):
             "bytes_before": 0,
             "bytes_after": 0,
         }
+
+        if is_s3_uri(table.location):
+            # External S3 tables are read-only and are not compacted here.
+            return outcome
 
         folder = Path(
             table.location

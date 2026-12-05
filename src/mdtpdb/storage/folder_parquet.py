@@ -12,6 +12,7 @@ from pathlib import Path
 import duckdb
 
 from mdtpdb.catalog.metadata import ColumnMetadata
+from mdtpdb.storage.s3 import is_s3_uri, s3_glob
 
 
 class ParquetFolderError(Exception):
@@ -19,7 +20,10 @@ class ParquetFolderError(Exception):
 
 
 def parquet_glob(directory) -> str:
-    """Glob for read_parquet over the folder; verifies that files exist."""
+    """Glob for read_parquet over a local folder or an S3 prefix."""
+    if is_s3_uri(directory):
+        return s3_glob(str(directory))
+
     path = Path(directory)
 
     if not path.exists():
@@ -45,10 +49,15 @@ def describe_parquet(
     """
     glob = parquet_glob(directory)
 
-    rows = connection.execute(
-        "DESCRIBE SELECT * FROM read_parquet(?, union_by_name = ?)",
-        [glob, bool(union_by_name)],
-    ).fetchall()
+    try:
+        rows = connection.execute(
+            "DESCRIBE SELECT * FROM read_parquet(?, union_by_name = ?)",
+            [glob, bool(union_by_name)],
+        ).fetchall()
+    except Exception as exc:
+        raise ParquetFolderError(
+            f"cannot read parquet at {directory}: {exc}"
+        ) from exc
 
     return [
         {

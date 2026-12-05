@@ -47,6 +47,16 @@ DEFAULT_TLS_CERT_FILE = ""
 DEFAULT_TLS_KEY_FILE = ""
 DEFAULT_TLS_CA_FILE = ""
 
+DEFAULT_S3_ENABLED = False
+DEFAULT_S3_REGION = ""
+DEFAULT_S3_ENDPOINT = ""
+DEFAULT_S3_ACCESS_KEY_ID = ""
+DEFAULT_S3_SECRET_ACCESS_KEY = ""
+DEFAULT_S3_SESSION_TOKEN = ""
+DEFAULT_S3_URL_STYLE = "vhost"
+DEFAULT_S3_USE_SSL = True
+DEFAULT_S3_INSTALL_EXTENSION = True
+
 
 @dataclass
 class SessionsConfig:
@@ -204,6 +214,80 @@ class MetricsConfig:
 
 
 @dataclass
+class S3Config:
+    """Read-only S3 access for external parquet tables.
+
+    Credentials can also come from the standard AWS credential chain when
+    access_key_id is empty. Prefer environment/IAM over a YAML file.
+    """
+
+    enabled: bool = DEFAULT_S3_ENABLED
+    region: str = DEFAULT_S3_REGION
+    endpoint: str = DEFAULT_S3_ENDPOINT
+    access_key_id: str = DEFAULT_S3_ACCESS_KEY_ID
+    secret_access_key: str = DEFAULT_S3_SECRET_ACCESS_KEY
+    session_token: str = DEFAULT_S3_SESSION_TOKEN
+    url_style: str = DEFAULT_S3_URL_STYLE
+    use_ssl: bool = DEFAULT_S3_USE_SSL
+    install_extension: bool = DEFAULT_S3_INSTALL_EXTENSION
+
+
+def _s3_config(data: dict) -> S3Config:
+    raw = data.get("s3")
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise StartupError("Config: 's3' must be a mapping")
+
+    enabled = raw.get("enabled", DEFAULT_S3_ENABLED)
+    env_enabled = os.environ.get("MDTPDB_S3_ENABLED")
+    if env_enabled is not None:
+        enabled = env_enabled.strip().lower() in ("1", "true", "yes", "on")
+
+    def _str(env: str, key: str, default: str) -> str:
+        value = os.environ.get(env, raw.get(key, default))
+        return str(value or "")
+
+    url_style = _str(
+        "MDTPDB_S3_URL_STYLE", "url_style", DEFAULT_S3_URL_STYLE
+    ).lower()
+    if url_style not in ("vhost", "path"):
+        raise StartupError("Config: 's3.url_style' must be vhost or path")
+
+    use_ssl = raw.get("use_ssl", DEFAULT_S3_USE_SSL)
+    env_ssl = os.environ.get("MDTPDB_S3_USE_SSL")
+    if env_ssl is not None:
+        use_ssl = env_ssl.strip().lower() in ("1", "true", "yes", "on")
+
+    install_extension = raw.get(
+        "install_extension", DEFAULT_S3_INSTALL_EXTENSION
+    )
+    env_install = os.environ.get("MDTPDB_S3_INSTALL_EXTENSION")
+    if env_install is not None:
+        install_extension = env_install.strip().lower() in ("1", "true", "yes", "on")
+
+    return S3Config(
+        enabled=bool(enabled),
+        region=_str("MDTPDB_S3_REGION", "region", DEFAULT_S3_REGION),
+        endpoint=_str("MDTPDB_S3_ENDPOINT", "endpoint", DEFAULT_S3_ENDPOINT),
+        access_key_id=_str(
+            "MDTPDB_S3_ACCESS_KEY_ID", "access_key_id", DEFAULT_S3_ACCESS_KEY_ID
+        ),
+        secret_access_key=_str(
+            "MDTPDB_S3_SECRET_ACCESS_KEY",
+            "secret_access_key",
+            DEFAULT_S3_SECRET_ACCESS_KEY,
+        ),
+        session_token=_str(
+            "MDTPDB_S3_SESSION_TOKEN", "session_token", DEFAULT_S3_SESSION_TOKEN
+        ),
+        url_style=url_style,
+        use_ssl=bool(use_ssl),
+        install_extension=bool(install_extension),
+    )
+
+
+@dataclass
 class TLSConfig:
     """Server-side TLS for PG, Flight and the metrics endpoint."""
 
@@ -335,6 +419,7 @@ class ServerConfig:
     sessions: SessionsConfig = field(default_factory=SessionsConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     tls: TLSConfig = field(default_factory=TLSConfig)
+    s3: S3Config = field(default_factory=S3Config)
 
     @property
     def flight_location(self) -> str:
@@ -420,4 +505,5 @@ class ServerConfig:
             sessions=_sessions_config(data, config_path),
             metrics=_metrics_config(data, config_path),
             tls=_tls_config(data),
+            s3=_s3_config(data),
         )

@@ -44,6 +44,7 @@ from mdtpdb.catalog.metadata import (
 from mdtpdb.core.logger import log
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
 from mdtpdb.storage.folder_parquet import ParquetFolderError, describe_parquet
+from mdtpdb.storage.s3 import is_s3_uri
 
 
 class CatalogError(Exception):
@@ -134,6 +135,12 @@ class CatalogService:
             if command.if_not_exists:
                 return None
             raise CatalogError(f"database '{command.name}' already exists")
+
+        if is_s3_uri(command.location):
+            raise CatalogError(
+                "S3 is supported for external tables only; "
+                "CREATE DATABASE LOCATION must be a local path"
+            )
 
         location = Path(command.location or Path("data") / command.name)
 
@@ -595,6 +602,9 @@ class CatalogService:
         """Delete managed table files; leave an external folder untouched."""
         if not table.files or not table.location:
             return
+        if is_s3_uri(table.location):
+            # Managed S3 is not implemented; never try to unlink remote objects.
+            return
 
         folder = Path(table.location)
         if not folder.is_dir():
@@ -674,6 +684,10 @@ class CatalogService:
             self._authorize(user, ("CREATE",), database, schema)
 
             if existing is not None and existing.location:
+                if is_s3_uri(existing.location):
+                    raise CatalogError(
+                        "external S3 tables are read-only; use a local target"
+                    )
                 folder = Path(existing.location)
             else:
                 folder = Path(database.location) / schema.name / table_name
@@ -825,6 +839,10 @@ class CatalogService:
             else:
                 self._authorize(user, ("INSERT",), database, schema, existing)
             if existing is not None and existing.location:
+                if is_s3_uri(existing.location):
+                    raise CatalogError(
+                        "external S3 tables are read-only; ingest into a local table"
+                    )
                 folder = Path(existing.location)
             else:
                 folder = Path(database.location) / schema.name / table_name
