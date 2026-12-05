@@ -6,14 +6,22 @@ FROM python:3.12-slim AS riffq-builder
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      build-essential curl ca-certificates \
+      build-essential curl ca-certificates patch \
  && rm -rf /var/lib/apt/lists/*
 
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
       | sh -s -- -y --profile minimal
 ENV PATH="/root/.cargo/bin:${PATH}"
 
-RUN pip wheel riffq==0.4.1 --no-deps -w /wheels
+# Build the official riffq sdist with the small MDTPDB passthrough patch.
+# The patch is the only fork artifact in this repository; drop it once upstream
+# provides an equivalent hook.
+COPY packaging/riffq/riffq-passthrough.patch /tmp/riffq-passthrough.patch
+RUN pip download riffq==0.4.1 --no-deps --no-binary=:all: -d /src \
+ && tar -xzf /src/riffq-0.4.1.tar.gz -C /src \
+ && cd /src/riffq-0.4.1 \
+ && patch -p1 < /tmp/riffq-passthrough.patch \
+ && pip wheel . --no-deps -w /wheels
 
 
 FROM python:3.12-slim
@@ -22,7 +30,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
-    PYTHONPATH=/app/src
+    PYTHONPATH=/app/src \
+    MDTPDB_RIFFQ_PASSTHROUGH=1
 
 WORKDIR /app
 

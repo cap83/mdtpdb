@@ -3,12 +3,22 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
-## [Unreleased]
+## [0.0.6] — 2026-12-05
+
+### Добавлено
+
+- Экспериментальный passthrough riffq: обычные `SELECT`/`WITH`/DML без
+  параметров обходят DataFusion, а `pg_catalog`, `information_schema`,
+  `SHOW`, `SET`, транзакции и PostgreSQL-функции остаются на catalog-router.
+  Собрано небольшим патчем к официальному riffq 0.4.1; см. `packaging/riffq/`.
+- All-users установщик Windows теперь настраивает порт метрик.
 
 ### Исправлено
 
 - `-- комментарий` после точки с запятой больше не считается вторым
   statement; диагностические функции работают с inline-комментариями.
+- `current_database()`, `current_user`, `current_setting()` и `version()`
+  сохраняют значения PostgreSQL при passthrough.
 
 ## [0.0.5] — 2026-12-05
 

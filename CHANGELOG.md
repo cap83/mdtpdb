@@ -3,12 +3,23 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## [Unreleased]
+## [0.0.6] — 2026-12-05
+
+### Added
+
+- Experimental riffq query passthrough: normal `SELECT`/`WITH`/DML without
+  parameters bypass DataFusion, while `pg_catalog`, `information_schema`,
+  `SHOW`, `SET`, transactions and PostgreSQL session functions stay on the
+  catalog router. Built from a small patch on official riffq 0.4.1; see
+  `packaging/riffq/`.
+- The all-users Windows installer now configures the metrics port.
 
 ### Fixed
 
 - A trailing `-- comment` after a semicolon is no longer counted as a second
   statement; diagnostic functions work with inline comments.
+- `current_database()`, `current_user`, `current_setting()` and `version()`
+  keep their PostgreSQL values under passthrough.
 
 ## [0.0.5] — 2026-12-05
 
