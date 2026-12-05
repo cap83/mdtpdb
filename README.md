@@ -1,10 +1,13 @@
 # MDTPDB
 
-**Metadata-Driven Tabular Platform, DuckDB Backend** — a platform for analytical
-tabular data: a PostgreSQL-wire and Arrow Flight server with parquet storage,
-a metadata catalog and a DuckDB query engine. The catalog defines which tables
-exist, where their data lives and who may access them; SQL is rewritten from
-that catalog before execution.
+**Metadata-Driven Tabular Platform, DuckDB Backend** — an analytical database
+that speaks PostgreSQL on the client side, ingests data over Arrow Flight and
+stores table data as parquet. A DuckDB catalog defines tables, file locations
+and privileges; SQL is rewritten from that catalog before it reaches the
+per-session DuckDB engine.
+
+[![GitHub release](https://img.shields.io/github/v/release/cap83/mdtpdb)](https://github.com/cap83/mdtpdb/releases/latest)
+[![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
 
 Version: **0.0.2**.
 
@@ -13,6 +16,136 @@ Version: **0.0.2**.
 > recommended for production use**. APIs, the catalog schema, SQL behavior and
 > on-disk formats may change without notice, and no stability or security
 > guarantees are provided yet.
+
+## Keywords
+
+OLAP database · analytical SQL engine · Parquet query engine ·
+PostgreSQL-compatible server · Arrow Flight ingestion · DuckDB-backed analytics
+
+## Why MDTPDB?
+
+### Not a plain DuckDB server
+
+A "DuckDB server" usually exposes one DuckDB database file: one schema tree, one
+set of tables, one storage model, and often one shared process.
+
+MDTPDB adds a database layer around DuckDB:
+
+- a persistent **catalog** with multiple databases, schemas, tables, views and
+  grants;
+- table data as **folders of parquet files**, not as a single DuckDB file;
+- **SQL rewriting**: `SELECT ... FROM sales` becomes
+  `read_parquet('.../sales/*.parquet')` before execution;
+- **per-session processes**, each with its own DuckDB engine, temporary tables
+  and resource limits;
+- **Arrow Flight `do_put`** as the ingestion path, plus catalog DDL and
+  PostgreSQL-style privileges;
+- session lifecycle management: idle suspension, cancellation, monitoring and
+  compaction.
+
+In short: DuckDB is the query engine; MDTPDB is the database, catalog and
+storage layer around it.
+
+### Not a PostgreSQL proxy
+
+A PostgreSQL proxy (pgbouncer, a forwarding gateway, or a foreign-data wrapper)
+connects to an **existing PostgreSQL server** and forwards SQL to it.
+
+MDTPDB does not connect to PostgreSQL upstream. It *is* the database: the
+PostgreSQL wire protocol is a frontend for compatibility with psql, DBeaver and
+BI tools. Queries are executed by DuckDB over parquet, not by PostgreSQL.
+MDTPDB also has no transactions: `BEGIN`/`COMMIT`/`ROLLBACK` are accepted but do
+nothing. For the same reason it is not a drop-in replacement for every
+PostgreSQL feature; see the
+[SQL reference](doc/sql-reference.md) for the exact behavior.
+
+| | Plain DuckDB server | PostgreSQL proxy | MDTPDB |
+|---|---|---|---|
+| Storage | DuckDB file | Upstream PostgreSQL | Parquet folders |
+| Catalog | DuckDB internal | Upstream PostgreSQL | MDTPDB catalog + grants |
+| Query engine | DuckDB | PostgreSQL | DuckDB per session |
+| Data loading | SQL/files | Upstream | Arrow Flight `do_put` |
+| Client protocol | Depending on server | PostgreSQL | PostgreSQL wire + Flight |
+| Temporary tables | In the DuckDB file | Upstream session | Per-session DuckDB file |
+
+## Architecture
+
+```text
+ SQL clients (psql, DBeaver, psycopg)
+                  │ PostgreSQL wire :5432
+                  ▼
+      ┌───────────────────────────────┐
+      │ MDTPDB PG frontend (riffq)    │
+      │ auth, prepared statements,    │
+      │ catalog DDL, system views     │
+      └───────────────┬───────────────┘
+                      │ Flight session
+                      ▼
+      ┌───────────────────────────────┐       ┌──────────────────┐
+      │ Session process               │──────▶│ parquet folders  │
+      │ DuckDB + SQL rewrite          │       │ (table data)     │
+      │ temp tables, limits, cancel   │       └──────────────────┘
+      └───────────────▲───────────────┘
+                      │ catalog snapshot
+      ┌───────────────┴───────────────┐
+      │ Catalog: DuckDB metadata_db   │
+      │ databases, schemas, tables,   │
+      │ grants, default privileges    │
+      └───────────────▲───────────────┘
+                      │ do_put / health / cancel / compact
+                      │ Arrow Flight :8815
+             Data loaders and Flight clients
+```
+
+## Quick start
+
+### Linux — Docker Hub
+
+The published image includes the server and all dependencies:
+
+```bash
+docker pull cap83/mdtpdb:0.0.2
+
+docker run -d --name mdtpdb \
+  -p 55432:5432 -p 58815:8815 \
+  --shm-size=1g \
+  -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -v mdtpdb-data:/app/data \
+  cap83/mdtpdb:0.0.2
+```
+
+Connect:
+
+```bash
+psql "postgresql://admin:secret@127.0.0.1:55432/main"
+```
+
+```sql
+SELECT 42 AS answer;
+```
+
+A complete INSERT/SELECT example is in the
+[Quick start guide](doc/quickstart.md).
+
+### Windows — GitHub Release
+
+Download the installers from
+[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.0.2):
+
+- [MDTPDB-Setup-0.0.2.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.2/MDTPDB-Setup-0.0.2.exe)
+  — per-user installation, no administrator rights;
+- [MDTPDB-AllUsers-Setup-0.0.2.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.2/MDTPDB-AllUsers-Setup-0.0.2.exe)
+  — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
+
+After installation the server listens on PostgreSQL `5432` and Flight `8815`.
+
+### From source
+
+Windows project virtual environment:
+
+```powershell
+.\.venv\Scripts\python.exe src\server.py
+```
 
 ## Documentation
 
@@ -24,42 +157,6 @@ Version: **0.0.2**.
 - [SQL reference (EN)](doc/sql-reference.md) · [SQL reference (RU)](doc/ru/sql-reference.md)
 - [Deploy on Linux (EN)](doc/deploy.md) · [Deploy on Linux (RU)](doc/ru/deploy.md)
 - [Windows build and installer](packaging/windows/README.md)
-
-## Quick start
-
-Windows, project virtual environment:
-
-```powershell
-.\.venv\Scripts\python.exe src\server.py
-```
-
-The server listens on PostgreSQL (`5432`) and Arrow Flight (`8815`). The
-metadata catalog lives in `data/system.db`; data is stored as folders of parquet
-files. See the user guide for catalog commands, data loading, permissions and
-sessions.
-
-## Windows installers
-
-Download from [GitHub Releases v0.0.2](https://github.com/cap83/mdtpdb/releases/tag/v0.0.2):
-
-- [MDTPDB-Setup-0.0.2.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.2/MDTPDB-Setup-0.0.2.exe) — per-user, no administrator rights;
-- [MDTPDB-AllUsers-Setup-0.0.2.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.2/MDTPDB-AllUsers-Setup-0.0.2.exe) — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
-
-## Docker image
-
-Published image: [cap83/mdtpdb](https://hub.docker.com/r/cap83/mdtpdb).
-
-```bash
-docker run -d --name mdtpdb \
-  -p 55432:5432 -p 58815:8815 \
-  --shm-size=1g \
-  -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
-  -v mdtpdb-data:/app/data \
-  cap83/mdtpdb:0.0.2
-```
-
-PostgreSQL is then available on `127.0.0.1:55432`, Arrow Flight on
-`127.0.0.1:58815`.
 
 ---
 
