@@ -143,7 +143,7 @@ docker run ... -v /srv/mdtpdb/server.yaml:/app/config/server.yaml:ro mdtpdb:dev
 | `pg_catalog.pg_get_keywords()` (DBeaver autocomplete) | 0 строк, без ошибки (совместимая заглушка) |
 | Отмена запроса: `mdtpdb_cancel('<sid>')` / Flight `cancel` | долгий запрос → `57014`, сессия жива; idle → `cancelled=false`; неизвестный id → `42704` |
 | `docker compose exec mdtpdb sh -c 'touch /app/data/x'` | том принадлежит `mdtpdb:mdtpdb` |
-| `docker run --shm-size=1g ...` + `tools/smoke_test.py` | `SMOKE OK: version=0.0.4` |
+| `docker run --shm-size=1g ...` + `tools/smoke_test.py` | `SMOKE OK: version=0.0.5` |
 | PG: `CREATE DATABASE`, `CREATE EXTERNAL TABLE`, `CREATE VIEW`, `SHOW TABLES` | работает |
 | Права: `SET mdtpdb_threads` без `CONNECT` → `42501`, после гранта → `requested` | работает |
 | `mdtpdb.resources` | `(shares=5, threads_per_share=2, active_queries=0)` |

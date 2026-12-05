@@ -16,7 +16,7 @@ docker run -d --name mdtpdb \
   --shm-size=1g \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=change-me \
   -v mdtpdb-data:/app/data \
-  cap83/mdtpdb:0.0.4
+  cap83/mdtpdb:0.0.5
 ```
 
 Создать базу и выдать доступ (суперпользователем):

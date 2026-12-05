@@ -10,7 +10,7 @@ per-session DuckDB engine.
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Version: **0.0.4**.
+Version: **0.0.5**.
 
 > [!WARNING]
 > **Early-stage project.** MDTPDB is under active development and is **not
@@ -137,7 +137,7 @@ PostgreSQL feature; see the
 The published image includes the server and all dependencies:
 
 ```bash
-docker pull cap83/mdtpdb:0.0.4
+docker pull cap83/mdtpdb:0.0.5
 
 docker run -d --name mdtpdb \
   -p 55432:5432 -p 58815:8815 \
@@ -146,7 +146,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
-  cap83/mdtpdb:0.0.4
+  cap83/mdtpdb:0.0.5
 ```
 
 Connect:
@@ -165,11 +165,11 @@ A complete INSERT/SELECT example is in the
 ### Windows — GitHub Release
 
 Download the installers from
-[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.0.4):
+[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.0.5):
 
-- [MDTPDB-Setup-0.0.4.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.4/MDTPDB-Setup-0.0.4.exe)
+- [MDTPDB-Setup-0.0.5.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.5/MDTPDB-Setup-0.0.5.exe)
   — per-user installation, no administrator rights;
-- [MDTPDB-AllUsers-Setup-0.0.4.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.4/MDTPDB-AllUsers-Setup-0.0.4.exe)
+- [MDTPDB-AllUsers-Setup-0.0.5.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.5/MDTPDB-AllUsers-Setup-0.0.5.exe)
   — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
 
 After installation the server listens on PostgreSQL `5432` and Flight `8815`.
