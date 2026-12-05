@@ -236,6 +236,12 @@ DataFusion отклоняет до MDTPDB — используйте функц�
 11. **`SHOW TABLES` показывает только схему по умолчанию** и не показывает
     вьюхи; для остальных схем используйте полные имена или `duckdb_*`
     (там — только объекты сессии, см. 5.2).
+12. **`ASOF JOIN` недоступен на PG-порту.** DataFusion внутри riffq ожидает
+    `MATCH_CONDITION`, а DuckDB использует `ON` с неравенством; запрос
+    отклоняется до MDTPDB. Для ASOF используйте Arrow Flight. Остальные
+    необычные join-формы через PG работают: `POSITIONAL`, `SEMI`, `ANTI`,
+    `LATERAL`, `NATURAL`, `USING`, `RIGHT`, `FULL`, `CROSS`.
+    `ANY JOIN` в DuckDB нет.
 
 ---
 

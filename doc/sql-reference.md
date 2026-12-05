@@ -237,6 +237,12 @@ do anything.
 11. **`SHOW TABLES` shows only the default schema** and does not show
     views; for the other schemas use fully qualified names or `duckdb_*`
     (there — only session objects, see 5.2).
+12. **`ASOF JOIN` is unavailable on the PostgreSQL port.** DataFusion inside
+    riffq expects `MATCH_CONDITION` for ASOF, while DuckDB uses `ON` with the
+    inequality; the statement is rejected before MDTPDB. Use Arrow Flight for
+    ASOF. The other unusual join forms work through PG: `POSITIONAL`, `SEMI`,
+    `ANTI`, `LATERAL`, `NATURAL`, `USING`, `RIGHT`, `FULL` and `CROSS`.
+    DuckDB has no `ANY JOIN`.
 
 ---
 
