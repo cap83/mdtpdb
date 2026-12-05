@@ -144,6 +144,32 @@ Covered cases:
 - **Correlated subqueries**: inherited CTE names are recognized in the
   subquery; physical tables are rewritten normally.
 
+### 2.1.2. Diagnostic functions
+
+These scalar functions describe the current connection/session and the server.
+They work as normal `SELECT` expressions and are supported by prepared
+statements.
+
+| Function | Result |
+|---|---|
+| `mdtpdb_version()` | MDTPDB version string |
+| `mdtpdb_session_id()` | UUID of the current Flight session; creates the session on first call |
+| `mdtpdb_current_user()` | authenticated PostgreSQL user |
+| `mdtpdb_current_database()` | selected database, or the configured default |
+| `mdtpdb_current_schema()` | current schema (`public`) |
+| `mdtpdb_uptime_seconds()` | server uptime in seconds |
+| `mdtpdb_catalog_version()` | current catalog snapshot version |
+| `mdtpdb_is_superuser()` | whether the current user is a superuser |
+
+```sql
+SELECT mdtpdb_version(), mdtpdb_session_id(), mdtpdb_current_user();
+
+SELECT mdtpdb_version() AS version;
+```
+
+The values are per connection/session, so two clients normally get different
+`mdtpdb_session_id()` values.
+
 ### 2.2. Forbidden statements
 
 | Statement | Error | Comment |

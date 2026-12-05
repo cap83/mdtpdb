@@ -18,6 +18,9 @@ Notable changes in each released version. The same notes are published on the
 - SQL-scope-aware CTE resolution: nested, recursive, shadowing and correlated
   CTEs no longer resolve to catalog tables by mistake.
 - Superuser backup manifest (`mdtpdb.backup_manifest`) for file-level copies.
+- Diagnostic SQL functions: `mdtpdb_version()`, `mdtpdb_session_id()`,
+  `mdtpdb_current_user()`, database/schema, uptime, catalog version and
+  superuser flag.
 - Metrics, security and S3 documentation in English and Russian.
 
 ## [0.0.4] — 2026-12-05

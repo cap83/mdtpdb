@@ -142,6 +142,31 @@ SELECT * FROM recent;
 - **Correlated subqueries**: унаследованные имена CTE распознаются в
   подзапросе; физические таблицы переписываются как обычно.
 
+### 2.1.2. Диагностические функции
+
+Эти скалярные функции описывают текущее подключение/сессию и сервер. Работают
+как обычные выражения `SELECT` и поддерживаются prepared statements.
+
+| Функция | Результат |
+|---|---|
+| `mdtpdb_version()` | версия MDTPDB |
+| `mdtpdb_session_id()` | UUID текущей Flight-сессии; создаёт её при первом вызове |
+| `mdtpdb_current_user()` | аутентифицированный пользователь PostgreSQL |
+| `mdtpdb_current_database()` | выбранная база или default из конфига |
+| `mdtpdb_current_schema()` | текущая схема (`public`) |
+| `mdtpdb_uptime_seconds()` | uptime сервера в секундах |
+| `mdtpdb_catalog_version()` | версия снимка каталога |
+| `mdtpdb_is_superuser()` | является ли пользователь суперпользователем |
+
+```sql
+SELECT mdtpdb_version(), mdtpdb_session_id(), mdtpdb_current_user();
+
+SELECT mdtpdb_version() AS version;
+```
+
+Значения привязаны к подключению/сессии: два клиента обычно получают разные
+`mdtpdb_session_id()`.
+
 ### 2.2. Запрещённые операторы
 
 | Оператор | Ошибка | Комментарий |

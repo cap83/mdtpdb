@@ -24,6 +24,7 @@ import riffq
 import sqlglot
 from sqlglot import exp
 
+from mdtpdb import __version__
 from mdtpdb.catalog.commands import (
     AlterDefaultPrivileges,
     CommandError,
@@ -96,6 +97,35 @@ _CANCEL_QUERY = re.compile(
     r"^\s*select\s+(?:\*\s+from\s+)?mdtpdb_cancel\s*\(\s*'([^']+)'\s*\)\s*;?\s*$",
     re.IGNORECASE,
 )
+
+
+_INFO_FUNCTIONS = frozenset(
+    {
+        "mdtpdb_version",
+        "mdtpdb_session_id",
+        "mdtpdb_current_user",
+        "mdtpdb_current_database",
+        "mdtpdb_current_schema",
+        "mdtpdb_uptime_seconds",
+        "mdtpdb_catalog_version",
+        "mdtpdb_is_superuser",
+    }
+)
+
+_INFO_CALL = re.compile(
+    r"^\s*select\s+(?P<name>mdtpdb_(?:version|session_id|current_user|"
+    r"current_database|current_schema|uptime_seconds|catalog_version|"
+    r"is_superuser))\s*\(\s*\)\s*"
+    r"(?:as\s+(?P<alias>[a-z_][a-z0-9_$]*))?\s*;?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _info_call(sql: str):
+    match = _INFO_CALL.match(sql)
+    if match is None:
+        return None
+    return match.group("name").lower(), match.group("alias")
 
 
 def _cancel_target(sql: str) -> str | None:
@@ -406,6 +436,11 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self.send_reader(self._arrow_reader(table), callback)
             return
 
+        info_call = _info_call(sql)
+        if info_call is not None:
+            self._handle_info_call(info_call, callback)
+            return
+
         raw_query = _query_call(sql)
         if raw_query is not None:
             self._handle_raw_query(raw_query, callback)
@@ -477,6 +512,18 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         text = sql.strip().rstrip(";").strip()
         lowered = text.lower()
         first = lowered.split(None, 1)[0] if lowered else ""
+
+        info_call = _info_call(sql)
+        if info_call is not None:
+            try:
+                table = self._info_table(*info_call)
+            except Exception as exc:
+                self.server.record_error()
+                code, message = _split_sqlstate(_first_line(exc))
+                callback(("ERROR", code, message), is_error=True)
+                return
+            self.send_reader(self._arrow_reader(table), callback)
+            return
 
         # A prepared SELECT mdtpdb_query(...) describes the inner query.
         raw_query = _query_call(sql)
@@ -705,6 +752,42 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             return
 
         self.send_reader(_empty_reader(), callback)
+
+    def _info_value(self, name: str):
+        if name == "mdtpdb_version":
+            return __version__
+        if name == "mdtpdb_session_id":
+            with self._lock:
+                self._login()
+                return self._session_id
+        if name == "mdtpdb_current_user":
+            return self.user or ""
+        if name == "mdtpdb_current_database":
+            return self.database or self.server.config.default_db_name
+        if name == "mdtpdb_current_schema":
+            return "public"
+        if name == "mdtpdb_uptime_seconds":
+            return float(self.server.health()["uptime_seconds"])
+        if name == "mdtpdb_catalog_version":
+            return int(self.server.metadata_store.version)
+        if name == "mdtpdb_is_superuser":
+            return bool(self.server.is_superuser(self.user))
+        raise ValueError(f"unknown mdtpdb info function: {name}")
+
+    def _info_table(self, name: str, alias: str | None = None):
+        value = self._info_value(name)
+        return pa.table({(alias or name): [value]})
+
+    def _handle_info_call(self, info_call, callback) -> None:
+        try:
+            table = self._info_table(*info_call)
+        except Exception as exc:
+            self.server.record_error()
+            code, message = _split_sqlstate(_first_line(exc))
+            callback(("ERROR", code, message), is_error=True)
+            return
+
+        self.send_reader(self._arrow_reader(table), callback)
 
     def _handle_raw_query(self, sql: str, callback) -> None:
         """Execute SQL in the session, bypassing the DataFusion parser."""
