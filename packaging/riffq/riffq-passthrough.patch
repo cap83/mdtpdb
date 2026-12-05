@@ -19,7 +19,7 @@ index 099a8a3..c29822f 100644
          """Install a lazy (callback-driven) catalog source for catalog emulation.
  
 diff --git a/src/lib.rs b/src/lib.rs
-index 518ade5..59540ba 100644
+index 518ade5..1699a8d 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -1874,6 +1874,59 @@ struct RouterQueryRunner {
@@ -82,14 +82,17 @@ index 518ade5..59540ba 100644
  }
  
  #[async_trait]
-@@ -1893,6 +1946,17 @@ impl QueryRunner for RouterQueryRunner {
+@@ -1893,6 +1946,20 @@ impl QueryRunner for RouterQueryRunner {
          do_describe: bool,
          connection_id: u64,
      ) -> datafusion::error::Result<QueryResult> {
 +        // User SQL that does not depend on PostgreSQL catalog/session plumbing
 +        // can go straight to the host; this avoids DataFusion parser/planner
 +        // limitations (ASOF, CTE joins, trailing comments, ...).
-+        if self.passthrough && params.is_none() && should_passthrough(&query) {
++        if self.passthrough
++            && params.as_ref().map_or(true, |values| values.is_empty())
++            && should_passthrough(&query)
++        {
 +            return Ok(
 +                self.py_worker
 +                    .on_query(query, params, param_types, do_describe, connection_id)
@@ -100,7 +103,7 @@ index 518ade5..59540ba 100644
          // pgwire delivers the startup message, which names the database, before
          // any query, so this is a protocol violation rather than a state a
          // well-behaved client can reach.
-@@ -3567,6 +3631,8 @@ pub struct Server {
+@@ -3567,6 +3634,8 @@ pub struct Server {
      lazy_catalog_source: Arc<Mutex<Option<Py<PyAny>>>>,
      connection_metadata: ConnectionMetadataStore,
      connection_contexts: ConnectionContextStore,
@@ -109,7 +112,7 @@ index 518ade5..59540ba 100644
  }
  
  #[pymethods]
-@@ -3591,6 +3657,7 @@ impl Server {
+@@ -3591,6 +3660,7 @@ impl Server {
              lazy_catalog_source: Arc::new(Mutex::new(None)),
              connection_metadata: Arc::new(Mutex::new(HashMap::new())),
              connection_contexts: Arc::new(Mutex::new(HashMap::new())),
@@ -117,7 +120,7 @@ index 518ade5..59540ba 100644
          }
      }
  
-@@ -3604,6 +3671,16 @@ impl Server {
+@@ -3604,6 +3674,16 @@ impl Server {
          *self.on_query_cb.lock().unwrap() = Some(cb);
      }
  
@@ -134,7 +137,7 @@ index 518ade5..59540ba 100644
      /// Install the connect handler, called as `cb(connection_id, ip, port,
      /// callback=..., server_name=..., metadata=...)` once a client finishes
      /// the handshake.
-@@ -3981,6 +4058,7 @@ impl Server {
+@@ -3981,6 +4061,7 @@ impl Server {
                  py_worker.clone(),
                  catalog,
                  server_version,
@@ -142,7 +145,7 @@ index 518ade5..59540ba 100644
              ));
  
              wait_for_shutdown_signal().await;
-@@ -4078,6 +4156,7 @@ async fn accept_connections(
+@@ -4078,6 +4159,7 @@ async fn accept_connections(
      py_worker: Arc<PythonWorker>,
      catalog: Option<Arc<CatalogContexts>>,
      server_version: String,
@@ -150,7 +153,7 @@ index 518ade5..59540ba 100644
  ) {
      loop {
          let (socket, addr) = match listener.accept().await {
-@@ -4101,6 +4180,7 @@ async fn accept_connections(
+@@ -4101,6 +4183,7 @@ async fn accept_connections(
              Arc::new(RouterQueryRunner {
                  py_worker: py_worker.clone(),
                  catalog_ctx: conn_ctx.clone(),

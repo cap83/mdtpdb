@@ -120,6 +120,20 @@ def test_ctas_persists_target_and_rewrites_source():
     assert "read_parquet('c:/data/orders')" in sql.lower()
 
 
+def test_explain_is_rewritten():
+    sql = rewritten("EXPLAIN SELECT count(*) FROM orders")
+
+    assert sql.upper().startswith("EXPLAIN SELECT")
+    assert "read_parquet('c:/data/orders')" in sql.lower()
+
+
+def test_explain_analyze_is_rewritten():
+    sql = rewritten("EXPLAIN ANALYZE SELECT count(*) FROM orders")
+
+    assert sql.upper().startswith("EXPLAIN ANALYZE SELECT")
+    assert "read_parquet('c:/data/orders')" in sql.lower()
+
+
 def test_describe_is_rewritten_to_select():
     sql = rewritten("describe orders")
 

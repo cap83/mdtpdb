@@ -12,7 +12,7 @@ per-session DuckDB engine.
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Version: **0.0.6**.
+Version: **0.0.7**.
 
 > [!WARNING]
 > **Early-stage project.** MDTPDB is under active development and is **not
@@ -139,7 +139,7 @@ PostgreSQL feature; see the
 The published image includes the server and all dependencies:
 
 ```bash
-docker pull cap83/mdtpdb:0.0.6
+docker pull cap83/mdtpdb:0.0.7
 
 docker run -d --name mdtpdb \
   -p 55432:5432 -p 58815:8815 \
@@ -148,7 +148,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
-  cap83/mdtpdb:0.0.6
+  cap83/mdtpdb:0.0.7
 ```
 
 Connect:
@@ -166,8 +166,8 @@ A complete INSERT/SELECT example is in the
 
 ### Windows — GitHub Release
 
-Windows installers for the 0.0.6 passthrough build are not rebuilt yet; the
-current installers remain 0.0.5. The Docker image `0.0.6` is the first release
+Windows installers for the 0.0.7 passthrough build are not rebuilt yet; the
+current installers remain 0.0.5. The Docker image `0.0.7` is the first release
 that contains the riffq passthrough patch.
 
 Download the installers from

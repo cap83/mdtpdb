@@ -3,6 +3,14 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.0.7] — 2026-12-05
+
+### Fixed
+
+- DBeaver and other extended-protocol clients now bypass DataFusion for
+  statements with an empty parameter list, so `SELECT ...; -- note` works.
+- `EXPLAIN` and `EXPLAIN ANALYZE` rewrite catalog tables before execution.
+
 ## [0.0.6] — 2026-12-05
 
 ### Added

@@ -21,6 +21,7 @@ tables, not an arbitrary DuckDB with file access.
 """
 
 from dataclasses import dataclass
+import re
 
 import sqlglot
 from sqlglot import exp
@@ -583,6 +584,13 @@ def _rewrite_tables(expression: exp.Expression, resolver: TableResolver) -> None
             table.replace(replacement)
 
 
+_EXPLAIN = re.compile(
+    r"^\s*(?P<prefix>EXPLAIN(?:\s+ANALYZE)?(?:\s*\([^)]*\))?)\s+"
+    r"(?P<query>.+)$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
 def rewrite_sql(
     sql: str,
     metadata: Metadata,
@@ -602,6 +610,21 @@ def rewrite_sql(
     text = sql.strip()
     if not text:
         raise RewriteError("empty statement", "42601")
+
+    # sqlglot's DuckDB dialect reports EXPLAIN as an opaque Command, so rewrite
+    # the explained statement first and put the prefix back. This keeps table
+    # resolution, permission checks and the temp-table rules intact, including
+    # for EXPLAIN ANALYZE.
+    explain = _EXPLAIN.match(text)
+    if explain is not None:
+        inner = rewrite_sql(
+            explain.group("query"),
+            metadata,
+            context,
+            temp_tables=temp,
+            enforce_permissions=enforce_permissions,
+        )
+        return f"{explain.group('prefix')} {inner}"
 
     try:
         statements = [
