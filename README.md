@@ -29,7 +29,7 @@ strong performance for scans, aggregations and joins, and ships a very rich set
 of SQL functions and types. That combination is exactly what this project wants
 to use.
 
-The missing part is not the engine but the database layer around it: a durable
+The gap is not the query engine, but the database layer around it: a durable
 catalog, parquet-backed tables, network access for ordinary SQL clients,
 data ingestion over Arrow Flight, per-user isolation and privilege checks.
 MDTPDB keeps DuckDB as the execution engine and adds those pieces, so a
