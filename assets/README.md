@@ -16,3 +16,36 @@ project. The prompt used:
 
 The speech bubble text was added afterwards with Pillow. If the project later
 gets an official logo, this image can be replaced without affecting the code.
+
+
+## Roast duck alternative
+
+`mascot-roast-duck.png` is a second, more mischievous take: a whole roasted
+duck character on a plate, Disney-cartoon style, with parsley and a bow tie.
+Prompt:
+
+> whimsical Disney style cartoon illustration of a whole roast duck on a
+> serving plate, crispy golden brown skin, shiny glaze, a red apple in its
+> beak, big cute eyes, smiling, parsley and vegetables around, soft warm
+> background, no gore, no text
+
+The model reliably rendered the roasted character but ignored the apple in the
+beak; the clean character version was kept because the manual apple composite
+looked like a clown nose. A later hand-made apple prop can be added if needed.
+
+
+## Apple duck alternative
+
+`mascot-apple-duck.png` is the closest the generator got to the requested
+"roasted duck with an apple in its beak": a Disney-style duck with a crispy
+brown wing and a shiny red apple held in its beak.
+
+Prompt:
+
+> side view Disney cartoon duck character eating a red apple, the apple is
+> inside its open beak, golden brown roasted duck skin, crispy glaze, big
+> friendly eye, cream background, full body, thick outlines, funny, no gore,
+> no text
+
+The body stayed pale rather than fully roasted, so this is a character
+alternative rather than a literal roast.

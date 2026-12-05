@@ -202,6 +202,11 @@ Windows project virtual environment:
 - [Changelog](CHANGELOG.md) · [История версий](doc/ru/CHANGELOG.md)
 - [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 
+## Mascot alternatives
+
+- [Roast duck](assets/mascot-roast-duck.png) — golden roast duck character on a plate;
+- [Apple duck](assets/mascot-apple-duck.png) — cartoon duck with an apple in its beak.
+
 ## License
 
 MDTPDB is licensed under the **Apache License 2.0**. See [LICENSE](LICENSE),
