@@ -3,6 +3,15 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.0.8] — 2026-12-06
+
+### Fixed
+
+- DBeaver extended-protocol queries without `$n` placeholders bypass
+  DataFusion even when the client attaches an unused parameter list.
+- A comment-only statement sent by DBeaver after `SELECT ...; -- note` is
+  treated as an empty query instead of a syntax error.
+
 ## [0.0.7] — 2026-12-05
 
 ### Fixed

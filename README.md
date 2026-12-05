@@ -12,7 +12,7 @@ per-session DuckDB engine.
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Version: **0.0.7**.
+Version: **0.0.8**.
 
 > [!WARNING]
 > **Early-stage project.** MDTPDB is under active development and is **not
@@ -139,7 +139,7 @@ PostgreSQL feature; see the
 The published image includes the server and all dependencies:
 
 ```bash
-docker pull cap83/mdtpdb:0.0.7
+docker pull cap83/mdtpdb:0.0.8
 
 docker run -d --name mdtpdb \
   -p 55432:5432 -p 58815:8815 \
@@ -148,7 +148,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
-  cap83/mdtpdb:0.0.7
+  cap83/mdtpdb:0.0.8
 ```
 
 Connect:
@@ -166,16 +166,12 @@ A complete INSERT/SELECT example is in the
 
 ### Windows — GitHub Release
 
-Windows installers for the 0.0.7 passthrough build are not rebuilt yet; the
-current installers remain 0.0.5. The Docker image `0.0.7` is the first release
-that contains the riffq passthrough patch.
-
 Download the installers from
-[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.0.5):
+[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.0.8):
 
-- [MDTPDB-Setup-0.0.5.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.5/MDTPDB-Setup-0.0.5.exe)
+- [MDTPDB-Setup-0.0.8.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.8/MDTPDB-Setup-0.0.8.exe)
   — per-user installation, no administrator rights;
-- [MDTPDB-AllUsers-Setup-0.0.5.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.5/MDTPDB-AllUsers-Setup-0.0.5.exe)
+- [MDTPDB-AllUsers-Setup-0.0.8.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.8/MDTPDB-AllUsers-Setup-0.0.8.exe)
   — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
 
 After installation the server listens on PostgreSQL `5432`, Flight `8815` and
