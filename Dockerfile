@@ -41,6 +41,7 @@ COPY config ./config
 COPY tests ./tests
 COPY tools ./tools
 COPY doc ./doc
+COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
 
 # Run the server and tests as an unprivileged user.
 RUN groupadd --gid 10001 mdtpdb \
