@@ -227,6 +227,13 @@ def test_cte_alias_is_preserved_and_not_rewritten():
     assert "as y" in sql
 
 
+def test_trailing_comment_after_semicolon_is_not_a_statement():
+    sql = rewritten("select 1; -- expected answer")
+
+    assert "read_parquet" not in sql.lower()
+    assert "expected answer" not in sql.lower()
+
+
 def test_unknown_table_is_an_error():
     with pytest.raises(RewriteError) as exc:
         rewritten("select * from missing")

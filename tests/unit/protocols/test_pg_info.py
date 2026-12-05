@@ -11,6 +11,14 @@ def test_info_call_names():
         "mdtpdb_current_user",
         "user",
     )
+    assert _info_call("SELECT mdtpdb_uptime_seconds(); -- 14.035") == (
+        "mdtpdb_uptime_seconds",
+        None,
+    )
+    assert _info_call("SELECT mdtpdb_version() /* note */") == (
+        "mdtpdb_version",
+        None,
+    )
 
 
 def test_info_call_rejects_arguments_and_other_sql():

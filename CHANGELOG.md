@@ -3,6 +3,13 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [Unreleased]
+
+### Fixed
+
+- A trailing `-- comment` after a semicolon is no longer counted as a second
+  statement; diagnostic functions work with inline comments.
+
 ## [0.0.5] — 2026-12-05
 
 ### Added

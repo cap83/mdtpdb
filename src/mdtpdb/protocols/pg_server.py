@@ -121,8 +121,14 @@ _INFO_CALL = re.compile(
 )
 
 
+def _strip_sql_comments(sql: str) -> str:
+    """Remove comments for lightweight command detection only."""
+    text = re.sub(r"/\*.*?\*/", "", sql, flags=re.DOTALL)
+    return re.sub(r"--[^\n]*", "", text)
+
+
 def _info_call(sql: str):
-    match = _INFO_CALL.match(sql)
+    match = _INFO_CALL.match(_strip_sql_comments(sql))
     if match is None:
         return None
     return match.group("name").lower(), match.group("alias")

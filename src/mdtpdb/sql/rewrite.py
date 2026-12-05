@@ -608,6 +608,7 @@ def rewrite_sql(
             statement
             for statement in sqlglot.parse(text, read=MdtpDuckDB)
             if statement is not None
+            and not isinstance(statement, exp.Semicolon)
         ]
     except SqlglotError as exc:
         raise RewriteError(f"syntax error: {exc}", "42601") from exc
