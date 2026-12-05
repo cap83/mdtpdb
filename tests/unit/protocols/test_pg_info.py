@@ -1,4 +1,4 @@
-from mdtpdb.protocols.pg_server import _info_call
+from mdtpdb.protocols.pg_server import _info_call, _is_comment_only
 
 
 def test_info_call_names():
@@ -19,6 +19,12 @@ def test_info_call_names():
         "mdtpdb_version",
         None,
     )
+
+
+def test_comment_only_statement():
+    assert _is_comment_only("-- 8be7128d-...")
+    assert _is_comment_only("  /* tail */  ")
+    assert not _is_comment_only("SELECT 1 -- tail")
 
 
 def test_info_call_rejects_arguments_and_other_sql():

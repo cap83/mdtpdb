@@ -128,6 +128,11 @@ def _strip_sql_comments(sql: str) -> str:
     return re.sub(r"--[^\n]*", "", text)
 
 
+def _is_comment_only(sql: str) -> bool:
+    """True for a statement that contains nothing but SQL comments."""
+    return not _strip_sql_comments(sql).strip()
+
+
 def _info_call(sql: str):
     match = _INFO_CALL.match(_strip_sql_comments(sql))
     if match is None:
@@ -405,6 +410,13 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         log.info("pg: query user=%s sql=%s", self.user, sql.strip())
         self.server.record_query()
 
+        # DBeaver may send a trailing `-- comment` as its own extended-protocol
+        # statement. PostgreSQL treats that as an empty query, not as a syntax
+        # error, so answer with an empty result.
+        if _is_comment_only(sql):
+            self.send_reader(_empty_reader(), callback)
+            return
+
         # Prepared statements call the handler twice: first to describe the
         # result (do_describe=True), then to execute. The describe phase must
         # not run DDL/DML or other side-effecting statements.
@@ -516,6 +528,10 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         depth: int = 0,
     ) -> None:
         """Return only result metadata for a prepared statement."""
+        if _is_comment_only(sql):
+            self.send_reader(_empty_reader(), callback)
+            return
+
         text = sql.strip().rstrip(";").strip()
         lowered = text.lower()
         first = lowered.split(None, 1)[0] if lowered else ""
