@@ -151,6 +151,65 @@ session token is not written to logs, while the UUID still appears in
 For defence in depth, keep Flight on a trusted network/mTLS as well; the token
 is a bearer credential too, just not one exposed in ordinary logs.
 
+## Complete local example
+
+Generate a test certificate (replace with a real CA in production):
+
+```bash
+mkdir -p /etc/mdtpdb/certs
+openssl req -x509 -newkey rsa:2048 -nodes -days 30 \
+  -keyout /etc/mdtpdb/certs/server.key \
+  -out /etc/mdtpdb/certs/server.crt \
+  -subj '/CN=mdtpdb' \
+  -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1'
+chmod 600 /etc/mdtpdb/certs/server.key
+```
+
+Run the container with TLS and a metrics token:
+
+```bash
+docker run -d --name mdtpdb \
+  -p 55432:5432 -p 58815:8815 -p 127.0.0.1:9090:9090 \
+  --shm-size=1g \
+  -e MDTPDB_USER=admin -e MDTPDB_PASSWORD='change-me' \
+  -e MDTPDB_TLS_ENABLED=1 \
+  -e MDTPDB_TLS_CERT=/certs/server.crt \
+  -e MDTPDB_TLS_KEY=/certs/server.key \
+  -e MDTPDB_TLS_CA=/certs/server.crt \
+  -e MDTPDB_METRICS_HOST=0.0.0.0 \
+  -e MDTPDB_METRICS_TOKEN='change-metrics-token' \
+  -v /etc/mdtpdb/certs:/certs:ro \
+  -v mdtpdb-data:/app/data \
+  cap83/mdtpdb:0.0.4
+```
+
+The key must be readable by the container UID (`10001`). A read-only mount plus
+`chown 10001:10001`/group permissions is preferable to world-readable.
+
+Connect:
+
+```bash
+psql "host=127.0.0.1 port=55432 dbname=main user=admin \
+      sslmode=verify-full sslrootcert=/etc/mdtpdb/certs/server.crt"
+
+curl --cacert /etc/mdtpdb/certs/server.crt \
+  -H "Authorization: Bearer change-metrics-token" \
+  https://127.0.0.1:9090/metrics
+```
+
+```python
+from pathlib import Path
+from mdtpdb.protocols.flight_client import MdtpFlightClient
+
+client = MdtpFlightClient(
+    "grpc+tls://127.0.0.1:8815",
+    tls_root_certs=Path("/etc/mdtpdb/certs/server.crt").read_bytes(),
+)
+client.login(user="admin", password="change-me", database="main")
+print(client.query("select 42"))
+client.logout()
+```
+
 ## Deployment checklist
 
 - Set `MDTPDB_USER` and a strong `MDTPDB_PASSWORD`; never leave the catalog
