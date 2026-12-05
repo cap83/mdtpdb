@@ -2,7 +2,7 @@
 
 Metadata-Driven Tabular Platform, DuckDB Backend.
 
-> Snapshot: 2026-12-04 · branch `main`, version `0.0.3` · DuckDB **1.5.4** ·
+> Snapshot: 2026-12-04 · branch `main`, version `0.0.4` · DuckDB **1.5.4** ·
 > Python 3.12.10 · Windows.
 >
 > This document answers the question "what of SQL actually works in MDTPDB".

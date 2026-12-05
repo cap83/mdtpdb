@@ -3,6 +3,21 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.0.4] — 2026-12-05
+
+### Added
+
+- The project is now licensed under the **Apache License 2.0**.
+- `LICENSE`, `NOTICE` and `THIRD_PARTY_NOTICES.md`.
+- Windows installers show the license page and install the license/notice files
+  with the application.
+- Docker image includes the license and third-party notices.
+
+### Changed
+
+- Package metadata declares `license = "Apache-2.0"` and ships `LICENSE`.
+- Documentation and README link to the license and third-party notices.
+
 ## [0.0.3] — 2026-12-05
 
 ### Added

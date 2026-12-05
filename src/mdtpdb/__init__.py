@@ -1,3 +1,3 @@
 """MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend."""
 
-__version__ = "0.0.3"
+__version__ = "0.0.4"
