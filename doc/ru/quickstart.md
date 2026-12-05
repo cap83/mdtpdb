@@ -26,7 +26,7 @@ docker run -d --name mdtpdb \
   --shm-size=1g \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
   -v mdtpdb-data:/app/data \
-  cap83/mdtpdb:0.0.2
+  cap83/mdtpdb:0.0.3
 ```
 
 Сервер слушает PostgreSQL `5432` и Arrow Flight `8815`. В Compose и в

@@ -65,8 +65,8 @@ try {
     }
 
     Write-Host "==> Done:"
-    Write-Host "    dist\installer\MDTPDB-Setup-0.0.2.exe"
-    Write-Host "    dist\installer\MDTPDB-AllUsers-Setup-0.0.2.exe"
+    Write-Host "    dist\installer\MDTPDB-Setup-0.0.3.exe"
+    Write-Host "    dist\installer\MDTPDB-AllUsers-Setup-0.0.3.exe"
 }
 finally {
     Pop-Location

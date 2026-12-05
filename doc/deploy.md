@@ -143,7 +143,7 @@ the `docker compose` plugin is not installed — started via `docker run`).
 | `pg_catalog.pg_get_keywords()` (DBeaver autocomplete) | 0 rows, no error (compatibility stub) |
 | Query cancellation: `mdtpdb_cancel('<sid>')` / Flight `cancel` | long query → `57014`, session alive; idle → `cancelled=false`; unknown id → `42704` |
 | `docker compose exec mdtpdb sh -c 'touch /app/data/x'` | the volume belongs to `mdtpdb:mdtpdb` |
-| `docker run --shm-size=1g ...` + `tools/smoke_test.py` | `SMOKE OK: version=0.0.2` |
+| `docker run --shm-size=1g ...` + `tools/smoke_test.py` | `SMOKE OK: version=0.0.3` |
 | PG: `CREATE DATABASE`, `CREATE EXTERNAL TABLE`, `CREATE VIEW`, `SHOW TABLES` | works |
 | Privileges: `SET mdtpdb_threads` without `CONNECT` → `42501`, after the grant → `requested` | works |
 | `mdtpdb.resources` | `(shares=5, threads_per_share=2, active_queries=0)` |
