@@ -186,6 +186,7 @@ Windows project virtual environment:
 
 - [English documentation](doc/README.md)
 - [Russian documentation](doc/ru/README.md)
+- [Use cases (EN)](doc/use-cases.md) · [Сценарии использования (RU)](doc/ru/use-cases.md)
 - [Quick start (EN)](doc/quickstart.md) · [Quick start (RU)](doc/ru/quickstart.md)
 - [User guide (EN)](doc/user-guide.md) · [User guide (RU)](doc/ru/user-guide.md)
 - [Architecture (EN)](doc/arch.md) · [Architecture (RU)](doc/ru/arch.md)

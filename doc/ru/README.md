@@ -2,6 +2,7 @@
 
 **Metadata-Driven Tabular Platform, DuckDB Backend.**
 
+- [Сценарии использования](use-cases.md) — аналитики, S3 parquet, BI-витрины для Superset;
 - [Быстрый старт](quickstart.md) — запуск, подключение, INSERT/SELECT, постоянная таблица;
 - [Руководство пользователя](user-guide.md) — подключение, SQL, каталог, загрузка, права, сессии;
 - [Архитектура](arch.md) — каталог, сессии, переписывание SQL, хранение, планы;
