@@ -1,4 +1,5 @@
 import json
+import time
 
 import pyarrow as pa
 from pyarrow import flight
@@ -68,11 +69,16 @@ class MdtpFlightServer(flight.FlightServerBase):
             # When the catalog has users, the Flight port also requires a
             # user/password pair; otherwise PG authentication could be bypassed.
             if self.server.users_configured():
+                metrics = getattr(self.server, "metrics", None)
                 if not user:
+                    if metrics is not None:
+                        metrics.auth_failure("invalid")
                     raise flight.FlightServerError(
                         "login requires user/password"
                     )
                 if not self.server.authenticate(user, password or ""):
+                    if metrics is not None:
+                        metrics.auth_failure("invalid")
                     raise flight.FlightServerError("authentication failed")
 
             plan = self.server.resource_manager.plan
@@ -262,13 +268,27 @@ class MdtpFlightServer(flight.FlightServerBase):
             )
 
         user = worker.session.user if worker is not None else None
+        metrics = getattr(self.server, "metrics", None)
+        started = time.perf_counter()
 
         try:
             data = reader.read_all()
             result = self.server.ingest_table(payload, data, user=user)
         except Exception as exc:
+            if metrics is not None:
+                metrics.ingest_finished(
+                    "error", time.perf_counter() - started
+                )
             log.info("flight: ingest failed: %s", exc)
             raise flight.FlightServerError(str(exc)) from exc
+
+        if metrics is not None:
+            metrics.ingest_finished(
+                "ok",
+                time.perf_counter() - started,
+                rows=int(getattr(data, "num_rows", 0) or 0),
+                bytes_=int(getattr(data, "nbytes", 0) or 0),
+            )
 
         writer.write(json.dumps(result).encode())
         log.info(
@@ -287,7 +307,23 @@ class MdtpFlightServer(flight.FlightServerBase):
         # The resource share depends on the number of concurrently running queries.
         self.server.assign_session_resources(worker)
 
-        worker.exec_sql(sql)
+        metrics = getattr(self.server, "metrics", None)
+        started = time.perf_counter()
+        if metrics is not None:
+            metrics.query_started("flight")
+        try:
+            worker.exec_sql(sql)
+        except Exception:
+            if metrics is not None:
+                metrics.query_finished(
+                    "flight", "error", time.perf_counter() - started, "XX000"
+                )
+            raise
+        else:
+            if metrics is not None:
+                metrics.query_finished(
+                    "flight", "ok", time.perf_counter() - started
+                )
 
         schema, generator = worker.get_schema_and_generator()
         ticket = str(uuid.uuid4())

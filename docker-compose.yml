@@ -8,9 +8,11 @@ services:
     ports:
       - "55432:5432"
       - "58815:8815"
+      - "127.0.0.1:9090:9090"
     environment:
       MDTPDB_USER: admin
       MDTPDB_PASSWORD: secret
+      MDTPDB_METRICS_HOST: 0.0.0.0
     volumes:
       - mdtpdb-data:/app/data
     # Give the server time to close sessions and the catalog on SIGTERM.

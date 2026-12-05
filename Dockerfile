@@ -53,6 +53,6 @@ RUN groupadd --gid 10001 mdtpdb \
 ENV HOME=/home/mdtpdb
 USER mdtpdb
 
-EXPOSE 5432 8815
+EXPOSE 5432 8815 9090
 
 CMD ["python", "src/server.py", "--config", "config/server.yaml"]

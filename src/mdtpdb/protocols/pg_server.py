@@ -14,6 +14,7 @@ catalog and permission checks appear, the PG layer will not notice.
 
 import re
 import threading
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -296,6 +297,9 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             log.info("pg: auth ok user=%s database=%s", user, database)
         else:
             log.warning("pg: auth failed user=%s database=%s", user, database)
+            metrics = getattr(self.server, "metrics", None)
+            if metrics is not None:
+                metrics.auth_failure("invalid")
 
         callback(ok)
 
@@ -315,14 +319,43 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         callback: Callable[..., None],
         **kwargs,
     ) -> None:
+        metrics = getattr(self.server, "metrics", None)
+        started = time.perf_counter()
+        status = "ok"
+        code: str | None = None
+
+        if metrics is not None:
+            metrics.query_started("pg")
+
+        def observed(*args, **kwargs):
+            nonlocal status, code
+            payload = args[0] if args else None
+            if kwargs.get("is_error") or (
+                isinstance(payload, tuple) and payload and payload[0] == "ERROR"
+            ):
+                status = "error"
+                if isinstance(payload, tuple) and len(payload) > 1:
+                    code = str(payload[1])
+            return callback(*args, **kwargs)
+
         try:
-            self._handle_query(sql, callback, **kwargs)
+            self._handle_query(sql, observed, **kwargs)
         except Exception:
+            status = "error"
+            code = code or "XX000"
             log.exception("pg: unhandled query error")
             try:
-                callback(("ERROR", "XX000", "internal error"), is_error=True)
+                observed(("ERROR", "XX000", "internal error"), is_error=True)
             except Exception:
                 log.exception("pg: failed to report error")
+        finally:
+            if metrics is not None:
+                metrics.query_finished(
+                    "pg",
+                    status,
+                    time.perf_counter() - started,
+                    code,
+                )
 
     def _handle_query(
         self,

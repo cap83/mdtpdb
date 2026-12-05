@@ -23,15 +23,17 @@ Or run the published image directly:
 ```bash
 docker run -d --name mdtpdb \
   -p 55432:5432 -p 58815:8815 \
+  -p 127.0.0.1:9090:9090 \
   --shm-size=1g \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
   cap83/mdtpdb:0.0.4
 ```
 
 The server starts on PostgreSQL `5432` and Arrow Flight `8815`. The Compose
-stack and the published image publish PostgreSQL on `55432` and Flight on
-`58815`.
+stack and the published image publish PostgreSQL on `55432`, Flight on
+`58815`, and metrics on `127.0.0.1:9090`.
 
 ## 2. Connect
 

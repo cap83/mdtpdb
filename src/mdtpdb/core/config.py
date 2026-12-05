@@ -8,6 +8,7 @@ MdtpServer.bootstrap_from_env), similarly to how the official Postgres image
 splits postgresql.conf and POSTGRES_* / PGDATA.
 """
 
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -36,6 +37,10 @@ DEFAULT_RESOURCE_SHARES = 5
 DEFAULT_MEMORY_FRACTION = 0.8
 DEFAULT_IDLE_TIMEOUT_SECONDS = 900
 DEFAULT_SESSIONS_DIR = "data/sessions"
+
+DEFAULT_METRICS_ENABLED = True
+DEFAULT_METRICS_HOST = "127.0.0.1"
+DEFAULT_METRICS_PORT = 9090
 
 
 @dataclass
@@ -183,6 +188,50 @@ def _compaction_config(data: dict, config_path) -> CompactionConfig:
     )
 
 
+@dataclass
+class MetricsConfig:
+    """Prometheus exporter settings."""
+
+    enabled: bool = DEFAULT_METRICS_ENABLED
+    host: str = DEFAULT_METRICS_HOST
+    port: int = DEFAULT_METRICS_PORT
+
+
+def _metrics_config(data: dict, config_path) -> MetricsConfig:
+    raw = data.get("metrics")
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise StartupError(
+            f"Config file '{config_path}': 'metrics' must be a mapping"
+        )
+
+    enabled = raw.get("enabled", DEFAULT_METRICS_ENABLED)
+    env_enabled = os.environ.get("MDTPDB_METRICS_ENABLED")
+    if env_enabled is not None:
+        enabled = env_enabled.strip().lower() in ("1", "true", "yes", "on")
+
+    host = os.environ.get("MDTPDB_METRICS_HOST", raw.get("host", DEFAULT_METRICS_HOST))
+    if not isinstance(host, str) or not host:
+        raise StartupError(
+            f"Config file '{config_path}': 'metrics.host' must be a non-empty string"
+        )
+
+    raw_port = os.environ.get("MDTPDB_METRICS_PORT", raw.get("port", DEFAULT_METRICS_PORT))
+    try:
+        port = int(raw_port)
+    except (TypeError, ValueError) as exc:
+        raise StartupError(
+            f"Config file '{config_path}': 'metrics.port' must be an integer"
+        ) from exc
+    if not 1 <= port <= 65535:
+        raise StartupError(
+            f"Config file '{config_path}': 'metrics.port' must be in 1..65535"
+        )
+
+    return MetricsConfig(enabled=bool(enabled), host=host, port=port)
+
+
 def _as_port(data: dict, key: str, default: int) -> int:
     try:
         port = int(data.get(key, default))
@@ -208,6 +257,7 @@ class ServerConfig:
     flight_port: int = DEFAULT_FLIGHT_PORT
     compaction: CompactionConfig = field(default_factory=CompactionConfig)
     sessions: SessionsConfig = field(default_factory=SessionsConfig)
+    metrics: MetricsConfig = field(default_factory=MetricsConfig)
 
     @property
     def flight_location(self) -> str:
@@ -290,4 +340,5 @@ class ServerConfig:
             flight_port=flight_port,
             compaction=_compaction_config(data, config_path),
             sessions=_sessions_config(data, config_path),
+            metrics=_metrics_config(data, config_path),
         )

@@ -34,6 +34,13 @@ sessions:
   idle_timeout_seconds: 900  # close DuckDB process after idle; 0 = never
   storage_dir: data/sessions  # per-session DuckDB files (temporary tables)
 
+# Prometheus metrics. The endpoint is unauthenticated, so bind it to
+# localhost unless it is protected by a firewall or a reverse proxy.
+metrics:
+  enabled: true
+  host: 127.0.0.1
+  port: 9090
+
 # Bind address for both listeners.
 host: 0.0.0.0
 

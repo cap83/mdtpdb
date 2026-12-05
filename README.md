@@ -141,8 +141,10 @@ docker pull cap83/mdtpdb:0.0.4
 
 docker run -d --name mdtpdb \
   -p 55432:5432 -p 58815:8815 \
+  -p 127.0.0.1:9090:9090 \
   --shm-size=1g \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
   cap83/mdtpdb:0.0.4
 ```
@@ -189,6 +191,7 @@ Windows project virtual environment:
 - [Architecture (EN)](doc/arch.md) · [Architecture (RU)](doc/ru/arch.md)
 - [SQL reference (EN)](doc/sql-reference.md) · [SQL reference (RU)](doc/ru/sql-reference.md)
 - [Deploy on Linux (EN)](doc/deploy.md) · [Deploy on Linux (RU)](doc/ru/deploy.md)
+- [Metrics (EN)](doc/metrics.md) · [Метрики (RU)](doc/ru/metrics.md)
 - [Windows build and installer](packaging/windows/README.md)
 - [Changelog](CHANGELOG.md) · [История версий](doc/ru/CHANGELOG.md)
 - [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)

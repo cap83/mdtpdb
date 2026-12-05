@@ -9,6 +9,7 @@
 - [DuckDB functions appendix](functions-appendix.md) — generated function list;
 - [Benchmark](benchmark.md) — load and query measurements;
 - [Deploy on Linux](deploy.md) — Docker build, tests, compose, troubleshooting.
+- [Metrics](metrics.md) — Prometheus endpoint and metric names.
 - [Changelog](../CHANGELOG.md) — release notes for every version.
 - [License](../LICENSE) — Apache License 2.0; see also [third-party notices](../THIRD_PARTY_NOTICES.md).
 - [Russian documentation](ru/README.md)

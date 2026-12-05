@@ -3,6 +3,15 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [Unreleased]
+
+### Added
+
+- Prometheus-compatible `/metrics` endpoint and `/healthz` probe.
+- Query, error, auth-failure, permission-denied and Flight-ingestion metrics.
+- Dynamic session, catalog, disk and process gauges.
+- Metrics documentation in English and Russian.
+
 ## [0.0.4] — 2026-12-05
 
 ### Added

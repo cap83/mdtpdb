@@ -9,6 +9,7 @@
 - [Приложение: функции DuckDB](functions-appendix.md) — сгенерированный список функций;
 - [Бенчмарк](benchmark.md) — замеры загрузки и запросов;
 - [Деплой на Linux](deploy.md) — Docker, тесты, compose, диагностика.
+- [Метрики](metrics.md) — Prometheus endpoint и список метрик.
 - [История версий](CHANGELOG.md) — release notes для каждой версии.
 - [Лицензия](../LICENSE) — Apache License 2.0; сторонние компоненты — [third-party notices](../THIRD_PARTY_NOTICES.md).
 - [English documentation](../README.md)

@@ -54,6 +54,7 @@ from mdtpdb.core.auth import hash_password, verify_password
 from mdtpdb.core.config import DEFAULT_CONFIG_PATH, ServerConfig
 from mdtpdb.core.errors import StartupError
 from mdtpdb.core.logger import log
+from mdtpdb.core.metrics import Metrics, MetricsServer
 from mdtpdb.core.paths import ensure_writable_dir
 from mdtpdb.protocols.flight_server import MdtpFlightServer
 from mdtpdb.protocols.pg_server import MdtpPostgresServer
@@ -188,6 +189,23 @@ class MdtpServer:
 
         self._stats_lock = threading.Lock()
         self.stats = {"queries": 0, "errors": 0, "started_at": time.time()}
+
+        self.metrics = Metrics(self)
+        self.metrics_server = None
+        if config.metrics.enabled:
+            try:
+                self.metrics_server = MetricsServer(
+                    self.metrics,
+                    config.metrics.host,
+                    config.metrics.port,
+                )
+                self.metrics_server.start()
+            except OSError as e:
+                raise StartupError(
+                    f"Cannot start metrics server on "
+                    f"{config.metrics.host}:{config.metrics.port}: {e}"
+                ) from e
+            log.info("metrics: listening on %s", self.metrics_server.address)
 
     # --- properties -------------------------------------------------------
 
@@ -702,6 +720,8 @@ class MdtpServer:
             self.config.host,
             self.config.flight_port,
         )
+        if self.metrics_server is not None:
+            log.info("mdtpdb: metrics=%s", self.metrics_server.address)
 
         if self.config.compaction.enabled:
             self.compaction.start()
@@ -738,6 +758,9 @@ class MdtpServer:
 
         self.compaction.stop()
         self.compaction.join(timeout=5)
+
+        if getattr(self, "metrics_server", None) is not None:
+            self.metrics_server.stop()
 
         try:
             self.flight_server.shutdown()

@@ -23,14 +23,17 @@ docker compose up -d
 ```bash
 docker run -d --name mdtpdb \
   -p 55432:5432 -p 58815:8815 \
+  -p 127.0.0.1:9090:9090 \
   --shm-size=1g \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
   cap83/mdtpdb:0.0.4
 ```
 
 Сервер слушает PostgreSQL `5432` и Arrow Flight `8815`. В Compose и в
-опубликованном образе PostgreSQL доступен на `55432`, Flight — на `58815`.
+опубликованном образе PostgreSQL доступен на `55432`, Flight — на `58815`,
+метрики — на `127.0.0.1:9090`.
 
 ## 2. Подключиться
 
