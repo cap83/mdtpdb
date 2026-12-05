@@ -318,6 +318,12 @@ SELECT * FROM mdtpdb_query(
     Остальные необычные join-формы через PG работают: `POSITIONAL`, `SEMI`,
     `ANTI`, `LATERAL`, `NATURAL`, `USING`, `RIGHT`, `FULL`, `CROSS`.
     `ANY JOIN` в DuckDB нет.
+13. **`-- комментарий` после `;` DataFusion считает вторым statement.**
+    PG-фронтенд отклоняет `SELECT ...; -- note` с `42601: only one statement
+    per query is supported` ещё до MDTPDB. Уберите точку с запятой перед
+    inline-комментарием (`SELECT ... -- note`) или используйте блочный
+    комментарий (`SELECT ... /* note */`). Это ограничение фронтенда/парсера,
+    а не rewrite.
 
 ---
 

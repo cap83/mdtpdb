@@ -89,10 +89,14 @@ A user may request more resources for their session (requires the `CONNECT`
 privilege on the database or a superuser):
 
 ```sql
-SET mdtpdb_memory_limit = '2GB';   -- per-session memory
-SET mdtpdb_threads = 4;            -- per-session threads
-SET mdtpdb_memory_limit = 'auto';  -- back to the automatic share
-SET mdtpdb_threads = 0;            -- back to automatic threads
+-- per-session memory
+SET mdtpdb_memory_limit = '2GB';
+-- per-session threads
+SET mdtpdb_threads = 4;
+-- back to the automatic share
+SET mdtpdb_memory_limit = 'auto';
+-- back to automatic threads
+SET mdtpdb_threads = 0;
 ```
 
 Grant the privilege with: `GRANT CONNECT ON DATABASE analytics TO alice`.
@@ -132,7 +136,8 @@ They run over the PostgreSQL port and change the metadata catalog.
 
 ```sql
 -- databases and schemas
-CREATE DATABASE analytics;                       -- folder data/analytics
+-- folder data/analytics
+CREATE DATABASE analytics;
 CREATE DATABASE analytics LOCATION 'C:/data/analytics';
 CREATE SCHEMA ingest;
 

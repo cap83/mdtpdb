@@ -89,10 +89,14 @@ DuckDB (80% RAM), а ядра делятся между активными за�
 суперпользователь):
 
 ```sql
-SET mdtpdb_memory_limit = '2GB';   -- память на сессию
-SET mdtpdb_threads = 4;            -- ядра на сессию
-SET mdtpdb_memory_limit = 'auto';  -- вернуть автоматическую долю
-SET mdtpdb_threads = 0;            -- вернуть автоматические ядра
+-- память на сессию
+SET mdtpdb_memory_limit = '2GB';
+-- ядра на сессию
+SET mdtpdb_threads = 4;
+-- вернуть автоматическую долю
+SET mdtpdb_memory_limit = 'auto';
+-- вернуть автоматические ядра
+SET mdtpdb_threads = 0;
 ```
 
 Право выдаётся так: `GRANT CONNECT ON DATABASE analytics TO alice`.
@@ -131,7 +135,8 @@ with psycopg.connect(
 
 ```sql
 -- базы и схемы
-CREATE DATABASE analytics;                       -- папка data/analytics
+-- папка data/analytics
+CREATE DATABASE analytics;
 CREATE DATABASE analytics LOCATION 'C:/data/analytics';
 CREATE SCHEMA ingest;
 

@@ -322,6 +322,12 @@ do anything.
     The other unusual join forms work through PG: `POSITIONAL`, `SEMI`,
     `ANTI`, `LATERAL`, `NATURAL`, `USING`, `RIGHT`, `FULL` and `CROSS`.
     DuckDB has no `ANY JOIN`.
+13. **A `-- comment` after `;` is parsed as a second statement by DataFusion.**
+    The PG frontend rejects `SELECT ...; -- note` with `42601: only one
+    statement per query is supported` before MDTPDB. Omit the semicolon before
+    an inline comment (`SELECT ... -- note`) or use a block comment
+    (`SELECT ... /* note */`). This is a frontend/parser limitation, not a
+    rewrite error.
 
 ---
 
