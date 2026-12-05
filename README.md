@@ -1,5 +1,7 @@
 # MDTPDB
 
+<img src="assets/mascot.png" alt="MDTPDB duck mascot" width="180" align="right">
+
 **Metadata-Driven Tabular Platform, DuckDB Backend** — an analytical database
 that speaks PostgreSQL on the client side, ingests data over Arrow Flight and
 stores table data as parquet. A DuckDB catalog defines tables, file locations
