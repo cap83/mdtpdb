@@ -17,6 +17,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from mdtpdb.catalog.commands import (
+    AlterDefaultPrivileges,
     CreateDatabase,
     CreateSchema,
     CreateView,
@@ -31,6 +32,7 @@ from mdtpdb.catalog.metadata import (
     DEFAULT_SCHEMA,
     ColumnMetadata,
     DatabaseMetadata,
+    DefaultPrivilegeMetadata,
     GrantMetadata,
     Metadata,
     MetadataObject,
@@ -101,15 +103,25 @@ class CatalogService:
             if isinstance(command, CreateDatabase):
                 return self._create_database(command)
             if isinstance(command, CreateSchema):
-                return self._create_schema(command, database_hint)
+                return self._create_schema(command, database_hint, user)
             if isinstance(command, RegisterTable):
-                return self._register_table(command, database_hint)
+                return self._register_table(
+                    command,
+                    database_hint,
+                    user=user,
+                )
             if isinstance(command, CreateView):
                 return self._create_view(command, database_hint, user)
             if isinstance(command, Drop):
                 return self._drop(command, database_hint, user)
             if isinstance(command, Grant):
                 return self._grant(command, database_hint)
+            if isinstance(command, AlterDefaultPrivileges):
+                return self._alter_default_privileges(
+                    command,
+                    database_hint,
+                    user,
+                )
 
             raise CatalogError(f"unsupported command: {type(command).__name__}")
 
@@ -143,7 +155,12 @@ class CatalogService:
         self._persist()
         return None
 
-    def _create_schema(self, command: CreateSchema, database_hint: str | None) -> None:
+    def _create_schema(
+        self,
+        command: CreateSchema,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
         db = self._database(database_hint)
 
         if command.name in db.schemas:
@@ -153,7 +170,9 @@ class CatalogService:
                 f"schema '{command.name}' already exists in database '{db.name}'"
             )
 
-        db.add_schema(SchemaMetadata(database_id=db.id, name=command.name))
+        schema = SchemaMetadata(database_id=db.id, name=command.name)
+        db.add_schema(schema)
+        self._apply_default_privileges(db, schema, schema, "schema", user)
 
         self._persist()
         return None
@@ -163,6 +182,7 @@ class CatalogService:
         command: RegisterTable,
         database_hint: str | None,
         files: list[str] | None = None,
+        user: str | None = None,
     ) -> None:
         db, schema, table_name = self._table_scope(command.parts, database_hint)
 
@@ -195,6 +215,7 @@ class CatalogService:
             )
 
         schema.add_table(table)
+        self._apply_default_privileges(db, schema, table, "table", user)
 
         self._persist()
         return None
@@ -241,6 +262,207 @@ class CatalogService:
 
         self._persist()
         return None
+
+    def _user(self, name: str | None):
+        if not name:
+            return None
+
+        return next(
+            (
+                user
+                for user in MetadataObject.catalog.get_all(UserMetadata)
+                if user.name.lower() == name.lower()
+            ),
+            None,
+        )
+
+    def _alter_default_privileges(
+        self,
+        command: AlterDefaultPrivileges,
+        database_hint: str | None,
+        user: str | None,
+    ) -> None:
+        database = self._database(database_hint)
+
+        owner_name = command.owner or user
+        if not owner_name:
+            raise CatalogError(
+                "ALTER DEFAULT PRIVILEGES requires an authenticated user "
+                "or FOR ROLE"
+            )
+
+        owner = self._user(owner_name)
+        if owner is None:
+            raise CatalogError(f"user '{owner_name}' does not exist")
+
+        requester = self._user(user)
+        if command.owner is not None:
+            if requester is None or (
+                owner.oid != requester.oid and not requester.is_superuser
+            ):
+                raise CatalogError(
+                    "permission denied to alter default privileges for "
+                    f"role '{owner_name}'"
+                )
+
+        if not command.privileges:
+            raise CatalogError("ALTER DEFAULT PRIVILEGES: privileges are required")
+        if not command.grantees:
+            raise CatalogError("ALTER DEFAULT PRIVILEGES: grantee is required")
+
+        grantees = []
+        for name in command.grantees:
+            grantee = self._user(name)
+            if grantee is None:
+                raise CatalogError(f"user '{name}' does not exist")
+            grantees.append(grantee)
+
+        if command.schemas:
+            schema_ids = []
+            for name in command.schemas:
+                schema = _lookup(database.schemas, name)
+                if schema is None:
+                    raise CatalogError(
+                        f"schema '{name}' not found in database "
+                        f"'{database.name}'"
+                    )
+                schema_ids.append(schema.oid)
+        else:
+            schema_ids = [0]
+
+        allowed = {
+            "table": ["SELECT", "INSERT", "DELETE"],
+            "schema": ["USAGE", "CREATE"],
+        }[command.object_kind]
+
+        privileges = []
+        for privilege in command.privileges:
+            name = privilege.upper().strip()
+            if name in ("ALL", "ALL PRIVILEGES"):
+                privileges.extend(allowed)
+                continue
+            if name not in allowed:
+                raise CatalogError(
+                    f"privilege '{name}' is not supported for "
+                    f"{command.object_kind}s "
+                    f"(allowed: {', '.join(allowed)})"
+                )
+            privileges.append(name)
+
+        # De-duplicate while preserving order.
+        privileges = list(dict.fromkeys(privileges))
+        grantee_oids = {grantee.oid for grantee in grantees}
+
+        catalog = MetadataObject.catalog
+        defaults = [
+            default
+            for default in catalog.get_all(DefaultPrivilegeMetadata)
+            if default.owner_oid == owner.oid
+            and default.database_oid == database.oid
+            and default.object_kind == command.object_kind
+        ]
+
+        if command.revoke:
+            removed = 0
+            for default in defaults:
+                if (
+                    default.schema_oid in schema_ids
+                    and default.subject_oid in grantee_oids
+                    and default.privilege.upper() in privileges
+                ):
+                    self.repository.delete_object(
+                        DefaultPrivilegeMetadata,
+                        default.id,
+                    )
+                    removed += 1
+
+            if removed:
+                self.repository.load()
+                self.publish()
+            return None
+
+        existing = {
+            (
+                default.owner_oid,
+                default.database_oid,
+                default.schema_oid,
+                default.object_kind,
+                default.subject_oid,
+                default.privilege.upper(),
+            )
+            for default in defaults
+        }
+
+        for schema_id in schema_ids:
+            for grantee in grantees:
+                for privilege in privileges:
+                    key = (
+                        owner.oid,
+                        database.oid,
+                        schema_id,
+                        command.object_kind,
+                        grantee.oid,
+                        privilege,
+                    )
+                    if key in existing:
+                        continue
+
+                    DefaultPrivilegeMetadata(
+                        owner_oid=owner.oid,
+                        database_oid=database.oid,
+                        schema_oid=schema_id,
+                        object_kind=command.object_kind,
+                        subject_oid=grantee.oid,
+                        privilege=privilege,
+                        grantable=command.grantable,
+                    )
+
+        self._persist()
+        return None
+
+    def _apply_default_privileges(
+        self,
+        database,
+        schema,
+        obj,
+        object_kind: str,
+        user: str | None,
+    ) -> None:
+        """Grant default privileges to a newly created object."""
+        owner = self._user(user)
+        if owner is None:
+            return
+
+        catalog = MetadataObject.catalog
+        defaults = [
+            default
+            for default in catalog.get_all(DefaultPrivilegeMetadata)
+            if default.owner_oid == owner.oid
+            and default.database_oid == database.oid
+            and default.object_kind == object_kind
+            and default.schema_oid in (0, schema.oid)
+        ]
+        if not defaults:
+            return
+
+        existing = {
+            (grant.subject_oid, grant.object_oid, grant.privilege.upper())
+            for grant in catalog.get_all(GrantMetadata)
+        }
+
+        for default in defaults:
+            key = (default.subject_oid, obj.oid, default.privilege.upper())
+            if key in existing:
+                continue
+
+            GrantMetadata(
+                subject_oid=default.subject_oid,
+                object_kind=object_kind,
+                object_oid=obj.oid,
+                privilege=default.privilege,
+                grantable=default.grantable,
+            )
+            existing.add(key)
 
     def _grant_target(self, command: Grant, database_hint: str | None):
         """Grant target: (database, schema|None, object, object kind)."""
@@ -319,6 +541,13 @@ class CatalogService:
 
         view = ViewMetadata(schema_id=schema.id, name=name, sql=command.sql)
         schema.add_view(view)
+        self._apply_default_privileges(
+            database,
+            schema,
+            view,
+            "table",
+            user,
+        )
 
         self._persist()
         return None
@@ -472,6 +701,7 @@ class CatalogService:
                 "temp_path": str((folder / temp_name).resolve()),
                 "replace": replace,
                 "existing": existing is not None,
+                "user": user,
                 "rows": 0,
             }
 
@@ -539,6 +769,7 @@ class CatalogService:
                     ),
                     state["database"],
                     files=[state["file"]],
+                    user=state.get("user"),
                 )
                 created = True
             elif state["replace"]:
@@ -638,6 +869,7 @@ class CatalogService:
                     RegisterTable(parts=parts, location=str(folder)),
                     database_hint,
                     files=[file_path.name],
+                    user=user,
                 )
             elif mode == "overwrite":
                 existing.files = [file_path.name]

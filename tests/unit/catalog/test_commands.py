@@ -2,6 +2,7 @@ import pytest
 import sqlglot
 
 from mdtpdb.catalog.commands import (
+    AlterDefaultPrivileges,
     CommandError,
     CreateDatabase,
     CreateSchema,
@@ -17,6 +18,40 @@ from mdtpdb.catalog.commands import (
     parse_command,
 )
 from mdtpdb.sql.dialect import MdtpDuckDB
+
+
+def test_alter_default_privileges_parsing():
+    command = parse_command(
+        "ALTER DEFAULT PRIVILEGES "
+        "FOR ROLE bob IN SCHEMA public "
+        "GRANT SELECT, INSERT ON TABLES TO alice"
+    )
+
+    assert isinstance(command, AlterDefaultPrivileges)
+    assert command.owner == "bob"
+    assert command.schemas == ["public"]
+    assert command.privileges == ["SELECT", "INSERT"]
+    assert command.object_kind == "table"
+    assert command.grantees == ["alice"]
+    assert command.revoke is False
+
+
+def test_alter_default_privileges_revoke_and_schemas():
+    command = parse_command(
+        "ALTER DEFAULT PRIVILEGES "
+        "IN SCHEMA reporting "
+        "REVOKE SELECT ON SCHEMAS FROM alice"
+    )
+
+    assert command.revoke is True
+    assert command.object_kind == "schema"
+    assert command.schemas == ["reporting"]
+    assert command.privileges == ["SELECT"]
+
+
+def test_alter_default_privileges_rejects_unsupported_kind():
+    with pytest.raises(CommandError):
+        parse_command("ALTER DEFAULT PRIVILEGES GRANT SELECT ON SEQUENCES TO alice")
 
 
 def test_create_database_with_location():

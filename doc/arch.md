@@ -10,7 +10,7 @@ Metadata-Driven Tabular Platform, DuckDB Backend.
 - Версия: `0.0.1`
 - Стадия: **ранняя разработка**, не для production
 - Окружение: `.venv`, Python 3.12.10, Windows
-- Тесты: `180 passed`
+- Тесты: `190 passed`
 
 ---
 
@@ -92,6 +92,7 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой *
 | Переписывание SQL по каталогу в сессии | **работает** (SQLGate заменён на `sql/rewrite.py`) |
 | Права: проверка SELECT по грантам | **работает** (таблица/схема/база) |
 | `GRANT SELECT ON … TO user` | **работает** |
+| Права по умолчанию | **работает** через `mdtpdb_alter_default_privileges(...)`; синтаксис `ALTER DEFAULT PRIVILEGES` блокирует DataFusion |
 | Закрытие сессии по отключению (`logout`) | **работает** |
 | Загрузка данных через Flight (`do_put`) | **работает** (parquet + регистрация) |
 | Компактизация мелких parquet-файлов | **работает** (фон + ручной запуск) |
@@ -188,14 +189,18 @@ id, поэтому новые объекты не конфликтуют.
 У таблицы есть **`location`** — путь к папке parquet. Если не задан, путь
 собирается из расположения базы (схема в раскладке участвует: см. раздел 9).
 
-### 4.4 Права (структура готова, проверки нет)
+### 4.4 Права
 
 - `UserMetadata`: `name`, `password_hash`, `is_superuser`;
 - `RoleMetadata`: `name`;
 - `RoleUserMetadata`: членство пользователя в роли;
 - `GrantMetadata`: `subject_oid` (пользователь или роль), `object_kind`
   (`database`/`schema`/`table`/`view`/`function`), `object_oid`, `privilege`,
-  `grantable`.
+  `grantable`;
+- `DefaultPrivilegeMetadata`: `owner_oid` (создатель), `database_oid`,
+  `schema_oid` (`0` — все схемы), `object_kind` (`table`/`schema`),
+  `subject_oid`, `privilege`, `grantable`. Шаблон применяется в момент
+  создания объекта и превращается в `GrantMetadata`.
 
 ### 4.5 DDL/DML
 
@@ -220,6 +225,8 @@ CREATE EXTERNAL TABLE <name> STORED AS PARQUET LOCATION '<folder>'
 CREATE VIEW     [<schema>.]<name> AS SELECT ...
 DROP TABLE|VIEW [IF EXISTS] [<schema>.]<name>
 GRANT <priv> ON [TABLE|SCHEMA|DATABASE] <object> TO <user>
+ALTER DEFAULT PRIVILEGES [FOR ROLE <owner>] [IN SCHEMA <schema>]
+    GRANT|REVOKE <priv> ON TABLES|SCHEMAS TO|FROM <user>
 SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
 ```
 
@@ -239,6 +246,14 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
 - `GRANT … TO user` создаёт запись в `catalog_grant` (повторный грант не
   дублируется; пользователь должен существовать); права на таблицу, схему,
   базу — по `oid`.
+- Права по умолчанию пишут шаблон в `catalog_default_privilege`
+  (владелец/база/схема/вид объекта/получатель/право). При создании таблицы,
+  вьюхи или схемы `CatalogService` применяет подходящие шаблоны: добавляет
+  `GrantMetadata`; `REVOKE` удаляет только шаблон, выданные ранее гранты
+  остаются. Как и в PostgreSQL, на существующие объекты шаблон не действует.
+  Парсер `ALTER DEFAULT PRIVILEGES` есть, но PG-фронтенд (DataFusion внутри
+  riffq) отклоняет этот синтаксис до MDTPDB, поэтому на PG-порту используется
+  `SELECT mdtpdb_alter_default_privileges(...)`.
 - `SHOW` отвечает таблицей: `database_name` / `schema_name` / `table_name`.
 - Ошибки (дубль, нет папки, нет схемы, нет базы) возвращаются как PG-ошибка.
 - Команды каталога обрабатывает PG-фронтенд; Flight-путь их не исполняет
@@ -680,20 +695,21 @@ sessions:
 
 ## 12. Тесты
 
-`180 passed`:
+`190 passed`:
 
 - `tests/unit/catalog/test_metadata.py` — типы из дерева классов, roundtrip
   каталога (JSON-списки, grants, location), регрессия «save после load»,
   PRIMARY KEY, отсутствие навигационных полей в DDL;
 - `tests/unit/catalog/test_commands.py` — разбор команд каталога (включая
-  `CREATE VIEW`, `CREATE TABLE … AS SELECT`, `DROP`, `GRANT … ON SCHEMA`),
-  обычный SQL не перехватывается,
+  `CREATE VIEW`, `CREATE TABLE … AS SELECT`, `DROP`, `GRANT … ON SCHEMA`,
+  `ALTER DEFAULT PRIVILEGES`), обычный SQL не перехватывается,
   roundtrip `REGISTER TABLE`/`CREATE DATABASE` в диалекте;
 - `tests/unit/catalog/test_service.py` — создание базы/схемы, регистрация
   parquet-таблицы (колонки, пути), загрузка Arrow (`ingest`: новый файл,
   append, overwrite, отсутствующая база), параллельный ingest (манифест не
   теряет файлы), вьюхи, `DROP` (метаданные + данные), права на загрузку,
-  дубли, `SHOW`;
+  дубли, `SHOW`, права по умолчанию (применение, `REVOKE`, схема, права
+  владельца);
 - `tests/unit/catalog/test_template.py` — эталон каталога, копирование при
   старте, версия схемы;
 - `tests/unit/core/test_config.py` — дефолты, два порта, legacy `port`,
@@ -705,6 +721,8 @@ sessions:
   трогается), удаление осиротевших каталогов, полная очистка storage;
 - `tests/unit/core/test_pg_types.py` — STRUCT/MAP → JSON, вложенные MAP,
   NULL, примитивные списки → `text[]`, строковые списки без изменений;
+- `tests/unit/protocols/test_pg_default_privileges.py` — разбор
+  `mdtpdb_alter_default_privileges(...)`, владелец/схема, ошибки вида;
 - `tests/unit/protocols/test_pg_cancel.py` — разбор
   `SELECT mdtpdb_cancel('<id>')` (включая `SELECT * FROM ...`), отказ для
   прочего SQL;

@@ -150,6 +150,19 @@ class GrantMetadata(MetadataEntity):
     grantable: bool = False
 
 
+@dataclass
+class DefaultPrivilegeMetadata(MetadataEntity):
+    """Privilege applied to future objects created by `owner_oid`."""
+
+    database_oid: int
+    object_kind: str
+    subject_oid: int
+    privilege: str
+    # 0 means "all schemas in the database"; otherwise a schema oid.
+    schema_oid: int = 0
+    grantable: bool = False
+
+
 # --- data structure -------------------------------------------------------
 
 @dataclass
@@ -273,6 +286,7 @@ class Metadata:
     roles: list = field(default_factory=list)
     role_users: list = field(default_factory=list)
     grants: list = field(default_factory=list)
+    default_privileges: list = field(default_factory=list)
 
     @classmethod
     def get(cls) -> "Metadata":
@@ -353,6 +367,7 @@ class Metadata:
         self.roles = catalog.get_all(RoleMetadata)
         self.role_users = catalog.get_all(RoleUserMetadata)
         self.grants = catalog.get_all(GrantMetadata)
+        self.default_privileges = catalog.get_all(DefaultPrivilegeMetadata)
 
 
 # --- metadata exchange between processes ----------------------------------

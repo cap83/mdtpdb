@@ -23,6 +23,7 @@ import sqlglot
 from sqlglot import exp
 
 from mdtpdb.catalog.commands import (
+    AlterDefaultPrivileges,
     CommandError,
     Drop,
     parse_command,
@@ -97,6 +98,67 @@ _CANCEL_QUERY = re.compile(
 def _cancel_target(sql: str) -> str | None:
     match = _CANCEL_QUERY.match(sql)
     return match.group(1) if match else None
+
+
+# DataFusion (inside riffq) rejects ALTER DEFAULT PRIVILEGES before the host
+# sees it. This function is the PG-safe interface:
+#   SELECT mdtpdb_alter_default_privileges(
+#       'GRANT', 'TABLES', 'SELECT', 'alice', 'bob', 'public');
+_DEFAULT_PRIVILEGES_CALL = re.compile(
+    r"^\s*select\s+mdtpdb_alter_default_privileges\s*\(\s*"
+    r"'(?P<action>[^']*)'\s*,\s*"
+    r"'(?P<kind>[^']*)'\s*,\s*"
+    r"'(?P<privileges>[^']*)'\s*,\s*"
+    r"'(?P<grantee>[^']*)'"
+    r"(?:\s*,\s*'(?P<owner>[^']*)')?"
+    r"(?:\s*,\s*'(?P<schemas>[^']*)')?"
+    r"\s*\)\s*;?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _default_privileges_call(sql: str):
+    match = _DEFAULT_PRIVILEGES_CALL.match(sql)
+    if match is None:
+        return None
+
+    kind = match.group("kind").strip().upper()
+    if kind not in ("TABLES", "SCHEMAS"):
+        raise CommandError(
+            "mdtpdb_alter_default_privileges: kind must be TABLES or SCHEMAS"
+        )
+
+    action = match.group("action").strip().upper()
+    if action not in ("GRANT", "REVOKE"):
+        raise CommandError(
+            "mdtpdb_alter_default_privileges: action must be GRANT or REVOKE"
+        )
+
+    owner = (match.group("owner") or "").strip() or None
+    schemas = [
+        name.strip()
+        for name in (match.group("schemas") or "").split(",")
+        if name.strip()
+    ]
+    grantees = [
+        name.strip()
+        for name in match.group("grantee").split(",")
+        if name.strip()
+    ]
+    privileges = [
+        name.strip().upper()
+        for name in match.group("privileges").split(",")
+        if name.strip()
+    ]
+
+    return AlterDefaultPrivileges(
+        owner=owner,
+        schemas=schemas,
+        privileges=privileges,
+        object_kind="table" if kind == "TABLES" else "schema",
+        grantees=grantees,
+        revoke=action == "REVOKE",
+    )
 
 
 def _is_client_setting(sql: str) -> bool:
@@ -297,6 +359,17 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         cancel_target = _cancel_target(sql)
         if cancel_target is not None:
             self._handle_cancel(cancel_target, callback)
+            return
+
+        try:
+            default_privileges = _default_privileges_call(sql)
+        except CommandError as exc:
+            self.server.record_error()
+            callback(("ERROR", "42601", str(exc)), is_error=True)
+            return
+
+        if default_privileges is not None:
+            self._handle_default_privileges(default_privileges, callback)
             return
 
         # Request for extra resources: SET mdtpdb_memory_limit / threads.
@@ -564,6 +637,42 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             return
 
         self.send_reader(_empty_reader(), callback)
+
+    def _handle_default_privileges(self, command, callback) -> None:
+        try:
+            self.server.catalog.execute(
+                command,
+                self.database,
+                user=self.user,
+            )
+        except CatalogError as exc:
+            self.server.record_error()
+            message = str(exc)
+            if "permission denied" in message.lower():
+                code = "42501"
+            elif "does not exist" in message.lower():
+                code = "42704"
+            elif "not found" in message.lower():
+                code = "3F000"
+            else:
+                code = "XX000"
+            callback(("ERROR", code, message), is_error=True)
+            return
+        except Exception as exc:
+            self.server.record_error()
+            code, message = _split_sqlstate(_first_line(exc))
+            callback(("ERROR", code, message), is_error=True)
+            return
+
+        table = pa.table(
+            {
+                "status": ["ok"],
+                "action": ["REVOKE" if command.revoke else "GRANT"],
+                "object_kind": [command.object_kind],
+                "grantees": [", ".join(command.grantees)],
+            }
+        )
+        self.send_reader(self._arrow_reader(table), callback)
 
     def _handle_cancel(self, session_id: str, callback) -> None:
         try:

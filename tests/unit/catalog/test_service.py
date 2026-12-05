@@ -6,6 +6,7 @@ import pyarrow as pa
 import pytest
 
 from mdtpdb.catalog.commands import (
+    AlterDefaultPrivileges,
     CreateDatabase,
     CreateSchema,
     CreateView,
@@ -19,6 +20,7 @@ from mdtpdb.catalog.commands import (
 from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
 from mdtpdb.catalog.metadata import (
     DEFAULT_SCHEMA,
+    DefaultPrivilegeMetadata,
     GrantMetadata,
     Metadata,
     MetadataObject,
@@ -154,6 +156,142 @@ def test_grant_select(catalog, workdir):
     # a repeated grant does not create a duplicate
     service.execute(Grant(parts=["orders"], user="alice", privileges=["SELECT"]))
     assert len(MetadataObject.catalog.get_all(GrantMetadata)) == 1
+
+
+def test_default_privileges_apply_to_new_table(catalog, workdir):
+    service, con, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    bob = UserMetadata(name="bob")
+    alice = UserMetadata(name="alice")
+
+    service.execute(
+        AlterDefaultPrivileges(
+            owner="bob",
+            privileges=["SELECT"],
+            object_kind="table",
+            grantees=["alice"],
+        ),
+        user="bob",
+    )
+
+    folder = make_parquet(workdir)
+    service.execute(
+        RegisterTable(parts=["orders"], location=str(folder)),
+        user="bob",
+    )
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "orders")
+    grants = MetadataObject.catalog.get_all(GrantMetadata)
+
+    assert any(
+        grant.subject_oid == alice.oid
+        and grant.object_oid == table.oid
+        and grant.privilege == "SELECT"
+        for grant in grants
+    )
+    assert con.execute(
+        "select count(*) from catalog_default_privilege"
+    ).fetchone()[0] == 1
+
+
+def test_default_privileges_revoke_stops_future_grants(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    UserMetadata(name="bob")
+    UserMetadata(name="alice")
+
+    service.execute(
+        AlterDefaultPrivileges(
+            owner="bob",
+            privileges=["SELECT"],
+            object_kind="table",
+            grantees=["alice"],
+        ),
+        user="bob",
+    )
+    service.execute(
+        AlterDefaultPrivileges(
+            owner="bob",
+            privileges=["SELECT"],
+            object_kind="table",
+            grantees=["alice"],
+            revoke=True,
+        ),
+        user="bob",
+    )
+
+    before = len(MetadataObject.catalog.get_all(GrantMetadata))
+    folder = make_parquet(workdir, name="after")
+    service.execute(
+        RegisterTable(parts=["after"], location=str(folder)),
+        user="bob",
+    )
+
+    assert len(MetadataObject.catalog.get_all(GrantMetadata)) == before
+    assert MetadataObject.catalog.get_all(DefaultPrivilegeMetadata) == []
+
+
+def test_default_privileges_schema_scope(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.execute(CreateSchema(name="sales"), user="bob")
+    bob = UserMetadata(name="bob")
+    alice = UserMetadata(name="alice")
+
+    service.execute(
+        AlterDefaultPrivileges(
+            owner="bob",
+            schemas=["sales"],
+            privileges=["SELECT"],
+            object_kind="table",
+            grantees=["alice"],
+        ),
+        user="bob",
+    )
+
+    sales = make_parquet(workdir, name="sales_table")
+    service.execute(
+        RegisterTable(parts=["sales", "orders"], location=str(sales)),
+        user="bob",
+    )
+    public = make_parquet(workdir, name="public_table")
+    service.execute(
+        RegisterTable(parts=["events"], location=str(public)),
+        user="bob",
+    )
+
+    sales_table = Metadata.get().get_table("db1", "sales", "orders")
+    public_table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    grants = MetadataObject.catalog.get_all(GrantMetadata)
+
+    assert any(
+        grant.subject_oid == alice.oid
+        and grant.object_oid == sales_table.oid
+        for grant in grants
+    )
+    assert not any(
+        grant.subject_oid == alice.oid
+        and grant.object_oid == public_table.oid
+        for grant in grants
+    )
+
+
+def test_default_privileges_require_owner_or_superuser(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    UserMetadata(name="bob")
+    UserMetadata(name="alice")
+
+    with pytest.raises(CatalogError):
+        service.execute(
+            AlterDefaultPrivileges(
+                owner="bob",
+                privileges=["SELECT"],
+                object_kind="table",
+                grantees=["alice"],
+            ),
+            user="alice",
+        )
 
 
 def test_grant_unknown_user(catalog, workdir):

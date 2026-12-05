@@ -279,6 +279,35 @@ CREATE TABLE events_archive AS SELECT * FROM tmp;
 - `do_put` → `INSERT`/`CREATE`; `DROP` → `DELETE`; `CREATE VIEW` → `CREATE`;
   ручная компактизация → суперпользователь.
 
+### Права по умолчанию
+
+Как в PostgreSQL, права можно выдать заранее — для объектов, которые появятся
+позже.
+
+> **Важно:** riffq/DataFusion не пропускает `ALTER DEFAULT PRIVILEGES` до
+> MDTPDB, поэтому на PG-порту используется функция-команда:
+>
+> ```sql
+> SELECT mdtpdb_alter_default_privileges(
+>     'GRANT', 'TABLES', 'SELECT', 'alice', 'bob', 'public');
+> ```
+>
+> Аргументы: действие (`GRANT`/`REVOKE`), вид (`TABLES`/`SCHEMAS`), права
+> через запятую, получатель, владелец объектов (пустая строка — текущий
+> пользователь), схема (пустая строка — все схемы текущей базы).
+
+После этого каждая новая таблица или вьюха, созданная `bob` в `public`,
+получит грант `SELECT` для `alice`. Уже существующие объекты не меняются.
+
+- `FOR ROLE <кто>` — чьи будущие объекты; без него — текущий пользователь.
+  Менять может сам владелец или суперпользователь.
+- `IN SCHEMA <схема>` — только эта схема; без него — все схемы текущей базы.
+- `ON TABLES` — будущие таблицы и вьюхи; `ON SCHEMAS` — будущие схемы.
+- Права: для `TABLES` — `SELECT`, `INSERT`, `DELETE`, `ALL`; для `SCHEMAS` —
+  `USAGE`, `CREATE`, `ALL`.
+- `REVOKE ... FROM ...` удаляет шаблон; уже выданные гранты остаются.
+- Шаблоны хранятся в каталоге и переживают рестарт.
+
 ## 8. Вьюхи
 
 `CREATE VIEW` сохраняет SQL в каталоге. При запросе вьюха подставляется
@@ -752,6 +781,36 @@ everything inside.
 - if a user has no grants at all, access is open (transition mode);
 - `do_put` → `INSERT`/`CREATE`; `DROP` → `DELETE`; `CREATE VIEW` → `CREATE`;
   manual compaction → superuser only.
+
+### Default privileges
+
+As in PostgreSQL, privileges can be defined in advance for objects that do not
+exist yet.
+
+> **Important:** riffq/DataFusion rejects `ALTER DEFAULT PRIVILEGES` before it
+> reaches MDTPDB, so the PG port uses a function command:
+>
+> ```sql
+> SELECT mdtpdb_alter_default_privileges(
+>     'GRANT', 'TABLES', 'SELECT', 'alice', 'bob', 'public');
+> ```
+>
+> Arguments: action (`GRANT`/`REVOKE`), kind (`TABLES`/`SCHEMAS`),
+> comma-separated privileges, grantee, object owner (empty string — current
+> user), schema (empty string — all schemas of the current database).
+
+Every new table or view created by `bob` in `public` then gets a `SELECT` grant
+for `alice`. Existing objects are not changed.
+
+- `FOR ROLE <who>` — whose future objects; without it, the current user.
+  The owner or a superuser may change it.
+- `IN SCHEMA <schema>` — only that schema; without it, all schemas of the
+  current database.
+- `ON TABLES` — future tables and views; `ON SCHEMAS` — future schemas.
+- Privileges: `TABLES` — `SELECT`, `INSERT`, `DELETE`, `ALL`; `SCHEMAS` —
+  `USAGE`, `CREATE`, `ALL`.
+- `REVOKE ... FROM ...` removes the template; grants already issued stay.
+- Templates are stored in the catalog and survive restarts.
 
 ## 8. Views
 

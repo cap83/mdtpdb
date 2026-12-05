@@ -12,6 +12,9 @@ Supported syntax:
     REGISTER TABLE  <name> | <schema>.<name> | <db>.<schema>.<name>
                     FROM '<folder>' [TAGS ('a', 'b')]
     SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
+    GRANT <priv> ON [TABLE|SCHEMA|DATABASE] <object> TO <user>
+    ALTER DEFAULT PRIVILEGES [FOR ROLE <owner>] [IN SCHEMA <schema>]
+        GRANT|REVOKE <priv> ON TABLES|SCHEMAS TO|FROM <user>
 """
 
 import re
@@ -82,6 +85,17 @@ class Grant:
 
 
 @dataclass
+class AlterDefaultPrivileges:
+    owner: Optional[str] = None
+    schemas: list[str] = field(default_factory=list)
+    privileges: list[str] = field(default_factory=list)
+    object_kind: str = "table"
+    grantees: list[str] = field(default_factory=list)
+    revoke: bool = False
+    grantable: bool = False
+
+
+@dataclass
 class ShowDatabases:
     pass
 
@@ -103,6 +117,7 @@ CatalogCommand = Union[
     RegisterTable,
     Drop,
     Grant,
+    AlterDefaultPrivileges,
     ShowDatabases,
     ShowSchemas,
     ShowTables,
@@ -110,6 +125,59 @@ CatalogCommand = Union[
 
 _REGISTER = re.compile(r"^register\b", re.IGNORECASE)
 _CATALOG_CREATE = re.compile(r"^create\s+(database|schema)\b", re.IGNORECASE)
+_DEFAULT_PRIVILEGES = re.compile(
+    r"^\s*alter\s+default\s+privileges\b",
+    re.IGNORECASE,
+)
+_DEFAULT_PRIVILEGES_SYNTAX = re.compile(
+    r"""^\s*alter\s+default\s+privileges
+    (?:\s+for\s+(?:role|user)\s+(?P<owner>"[^"]+"|\w+))?
+    (?:\s+in\s+schema\s+
+        (?P<schemas>"[^"]+"|\w+(?:\s*,\s*(?:"[^"]+"|\w+))*))?
+    \s+(?P<action>grant|revoke)\s+
+    (?P<privileges>[a-z\s,]+?)\s+on\s+(?P<kind>tables|schemas)\s+
+    (?:to|from)\s+(?:(?:role|user)\s+)?
+    (?P<grantees>"[^"]+"|\w+(?:\s*,\s*(?:"[^"]+"|\w+))*)
+    (?P<with_option>\s+with\s+grant\s+option)?
+    \s*$""",
+    re.IGNORECASE | re.VERBOSE,
+)
+
+
+def _names(raw: str) -> list[str]:
+    return [
+        name.strip().strip('"')
+        for name in raw.split(",")
+        if name.strip()
+    ]
+
+
+def _default_privileges(sql: str) -> AlterDefaultPrivileges:
+    match = _DEFAULT_PRIVILEGES_SYNTAX.match(sql.strip().rstrip(";"))
+    if match is None:
+        raise CommandError(
+            "ALTER DEFAULT PRIVILEGES syntax: ALTER DEFAULT PRIVILEGES "
+            "[FOR ROLE <owner>] [IN SCHEMA <schema>] GRANT|REVOKE <priv> "
+            "ON TABLES|SCHEMAS TO|FROM <user>"
+        )
+
+    kind = match.group("kind").lower()
+    return AlterDefaultPrivileges(
+        owner=(
+            match.group("owner").strip('"')
+            if match.group("owner")
+            else None
+        ),
+        schemas=_names(match.group("schemas") or ""),
+        privileges=[
+            privilege.upper()
+            for privilege in _names(match.group("privileges"))
+        ],
+        object_kind="table" if kind == "tables" else "schema",
+        grantees=_names(match.group("grantees")),
+        revoke=match.group("action").lower() == "revoke",
+        grantable=bool(match.group("with_option")),
+    )
 
 
 def _create_name(expression: exp.Create) -> str:
@@ -278,6 +346,9 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
     text = sql.strip().rstrip(";").strip()
     if not text:
         return None
+
+    if _DEFAULT_PRIVILEGES.match(text):
+        return _default_privileges(text)
 
     try:
         expression = sqlglot.parse_one(text, read=MdtpDuckDB)

@@ -148,6 +148,7 @@ Flight-канал их не знает и отклоняет как неподд
 | `DROP TABLE [IF EXISTS] <имя>` | Удаляет таблицу каталога и её запись | `DELETE`; файлы управляемой таблицы удаляются, внешняя папка — нет |
 | `DROP VIEW [IF EXISTS] <имя>` | Удаляет вьюху | `DELETE` |
 | `GRANT <права> ON [TABLE\|SCHEMA\|DATABASE] <объект> TO <пользователь>` | Выдаёт права | `SELECT`, `INSERT`, `CREATE`, `DELETE`, `CONNECT`, `ALL`; грант на предка действует на вложенное |
+| `SELECT mdtpdb_alter_default_privileges('<действие>', '<вид>', '<права>', '<получатель>'[, '<владелец>'[, '<схема>']])` | Шаблон прав для будущих объектов (таблицы/вьюхи или схемы) | `TABLES`: `SELECT`, `INSERT`, `DELETE`, `ALL`; `SCHEMAS`: `USAGE`, `CREATE`, `ALL`; меняет владелец или суперпользователь; существующие объекты не меняются. Синтаксис `ALTER DEFAULT PRIVILEGES` отклоняется DataFusion до MDTPDB |
 | `SHOW DATABASES` | Список баз | Колонка `database_name` |
 | `SHOW SCHEMAS` | Схемы текущей базы | Колонка `schema_name` |
 | `SHOW TABLES` | Таблицы схемы по умолчанию (`public`) | Колонка `table_name`; вьюх и временных таблиц в списке нет |
