@@ -58,9 +58,10 @@ executable for session workers and argparse rejects the internal
 - keeps `data\` and the edited config on uninstall;
 - starts the server after installation (optional checkbox).
 
-The default ports are `5432` (PostgreSQL) and `8815` (Flight). Edit
-`config\server.yaml` before starting if they are busy; the data directory is
-`data\` inside the installation folder.
+The default ports are `5432` (PostgreSQL), `8815` (Flight) and `9090`
+(metrics on `127.0.0.1`). Edit `config\server.yaml` before starting if they are
+busy; the data directory is `data\` inside the installation folder. Metrics are
+loopback-only, so the per-user installer does not add a firewall rule for them.
 
 ## All-users installer
 
@@ -75,10 +76,11 @@ Requires administrator rights (UAC). It:
 - installs **NSSM** (`nssm.exe`, public domain) and registers the `MDTPDB`
   Windows service with automatic startup as LocalSystem;
 - adds inbound Windows Firewall rules `MDTPDB PostgreSQL` and `MDTPDB Flight`
-  for the selected ports (removed on uninstall);
-- shows a **Server ports** wizard page (defaults `5432` and `8815`, prefilled
-  from an existing config on upgrade); the chosen ports are written to
-  `server.yaml`;
+  for the selected ports (removed on uninstall); metrics stay on loopback and
+  get no inbound rule;
+- shows a **Server ports** wizard page (defaults `5432`, `8815` and metrics
+  `9090`, prefilled from an existing config on upgrade); the chosen ports are
+  written to `server.yaml`;
 - starts the service after installation; if ports are busy, setup reports it
   and the files remain installed;
 - on uninstall stops and removes the service and firewall rules, but keeps
@@ -88,7 +90,7 @@ For unattended installation the ports can be passed explicitly:
 
 ```powershell
 MDTPDB-AllUsers-Setup-0.0.5.exe /VERYSILENT /SUPPRESSMSGBOXES `
-    /PGPORT=55432 /FLIGHTPORT=58815
+    /PGPORT=55432 /FLIGHTPORT=58815 /METRICSPORT=9090
 ```
 
 Service management:

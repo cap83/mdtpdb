@@ -38,13 +38,15 @@ both the server and the tests write only to their own directories.
 ```bash
 docker run -d --name mdtpdb \
   --shm-size=1g \
-  -p 5432:5432 -p 8815:8815 \
+  -p 5432:5432 -p 8815:8815 -p 127.0.0.1:9090:9090 \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
   mdtpdb:dev
 ```
 
-Ports: `5432` — PostgreSQL wire, `8815` — Arrow Flight. The catalog and data
+Ports: `5432` — PostgreSQL wire, `8815` — Arrow Flight, `9090` — metrics
+(loopback by default). The catalog and data
 live in the `/app/data` volume (`data/system.db`, database directories). The volume is created with
 the owner `mdtpdb`, so the container does not require root.
 
@@ -72,7 +74,7 @@ In `docker-compose.yml`:
 - `shm_size: "1gb"` — **mandatory**: a session reserves 4 slots × 8 MiB
   of shared memory, while Docker by default provides 64 MiB; without this the second
   session crashes;
-- ports `55432`/`58815` on the host (to avoid a conflict with a local
+- ports `55432`/`58815`/`9090` on the host (to avoid a conflict with a local
   PostgreSQL), standard ones inside;
 - the `mdtpdb-data` volume for the catalog and parquet;
 - `restart: unless-stopped` and a healthcheck.

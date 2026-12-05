@@ -52,7 +52,7 @@ Name: "{commonprograms}\MDTPDB\Uninstall MDTPDB"; Filename: "{uninstallexe}"
 [Code]
 var
   PortsPage: TInputQueryWizardPage;
-  PgPort, FlightPort: Integer;
+  PgPort, FlightPort, MetricsPort: Integer;
 
 function GetParamValue(const Name: String): String;
 var
@@ -75,16 +75,26 @@ procedure ReadConfigPorts(const ConfigPath: String);
 var
   Lines: TArrayOfString;
   I: Integer;
-  Line: String;
+  Line, Raw: String;
+  InMetrics: Boolean;
 begin
   if not FileExists(ConfigPath) then
     Exit;
   if not LoadStringsFromFile(ConfigPath, Lines) then
     Exit;
 
+  InMetrics := False;
   for I := 0 to GetArrayLength(Lines) - 1 do
   begin
-    Line := Trim(Lines[I]);
+    Raw := Lines[I];
+    Line := Trim(Raw);
+
+    if Line = 'metrics:' then
+      InMetrics := True
+    else if InMetrics and (Raw <> '') and (Raw[1] <> ' ') and
+            (Raw[1] <> #9) and (Raw[1] <> '#') then
+      InMetrics := False;
+
     if Pos('pg_port:', Line) = 1 then
       PgPort := StrToIntDef(
         Trim(Copy(Line, Length('pg_port:') + 1, Length(Line))),
@@ -92,16 +102,33 @@ begin
     else if Pos('flight_port:', Line) = 1 then
       FlightPort := StrToIntDef(
         Trim(Copy(Line, Length('flight_port:') + 1, Length(Line))),
-        FlightPort);
+        FlightPort)
+    else if InMetrics and (Pos('port:', Line) = 1) then
+      MetricsPort := StrToIntDef(
+        Trim(Copy(Line, Length('port:') + 1, Length(Line))),
+        MetricsPort);
   end;
+end;
+
+procedure InsertLine(var Lines: TArrayOfString; Index: Integer;
+                     const Value: String);
+var
+  I: Integer;
+begin
+  SetArrayLength(Lines, GetArrayLength(Lines) + 1);
+  for I := GetArrayLength(Lines) - 1 downto Index + 1 do
+    Lines[I] := Lines[I - 1];
+  Lines[Index] := Value;
 end;
 
 procedure UpdateConfigPorts(const ConfigPath: String);
 var
   Lines: TArrayOfString;
   I: Integer;
-  Line: String;
-  FoundPg, FoundFlight: Boolean;
+  Line, Raw: String;
+  FoundPg, FoundFlight, FoundMetrics, FoundMetricsPort: Boolean;
+  MetricsLine: Integer;
+  InMetrics: Boolean;
 begin
   if not FileExists(ConfigPath) then
   begin
@@ -122,9 +149,26 @@ begin
 
   FoundPg := False;
   FoundFlight := False;
+  FoundMetrics := False;
+  FoundMetricsPort := False;
+  MetricsLine := -1;
+  InMetrics := False;
+
   for I := 0 to GetArrayLength(Lines) - 1 do
   begin
-    Line := Trim(Lines[I]);
+    Raw := Lines[I];
+    Line := Trim(Raw);
+
+    if Line = 'metrics:' then
+    begin
+      InMetrics := True;
+      FoundMetrics := True;
+      MetricsLine := I;
+    end
+    else if InMetrics and (Raw <> '') and (Raw[1] <> ' ') and
+            (Raw[1] <> #9) and (Raw[1] <> '#') then
+      InMetrics := False;
+
     if Pos('pg_port:', Line) = 1 then
     begin
       Lines[I] := 'pg_port: ' + IntToStr(PgPort);
@@ -134,6 +178,11 @@ begin
     begin
       Lines[I] := 'flight_port: ' + IntToStr(FlightPort);
       FoundFlight := True;
+    end
+    else if InMetrics and (Pos('port:', Line) = 1) then
+    begin
+      Lines[I] := '  port: ' + IntToStr(MetricsPort);
+      FoundMetricsPort := True;
     end;
   end;
 
@@ -146,6 +195,21 @@ begin
   begin
     SetArrayLength(Lines, GetArrayLength(Lines) + 1);
     Lines[GetArrayLength(Lines) - 1] := 'flight_port: ' + IntToStr(FlightPort);
+  end;
+
+  if not FoundMetricsPort then
+  begin
+    if FoundMetrics then
+      InsertLine(Lines, MetricsLine + 1, '  port: ' + IntToStr(MetricsPort))
+    else
+    begin
+      SetArrayLength(Lines, GetArrayLength(Lines) + 4);
+      Lines[GetArrayLength(Lines) - 4] := 'metrics:';
+      Lines[GetArrayLength(Lines) - 3] := '  enabled: true';
+      Lines[GetArrayLength(Lines) - 2] := '  host: 127.0.0.1';
+      Lines[GetArrayLength(Lines) - 1] :=
+        '  port: ' + IntToStr(MetricsPort);
+    end;
   end;
 
   if not SaveStringsToFile(ConfigPath, Lines, False) then
@@ -216,6 +280,7 @@ var
 begin
   PgPort := 5432;
   FlightPort := 8815;
+  MetricsPort := 9090;
 
   ConfigPath := ExpandConstant('{commonappdata}\MDTPDB\server.yaml');
   ReadConfigPorts(ConfigPath);
@@ -226,22 +291,27 @@ begin
   Value := GetParamValue('/FLIGHTPORT');
   if Value <> '' then
     FlightPort := StrToIntDef(Value, FlightPort);
+  Value := GetParamValue('/METRICSPORT');
+  if Value <> '' then
+    MetricsPort := StrToIntDef(Value, MetricsPort);
 
   PortsPage := CreateInputQueryPage(
     wpSelectDir,
     'Server ports',
     'Which ports should MDTPDB listen on?',
-    'The installer updates server.yaml and opens these TCP ports in Windows Firewall.'
+    'The installer updates server.yaml and opens PostgreSQL/Flight ports in Windows Firewall. Metrics stay on localhost.'
   );
   PortsPage.Add('PostgreSQL port:', False);
   PortsPage.Add('Flight port:', False);
+  PortsPage.Add('Metrics port (localhost):', False);
   PortsPage.Values[0] := IntToStr(PgPort);
   PortsPage.Values[1] := IntToStr(FlightPort);
+  PortsPage.Values[2] := IntToStr(MetricsPort);
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
-  Pg, Flight: Integer;
+  Pg, Flight, Metrics: Integer;
 begin
   Result := True;
   if CurPageID <> PortsPage.ID then
@@ -249,6 +319,7 @@ begin
 
   Pg := StrToIntDef(Trim(PortsPage.Values[0]), -1);
   Flight := StrToIntDef(Trim(PortsPage.Values[1]), -1);
+  Metrics := StrToIntDef(Trim(PortsPage.Values[2]), -1);
 
   if (Pg < 1) or (Pg > 65535) then
   begin
@@ -264,15 +335,24 @@ begin
     Exit;
   end;
 
-  if Pg = Flight then
+  if (Metrics < 1) or (Metrics > 65535) then
   begin
-    MsgBox('PostgreSQL and Flight ports must be different.', mbError, MB_OK);
+    MsgBox('Metrics port must be between 1 and 65535.', mbError, MB_OK);
+    Result := False;
+    Exit;
+  end;
+
+  if (Pg = Flight) or (Pg = Metrics) or (Flight = Metrics) then
+  begin
+    MsgBox('PostgreSQL, Flight and Metrics ports must be different.',
+           mbError, MB_OK);
     Result := False;
     Exit;
   end;
 
   PgPort := Pg;
   FlightPort := Flight;
+  MetricsPort := Metrics;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

@@ -174,7 +174,11 @@ Download the installers from
 - [MDTPDB-AllUsers-Setup-0.0.5.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.5/MDTPDB-AllUsers-Setup-0.0.5.exe)
   — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
 
-After installation the server listens on PostgreSQL `5432` and Flight `8815`.
+After installation the server listens on PostgreSQL `5432`, Flight `8815` and
+metrics on `127.0.0.1:9090` (HTTP; HTTPS when TLS is configured). The all-users
+installer can change the metrics port; metrics stay on loopback and are not
+opened in Windows Firewall. The per-user installer uses the config default
+`9090`; edit `config\server.yaml` if that port is busy.
 
 ### From source
 

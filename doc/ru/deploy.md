@@ -38,13 +38,15 @@ docker run --rm mdtpdb:dev python -m pytest tests -q
 ```bash
 docker run -d --name mdtpdb \
   --shm-size=1g \
-  -p 5432:5432 -p 8815:8815 \
+  -p 5432:5432 -p 8815:8815 -p 127.0.0.1:9090:9090 \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
   mdtpdb:dev
 ```
 
-Порты: `5432` — PostgreSQL wire, `8815` — Arrow Flight. Каталог и данные
+Порты: `5432` — PostgreSQL wire, `8815` — Arrow Flight, `9090` — метрики
+(по умолчанию loopback). Каталог и данные
 живут в томе `/app/data` (`data/system.db`, папки баз). Том создаётся с
 владельцем `mdtpdb`, поэтому контейнер не требует root.
 
@@ -72,7 +74,7 @@ docker compose down
 - `shm_size: "1gb"` — **обязательно**: сессия резервирует 4 слота × 8 MiB
   разделяемой памяти, а Docker по умолчанию даёт 64 MiB; без этого вторая
   сессия падает;
-- порты `55432`/`58815` на хосте (чтобы не конфликтовать с локальным
+- порты `55432`/`58815`/`9090` на хосте (чтобы не конфликтовать с локальным
   PostgreSQL), внутри — стандартные;
 - том `mdtpdb-data` для каталога и parquet;
 - `restart: unless-stopped` и healthcheck.
