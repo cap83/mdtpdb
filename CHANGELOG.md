@@ -15,6 +15,8 @@ Notable changes in each released version. The same notes are published on the
 - Per-session Flight tokens; the session UUID alone is no longer enough.
 - Optional bearer token for the metrics endpoint.
 - Read-only S3/MinIO external tables via DuckDB `httpfs`.
+- SQL-scope-aware CTE resolution: nested, recursive, shadowing and correlated
+  CTEs no longer resolve to catalog tables by mistake.
 - Metrics, security and S3 documentation in English and Russian.
 
 ## [0.0.4] — 2026-12-05

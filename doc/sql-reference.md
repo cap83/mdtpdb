@@ -70,7 +70,7 @@ What follows from this:
 | 4 | `ATTACH`, `COPY`, `INSTALL`, `LOAD` are forbidden | 2.2 |
 | 5 | There are no transactions: `BEGIN`/`COMMIT`/`ROLLBACK` on the PG port are no-ops | 5.1 |
 | 6 | `SET search_path` does not affect catalog schema selection | 5.1 |
-| 7 | The query is reassembled by sqlglot: some syntax is lost (`EXPLAIN`, `TABLESAMPLE`, CTE) | 2.4 |
+| 7 | The query is reassembled by sqlglot: some syntax is lost (`EXPLAIN`, `TABLESAMPLE`) | 2.4 |
 | 8 | `TIME`/`INTERVAL` are lost on the Arrow → PostgreSQL path; `STRUCT`/`MAP` are returned as JSON text, `LIST` — as `text[]` | 3.4 |
 | 9 | User-defined functions and macros cannot be created | 4.5 |
 
@@ -102,7 +102,7 @@ parses `CREATE`/`DROP`/DML. Everything else is rejected with SQLSTATE `0A000`.
 | `SELECT` | `SELECT region, sum(amount) FROM events GROUP BY region` | Full DuckDB SELECT: `WHERE`, `GROUP BY`, `HAVING`, `QUALIFY`, `WINDOW`, `ORDER BY`, `LIMIT/OFFSET`, JOIN, subqueries, `PIVOT`/`UNPIVOT`, `FROM t` without `SELECT`. Catalog tables are rewritten |
 | `UNION` / `INTERSECT` / `EXCEPT` | `SELECT 1 UNION ALL SELECT 2` | Top-level `UNION` is allowed; the branches are rewritten as usual |
 | Subquery in `FROM`, `VALUES` | `SELECT * FROM (VALUES (1),(2)) v(x)` | Works |
-| `WITH` (CTE) | `WITH x AS (SELECT 1) SELECT * FROM x` | ⚠️ Formally passes, in fact does not work — see 2.4 |
+| `WITH` (CTE) | `WITH x AS (SELECT 1) SELECT * FROM x` | Supported; CTE names are SQL-scope aware and shadow catalog tables — see 2.1.1 |
 | `CREATE TEMP TABLE … AS SELECT` | `CREATE TEMP TABLE top AS SELECT * FROM events` | The sources are rewritten, the target is not. `CREATE TEMP TABLE t (a INT)` is also allowed |
 | `CREATE [OR REPLACE] TABLE … AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | The session writes parquet via `COPY`, the parent registers the table; `CREATE` on the schema is required. `IF NOT EXISTS` — no-op, `OR REPLACE` — replacement, a repeated name — `42P07` |
 | `INSERT` | `INSERT INTO top SELECT * FROM events` | Temporary table only |
@@ -115,6 +115,34 @@ parses `CREATE`/`DROP`/DML. Everything else is rejected with SQLSTATE `0A000`.
 | `SELECT mdtpdb_alter_default_privileges(…)` | `SELECT mdtpdb_alter_default_privileges('GRANT','TABLES','SELECT','alice')` | The standard default-privileges command, see 2.3.1 |
 | `SELECT mdtpdb_query('<sql>')` | `SELECT * FROM mdtpdb_query('SELECT … ASOF JOIN …')` | Executes the inner SQL in the session, bypassing DataFusion; rewrite and privileges still apply; see 2.3.2 |
 | Catalog commands | `CREATE DATABASE`, `GRANT`, … | See 2.3 |
+
+### 2.1.1. CTE name resolution
+
+CTE names are resolved with SQL scopes. A CTE shadows a catalog table only in
+the scope where it is visible; references outside that scope still go to the
+catalog.
+
+```sql
+-- orders is the CTE, not the catalog table
+WITH orders AS (SELECT * FROM archived_orders)
+SELECT * FROM orders;
+
+-- the CTE body still rewrites its physical source
+WITH recent AS (SELECT * FROM orders WHERE amount > 100)
+SELECT * FROM recent;
+```
+
+Covered cases:
+
+- **Nested CTE**: an inner `WITH orders AS (...)` shadows an outer CTE with the
+  same name only inside its subquery.
+- **Recursive CTE**: `WITH RECURSIVE t AS (... FROM t ...)` does not resolve the
+  self-reference as a catalog table.
+- **Same name in different scopes**: each subquery resolves its own CTE.
+- **CTE with a physical table name**: the CTE wins inside its scope; a
+  same-named physical table outside is still read from the catalog.
+- **Correlated subqueries**: inherited CTE names are recognized in the
+  subquery; physical tables are rewritten normally.
 
 ### 2.2. Forbidden statements
 
@@ -223,11 +251,11 @@ do anything.
 
 ### 2.4. Nuances and known defects
 
-1. **CTE does not work.** sqlglot sees a table `x` in `WITH x AS (…) SELECT * FROM x`
-   and tries to find it in the catalog. If the name is absent — the error
-   `42P01: relation "public.x" does not exist`; if the name matches a catalog
-   table — that table will be silently substituted instead of the CTE (wrong result).
-   Use the subquery `SELECT * FROM (SELECT …) x` or a temporary table.
+1. **CTE names are scope-aware.** A CTE shadows a catalog table only inside its
+   SQL scope; nested CTEs, recursive CTEs, same-name CTEs in different scopes
+   and correlated subqueries are resolved by `sqlglot.optimizer.scope`. A
+   physical table with the same name outside the CTE scope still reads the
+   catalog. See 2.1.1.
 2. **`EXPLAIN` does not work**, although it is listed among the allowed nodes:
    sqlglot 30.12 parses it as `Command`, and the rewrite responds with `0A000`.
    Look at the query schema via `DESCRIBE`, and at the settings — via
@@ -546,7 +574,7 @@ an unfamiliar function name no longer pulls an extension from disk or from the n
 | `USE` | Not allowed | Same: connection parameters or fully qualified names |
 | `EXPLAIN` | sqlglot parses it as `Command` | `DESCRIBE`; the plan — outside MDTPDB |
 | `DROP` of a temporary table | Intercepted by the catalog command | A temporary table lives until the end of the session; create it anew in a new session |
-| CTE | The rewrite confuses the CTE name with a catalog table | Subquery or temporary table |
+| CTE | Resolved by SQL scope; no workaround needed | — |
 | `SHOW ALL` | Internal error `XX000` | `SELECT * FROM duckdb_settings()` |
 | `PRAGMA table_info('…')` | Looks into the session's DuckDB catalog and fails with "Table with name … does not exist" | `DESCRIBE <table>` |
 | Direct file reading | `FORBIDDEN_FUNCTIONS` + `42501` | `CREATE EXTERNAL TABLE` or Flight `do_put` |

@@ -25,6 +25,7 @@ from dataclasses import dataclass
 import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
+from sqlglot.optimizer.scope import traverse_scope
 
 from mdtpdb.catalog.metadata import (
     DEFAULT_SCHEMA,
@@ -529,9 +530,51 @@ def _is_target_table(table: exp.Table) -> bool:
     return isinstance(parent, _TARGET_TYPES) and parent.this is node
 
 
+def _cte_names(scope) -> set[str]:
+    return {
+        str(name).lower()
+        for name in getattr(scope, "cte_sources", {})
+    }
+
+
+def _is_cte_reference(table: exp.Table, cte_names: set[str]) -> bool:
+    """True for a single-part table reference resolved to a CTE."""
+    if table.args.get("db") is not None or table.args.get("catalog") is not None:
+        return False
+    return table.name.lower() in cte_names
+
+
 def _rewrite_tables(expression: exp.Expression, resolver: TableResolver) -> None:
+    # CTE names are SQL-scoped: a CTE shadows a catalog table only inside the
+    # query/subquery where it is visible. sqlglot's scopes give us exactly that
+    # visibility, including nested, recursive and correlated subqueries.
+    try:
+        scopes = traverse_scope(expression)
+    except Exception:
+        scopes = []
+
+    if scopes:
+        seen: set[int] = set()
+        for scope in scopes:
+            cte_names = _cte_names(scope)
+            for table in list(scope.tables):
+                if id(table) in seen:
+                    continue
+                seen.add(id(table))
+
+                # Do not rewrite the target of DDL/DML.
+                if _is_target_table(table):
+                    continue
+                if _is_cte_reference(table, cte_names):
+                    continue
+
+                replacement = resolver.resolve(table)
+                if replacement is not None:
+                    table.replace(replacement)
+        return
+
+    # Fallback for statements that sqlglot's scope builder does not cover.
     for table in list(expression.find_all(exp.Table)):
-        # Do not rewrite the target of DDL/DML (CREATE TABLE x, INSERT INTO x...).
         if _is_target_table(table):
             continue
 

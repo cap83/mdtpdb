@@ -69,7 +69,7 @@ DuckDB 1.5.4 ──► Arrow (`to_arrow_reader`) ──► riffq ──► Postg
 | 4 | `ATTACH`, `COPY`, `INSTALL`, `LOAD` запрещены | 2.2 |
 | 5 | Транзакций нет: `BEGIN`/`COMMIT`/`ROLLBACK` на PG-порту — no-op | 5.1 |
 | 6 | `SET search_path` не влияет на выбор схемы каталога | 5.1 |
-| 7 | Запрос пересобирается sqlglot: часть синтаксиса теряется (`EXPLAIN`, `TABLESAMPLE`, CTE) | 2.4 |
+| 7 | Запрос пересобирается sqlglot: часть синтаксиса теряется (`EXPLAIN`, `TABLESAMPLE`) | 2.4 |
 | 8 | `TIME`/`INTERVAL` теряются на пути Arrow → PostgreSQL; `STRUCT`/`MAP` отдаются JSON-текстом, `LIST` — `text[]` | 3.4 |
 | 9 | Пользовательские функции и макросы создать нельзя | 4.5 |
 
@@ -101,7 +101,7 @@ sqlglot с белым списком (`SELECT`, `UNION`, `SHOW`, `DESCRIBE`, `EX
 | `SELECT` | `SELECT region, sum(amount) FROM events GROUP BY region` | Полный SELECT DuckDB: `WHERE`, `GROUP BY`, `HAVING`, `QUALIFY`, `WINDOW`, `ORDER BY`, `LIMIT/OFFSET`, JOIN, подзапросы, `PIVOT`/`UNPIVOT`, `FROM t` без `SELECT`. Таблицы каталога переписываются |
 | `UNION` / `INTERSECT` / `EXCEPT` | `SELECT 1 UNION ALL SELECT 2` | Верхнеуровневый `UNION` разрешён; ветви переписываются как обычно |
 | Подзапрос в `FROM`, `VALUES` | `SELECT * FROM (VALUES (1),(2)) v(x)` | Работает |
-| `WITH` (CTE) | `WITH x AS (SELECT 1) SELECT * FROM x` | ⚠️ Формально проходит, фактически не работает — см. 2.4 |
+| `WITH` (CTE) | `WITH x AS (SELECT 1) SELECT * FROM x` | Поддерживается; имена CTE учитывают SQL scope и перекрывают таблицы каталога — см. 2.1.1 |
 | `CREATE TEMP TABLE … AS SELECT` | `CREATE TEMP TABLE top AS SELECT * FROM events` | Источники переписываются, цель — нет. Допустим и `CREATE TEMP TABLE t (a INT)` |
 | `CREATE [OR REPLACE] TABLE … AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Сессия пишет parquet через `COPY`, родитель регистрирует таблицу; нужен `CREATE` на схему. `IF NOT EXISTS` — no-op, `OR REPLACE` — замена, повтор имени — `42P07` |
 | `INSERT` | `INSERT INTO top SELECT * FROM events` | Только во временную таблицу |
@@ -114,6 +114,33 @@ sqlglot с белым списком (`SELECT`, `UNION`, `SHOW`, `DESCRIBE`, `EX
 | `SELECT mdtpdb_alter_default_privileges(…)` | `SELECT mdtpdb_alter_default_privileges('GRANT','TABLES','SELECT','alice')` | Штатная команда прав по умолчанию, см. 2.3.1 |
 | `SELECT mdtpdb_query('<sql>')` | `SELECT * FROM mdtpdb_query('SELECT … ASOF JOIN …')` | Исполняет внутренний SQL в сессии в обход DataFusion; rewrite и права всё равно применяются, см. 2.3.2 |
 | Команды каталога | `CREATE DATABASE`, `GRANT`, … | См. 2.3 |
+
+### 2.1.1. Разрешение имён CTE
+
+Имена CTE разрешаются с учётом SQL scope. CTE перекрывает таблицу каталога
+только там, где он виден; ссылки вне этого scope по-прежнему идут в каталог.
+
+```sql
+-- orders — это CTE, а не таблица каталога
+WITH orders AS (SELECT * FROM archived_orders)
+SELECT * FROM orders;
+
+-- тело CTE всё равно переписывает свой физический источник
+WITH recent AS (SELECT * FROM orders WHERE amount > 100)
+SELECT * FROM recent;
+```
+
+Покрытые случаи:
+
+- **Вложенные CTE**: внутренний `WITH orders AS (...)` перекрывает внешний CTE
+  с тем же именем только внутри своего подзапроса.
+- **Recursive CTE**: `WITH RECURSIVE t AS (... FROM t ...)` не разрешает
+  self-reference как таблицу каталога.
+- **Одинаковые имена в разных scope**: каждый подзапрос разрешает свой CTE.
+- **CTE с именем физической таблицы**: внутри scope побеждает CTE; одноимённая
+  физическая таблица снаружи по-прежнему читается из каталога.
+- **Correlated subqueries**: унаследованные имена CTE распознаются в
+  подзапросе; физические таблицы переписываются как обычно.
 
 ### 2.2. Запрещённые операторы
 
@@ -221,11 +248,11 @@ SELECT * FROM mdtpdb_query(
 
 ### 2.4. Нюансы и известные дефекты
 
-1. **CTE не работает.** SQLglot видит в `WITH x AS (…) SELECT * FROM x`
-   таблицу `x` и пытается найти её в каталоге. Если имени нет — ошибка
-   `42P01: relation "public.x" does not exist`; если имя совпадает с таблицей
-   каталога — вместо CTE молча подставится эта таблица (неверный результат).
-   Используйте подзапрос `SELECT * FROM (SELECT …) x` или временную таблицу.
+1. **Имена CTE учитывают scope.** CTE перекрывает таблицу каталога только в
+   своём SQL scope; вложенные CTE, recursive CTE, одинаковые имена в разных
+   scope и correlated subqueries разрешаются через
+   `sqlglot.optimizer.scope`. Физическая таблица с тем же именем вне scope CTE
+   по-прежнему читается из каталога. См. 2.1.1.
 2. **`EXPLAIN` не работает**, хотя указан в списке разрешённых узлов:
    sqlglot 30.12 разбирает его как `Command`, и rewrite отвечает `0A000`.
    Схему запроса смотрите через `DESCRIBE`, настройки — через
@@ -544,7 +571,7 @@ function <имя>() is not allowed`.
 | `USE` | Не разрешён | То же: параметры подключения или полные имена |
 | `EXPLAIN` | sqlglot разбирает как `Command` | `DESCRIBE`; план — вне MDTPDB |
 | `DROP` временной таблицы | Перехватывается командой каталога | Временная таблица живёт до конца сессии; создавайте её заново в новой сессии |
-| CTE | Rewrite путает имя CTE с таблицей каталога | Подзапрос или временная таблица |
+| CTE | Разрешается по SQL scope; обходной путь не нужен | — |
 | `SHOW ALL` | Внутренняя ошибка `XX000` | `SELECT * FROM duckdb_settings()` |
 | `PRAGMA table_info('…')` | Смотрит в DuckDB-каталог сессии и падает с «Table with name … does not exist» | `DESCRIBE <таблица>` |
 | Прямое чтение файлов | `FORBIDDEN_FUNCTIONS` + `42501` | `CREATE EXTERNAL TABLE` или Flight `do_put` |

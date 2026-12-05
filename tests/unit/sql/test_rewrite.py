@@ -30,8 +30,15 @@ def build_metadata():
     customers = schema.add_table(
         TableMetadata(schema_id=0, name="customers", location="C:/data/customers")
     )
+    archived_orders = schema.add_table(
+        TableMetadata(
+            schema_id=0,
+            name="archived_orders",
+            location="C:/data/archived_orders",
+        )
+    )
 
-    for table in (orders, customers):
+    for table in (orders, customers, archived_orders):
         table.add_column(
             ColumnMetadata(
                 table_id=0,
@@ -133,6 +140,91 @@ def test_temp_table_is_not_rewritten():
     sql = rewritten("select * from t", temp_tables={"t"})
 
     assert sql.lower() == "select * from t"
+
+
+def test_cte_shadows_catalog_table():
+    sql = rewritten(
+        "with orders as (select * from customers) select * from orders"
+    ).lower()
+
+    assert "read_parquet('c:/data/customers')" in sql
+    assert "read_parquet('c:/data/orders')" not in sql
+
+
+def test_cte_definition_still_rewrites_physical_sources():
+    sql = rewritten(
+        "with archived as (select * from orders) select * from archived"
+    ).lower()
+
+    assert "read_parquet('c:/data/orders')" in sql
+
+
+def test_nested_cte_shadows_in_its_own_scope():
+    sql = rewritten(
+        "select * from ("
+        "  with orders as (select * from customers)"
+        "  select * from orders"
+        ") x"
+    ).lower()
+
+    assert "read_parquet('c:/data/customers')" in sql
+    assert "read_parquet('c:/data/orders')" not in sql
+
+
+def test_same_cte_name_in_different_scopes():
+    sql = rewritten(
+        "select * from ("
+        "  with orders as (select * from customers)"
+        "  select * from orders"
+        ") x cross join ("
+        "  with orders as (select * from archived_orders)"
+        "  select * from orders"
+        ") y"
+    ).lower()
+
+    assert "read_parquet('c:/data/customers')" in sql
+    assert "read_parquet('c:/data/archived_orders')" in sql
+    assert "read_parquet('c:/data/orders')" not in sql
+
+
+def test_recursive_cte_is_not_a_catalog_table():
+    sql = rewritten(
+        "with recursive t as ("
+        "  select 1 as n union all select n + 1 from t where n < 3"
+        ") select * from t"
+    ).lower()
+
+    assert "read_parquet" not in sql
+
+
+def test_recursive_cte_shadowing_catalog_name():
+    sql = rewritten(
+        "with recursive orders as ("
+        "  select 1 as n union all select n + 1 from orders where n < 3"
+        ") select * from orders"
+    ).lower()
+
+    assert "read_parquet" not in sql
+
+
+def test_cte_is_visible_in_correlated_subquery():
+    sql = rewritten(
+        "with orders as (select * from customers)"
+        " select * from orders o"
+        " where exists (select 1 from orders x where x.id = o.id)"
+    ).lower()
+
+    assert "read_parquet('c:/data/customers')" in sql
+    assert "read_parquet('c:/data/orders')" not in sql
+
+
+def test_cte_alias_is_preserved_and_not_rewritten():
+    sql = rewritten(
+        "with x as (select * from customers) select * from x as y"
+    ).lower()
+
+    assert "read_parquet('c:/data/customers')" in sql
+    assert "as y" in sql
 
 
 def test_unknown_table_is_an_error():
