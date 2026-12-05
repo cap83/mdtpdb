@@ -117,6 +117,21 @@ _DEFAULT_PRIVILEGES_CALL = re.compile(
 )
 
 
+_QUERY_CALL = re.compile(
+    r"^\s*select\s+(?:\*\s+from\s+)?mdtpdb_query\s*\(\s*"
+    r"'(?P<sql>(?:[^']|'')*)'\s*\)\s*;?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _query_call(sql: str) -> str | None:
+    """Decode the inner SQL of SELECT mdtpdb_query('<sql>')."""
+    match = _QUERY_CALL.match(sql)
+    if match is None:
+        return None
+    return match.group("sql").replace("''", "'")
+
+
 def _default_privileges_call(sql: str):
     match = _DEFAULT_PRIVILEGES_CALL.match(sql)
     if match is None:
@@ -356,6 +371,11 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self.send_reader(self._arrow_reader(table), callback)
             return
 
+        raw_query = _query_call(sql)
+        if raw_query is not None:
+            self._handle_raw_query(raw_query, callback)
+            return
+
         cancel_target = _cancel_target(sql)
         if cancel_target is not None:
             self._handle_cancel(cancel_target, callback)
@@ -416,11 +436,21 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         self,
         sql: str,
         callback: Callable[..., None],
+        depth: int = 0,
     ) -> None:
         """Return only result metadata for a prepared statement."""
         text = sql.strip().rstrip(";").strip()
         lowered = text.lower()
         first = lowered.split(None, 1)[0] if lowered else ""
+
+        # A prepared SELECT mdtpdb_query(...) describes the inner query.
+        raw_query = _query_call(sql)
+        if raw_query is not None:
+            if depth >= 2:
+                self.send_reader(_empty_reader(), callback)
+                return
+            self._handle_describe(raw_query, callback, depth + 1)
+            return
 
         try:
             if _cancel_target(sql) is not None or _is_client_setting(sql):
@@ -637,6 +667,24 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             return
 
         self.send_reader(_empty_reader(), callback)
+
+    def _handle_raw_query(self, sql: str, callback) -> None:
+        """Execute SQL in the session, bypassing the DataFusion parser."""
+        if not sql.strip():
+            self.server.record_error()
+            callback(("ERROR", "42601", "mdtpdb_query: SQL is empty"), is_error=True)
+            return
+
+        try:
+            reader = self._reader(sql)
+        except Exception as exc:
+            log.info("pg: mdtpdb_query failed: %s", exc)
+            self.server.record_error()
+            code, message = _split_sqlstate(_first_line(exc))
+            callback(("ERROR", code, message), is_error=True)
+            return
+
+        self.send_reader(reader, callback)
 
     def _handle_default_privileges(self, command, callback) -> None:
         try:

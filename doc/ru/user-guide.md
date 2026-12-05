@@ -262,6 +262,31 @@ CREATE TABLE events_archive AS SELECT * FROM tmp;
 Запрещено: `ATTACH`, `COPY`, `INSTALL`, `LOAD`, прямое чтение файлов
 (`read_parquet`, `read_csv`, …) — обход каталога закрыт.
 
+### Обходной путь для «сырого» SQL
+
+Некоторые конструкции DuckDB отклоняются PG-фронтендом до того, как их увидит
+MDTPDB. Главный пример — `ASOF JOIN`: DataFusion ожидает `MATCH_CONDITION`, а
+DuckDB использует `ON`. Такой запрос можно выполнить в сессии через
+`mdtpdb_query`:
+
+```sql
+SELECT * FROM mdtpdb_query('
+    SELECT t.symbol, t.ts, q.price
+    FROM trades t
+    ASOF JOIN quotes q
+      ON t.symbol = q.symbol AND t.ts >= q.ts
+    ORDER BY t.symbol, t.ts
+');
+```
+
+DataFusion разбирает только внешний `SELECT mdtpdb_query(...)`. Внутренний SQL
+исполняется в сессии и по-прежнему проходит обычное переписывание, разрешение
+таблиц каталога, проверку прав и запрещённых функций. Одинарные кавычки внутри
+строки удваиваются (`''`). Prepared statements поддерживаются.
+
+`mdtpdb_query` предназначен для read-запросов, которые не может разобрать
+фронтенд; это не способ обойти права или запрет файловых функций.
+
 ## 7. Права
 
 Права: `SELECT`, `INSERT`, `CREATE`, `DELETE`, `ALL`.

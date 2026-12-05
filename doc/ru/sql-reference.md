@@ -112,6 +112,7 @@ sqlglot с белым списком (`SELECT`, `UNION`, `SHOW`, `DESCRIBE`, `EX
 | `PRAGMA` | `PRAGMA version` | Только про DuckDB-сессию, не про каталог MDTPDB (5.1) |
 | `SHOW DATABASES` / `SHOW SCHEMAS` / `SHOW TABLES` | `SHOW TABLES` | Команды каталога, см. 2.3 |
 | `SELECT mdtpdb_alter_default_privileges(…)` | `SELECT mdtpdb_alter_default_privileges('GRANT','TABLES','SELECT','alice')` | Штатная команда прав по умолчанию, см. 2.3.1 |
+| `SELECT mdtpdb_query('<sql>')` | `SELECT * FROM mdtpdb_query('SELECT … ASOF JOIN …')` | Исполняет внутренний SQL в сессии в обход DataFusion; rewrite и права всё равно применяются, см. 2.3.2 |
 | Команды каталога | `CREATE DATABASE`, `GRANT`, … | См. 2.3 |
 
 ### 2.2. Запрещённые операторы
@@ -150,6 +151,7 @@ Flight-канал их не знает и отклоняет как неподд
 | `DROP VIEW [IF EXISTS] <имя>` | Удаляет вьюху | `DELETE` |
 | `GRANT <права> ON [TABLE\|SCHEMA\|DATABASE] <объект> TO <пользователь>` | Выдаёт права | `SELECT`, `INSERT`, `CREATE`, `DELETE`, `CONNECT`, `ALL`; грант на предка действует на вложенное |
 | `SELECT mdtpdb_alter_default_privileges('<действие>', '<вид>', '<права>', '<получатель>'[, '<владелец>'[, '<схема>']])` | Шаблон прав для будущих объектов (таблицы/вьюхи или схемы) | `TABLES`: `SELECT`, `INSERT`, `DELETE`, `ALL`; `SCHEMAS`: `USAGE`, `CREATE`, `ALL`; меняет владелец или суперпользователь; существующие объекты не меняются. Синтаксис `ALTER DEFAULT PRIVILEGES` отклоняется DataFusion до MDTPDB |
+| `SELECT mdtpdb_query('<sql>')` | `SELECT * FROM mdtpdb_query('SELECT … ASOF JOIN …')` | Исполняет внутренний SQL в сессии в обход DataFusion; rewrite и права всё равно применяются, см. 2.3.2 |
 | `SHOW DATABASES` | Список баз | Колонка `database_name` |
 | `SHOW SCHEMAS` | Схемы текущей базы | Колонка `schema_name` |
 | `SHOW TABLES` | Таблицы схемы по умолчанию (`public`) | Колонка `table_name`; вьюх и временных таблиц в списке нет |
@@ -195,6 +197,24 @@ SELECT mdtpdb_alter_default_privileges(
 суперпользователь (`42501` иначе). Синтаксис `ALTER DEFAULT PRIVILEGES`
 DataFusion отклоняет до MDTPDB — используйте функцию.
 
+### 2.3.2. Обходной путь `mdtpdb_query`
+
+Если DataFusion отклоняет запрос, который умеет DuckDB (например, `ASOF JOIN`
+с `ON`), его можно выполнить внутри сессии:
+
+```sql
+SELECT * FROM mdtpdb_query(
+    'SELECT * FROM trades t ASOF JOIN quotes q '
+    'ON t.symbol = q.symbol AND t.ts >= q.ts'
+);
+```
+
+- внешний запрос разбирает DataFusion, внутренний — нет;
+- внутренний SQL проходит обычный rewrite, права и запрет файловых функций;
+- одинарные кавычки внутри SQL удваиваются (`''`);
+- prepared statements поддерживаются;
+- это read-обход парсера, а не способ обойти ограничения каталога.
+
 Права включаются, как только у пользователя появляется хотя бы один грант:
 пока грантов нет, доступ открыт (переходный режим). Суперпользователь может
 всё.
@@ -236,11 +256,12 @@ DataFusion отклоняет до MDTPDB — используйте функц�
 11. **`SHOW TABLES` показывает только схему по умолчанию** и не показывает
     вьюхи; для остальных схем используйте полные имена или `duckdb_*`
     (там — только объекты сессии, см. 5.2).
-12. **`ASOF JOIN` недоступен на PG-порту.** DataFusion внутри riffq ожидает
-    `MATCH_CONDITION`, а DuckDB использует `ON` с неравенством; запрос
-    отклоняется до MDTPDB. Для ASOF используйте Arrow Flight. Остальные
-    необычные join-формы через PG работают: `POSITIONAL`, `SEMI`, `ANTI`,
-    `LATERAL`, `NATURAL`, `USING`, `RIGHT`, `FULL`, `CROSS`.
+12. **`ASOF JOIN` недоступен на PG-порту напрямую.** DataFusion внутри riffq
+    ожидает `MATCH_CONDITION`, а DuckDB использует `ON` с неравенством;
+    запрос отклоняется до MDTPDB. Используйте
+    `SELECT * FROM mdtpdb_query('… ASOF JOIN …')` (2.3.2) или Arrow Flight.
+    Остальные необычные join-формы через PG работают: `POSITIONAL`, `SEMI`,
+    `ANTI`, `LATERAL`, `NATURAL`, `USING`, `RIGHT`, `FULL`, `CROSS`.
     `ANY JOIN` в DuckDB нет.
 
 ---

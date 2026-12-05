@@ -113,6 +113,7 @@ parses `CREATE`/`DROP`/DML. Everything else is rejected with SQLSTATE `0A000`.
 | `PRAGMA` | `PRAGMA version` | Only about the DuckDB session, not about the MDTPDB catalog (5.1) |
 | `SHOW DATABASES` / `SHOW SCHEMAS` / `SHOW TABLES` | `SHOW TABLES` | Catalog commands, see 2.3 |
 | `SELECT mdtpdb_alter_default_privileges(…)` | `SELECT mdtpdb_alter_default_privileges('GRANT','TABLES','SELECT','alice')` | The standard default-privileges command, see 2.3.1 |
+| `SELECT mdtpdb_query('<sql>')` | `SELECT * FROM mdtpdb_query('SELECT … ASOF JOIN …')` | Executes the inner SQL in the session, bypassing DataFusion; rewrite and privileges still apply; see 2.3.2 |
 | Catalog commands | `CREATE DATABASE`, `GRANT`, … | See 2.3 |
 
 ### 2.2. Forbidden statements
@@ -151,6 +152,7 @@ Flight channel does not know them and rejects them as an unsupported statement.
 | `DROP VIEW [IF EXISTS] <name>` | Drops a view | `DELETE` |
 | `GRANT <privileges> ON [TABLE\|SCHEMA\|DATABASE] <object> TO <user>` | Grants privileges | `SELECT`, `INSERT`, `CREATE`, `DELETE`, `CONNECT`, `ALL`; a grant on an ancestor applies to nested objects |
 | `SELECT mdtpdb_alter_default_privileges('<action>', '<kind>', '<privileges>', '<grantee>'[, '<owner>'[, '<schema>']])` | A privileges template for future objects (tables/views or schemas) | `TABLES`: `SELECT`, `INSERT`, `DELETE`, `ALL`; `SCHEMAS`: `USAGE`, `CREATE`, `ALL`; the owner or a superuser can change it; existing objects are not changed. The `ALTER DEFAULT PRIVILEGES` syntax is rejected by DataFusion before MDTPDB |
+| `SELECT mdtpdb_query('<sql>')` | `SELECT * FROM mdtpdb_query('SELECT … ASOF JOIN …')` | Executes the inner SQL in the session, bypassing DataFusion; rewrite and privileges still apply; see 2.3.2 |
 | `SHOW DATABASES` | List of databases | Column `database_name` |
 | `SHOW SCHEMAS` | Schemas of the current database | Column `schema_name` |
 | `SHOW TABLES` | Tables of the default schema (`public`) | Column `table_name`; views and temporary tables are not in the list |
@@ -196,6 +198,25 @@ affect existing objects. `TABLES`: `SELECT`, `INSERT`, `DELETE`, `ALL`;
 superuser can change it (`42501` otherwise). DataFusion rejects the `ALTER DEFAULT PRIVILEGES`
 syntax before MDTPDB — use the function.
 
+### 2.3.2. Raw query escape hatch (`mdtpdb_query`)
+
+If DataFusion rejects a query that DuckDB can execute (for example `ASOF JOIN`
+with `ON`), run it inside the session:
+
+```sql
+SELECT * FROM mdtpdb_query(
+    'SELECT * FROM trades t ASOF JOIN quotes q '
+    'ON t.symbol = q.symbol AND t.ts >= q.ts'
+);
+```
+
+- the outer query is parsed by DataFusion, the inner one is not;
+- the inner SQL still goes through the normal rewrite, privileges and
+  forbidden-function checks;
+- double single quotes inside the SQL string (`''`);
+- prepared statements are supported;
+- this is a read-query parser escape hatch, not a way around catalog limits.
+
 Privileges are enabled as soon as the user has at least one grant:
 while there are no grants, access is open (transitional mode). A superuser can
 do anything.
@@ -239,8 +260,9 @@ do anything.
     (there — only session objects, see 5.2).
 12. **`ASOF JOIN` is unavailable on the PostgreSQL port.** DataFusion inside
     riffq expects `MATCH_CONDITION` for ASOF, while DuckDB uses `ON` with the
-    inequality; the statement is rejected before MDTPDB. Use Arrow Flight for
-    ASOF. The other unusual join forms work through PG: `POSITIONAL`, `SEMI`,
+    inequality; the statement is rejected before MDTPDB. Use
+    `SELECT * FROM mdtpdb_query('… ASOF JOIN …')` (2.3.2) or Arrow Flight.
+    The other unusual join forms work through PG: `POSITIONAL`, `SEMI`,
     `ANTI`, `LATERAL`, `NATURAL`, `USING`, `RIGHT`, `FULL` and `CROSS`.
     DuckDB has no `ANY JOIN`.
 

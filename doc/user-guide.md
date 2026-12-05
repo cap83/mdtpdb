@@ -263,6 +263,31 @@ tables, `INSERT`/`UPDATE`/`DELETE` on temporary tables only, `SHOW`, `DESCRIBE`,
 Blocked: `ATTACH`, `COPY`, `INSTALL`, `LOAD`, direct file access
 (`read_parquet`, `read_csv`, …) — bypassing the catalog is closed.
 
+### Raw SQL escape hatch
+
+A few DuckDB constructs are rejected by the PostgreSQL frontend before MDTPDB
+sees them. The main example is `ASOF JOIN`: DataFusion expects
+`MATCH_CONDITION`, while DuckDB uses `ON`. Execute such a query in the session
+with `mdtpdb_query`:
+
+```sql
+SELECT * FROM mdtpdb_query('
+    SELECT t.symbol, t.ts, q.price
+    FROM trades t
+    ASOF JOIN quotes q
+      ON t.symbol = q.symbol AND t.ts >= q.ts
+    ORDER BY t.symbol, t.ts
+');
+```
+
+Only the outer `SELECT mdtpdb_query(...)` is parsed by DataFusion. The inner SQL
+is executed in the session and still goes through the normal rewrite, catalog
+resolution, permissions and forbidden-function checks. Double single quotes
+inside the string (`''`). Prepared statements are supported.
+
+`mdtpdb_query` is intended for read queries that the frontend cannot parse; it
+is not a way to bypass privileges or file-access restrictions.
+
 ## 7. Permissions
 
 Privileges: `SELECT`, `INSERT`, `CREATE`, `DELETE`, `ALL`.
