@@ -10,7 +10,7 @@ Metadata-Driven Tabular Platform, DuckDB Backend.
 - Версия: `0.0.1`
 - Стадия: **ранняя разработка**, не для production
 - Окружение: `.venv`, Python 3.12.10, Windows
-- Тесты: `190 passed`
+- Тесты: `187 passed`
 
 ---
 
@@ -119,7 +119,6 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой *
 | Файл | Роль |
 |---|---|
 | `src/server.py` | точка входа: каталог, bootstrap, оба листенера, `run`/`stop` |
-| `src/client.py` | пример Flight-клиента |
 | `src/mdtpdb/core/config.py` | `ServerConfig`: `host`, `pg_port`, `flight_port`, `metadata_db` |
 | `src/mdtpdb/core/paths.py` | `ensure_writable_dir` — понятные `StartupError` |
 | `src/mdtpdb/core/errors.py` | `StartupError` |
@@ -140,7 +139,6 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой *
 | `src/mdtpdb/protocols/pg_server.py` | PG-фронтенд поверх riffq |
 | `src/mdtpdb/protocols/flight_server.py` | `MdtpFlightServer`, middleware `session-id` |
 | `src/mdtpdb/protocols/flight_client.py` | `MdtpFlightClient` |
-| `src/mdtpdb/sqlgate/sql_gate.py` | sqlglot: таблица → `read_parquet(...)` |
 | `src/mdtpdb/storage/folder_parquet.py` | интроспекция колонок parquet-папки |
 
 ---
@@ -556,8 +554,8 @@ SQLSTATE в тексте, число → схема и `GeneratorStream`.
 (DELETE), `CREATE VIEW`/`CREATE TABLE` (CREATE), `compact` (superuser),
 `SET mdtpdb_*` (CONNECT на базу).
 
-`src/mdtpdb/sqlgate/sql_gate.py` — legacy-реализация, сессией не используется
-(оставлена вместе с тестом до удаления).
+Legacy-модуль `sqlgate` и его тест удалены: единственная реализация
+переписывания теперь `sql/rewrite.py`.
 
 ---
 
@@ -695,7 +693,7 @@ sessions:
 
 ## 12. Тесты
 
-`190 passed`:
+`187 passed`:
 
 - `tests/unit/catalog/test_metadata.py` — типы из дерева классов, roundtrip
   каталога (JSON-списки, grants, location), регрессия «save после load»,
@@ -735,7 +733,6 @@ sessions:
   nullable), сохранение схемы пустого результата и обычных колонок;
 - `tests/unit/sql/test_rewrite.py` — переписывание таблиц (квалификации, JOIN,
   CTAS, временные), запрет файлов/операторов, проверка прав, SQLSTATE;
-- `tests/unit/sqlgate/test_sql_gate.py` — legacy-реализация (3 случая);
 - `tests/unit/storage/test_folder_parquet.py` — интроспекция parquet-папки,
   ошибки пустой/отсутствующей папки;
 - `tests/unit/storage/test_compaction.py` — склейка мелких файлов, манифест,
@@ -764,7 +761,7 @@ sessions:
 | — | DDL каталога отсутствовал | `CREATE DATABASE/SCHEMA`, `REGISTER TABLE`, `GRANT`, `SHOW` + свой диалект |
 | П1-9 | `folder_parquet.py`: ветка с подпапками падала | модуль переписан: глоб `**/*.parquet`, `union_by_name`, понятные ошибки |
 | П0-2 | SQL шёл в DuckDB без переписывания, файлы были доступны | `sql/rewrite.py`: переписывание всех таблиц, allowlist операторов, запрет `read_parquet`/`read_csv`/… |
-| П0-4 | SQLGate: только первая таблица, без JOIN | заменён на `sql/rewrite.py` (JOIN, подзапросы, CTAS); `sqlgate/` — legacy |
+| П0-4 | SQLGate: только первая таблица, без JOIN | заменён на `sql/rewrite.py` (JOIN, подзапросы, CTAS); legacy-модуль удалён |
 | П1-4 | сессии не закрывались | `logout` при отключении PG, `close()` останавливает процесс и освобождает shared memory |
 | — | проверка прав в сессии не видела пользователей (их не было в снапшоте) | `users`/`roles`/`role_users`/`grants` публикуются в `Metadata` |
 | — | права были только структурой | `GRANT SELECT … TO user` + проверка при переписывании (`42501`) |
@@ -818,7 +815,7 @@ sessions:
 | П1-31 | `flight_server.py` | сессия занимает слот, пока открыто соединение, даже без запросов | П2 |
 | П1-32 | `server.py` | запрошенные ресурсы действуют до `auto`/переподключения, лимита времени на «повышение» нет | П2 |
 | П1-33 | `server.py` | режим `os` не резервирует память: несколько сессий могут суммарно запросить больше RAM | П1 |
-| П2-4 | `sqlgate/sql_gate.py` | legacy-модуль, сессией не используется — удалить вместе с тестом | П2 |
+| П2-4 | `sqlgate/sql_gate.py` | legacy-модуль и тест удалены | — |
 | П2-8 | `tests/.../test_metadata.py` | деструктивный тест на живом `data/system.db` заменён на in-memory | — |
 | П2-10 | `pyproject.toml` | нет `[build-system]`; описание протокола обновлено | П2 |
 
