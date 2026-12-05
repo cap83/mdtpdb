@@ -1,41 +1,42 @@
 # MDTPDB
 
-**Metadata-Driven Tabular Platform, DuckDB Backend** — платформа для
-аналитической работы с табличными данными: PostgreSQL-wire и Arrow Flight,
-хранение в parquet, каталог метаданных и вычислительный движок на DuckDB.
-Каталог определяет, какие таблицы существуют, где лежат их данные и кому
-разрешён доступ; SQL переписывается по каталогу перед выполнением.
+**Metadata-Driven Tabular Platform, DuckDB Backend** — a platform for analytical
+tabular data: a PostgreSQL-wire and Arrow Flight server with parquet storage,
+a metadata catalog and a DuckDB query engine. The catalog defines which tables
+exist, where their data lives and who may access them; SQL is rewritten from
+that catalog before execution.
 
-Версия: **0.0.1**.
+Version: **0.0.1**.
 
 > [!WARNING]
-> **Ранняя стадия разработки.** Проект активно развивается и **не
-> рекомендуется для production**: API, схема каталога, поведение SQL и
-> форматы на диске могут меняться без предупреждения; гарантий стабильности
-> и безопасности пока нет.
+> **Early-stage project.** MDTPDB is under active development and is **not
+> recommended for production use**. APIs, the catalog schema, SQL behavior and
+> on-disk formats may change without notice, and no stability or security
+> guarantees are provided yet.
 
-## Документация
+## Documentation
 
-- [Русская документация](doc/ru/README.md)
 - [English documentation](doc/README.md)
-- [Руководство пользователя (RU)](doc/ru/user-guide.md) · [User guide (EN)](doc/user-guide.md)
-- [Архитектура (RU)](doc/ru/arch.md) · [Architecture (EN)](doc/arch.md)
-- [SQL reference (RU)](doc/ru/sql-reference.md) · [SQL reference (EN)](doc/sql-reference.md)
-- [Деплой на Linux (RU)](doc/ru/deploy.md) · [Deploy on Linux (EN)](doc/deploy.md)
-- [Установщики для Windows](packaging/windows/README.md)
+- [Russian documentation](doc/ru/README.md)
+- [User guide (EN)](doc/user-guide.md) · [User guide (RU)](doc/ru/user-guide.md)
+- [Architecture (EN)](doc/arch.md) · [Architecture (RU)](doc/ru/arch.md)
+- [SQL reference (EN)](doc/sql-reference.md) · [SQL reference (RU)](doc/ru/sql-reference.md)
+- [Deploy on Linux (EN)](doc/deploy.md) · [Deploy on Linux (RU)](doc/ru/deploy.md)
+- [Windows build and installer](packaging/windows/README.md)
 
-## Быстрый старт
+## Quick start
 
-Windows, проектное окружение:
+Windows, project virtual environment:
 
 ```powershell
 .\.venv\Scripts\python.exe src\server.py
 ```
 
-Сервер слушает PostgreSQL (`5432`) и Arrow Flight (`8815`). Каталог
-метаданных — `data/system.db`, данные — папки parquet. Подробности в
-руководстве пользователя.
+The server listens on PostgreSQL (`5432`) and Arrow Flight (`8815`). The
+metadata catalog lives in `data/system.db`; data is stored as folders of parquet
+files. See the user guide for catalog commands, data loading, permissions and
+sessions.
 
 ---
 
-Изначально проект назывался «Made with Duct Tape and Prayers».
+Originally started as "Made with Duct Tape and Prayers".
