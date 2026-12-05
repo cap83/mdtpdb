@@ -111,6 +111,7 @@ sqlglot с белым списком (`SELECT`, `UNION`, `SHOW`, `DESCRIBE`, `EX
 | `SET` | `SET threads = 2`, `SET mdtpdb_memory_limit = '2GB'` | Применяется к DuckDB сессии; `SET mdtpdb_*` обрабатывает сервер (5.1) |
 | `PRAGMA` | `PRAGMA version` | Только про DuckDB-сессию, не про каталог MDTPDB (5.1) |
 | `SHOW DATABASES` / `SHOW SCHEMAS` / `SHOW TABLES` | `SHOW TABLES` | Команды каталога, см. 2.3 |
+| `SELECT mdtpdb_alter_default_privileges(…)` | `SELECT mdtpdb_alter_default_privileges('GRANT','TABLES','SELECT','alice')` | Штатная команда прав по умолчанию, см. 2.3.1 |
 | Команды каталога | `CREATE DATABASE`, `GRANT`, … | См. 2.3 |
 
 ### 2.2. Запрещённые операторы
@@ -153,6 +154,46 @@ Flight-канал их не знает и отклоняет как неподд
 | `SHOW SCHEMAS` | Схемы текущей базы | Колонка `schema_name` |
 | `SHOW TABLES` | Таблицы схемы по умолчанию (`public`) | Колонка `table_name`; вьюх и временных таблиц в списке нет |
 | `SELECT mdtpdb_cancel('<session_id>')` | Отменяет запрос, выполняющийся в сессии | `session_id` из `mdtpdb.sessions`; `cancelled=false` для простаивающей; `42704` для неизвестной; чужую — только суперпользователь (`42501`) |
+
+### 2.3.1. Права по умолчанию
+
+Штатная команда — функция:
+
+```sql
+SELECT mdtpdb_alter_default_privileges(
+    'GRANT', 'TABLES', 'SELECT', 'alice', 'bob', 'public');
+```
+
+| Аргумент | Значение |
+|---|---|
+| 1 | `GRANT` или `REVOKE` |
+| 2 | `TABLES` (таблицы и вьюхи) или `SCHEMAS` |
+| 3 | права через запятую: `'SELECT, INSERT'`, `'ALL'` |
+| 4 | получатель (пользователь) |
+| 5 | владелец объектов; `''` — текущий пользователь |
+| 6 | схема; `''` — все схемы текущей базы |
+
+Примеры:
+
+```sql
+-- новые таблицы bob в public: alice получает SELECT
+SELECT mdtpdb_alter_default_privileges(
+    'GRANT', 'TABLES', 'SELECT', 'alice', 'bob', 'public');
+
+-- новые схемы bob: alice получает USAGE
+SELECT mdtpdb_alter_default_privileges(
+    'GRANT', 'SCHEMAS', 'USAGE', 'alice', 'bob', '');
+
+-- отозвать шаблон (выданные ранее гранты остаются)
+SELECT mdtpdb_alter_default_privileges(
+    'REVOKE', 'TABLES', 'SELECT', 'alice', 'bob', 'public');
+```
+
+Шаблон применяется при создании таблицы, вьюхи или схемы; на существующие
+объекты не действует. `TABLES`: `SELECT`, `INSERT`, `DELETE`, `ALL`;
+`SCHEMAS`: `USAGE`, `CREATE`, `ALL`. Менять может владелец или
+суперпользователь (`42501` иначе). Синтаксис `ALTER DEFAULT PRIVILEGES`
+DataFusion отклоняет до MDTPDB — используйте функцию.
 
 Права включаются, как только у пользователя появляется хотя бы один грант:
 пока грантов нет, доступ открыт (переходный режим). Суперпользователь может

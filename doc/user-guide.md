@@ -281,32 +281,36 @@ CREATE TABLE events_archive AS SELECT * FROM tmp;
 
 ### Права по умолчанию
 
-Как в PostgreSQL, права можно выдать заранее — для объектов, которые появятся
-позже.
+Штатная команда — функция `mdtpdb_alter_default_privileges`. Она задаёт
+права для объектов, которые появятся позже:
 
-> **Важно:** riffq/DataFusion не пропускает `ALTER DEFAULT PRIVILEGES` до
-> MDTPDB, поэтому на PG-порту используется функция-команда:
->
-> ```sql
-> SELECT mdtpdb_alter_default_privileges(
->     'GRANT', 'TABLES', 'SELECT', 'alice', 'bob', 'public');
-> ```
->
-> Аргументы: действие (`GRANT`/`REVOKE`), вид (`TABLES`/`SCHEMAS`), права
-> через запятую, получатель, владелец объектов (пустая строка — текущий
-> пользователь), схема (пустая строка — все схемы текущей базы).
+```sql
+SELECT mdtpdb_alter_default_privileges(
+    'GRANT', 'TABLES', 'SELECT', 'alice', 'bob', 'public');
+```
+
+| Аргумент | Значение |
+|---|---|
+| действие | `GRANT` или `REVOKE` |
+| вид | `TABLES` (таблицы и вьюхи) или `SCHEMAS` |
+| права | через запятую: `'SELECT, INSERT'`, `'ALL'` |
+| получатель | имя пользователя |
+| владелец | чьи будущие объекты; `''` — текущий пользователь |
+| схема | `''` — все схемы текущей базы |
 
 После этого каждая новая таблица или вьюха, созданная `bob` в `public`,
 получит грант `SELECT` для `alice`. Уже существующие объекты не меняются.
 
-- `FOR ROLE <кто>` — чьи будущие объекты; без него — текущий пользователь.
-  Менять может сам владелец или суперпользователь.
-- `IN SCHEMA <схема>` — только эта схема; без него — все схемы текущей базы.
-- `ON TABLES` — будущие таблицы и вьюхи; `ON SCHEMAS` — будущие схемы.
-- Права: для `TABLES` — `SELECT`, `INSERT`, `DELETE`, `ALL`; для `SCHEMAS` —
-  `USAGE`, `CREATE`, `ALL`.
-- `REVOKE ... FROM ...` удаляет шаблон; уже выданные гранты остаются.
-- Шаблоны хранятся в каталоге и переживают рестарт.
+- владелец или суперпользователь может задать `FOR ROLE` через аргумент
+  владельца; чужой владелец — ошибка `42501`;
+- без схемы шаблон действует на все схемы текущей базы;
+- права: для `TABLES` — `SELECT`, `INSERT`, `DELETE`, `ALL`; для `SCHEMAS` —
+  `USAGE`, `CREATE`, `ALL`;
+- `REVOKE` удаляет шаблон; уже выданные гранты остаются;
+- шаблоны хранятся в каталоге и переживают рестарт.
+
+Синтаксис `ALTER DEFAULT PRIVILEGES` пока не поддерживается PG-фронтендом
+(riffq/DataFusion отклоняет его до MDTPDB), поэтому используйте функцию.
 
 ## 8. Вьюхи
 
@@ -784,33 +788,35 @@ everything inside.
 
 ### Default privileges
 
-As in PostgreSQL, privileges can be defined in advance for objects that do not
-exist yet.
+The supported command is the function `mdtpdb_alter_default_privileges`. It
+defines privileges for objects that do not exist yet:
 
-> **Important:** riffq/DataFusion rejects `ALTER DEFAULT PRIVILEGES` before it
-> reaches MDTPDB, so the PG port uses a function command:
->
-> ```sql
-> SELECT mdtpdb_alter_default_privileges(
->     'GRANT', 'TABLES', 'SELECT', 'alice', 'bob', 'public');
-> ```
->
-> Arguments: action (`GRANT`/`REVOKE`), kind (`TABLES`/`SCHEMAS`),
-> comma-separated privileges, grantee, object owner (empty string — current
-> user), schema (empty string — all schemas of the current database).
+```sql
+SELECT mdtpdb_alter_default_privileges(
+    'GRANT', 'TABLES', 'SELECT', 'alice', 'bob', 'public');
+```
+
+| Argument | Meaning |
+|---|---|
+| action | `GRANT` or `REVOKE` |
+| kind | `TABLES` (tables and views) or `SCHEMAS` |
+| privileges | comma-separated: `'SELECT, INSERT'`, `'ALL'` |
+| grantee | user name |
+| owner | whose future objects; `''` — current user |
+| schema | `''` — all schemas of the current database |
 
 Every new table or view created by `bob` in `public` then gets a `SELECT` grant
 for `alice`. Existing objects are not changed.
 
-- `FOR ROLE <who>` — whose future objects; without it, the current user.
-  The owner or a superuser may change it.
-- `IN SCHEMA <schema>` — only that schema; without it, all schemas of the
-  current database.
-- `ON TABLES` — future tables and views; `ON SCHEMAS` — future schemas.
-- Privileges: `TABLES` — `SELECT`, `INSERT`, `DELETE`, `ALL`; `SCHEMAS` —
-  `USAGE`, `CREATE`, `ALL`.
-- `REVOKE ... FROM ...` removes the template; grants already issued stay.
-- Templates are stored in the catalog and survive restarts.
+- the owner or a superuser may set another owner; otherwise `42501`;
+- without a schema the template covers all schemas of the current database;
+- privileges: `TABLES` — `SELECT`, `INSERT`, `DELETE`, `ALL`; `SCHEMAS` —
+  `USAGE`, `CREATE`, `ALL`;
+- `REVOKE` removes the template; grants already issued stay;
+- templates are stored in the catalog and survive restarts.
+
+The `ALTER DEFAULT PRIVILEGES` syntax is not supported by the PG frontend yet
+(riffq/DataFusion rejects it before MDTPDB); use the function.
 
 ## 8. Views
 
