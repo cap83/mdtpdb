@@ -11,6 +11,7 @@
 - [Деплой на Linux](deploy.md) — Docker, тесты, compose, диагностика.
 - [Метрики](metrics.md) — Prometheus endpoint и список метрик.
 - [Внешние таблицы S3](s3.md) — read-only parquet-префиксы в S3/MinIO.
+- [Манифест бэкапа](backup.md) — файлы для файлового бэкапа.
 - [Обзор безопасности](security.md) — находки, TLS и чек-лист развёртывания.
 - [История версий](CHANGELOG.md) — release notes для каждой версии.
 - [Лицензия](../LICENSE) — Apache License 2.0; сторонние компоненты — [third-party notices](../THIRD_PARTY_NOTICES.md).

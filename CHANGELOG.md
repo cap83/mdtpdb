@@ -17,6 +17,7 @@ Notable changes in each released version. The same notes are published on the
 - Read-only S3/MinIO external tables via DuckDB `httpfs`.
 - SQL-scope-aware CTE resolution: nested, recursive, shadowing and correlated
   CTEs no longer resolve to catalog tables by mistake.
+- Superuser backup manifest (`mdtpdb.backup_manifest`) for file-level copies.
 - Metrics, security and S3 documentation in English and Russian.
 
 ## [0.0.4] — 2026-12-05

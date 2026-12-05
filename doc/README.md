@@ -11,6 +11,7 @@
 - [Deploy on Linux](deploy.md) — Docker build, tests, compose, troubleshooting.
 - [Metrics](metrics.md) — Prometheus endpoint and metric names.
 - [S3 external tables](s3.md) — read-only parquet prefixes in S3/MinIO.
+- [Backup manifest](backup.md) — files to copy for a file-level backup.
 - [Security review](security.md) — findings, TLS and deployment checklist.
 - [Changelog](../CHANGELOG.md) — release notes for every version.
 - [License](../LICENSE) — Apache License 2.0; see also [third-party notices](../THIRD_PARTY_NOTICES.md).

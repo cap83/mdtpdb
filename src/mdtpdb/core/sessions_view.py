@@ -51,6 +51,21 @@ METRICS_SCHEMA = pa.schema(
     ]
 )
 
+BACKUP_SCHEMA = pa.schema(
+    [
+        ("kind", pa.string()),
+        ("database", pa.string()),
+        ("schema_name", pa.string()),
+        ("table_name", pa.string()),
+        ("path", pa.string()),
+        ("folder", pa.string()),
+        ("size_bytes", pa.int64()),
+        ("external", pa.bool_()),
+        ("file_exists", pa.bool_()),
+        ("snapshot_version", pa.int64()),
+    ]
+)
+
 RESOURCES_SCHEMA = pa.schema(
     [
         ("total_memory_bytes", pa.int64()),
@@ -69,7 +84,9 @@ RESOURCES_SCHEMA = pa.schema(
     ]
 )
 
-SYSTEM_TABLES = frozenset({"sessions", "session_metrics", "resources"})
+SYSTEM_TABLES = frozenset(
+    {"sessions", "session_metrics", "resources", "backup_manifest"}
+)
 
 
 def is_system_query(sql: str) -> bool:
@@ -103,11 +120,30 @@ def resources_table(rows: list[dict]) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=RESOURCES_SCHEMA)
 
 
+def backup_table(rows: list[dict]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=BACKUP_SCHEMA)
+
+
+def is_backup_query(sql: str) -> bool:
+    try:
+        expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
+    except Exception:
+        return False
+
+    for table in expression.find_all(exp.Table):
+        database = table.args.get("db") or table.args.get("catalog")
+        if database is not None and database.name.lower() == "mdtpdb":
+            if table.name.lower() == "backup_manifest":
+                return True
+    return False
+
+
 def execute_system_query(
     sql: str,
     session_rows: list[dict],
     metric_rows: list[dict],
     resource_rows: list[dict],
+    backup_rows: list[dict] | None = None,
 ) -> pa.Table:
     """Execute a user query against the session snapshot."""
     connection = duckdb.connect(":memory:")
@@ -116,6 +152,7 @@ def execute_system_query(
         connection.register("sys_sessions", sessions_table(session_rows))
         connection.register("sys_session_metrics", metrics_table(metric_rows))
         connection.register("sys_resources", resources_table(resource_rows))
+        connection.register("sys_backup_manifest", backup_table(backup_rows or []))
 
         connection.execute("CREATE SCHEMA IF NOT EXISTS mdtpdb")
         connection.execute(
@@ -128,6 +165,10 @@ def execute_system_query(
         connection.execute(
             "CREATE OR REPLACE VIEW mdtpdb.resources "
             "AS SELECT * FROM sys_resources"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdtpdb.backup_manifest "
+            "AS SELECT * FROM sys_backup_manifest"
         )
 
         return connection.execute(sql).to_arrow_table()

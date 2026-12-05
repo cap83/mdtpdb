@@ -41,7 +41,7 @@ from mdtpdb.core.resources import (
     ResourceManager,
     ResourceRequest,
 )
-from mdtpdb.core.sessions_view import execute_system_query
+from mdtpdb.core.sessions_view import execute_system_query, is_backup_query
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
 from mdtpdb.storage.s3 import configure_duckdb_s3
 from mdtpdb.storage.compaction import CompactionWorker
@@ -52,6 +52,7 @@ from mdtpdb.catalog.template import (
     read_schema_version,
 )
 from mdtpdb.core.auth import hash_password, verify_password
+from mdtpdb.core.backup import backup_manifest_table, build_backup_manifest
 from mdtpdb.core.config import DEFAULT_CONFIG_PATH, ServerConfig
 from mdtpdb.core.errors import StartupError
 from mdtpdb.core.logger import log
@@ -578,14 +579,38 @@ class MdtpServer:
             "cancelled": True,
         }
 
+    def backup_manifest_rows(self) -> list[dict]:
+        with self._lock:
+            metadata = self.metadata
+            version = self.metadata_store.version
+
+        return build_backup_manifest(
+            self.config.metadata_db,
+            metadata,
+            version,
+        )
+
+    def backup_manifest(self):
+        """Files needed for a file-level backup of the catalog and tables."""
+        return backup_manifest_table(self.backup_manifest_rows())
+
     def system_query(self, sql: str, user: str | None = None):
         """Query against the mdtpdb.* system tables."""
+        backup_rows = []
+        if is_backup_query(sql):
+            if not self.is_superuser(user):
+                raise RewriteError(
+                    "backup manifest requires superuser", "42501"
+                )
+            backup_rows = self.backup_manifest_rows()
+
         sessions, metrics = self.sessions_snapshot(user)
         return execute_system_query(
             sql,
             sessions,
             metrics,
             [self.resources_snapshot()],
+            backup_rows,
         )
 
     def ingest_table(self, payload: dict, data, user: str | None = None) -> dict:
