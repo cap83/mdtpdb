@@ -18,8 +18,20 @@ Linux, Docker Compose:
 docker compose up -d
 ```
 
+Or run the published image directly:
+
+```bash
+docker run -d --name mdtpdb \
+  -p 55432:5432 -p 58815:8815 \
+  --shm-size=1g \
+  -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -v mdtpdb-data:/app/data \
+  cap83/mdtpdb:0.0.2
+```
+
 The server starts on PostgreSQL `5432` and Arrow Flight `8815`. The Compose
-stack publishes PostgreSQL on `55432` and Flight on `58815`.
+stack and the published image publish PostgreSQL on `55432` and Flight on
+`58815`.
 
 ## 2. Connect
 

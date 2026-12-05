@@ -18,8 +18,19 @@ Linux, Docker Compose:
 docker compose up -d
 ```
 
-Сервер слушает PostgreSQL `5432` и Arrow Flight `8815`. В Compose
-PostgreSQL опубликован на `55432`, Flight — на `58815`.
+Или готовый образ:
+
+```bash
+docker run -d --name mdtpdb \
+  -p 55432:5432 -p 58815:8815 \
+  --shm-size=1g \
+  -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -v mdtpdb-data:/app/data \
+  cap83/mdtpdb:0.0.2
+```
+
+Сервер слушает PostgreSQL `5432` и Arrow Flight `8815`. В Compose и в
+опубликованном образе PostgreSQL доступен на `55432`, Flight — на `58815`.
 
 ## 2. Подключиться
 

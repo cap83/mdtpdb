@@ -38,6 +38,22 @@ metadata catalog lives in `data/system.db`; data is stored as folders of parquet
 files. See the user guide for catalog commands, data loading, permissions and
 sessions.
 
+## Docker image
+
+Published image: [cap83/mdtpdb](https://hub.docker.com/r/cap83/mdtpdb).
+
+```bash
+docker run -d --name mdtpdb \
+  -p 55432:5432 -p 58815:8815 \
+  --shm-size=1g \
+  -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -v mdtpdb-data:/app/data \
+  cap83/mdtpdb:0.0.2
+```
+
+PostgreSQL is then available on `127.0.0.1:55432`, Arrow Flight on
+`127.0.0.1:58815`.
+
 ---
 
 Originally started as "Made with Duct Tape and Prayers".
