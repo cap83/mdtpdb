@@ -35,16 +35,17 @@ class SessionClientMiddlewareFactory(
 
 class MdtpFlightClient:
 
-    def __init__(self, uri):
+    def __init__(self, uri, tls_root_certs=None):
 
         self.middleware = (
             SessionClientMiddlewareFactory()
         )
 
-        self.client = flight.FlightClient(
-            uri,
-            middleware=[self.middleware]
-        )
+        kwargs = {"middleware": [self.middleware]}
+        if tls_root_certs is not None:
+            kwargs["tls_root_certs"] = tls_root_certs
+
+        self.client = flight.FlightClient(uri, **kwargs)
 
     def login(
         self,

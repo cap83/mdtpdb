@@ -10,7 +10,9 @@ Notable changes in each released version. The same notes are published on the
 - Prometheus-compatible `/metrics` endpoint and `/healthz` probe.
 - Query, error, auth-failure, permission-denied and Flight-ingestion metrics.
 - Dynamic session, catalog, disk and process gauges.
-- Metrics documentation in English and Russian.
+- TLS configuration for PostgreSQL, Arrow Flight and HTTPS metrics.
+- Optional bearer token for the metrics endpoint.
+- Metrics and security documentation in English and Russian.
 
 ## [0.0.4] — 2026-12-05
 

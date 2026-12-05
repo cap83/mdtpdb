@@ -145,6 +145,41 @@ def test_sessions_storage_dir_must_be_string(workdir):
         )
 
 
+def test_tls_requires_certificate_and_key(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(write_config(workdir, "tls:\n  enabled: true\n"))
+
+
+def test_tls_enables_tls_flight_location(workdir):
+    cert = workdir / "cert.pem"
+    key = workdir / "key.pem"
+    cert.write_text("cert", encoding="utf-8")
+    key.write_text("key", encoding="utf-8")
+
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "host: 127.0.0.1\n"
+            "flight_port: 9815\n"
+            "tls:\n"
+            "  enabled: true\n"
+            f"  cert_file: {cert}\n"
+            f"  key_file: {key}\n",
+        )
+    )
+
+    assert cfg.tls.enabled is True
+    assert cfg.flight_location == "grpc+tls://127.0.0.1:9815"
+
+
+def test_metrics_token_is_parsed(workdir):
+    cfg = ServerConfig.load(
+        write_config(workdir, "metrics:\n  token: secret\n")
+    )
+
+    assert cfg.metrics.token == "secret"
+
+
 def test_sessions_defaults(workdir):
     cfg = ServerConfig.load(str(workdir / "missing.yaml"))
 

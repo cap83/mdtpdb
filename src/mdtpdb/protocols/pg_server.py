@@ -609,7 +609,10 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         if self._client is not None:
             return
 
-        self._client = MdtpFlightClient(self.server.flight_client_location)
+        self._client = MdtpFlightClient(
+            self.server.flight_client_location,
+            tls_root_certs=self.server.flight_tls_root_certs,
+        )
 
         try:
             self._session_id = self._client.login(
@@ -962,6 +965,19 @@ class MdtpPostgresServer:
         # from the live catalog rather than from the session DuckDB.
         self._server.set_lazy_catalog(_PgCatalogSource(server))
 
+        if server.config.tls.enabled:
+            self._server.set_tls(
+                server.config.tls.cert_file,
+                server.config.tls.key_file,
+            )
+
     def serve(self) -> None:
-        log.info("pg: listening on %s", self.address)
-        self._server.start(catalog_emulation=True)
+        log.info(
+            "pg: listening on %s%s",
+            self.address,
+            " (TLS)" if self.server.config.tls.enabled else "",
+        )
+        self._server.start(
+            tls=self.server.config.tls.enabled,
+            catalog_emulation=True,
+        )

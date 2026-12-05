@@ -42,6 +42,11 @@ DEFAULT_METRICS_ENABLED = True
 DEFAULT_METRICS_HOST = "127.0.0.1"
 DEFAULT_METRICS_PORT = 9090
 
+DEFAULT_TLS_ENABLED = False
+DEFAULT_TLS_CERT_FILE = ""
+DEFAULT_TLS_KEY_FILE = ""
+DEFAULT_TLS_CA_FILE = ""
+
 
 @dataclass
 class SessionsConfig:
@@ -195,6 +200,66 @@ class MetricsConfig:
     enabled: bool = DEFAULT_METRICS_ENABLED
     host: str = DEFAULT_METRICS_HOST
     port: int = DEFAULT_METRICS_PORT
+    token: str = ""
+
+
+@dataclass
+class TLSConfig:
+    """Server-side TLS for PG, Flight and the metrics endpoint."""
+
+    enabled: bool = DEFAULT_TLS_ENABLED
+    cert_file: str = DEFAULT_TLS_CERT_FILE
+    key_file: str = DEFAULT_TLS_KEY_FILE
+    ca_file: str = DEFAULT_TLS_CA_FILE
+
+    def validate(self) -> None:
+        if not self.enabled:
+            return
+        if not self.cert_file or not self.key_file:
+            raise StartupError(
+                "TLS is enabled but tls.cert_file / tls.key_file are not set"
+            )
+        for label, path in (
+            ("certificate", self.cert_file),
+            ("private key", self.key_file),
+        ):
+            candidate = Path(path)
+            if not candidate.is_file():
+                raise StartupError(f"TLS {label} not found: {path}")
+        if self.ca_file and not Path(self.ca_file).is_file():
+            raise StartupError(f"TLS CA file not found: {self.ca_file}")
+
+
+def _tls_config(data: dict) -> TLSConfig:
+    raw = data.get("tls")
+    if raw is None:
+        raw = {}
+    if not isinstance(raw, dict):
+        raise StartupError("Config: 'tls' must be a mapping")
+
+    enabled = raw.get("enabled", DEFAULT_TLS_ENABLED)
+    env_enabled = os.environ.get("MDTPDB_TLS_ENABLED")
+    if env_enabled is not None:
+        enabled = env_enabled.strip().lower() in ("1", "true", "yes", "on")
+
+    cert_file = os.environ.get(
+        "MDTPDB_TLS_CERT", raw.get("cert_file", DEFAULT_TLS_CERT_FILE)
+    )
+    key_file = os.environ.get(
+        "MDTPDB_TLS_KEY", raw.get("key_file", DEFAULT_TLS_KEY_FILE)
+    )
+    ca_file = os.environ.get(
+        "MDTPDB_TLS_CA", raw.get("ca_file", DEFAULT_TLS_CA_FILE)
+    )
+
+    tls = TLSConfig(
+        enabled=bool(enabled),
+        cert_file=str(cert_file or ""),
+        key_file=str(key_file or ""),
+        ca_file=str(ca_file or ""),
+    )
+    tls.validate()
+    return tls
 
 
 def _metrics_config(data: dict, config_path) -> MetricsConfig:
@@ -217,6 +282,12 @@ def _metrics_config(data: dict, config_path) -> MetricsConfig:
             f"Config file '{config_path}': 'metrics.host' must be a non-empty string"
         )
 
+    token = os.environ.get("MDTPDB_METRICS_TOKEN", raw.get("token", ""))
+    if token is not None and not isinstance(token, str):
+        raise StartupError(
+            f"Config file '{config_path}': 'metrics.token' must be a string"
+        )
+
     raw_port = os.environ.get("MDTPDB_METRICS_PORT", raw.get("port", DEFAULT_METRICS_PORT))
     try:
         port = int(raw_port)
@@ -229,7 +300,12 @@ def _metrics_config(data: dict, config_path) -> MetricsConfig:
             f"Config file '{config_path}': 'metrics.port' must be in 1..65535"
         )
 
-    return MetricsConfig(enabled=bool(enabled), host=host, port=port)
+    return MetricsConfig(
+        enabled=bool(enabled),
+        host=host,
+        port=port,
+        token=str(token or ""),
+    )
 
 
 def _as_port(data: dict, key: str, default: int) -> int:
@@ -258,10 +334,12 @@ class ServerConfig:
     compaction: CompactionConfig = field(default_factory=CompactionConfig)
     sessions: SessionsConfig = field(default_factory=SessionsConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
+    tls: TLSConfig = field(default_factory=TLSConfig)
 
     @property
     def flight_location(self) -> str:
-        return f"grpc://{self.host}:{self.flight_port}"
+        scheme = "grpc+tls" if self.tls.enabled else "grpc"
+        return f"{scheme}://{self.host}:{self.flight_port}"
 
     @classmethod
     def load(cls, path: str = DEFAULT_CONFIG_PATH) -> "ServerConfig":
@@ -341,4 +419,5 @@ class ServerConfig:
             compaction=_compaction_config(data, config_path),
             sessions=_sessions_config(data, config_path),
             metrics=_metrics_config(data, config_path),
+            tls=_tls_config(data),
         )

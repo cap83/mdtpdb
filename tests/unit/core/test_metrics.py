@@ -1,5 +1,6 @@
 from types import SimpleNamespace
-from urllib.request import urlopen
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 from mdtpdb.core.metrics import Metrics, MetricsServer
 
@@ -76,5 +77,28 @@ def test_metrics_http_endpoint():
             assert "mdtpdb_queries_total" in body
         with urlopen(f"http://{server.address}/healthz", timeout=5) as response:
             assert response.read() == b"ok\n"
+    finally:
+        server.stop()
+
+
+def test_metrics_http_token():
+    metrics = Metrics(_fake_server())
+    server = MetricsServer(metrics, "127.0.0.1", 0, token="secret")
+    server.start()
+    try:
+        try:
+            urlopen(f"http://{server.address}/metrics", timeout=5)
+        except HTTPError as exc:
+            assert exc.code == 401
+        else:
+            raise AssertionError("metrics endpoint accepted a request without token")
+
+        request = Request(
+            f"http://{server.address}/metrics",
+            headers={"Authorization": "Bearer secret"},
+        )
+        with urlopen(request, timeout=5) as response:
+            assert response.status == 200
+            assert "mdtpdb_up" in response.read().decode("utf-8")
     finally:
         server.stop()

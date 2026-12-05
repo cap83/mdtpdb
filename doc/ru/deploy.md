@@ -134,10 +134,10 @@ docker run ... -v /srv/mdtpdb/server.yaml:/app/config/server.yaml:ro mdtpdb:dev
 | Проверка | Результат |
 |---|---|
 | `docker build -t mdtpdb:dev .` | образ собран; riffq 0.4.1 собирается из sdist в Rust-стадии (~10 мин на 12 CPU) |
-| `docker run --rm mdtpdb:dev python -m pytest tests -q` | **195 passed** (3.9 s) |
+| `docker run --rm mdtpdb:dev python -m pytest tests -q` | **199 passed** (3.9 s) |
 | `docker run --rm mdtpdb:dev id -u` | `10001` (non-root) |
 | `docker compose up -d --no-build`, healthcheck | `healthy`, порты `55432`/`58815` доступны снаружи |
-| `docker compose exec mdtpdb python -m pytest tests -q` | **195 passed** (3.8 s, от `mdtpdb`) |
+| `docker compose exec mdtpdb python -m pytest tests -q` | **199 passed** (3.8 s, от `mdtpdb`) |
 | DBeaver-запрос `pg_namespace` + `pg_description` с `::REGCLASS` | 5 строк, ошибки DataFusion нет |
 | `current_schema()` | `public` |
 | `pg_catalog.pg_get_keywords()` (DBeaver autocomplete) | 0 строк, без ошибки (совместимая заглушка) |

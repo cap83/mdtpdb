@@ -198,6 +198,9 @@ class MdtpServer:
                     self.metrics,
                     config.metrics.host,
                     config.metrics.port,
+                    token=config.metrics.token,
+                    cert_file=config.tls.cert_file if config.tls.enabled else None,
+                    key_file=config.tls.key_file if config.tls.enabled else None,
                 )
                 self.metrics_server.start()
             except OSError as e:
@@ -212,7 +215,15 @@ class MdtpServer:
     @property
     def flight_client_location(self) -> str:
         """Address that the PG frontend uses to reach its own Flight server."""
-        return f"grpc://127.0.0.1:{self.config.flight_port}"
+        scheme = "grpc+tls" if self.config.tls.enabled else "grpc"
+        return f"{scheme}://127.0.0.1:{self.config.flight_port}"
+
+    @property
+    def flight_tls_root_certs(self) -> bytes | None:
+        if not self.config.tls.enabled:
+            return None
+        path = self.config.tls.ca_file or self.config.tls.cert_file
+        return Path(path).read_bytes()
 
     # --- metadata ---------------------------------------------------------
 

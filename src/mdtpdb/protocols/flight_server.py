@@ -1,5 +1,6 @@
 import json
 import time
+from pathlib import Path
 
 import pyarrow as pa
 from pyarrow import flight
@@ -47,12 +48,16 @@ class MdtpFlightServer(flight.FlightServerBase):
 
     def __init__(self, server, location):
         self.server = server
-        super().__init__(
-            location,
-            middleware={
+        kwargs = {
+            "middleware": {
                 "session": SessionMiddlewareFactory()
             }
-        )
+        }
+        if server.config.tls.enabled:
+            cert = Path(server.config.tls.cert_file).read_bytes()
+            key = Path(server.config.tls.key_file).read_bytes()
+            kwargs["tls_certificates"] = [(cert, key)]
+        super().__init__(location, **kwargs)
 
         self.workers = {}
         self.lock = threading.Lock()

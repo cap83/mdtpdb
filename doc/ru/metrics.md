@@ -1,8 +1,8 @@
 # Метрики
 
 MDTPDB отдаёт небольшой Prometheus-совместимый endpoint из родительского
-процесса. Endpoint не требует аутентификации, поэтому по умолчанию слушает
-`127.0.0.1`.
+процесса. По умолчанию он слушает `127.0.0.1`. Опциональный bearer-токен и
+HTTPS (при `tls.enabled`) защищают его; см. [Обзор безопасности](security.md).
 
 ## Endpoint
 
@@ -24,13 +24,30 @@ metrics:
   enabled: true
   host: 127.0.0.1
   port: 9090
+  token: ""          # опционально; обязателен при выходе за loopback
 ```
 
 Переопределения через окружение:
 
 - `MDTPDB_METRICS_ENABLED` — `1/true/yes/on` или `0/false/no/off`;
 - `MDTPDB_METRICS_HOST`;
-- `MDTPDB_METRICS_PORT`.
+- `MDTPDB_METRICS_PORT`;
+- `MDTPDB_METRICS_TOKEN`.
+
+С токеном:
+
+```bash
+curl -s -H "Authorization: Bearer change-me" \
+  http://127.0.0.1:9090/metrics | head
+```
+
+При `tls.enabled` тот же сертификат используется для HTTPS:
+
+```bash
+curl -s --cacert /certs/ca.crt \
+  -H "Authorization: Bearer change-me" \
+  https://127.0.0.1:9090/metrics | head
+```
 
 Docker Compose публикует endpoint только на loopback хоста и задаёт адрес
 внутри контейнера:
@@ -119,8 +136,9 @@ Flight-сессии и подготовку результата. Для Flight 
 
 ## Ограничения
 
-- У endpoint нет аутентификации; используйте loopback, firewall или reverse
-  proxy.
+- Токен опционален: при пустом `metrics.token` endpoint без аутентификации
+  (нужен loopback/firewall/reverse proxy).
+- TLS защищает канал, но не заменяет токен.
 - Строки/байты результатов запросов пока не экспортируются; гистограммы
   покрывают только длительность.
 - Метрики компактизации, память по сессиям и query fingerprints — следующий

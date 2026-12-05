@@ -1,7 +1,8 @@
 # Metrics
 
 MDTPDB exposes a small Prometheus-compatible endpoint from the parent process.
-The endpoint is unauthenticated, so it binds to `127.0.0.1` by default.
+It binds to `127.0.0.1` by default. An optional bearer token and HTTPS (when
+`tls.enabled` is true) protect it; see [Security review](security.md).
 
 ## Endpoint
 
@@ -23,13 +24,30 @@ metrics:
   enabled: true
   host: 127.0.0.1
   port: 9090
+  token: ""          # optional; required when exposed beyond loopback
 ```
 
 Environment overrides:
 
 - `MDTPDB_METRICS_ENABLED` — `1/true/yes/on` or `0/false/no/off`;
 - `MDTPDB_METRICS_HOST`;
-- `MDTPDB_METRICS_PORT`.
+- `MDTPDB_METRICS_PORT`;
+- `MDTPDB_METRICS_TOKEN`.
+
+With a token:
+
+```bash
+curl -s -H "Authorization: Bearer change-me" \
+  http://127.0.0.1:9090/metrics | head
+```
+
+When `tls.enabled` is true, the same certificate is used for HTTPS:
+
+```bash
+curl -s --cacert /certs/ca.crt \
+  -H "Authorization: Bearer change-me" \
+  https://127.0.0.1:9090/metrics | head
+```
 
 Docker Compose publishes the endpoint on host loopback only and sets the
 container bind address:
@@ -120,8 +138,9 @@ bounded.
 
 ## Limitations
 
-- The endpoint has no authentication; use a loopback bind or protect it with a
-  firewall/reverse proxy.
+- The token is optional: with an empty `metrics.token` the endpoint is
+  unauthenticated (loopback/firewall/reverse proxy is then required).
+- TLS protects the channel but does not replace the token.
 - Query rows/bytes are not exported yet; the histograms cover duration only.
 - Compaction metrics, per-session memory and query fingerprints are planned for
   the next iteration.

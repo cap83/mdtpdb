@@ -14,6 +14,7 @@ from __future__ import annotations
 import ctypes
 import os
 import shutil
+import ssl
 import sys
 import threading
 import time
@@ -371,11 +372,32 @@ class Metrics:
 class MetricsServer:
     """Minimal HTTP server exposing ``/metrics`` and ``/healthz``."""
 
-    def __init__(self, metrics: Metrics, host: str, port: int) -> None:
+    def __init__(
+        self,
+        metrics: Metrics,
+        host: str,
+        port: int,
+        token: str = "",
+        cert_file: str | None = None,
+        key_file: str | None = None,
+    ) -> None:
         self.metrics = metrics
+        self.token = token
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
+                expected = (
+                    f"Bearer {self.server.metrics_token}"
+                    if self.server.metrics_token
+                    else None
+                )
+                if expected is not None:
+                    if self.headers.get("Authorization") != expected:
+                        self.send_response(401)
+                        self.send_header("WWW-Authenticate", "Bearer")
+                        self.end_headers()
+                        return
+
                 if self.path not in ("/metrics", "/healthz"):
                     self.send_response(404)
                     self.end_headers()
@@ -399,6 +421,16 @@ class MetricsServer:
 
         self._httpd = ThreadingHTTPServer((host, port), Handler)
         self._httpd.metrics = metrics
+        self._httpd.metrics_token = token
+        self.scheme = "http"
+        if cert_file and key_file:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            context.load_cert_chain(cert_file, key_file)
+            self._httpd.socket = context.wrap_socket(
+                self._httpd.socket,
+                server_side=True,
+            )
+            self.scheme = "https"
         self.address = f"{host}:{self._httpd.server_address[1]}"
         self._thread = threading.Thread(
             target=self._httpd.serve_forever,
