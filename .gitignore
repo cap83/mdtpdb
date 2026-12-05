@@ -40,6 +40,7 @@ Thumbs.db
 .pytest_cache/
 .pytest_tmp/
 .pytest_work/
+pytest-of-*/
 .coverage
 htmlcov/
 
