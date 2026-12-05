@@ -23,6 +23,7 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\{#MyAppExeName}
+LicenseFile=..\..\LICENSE
 SetupLogging=yes
 
 [Languages]
@@ -34,6 +35,9 @@ Source: "nssm.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\config\server.yaml"; DestDir: "{commonappdata}\MDTPDB"; Flags: onlyifdoesntexist
 Source: "..\..\config\catalog_template.duckdb"; DestDir: "{commonappdata}\MDTPDB\config"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\NOTICE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Dirs]
 Name: "{commonappdata}\MDTPDB\data"

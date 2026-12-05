@@ -8,6 +8,7 @@ per-session DuckDB engine.
 
 [![GitHub release](https://img.shields.io/github/v/release/cap83/mdtpdb)](https://github.com/cap83/mdtpdb/releases/latest)
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
+[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
 Version: **0.0.3**.
 
@@ -190,6 +191,12 @@ Windows project virtual environment:
 - [Deploy on Linux (EN)](doc/deploy.md) · [Deploy on Linux (RU)](doc/ru/deploy.md)
 - [Windows build and installer](packaging/windows/README.md)
 - [Changelog](CHANGELOG.md) · [История версий](doc/ru/CHANGELOG.md)
+- [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
+
+## License
+
+MDTPDB is licensed under the **Apache License 2.0**. See [LICENSE](LICENSE),
+[NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ---
 

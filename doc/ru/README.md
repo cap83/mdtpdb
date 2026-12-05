@@ -10,6 +10,7 @@
 - [Бенчмарк](benchmark.md) — замеры загрузки и запросов;
 - [Деплой на Linux](deploy.md) — Docker, тесты, compose, диагностика.
 - [История версий](CHANGELOG.md) — release notes для каждой версии.
+- [Лицензия](../LICENSE) — Apache License 2.0; сторонние компоненты — [third-party notices](../THIRD_PARTY_NOTICES.md).
 - [English documentation](../README.md)
 
 Проект находится на ранней стадии разработки и не рекомендуется для
