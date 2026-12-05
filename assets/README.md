@@ -49,3 +49,22 @@ Prompt:
 
 The body stayed pale rather than fully roasted, so this is a character
 alternative rather than a literal roast.
+
+
+## Simple mascot
+
+`mascot-simple.png` is the simplified, logo-like version of the original
+"duck boss controlling the flock" concept: a flat vector duck in a dark hoodie
+and cyan visor, flanked by two small duck agents.
+
+Prompt:
+
+> minimal flat vector mascot logo, mysterious duck boss wearing a dark hoodie
+> and glowing cyan visor, holding marionette strings attached to three tiny
+> duck silhouettes, cyberpunk conspiracy, teal cyan and orange palette, dark
+> navy background, simple geometric shapes, thick clean outlines, centered
+> composition, no text, clean vector illustration
+
+The model produced two visible agents instead of three, which keeps the mark
+readable at small sizes. This is the preferred project mascot; the detailed
+images remain as alternatives.
