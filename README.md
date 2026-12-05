@@ -38,6 +38,13 @@ metadata catalog lives in `data/system.db`; data is stored as folders of parquet
 files. See the user guide for catalog commands, data loading, permissions and
 sessions.
 
+## Windows installers
+
+Download from [GitHub Releases v0.0.2](https://github.com/cap83/mdtpdb/releases/tag/v0.0.2):
+
+- [MDTPDB-Setup-0.0.2.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.2/MDTPDB-Setup-0.0.2.exe) — per-user, no administrator rights;
+- [MDTPDB-AllUsers-Setup-0.0.2.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.2/MDTPDB-AllUsers-Setup-0.0.2.exe) — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
+
 ## Docker image
 
 Published image: [cap83/mdtpdb](https://hub.docker.com/r/cap83/mdtpdb).
