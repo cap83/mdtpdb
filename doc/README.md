@@ -21,4 +21,4 @@
 - [License](../LICENSE) — Apache License 2.0; see also [third-party notices](../THIRD_PARTY_NOTICES.md).
 - [Russian documentation](ru/README.md)
 
-0.1.7 is the current stable release. See the [changelog](../CHANGELOG.md) for compatibility notes.
+0.1.8 is the current stable release. See the [changelog](../CHANGELOG.md) for compatibility notes.

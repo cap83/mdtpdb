@@ -1313,15 +1313,13 @@ class MdtpPostgresServer:
         # from the live catalog rather than from the session DuckDB.
         self._server.set_lazy_catalog(_PgCatalogSource(server))
 
-        # Experimental: the forked riffq can send non-catalog user SQL straight
-        # to the host, bypassing DataFusion parser/planner limitations. The
-        # official wheel has no such method, so this is a safe opt-in.
-        if os.environ.get("MDTPDB_RIFFQ_PASSTHROUGH", "").lower() in {
-            "1",
-            "true",
-            "yes",
-            "on",
-        }:
+        # The forked riffq sends non-catalog user SQL straight to the host,
+        # bypassing DataFusion parser/planner limitations (CTE joins, ASOF,
+        # trailing comments, ...). Docker already enables it; default it on
+        # for local/Windows starts too. Set MDTPDB_RIFFQ_PASSTHROUGH=0 to opt
+        # out. The official wheel has no setter, so warn and continue.
+        raw_passthrough = os.environ.get("MDTPDB_RIFFQ_PASSTHROUGH", "1")
+        if raw_passthrough.lower() not in {"0", "false", "no", "off"}:
             setter = getattr(self._server, "set_query_passthrough", None)
             if setter is None:
                 log.warning(

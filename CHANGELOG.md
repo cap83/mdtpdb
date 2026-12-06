@@ -3,6 +3,15 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.1.8] — 2026-12-07
+
+### Fixed
+
+- Query passthrough is enabled by default for local and Windows starts, not
+  only in Docker. This fixes SQL with trailing line comments (for example
+  `...--comment`) being parsed by DataFusion. Set
+  `MDTPDB_RIFFQ_PASSTHROUGH=0` to restore the old opt-out behavior.
+
 ## [0.1.7] — 2026-12-07
 
 ### Fixed
