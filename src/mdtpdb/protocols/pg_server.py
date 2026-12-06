@@ -722,7 +722,12 @@ class MdtpPostgresConnection(riffq.BaseConnection):
 
             log.info("pg: catalog command failed: %s", exc)
             self.server.record_error()
-            callback(("ERROR", "XX000", str(exc)), is_error=True)
+            code = (
+                "42501"
+                if "permission denied" in str(exc).lower()
+                else "XX000"
+            )
+            callback(("ERROR", code, str(exc)), is_error=True)
             return
         except Exception as exc:
             log.exception("pg: catalog command failed")
@@ -986,6 +991,13 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                 return
         try:
             if command["kind"] == "create":
+                if self.server.users_configured() and not self.server.is_superuser(
+                    self.user
+                ):
+                    raise RewriteError(
+                        "permission denied: CREATE USER requires a superuser",
+                        "42501",
+                    )
                 result = self.server.create_user(
                     command["name"],
                     command["password"],

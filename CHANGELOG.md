@@ -3,6 +3,19 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.1.5] — 2026-12-06
+
+### Security
+
+- `CREATE USER` over PostgreSQL now requires a superuser. Previously any
+  authenticated user could create a `SUPERUSER` account.
+- `GRANT` and `REVOKE` now require a superuser; a regular user can no longer
+  grant privileges to themselves or revoke other users' privileges.
+- `CREATE DATABASE` requires a superuser.
+- `CREATE SCHEMA` and `CREATE EXTERNAL TABLE` / `REGISTER TABLE` now require
+  `CREATE` on the database/schema, preventing catalog creation without a grant.
+- Catalog permission failures return SQLSTATE `42501`.
+
 ## [0.1.4] — 2026-12-06
 
 ### Fixed

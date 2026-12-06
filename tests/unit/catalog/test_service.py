@@ -173,7 +173,7 @@ def test_grant_select(catalog, workdir):
 def test_default_privileges_apply_to_new_table(catalog, workdir):
     service, con, _ = catalog
     service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
-    bob = UserMetadata(name="bob")
+    bob = UserMetadata(name="bob", is_superuser=True)
     alice = UserMetadata(name="alice")
 
     service.execute(
@@ -209,7 +209,7 @@ def test_default_privileges_apply_to_new_table(catalog, workdir):
 def test_default_privileges_revoke_stops_future_grants(catalog, workdir):
     service, _, _ = catalog
     service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
-    UserMetadata(name="bob")
+    UserMetadata(name="bob", is_superuser=True)
     UserMetadata(name="alice")
 
     service.execute(
@@ -246,8 +246,8 @@ def test_default_privileges_revoke_stops_future_grants(catalog, workdir):
 def test_default_privileges_schema_scope(catalog, workdir):
     service, _, _ = catalog
     service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    bob = UserMetadata(name="bob", is_superuser=True)
     service.execute(CreateSchema(name="sales"), user="bob")
-    bob = UserMetadata(name="bob")
     alice = UserMetadata(name="alice")
 
     service.execute(
@@ -554,3 +554,23 @@ def test_show_commands(catalog, workdir):
     assert service.execute(ShowDatabases()).to_pylist() == [{"database_name": "db1"}]
     assert service.execute(ShowSchemas()).to_pylist() == [{"schema_name": "public"}]
     assert service.execute(ShowTables()).to_pylist() == [{"table_name": "orders"}]
+
+
+def test_catalog_admin_commands_require_superuser(catalog, workdir):
+    service, _, _ = catalog
+    alice = UserMetadata(name="alice")
+
+    with pytest.raises(CatalogError, match="CREATE DATABASE requires a superuser"):
+        service.execute(
+            CreateDatabase(name="db2", location=str(workdir / "db2")),
+            user="alice",
+        )
+
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    with pytest.raises(CatalogError, match="permission denied"):
+        service.execute(CreateSchema(name="sales"), user="alice")
+    with pytest.raises(CatalogError, match="GRANT/REVOKE requires a superuser"):
+        service.execute(
+            Grant(parts=["orders"], user="alice", privileges=["SELECT"]),
+            user="alice",
+        )

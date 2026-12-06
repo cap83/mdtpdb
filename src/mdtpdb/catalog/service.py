@@ -102,7 +102,7 @@ class CatalogService:
             if isinstance(command, ShowTables):
                 return self._show_tables(database_hint, user)
             if isinstance(command, CreateDatabase):
-                return self._create_database(command)
+                return self._create_database(command, user)
             if isinstance(command, CreateSchema):
                 return self._create_schema(command, database_hint, user)
             if isinstance(command, RegisterTable):
@@ -116,7 +116,7 @@ class CatalogService:
             if isinstance(command, Drop):
                 return self._drop(command, database_hint, user)
             if isinstance(command, Grant):
-                return self._grant(command, database_hint)
+                return self._grant(command, database_hint, user)
             if isinstance(command, AlterDefaultPrivileges):
                 return self._alter_default_privileges(
                     command,
@@ -128,7 +128,12 @@ class CatalogService:
 
     # --- operations -------------------------------------------------------
 
-    def _create_database(self, command: CreateDatabase) -> None:
+    def _create_database(
+        self,
+        command: CreateDatabase,
+        user: str | None = None,
+    ) -> None:
+        self._require_superuser(user, "CREATE DATABASE")
         md = Metadata.get()
 
         if command.name in md.databases:
@@ -169,6 +174,7 @@ class CatalogService:
         user: str | None = None,
     ) -> None:
         db = self._database(database_hint)
+        self._authorize(user, ("CREATE",), db, None)
 
         if command.name in db.schemas:
             if command.if_not_exists:
@@ -192,6 +198,7 @@ class CatalogService:
         user: str | None = None,
     ) -> None:
         db, schema, table_name = self._table_scope(command.parts, database_hint)
+        self._authorize(user, ("CREATE",), db, schema)
 
         if _lookup(schema.tables, table_name) is not None:
             raise CatalogError(
@@ -227,7 +234,16 @@ class CatalogService:
         self._persist()
         return None
 
-    def _grant(self, command: Grant, database_hint: str | None) -> None:
+    def _grant(
+        self,
+        command: Grant,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        self._require_superuser(
+            user,
+            "GRANT/REVOKE" if not command.revoke else "REVOKE",
+        )
         db, schema, target, object_kind = self._grant_target(command, database_hint)
 
         catalog = MetadataObject.catalog
@@ -533,6 +549,16 @@ class CatalogService:
             )
 
         return database, schema, table, "table"
+
+    def _require_superuser(self, user: str | None, action: str) -> None:
+        # No user means the open/bootstrap mode (tests and a catalog without
+        # users). Production SQL always passes an authenticated user.
+        if not user:
+            return
+        requester = self._user(user)
+        if requester is not None and requester.is_superuser:
+            return
+        raise CatalogError(f"permission denied: {action} requires a superuser")
 
     def _authorize(
         self,
