@@ -249,6 +249,8 @@ def _grant_command(expression) -> Grant:
             kind = "schema"
         elif raw_kind.upper() == "DATABASE":
             kind = "database"
+        elif raw_kind.upper() == "VIEW":
+            kind = "view"
         elif raw_kind.upper() not in ("TABLE", ""):
             raise CommandError(f"GRANT: unsupported object kind '{raw_kind}'")
 

@@ -42,7 +42,12 @@ from mdtpdb.catalog.metadata import (
     ViewMetadata,
 )
 from mdtpdb.core.logger import log
-from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
+from mdtpdb.sql.rewrite import (
+    PermissionChecker,
+    RewriteError,
+    SessionContext,
+    rewrite_sql,
+)
 from mdtpdb.storage.folder_parquet import ParquetFolderError, describe_parquet
 from mdtpdb.storage.s3 import is_s3_uri
 
@@ -543,12 +548,17 @@ class CatalogService:
             command.parts, database_hint
         )
         table = _lookup(schema.tables, table_name)
-        if table is None:
-            raise CatalogError(
-                f"table '{schema.name}.{table_name}' is not registered"
-            )
+        if table is not None:
+            return database, schema, table, "table"
 
-        return database, schema, table, "table"
+        if command.object_kind == "view" or table is None:
+            view = _lookup(schema.views, table_name)
+            if view is not None:
+                return database, schema, view, "view"
+
+        raise CatalogError(
+            f"table or view '{schema.name}.{table_name}' is not registered"
+        )
 
     def _require_superuser(self, user: str | None, action: str) -> None:
         # No user means the open/bootstrap mode (tests and a catalog without
@@ -590,7 +600,28 @@ class CatalogService:
 
         self._authorize(user, ("CREATE",), database, schema)
 
-        view = ViewMetadata(schema_id=schema.id, name=name, sql=command.sql)
+        # The view owner is the creator. Validate that the creator can read
+        # everything the view references; a view must not become a way to
+        # expose a table the owner could not read directly.
+        try:
+            rewrite_sql(
+                command.sql,
+                Metadata.get(),
+                SessionContext(user=user, database=database.name),
+                temp_tables=set(),
+            )
+        except RewriteError as exc:
+            raise CatalogError(
+                f"view definition failed permission validation: {exc}"
+            ) from exc
+
+        owner = self._user(user)
+        view = ViewMetadata(
+            schema_id=schema.id,
+            name=name,
+            sql=command.sql,
+            owner_oid=owner.oid if owner is not None else 0,
+        )
         schema.add_view(view)
         self._apply_default_privileges(
             database,

@@ -3,6 +3,17 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.1.6] — 2026-12-06
+
+### Added
+
+- `GRANT SELECT ON VIEW <name>` and `REVOKE SELECT ON VIEW <name>`;
+  `GRANT ... ON TABLE <view>` also resolves views.
+- View creation validates that the creator can read every referenced table.
+- Before executing a view, every referenced table and nested view is checked
+  against the caller's grants. A view grant alone does not bypass base-table
+  permissions.
+
 ## [0.1.5] — 2026-12-06
 
 ### Security

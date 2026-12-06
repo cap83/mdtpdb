@@ -170,6 +170,44 @@ def test_grant_select(catalog, workdir):
     assert con.execute("select count(*) from catalog_grant").fetchone()[0] == 0
 
 
+def test_grant_and_revoke_view(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    folder = make_parquet(workdir)
+    service.execute(RegisterTable(parts=["orders"], location=str(folder)))
+    UserMetadata(name="admin", is_superuser=True)
+    alice = UserMetadata(name="alice")
+
+    service.execute(
+        CreateView(parts=["v"], sql="select id from orders"),
+        user="admin",
+    )
+    service.execute(
+        Grant(
+            parts=["v"],
+            user="alice",
+            privileges=["SELECT"],
+            object_kind="view",
+        ),
+        user="admin",
+    )
+    grants = MetadataObject.catalog.get_all(GrantMetadata)
+    assert len(grants) == 1
+    assert grants[0].object_kind == "view"
+
+    service.execute(
+        Grant(
+            parts=["v"],
+            user="alice",
+            privileges=["SELECT"],
+            object_kind="view",
+            revoke=True,
+        ),
+        user="admin",
+    )
+    assert MetadataObject.catalog.get_all(GrantMetadata) == []
+
+
 def test_default_privileges_apply_to_new_table(catalog, workdir):
     service, con, _ = catalog
     service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))

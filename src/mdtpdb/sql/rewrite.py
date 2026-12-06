@@ -389,6 +389,9 @@ class TableResolver:
                 "XX000",
             ) from exc
 
+        # Check every table/view referenced by the definition against the
+        # caller's grants. A view grant alone must not expose a base table the
+        # caller cannot read directly.
         _rewrite_tables(expression, self)
 
         alias = table.args.get("alias")

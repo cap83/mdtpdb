@@ -130,6 +130,16 @@ def test_grant_on_schema():
     assert command.privileges == ["CREATE"]
 
 
+def test_grant_view_parsing():
+    command = parse_command("GRANT SELECT ON VIEW analytics.public.v TO alice")
+
+    assert isinstance(command, Grant)
+    assert command.object_kind == "view"
+    assert command.parts == ["analytics", "public", "v"]
+    assert command.user == "alice"
+    assert command.privileges == ["SELECT"]
+
+
 def test_revoke_parsing():
     command = parse_command("REVOKE SELECT ON TABLE sales.public.orders FROM alice")
 
