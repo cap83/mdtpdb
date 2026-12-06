@@ -294,6 +294,8 @@ do not poll it in a dashboard.
 
 ### SQL views
 
+Ready-to-run examples: [`examples/admin_selects.sql`](../examples/admin_selects.sql).
+
 ```sql
 -- running queries and their resource use
 SELECT * FROM mdtpdb.active_queries ORDER BY cpu_seconds DESC;

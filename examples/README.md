@@ -85,11 +85,15 @@ folder untouched. For S3 prefixes see [`doc/s3.md`](../doc/s3.md).
 ## Administration
 
 `admin_checks.sql` is a superuser runbook for sessions, disk, host metrics,
-compaction and ACLs:
+compaction and ACLs. `admin_selects.sql` contains ready-to-run analytical
+SELECTs for the same views:
 
 ```bash
 psql "postgresql://admin:secret@127.0.0.1:55432/demo?sslmode=disable" \
      -f examples/admin_checks.sql
+
+psql "postgresql://admin:secret@127.0.0.1:55432/demo?sslmode=disable" \
+     -f examples/admin_selects.sql
 ```
 
 See [`doc/admin-guide.md`](../doc/admin-guide.md) for the full administrator
