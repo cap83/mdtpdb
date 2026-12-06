@@ -454,6 +454,22 @@ tables have `size_bytes = NULL`. `system_metrics` returns one current row;
 rates are calculated from consecutive samples and unsupported host counters are
 `NULL`. The storage, host and ACL views require a superuser.
 
+Compaction has its own views:
+
+```sql
+SELECT * FROM mdtpdb.compaction_status;
+SELECT * FROM mdtpdb.compaction_tables ORDER BY small_bytes DESC;
+SELECT * FROM mdtpdb.compaction_runs ORDER BY started_at DESC LIMIT 20;
+SELECT * FROM mdtpdb.compaction_errors ORDER BY occurred_at DESC;
+SELECT * FROM mdtpdb.compaction_files
+WHERE database_name = 'demo' AND table_name = 'sales';
+```
+
+`compaction_status` includes the current phase and totals; `compaction_tables`
+shows small/candidate files and pending GC; `compaction_runs` keeps the last 50
+runs; `compaction_errors` the last 100 errors. `compaction_files` scans parquet
+folders and is intended for incident diagnostics, not for frequent polling.
+
 ### Suspending idle sessions
 
 Temporary tables live in a separate DuckDB file

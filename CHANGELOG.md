@@ -13,6 +13,8 @@ Notable changes in each released version. The same notes are published on the
 - Flight action `kill` with the same semantics.
 - Operational system views: `active_queries`, `database_sizes`,
   `table_sizes`, `system_metrics`, `privileges` and `default_privileges`.
+- Compaction system views: `compaction_status`, `compaction_tables`,
+  `compaction_runs`, `compaction_errors` and `compaction_files`.
 
 ## [0.0.9] — 2026-12-06
 

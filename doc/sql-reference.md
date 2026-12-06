@@ -221,6 +221,11 @@ Flight channel does not know them and rejects them as an unsupported statement.
 | `SELECT * FROM mdtpdb.system_metrics` | Latest host CPU, memory, disk and network rates | Superuser only |
 | `SELECT * FROM mdtpdb.privileges` | Flat list of grants on catalog objects | Superuser only |
 | `SELECT * FROM mdtpdb.default_privileges` | Default privileges for future objects | Superuser only |
+| `SELECT * FROM mdtpdb.compaction_status` | Compaction worker state and current table/phase | Superuser only |
+| `SELECT * FROM mdtpdb.compaction_tables` | Per-table file sizes and compaction candidates | Superuser only |
+| `SELECT * FROM mdtpdb.compaction_runs` | Recent background/manual compaction runs | Superuser only |
+| `SELECT * FROM mdtpdb.compaction_errors` | Recent compaction errors by table and phase | Superuser only |
+| `SELECT * FROM mdtpdb.compaction_files` | Manifest and pending-delete parquet files | Superuser only; can be I/O-heavy |
 
 ### 2.3.1. Default privileges
 

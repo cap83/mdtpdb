@@ -115,6 +115,11 @@ def test_new_views_are_queryable_with_empty_rows():
         "system_metrics": "select * from mdtpdb.system_metrics",
         "privileges": "select * from mdtpdb.privileges",
         "default_privileges": "select * from mdtpdb.default_privileges",
+        "compaction_status": "select * from mdtpdb.compaction_status",
+        "compaction_tables": "select * from mdtpdb.compaction_tables",
+        "compaction_runs": "select * from mdtpdb.compaction_runs",
+        "compaction_errors": "select * from mdtpdb.compaction_errors",
+        "compaction_files": "select * from mdtpdb.compaction_files",
     }
     for name, sql in ddl.items():
         table = execute_system_query(sql, [], [], [])

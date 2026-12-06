@@ -52,6 +52,13 @@ from mdtpdb.core.system_views import (
     privilege_rows,
     storage_rows,
 )
+from mdtpdb.core.compaction_views import (
+    error_rows as compaction_error_rows,
+    file_rows as compaction_file_rows,
+    run_rows as compaction_run_rows,
+    status_row as compaction_status_row,
+    table_rows as compaction_table_rows,
+)
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
 from mdtpdb.storage.s3 import configure_duckdb_s3
 from mdtpdb.storage.compaction import CompactionWorker
@@ -728,6 +735,11 @@ class MdtpServer:
             "system_metrics",
             "privileges",
             "default_privileges",
+            "compaction_status",
+            "compaction_tables",
+            "compaction_runs",
+            "compaction_errors",
+            "compaction_files",
         }
         if privileged and not self.is_superuser(user):
             raise RewriteError(
@@ -746,6 +758,31 @@ class MdtpServer:
             storage_database_rows, storage_table_rows = storage_rows(
                 self.metadata, self.metadata_store.version
             )
+        compaction_status_rows = (
+            [compaction_status_row(self.compaction)]
+            if "compaction_status" in referenced and self.compaction
+            else []
+        )
+        compaction_tables_data = (
+            compaction_table_rows(self.metadata, self.compaction)
+            if "compaction_tables" in referenced and self.compaction
+            else []
+        )
+        compaction_runs_data = (
+            compaction_run_rows(self.compaction)
+            if "compaction_runs" in referenced and self.compaction
+            else []
+        )
+        compaction_errors_data = (
+            compaction_error_rows(self.compaction)
+            if "compaction_errors" in referenced and self.compaction
+            else []
+        )
+        compaction_files_data = (
+            compaction_file_rows(self.metadata, self.compaction)
+            if "compaction_files" in referenced and self.compaction
+            else []
+        )
         return execute_system_query(
             sql,
             sessions,
@@ -766,6 +803,11 @@ class MdtpServer:
                 if "default_privileges" in referenced
                 else []
             ),
+            compaction_status_rows=compaction_status_rows,
+            compaction_table_rows=compaction_tables_data,
+            compaction_run_rows=compaction_runs_data,
+            compaction_error_rows=compaction_errors_data,
+            compaction_file_rows=compaction_files_data,
         )
 
     def ingest_table(self, payload: dict, data, user: str | None = None) -> dict:

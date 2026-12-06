@@ -13,6 +13,8 @@
 - Flight action `kill` с той же семантикой.
 - Операционные system views: `active_queries`, `database_sizes`,
   `table_sizes`, `system_metrics`, `privileges` и `default_privileges`.
+- System views compactor: `compaction_status`, `compaction_tables`,
+  `compaction_runs`, `compaction_errors` и `compaction_files`.
 
 ## [0.0.9] — 2026-12-06
 

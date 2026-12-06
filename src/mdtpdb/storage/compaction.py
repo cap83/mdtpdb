@@ -20,6 +20,8 @@ not be atomic.
 
 import threading
 import time
+from collections import deque
+from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
@@ -64,9 +66,19 @@ class CompactionWorker(threading.Thread):
             "tables_compacted": 0,
             "files_removed": 0,
             "files_added": 0,
+            "bytes_before": 0,
+            "bytes_after": 0,
             "last_run": None,
             "last_error": None,
         }
+        self._state = "starting" if config.enabled else "disabled"
+        self._current = {}
+        self._last_started_at = None
+        self._last_finished_at = None
+        self._last_status = None
+        self._runs = deque(maxlen=50)
+        self._errors = deque(maxlen=100)
+        self._table_results = {}
 
     # --- lifecycle --------------------------------------------------------
 
@@ -79,6 +91,8 @@ class CompactionWorker(threading.Thread):
             self.config.min_file_size_mb,
             self.config.target_file_size_mb,
         )
+        with self._stats_lock:
+            self._state = "running"
 
         while not self._stop.wait(self.config.interval_seconds):
             try:
@@ -86,6 +100,8 @@ class CompactionWorker(threading.Thread):
             except Exception:
                 log.exception("compaction: run failed")
 
+        with self._stats_lock:
+            self._state = "stopped"
         log.info("compaction: worker stopped")
 
     def stop(self) -> None:
@@ -95,12 +111,97 @@ class CompactionWorker(threading.Thread):
         with self._stats_lock:
             return dict(self.stats)
 
+    def status_snapshot(self) -> dict:
+        with self._stats_lock:
+            return {
+                **self.stats,
+                "state": self._state,
+                "current": dict(self._current),
+                "last_started_at": self._last_started_at,
+                "last_finished_at": self._last_finished_at,
+                "last_status": self._last_status,
+                "config": {
+                    "enabled": self.config.enabled,
+                    "interval_seconds": self.config.interval_seconds,
+                    "min_file_size_bytes": self.config.min_file_size_bytes,
+                    "min_files": self.config.min_files,
+                    "target_file_size_bytes": self.config.target_file_size_bytes,
+                    "grace_seconds": self.config.grace_seconds,
+                },
+            }
+
+    def runs_snapshot(self) -> list[dict]:
+        with self._stats_lock:
+            return list(self._runs)
+
+    def errors_snapshot(self) -> list[dict]:
+        with self._stats_lock:
+            return list(self._errors)
+
+    def table_results_snapshot(self) -> dict:
+        with self._stats_lock:
+            return dict(self._table_results)
+
+    def _record_error(self, run_id, database, schema, table, phase, exc):
+        with self._stats_lock:
+            self._errors.append(
+                {
+                    "occurred_at": datetime.now(timezone.utc),
+                    "run_id": run_id,
+                    "database_name": database,
+                    "schema_name": schema,
+                    "table_name": table,
+                    "phase": phase,
+                    "error": str(exc),
+                    "error_class": type(exc).__name__,
+                    "retryable": True,
+                }
+            )
+            self.stats["last_error"] = str(exc)
+
+    def _record_run(self, run_id, trigger, force, started_at, finished_at,
+                    status, scanned, compacted, skipped, errors,
+                    files_before, files_after, bytes_before, bytes_after):
+        with self._stats_lock:
+            self._runs.append(
+                {
+                    "run_id": run_id,
+                    "trigger": trigger,
+                    "force": bool(force),
+                    "started_at": started_at,
+                    "finished_at": finished_at,
+                    "duration_seconds": max(0.0, finished_at - started_at),
+                    "status": status,
+                    "tables_scanned": scanned,
+                    "tables_compacted": compacted,
+                    "tables_skipped": skipped,
+                    "files_before": files_before,
+                    "files_after": files_after,
+                    "bytes_before": bytes_before,
+                    "bytes_after": bytes_after,
+                    "error_count": errors,
+                }
+            )
+
     # --- one pass over all tables -----------------------------------------
 
     def run_once(self) -> dict:
+        run_id = uuid4().hex[:12]
+        started_at = time.time()
+        scanned = compacted = skipped = errors = 0
+        files_before = files_after = bytes_before = bytes_after = 0
+
+        with self._stats_lock:
+            self._state = "running"
+            self._last_started_at = started_at
+            self._current = {"run_id": run_id, "phase": "scan"}
+
         with self._run_lock:
             metadata = self.snapshot()
             if metadata is None:
+                with self._stats_lock:
+                    self._current = {}
+                    self._state = "running"
                 return self.stats_snapshot()
 
             connection = duckdb.connect(":memory:")
@@ -111,24 +212,56 @@ class CompactionWorker(threading.Thread):
                         for table in list(schema.tables.values()):
                             if not table.files:
                                 continue
-
+                            scanned += 1
+                            with self._stats_lock:
+                                self._current = {
+                                    "run_id": run_id,
+                                    "database": database.name,
+                                    "schema": schema.name,
+                                    "table": table.name,
+                                    "phase": "scan",
+                                    "started_at": started_at,
+                                }
                             try:
-                                self._compact_table(
+                                outcome = self._compact_table(
                                     database, schema, table, connection
                                 )
-                            except Exception:
+                                if outcome.get("compacted"):
+                                    compacted += 1
+                                    files_before += outcome.get("merged_from", 0)
+                                    files_after += outcome.get("merged_to", 0)
+                                    bytes_before += outcome.get("bytes_before", 0)
+                                    bytes_after += outcome.get("bytes_after", 0)
+                                else:
+                                    skipped += 1
+                            except Exception as exc:
+                                errors += 1
+                                self._record_error(
+                                    run_id, database.name, schema.name, table.name,
+                                    "compact", exc,
+                                )
                                 log.exception(
                                     "compaction: failed for %s.%s.%s",
-                                    database.name,
-                                    schema.name,
-                                    table.name,
+                                    database.name, schema.name, table.name,
                                 )
             finally:
                 connection.close()
 
+            finished_at = time.time()
+            status = "partial" if errors else "ok"
+            self._record_run(
+                run_id, "background", False, started_at, finished_at, status,
+                scanned, compacted, skipped, errors,
+                files_before, files_after, bytes_before, bytes_after,
+            )
             with self._stats_lock:
                 self.stats["runs"] += 1
-                self.stats["last_run"] = time.time()
+                self.stats["last_run"] = finished_at
+                self.stats["bytes_before"] += bytes_before
+                self.stats["bytes_after"] += bytes_after
+                self._last_finished_at = finished_at
+                self._last_status = status
+                self._current = {}
 
         return self.stats_snapshot()
 
@@ -147,6 +280,11 @@ class CompactionWorker(threading.Thread):
         `force=True` (the default for a manual run) ignores the `min_files`
         threshold: two small files are enough.
         """
+        run_id = uuid4().hex[:12]
+        started_at = time.time()
+        scanned = compacted_count = skipped = errors = 0
+        files_before = files_after = bytes_before = bytes_after = 0
+
         with self._run_lock:
             metadata = self.snapshot()
             if metadata is None:
@@ -183,22 +321,33 @@ class CompactionWorker(threading.Thread):
                     if not table_obj.files:
                         continue
 
+                    scanned += 1
                     try:
-                        results.append(
-                            self._compact_table(
-                                db_obj,
-                                schema_obj,
-                                table_obj,
-                                connection,
-                                force=force,
-                            )
+                        outcome = self._compact_table(
+                            db_obj,
+                            schema_obj,
+                            table_obj,
+                            connection,
+                            force=force,
                         )
+                        results.append(outcome)
+                        if outcome.get("compacted"):
+                            compacted_count += 1
+                            files_before += outcome.get("merged_from", 0)
+                            files_after += outcome.get("merged_to", 0)
+                            bytes_before += outcome.get("bytes_before", 0)
+                            bytes_after += outcome.get("bytes_after", 0)
+                        else:
+                            skipped += 1
                     except Exception as exc:
+                        errors += 1
+                        self._record_error(
+                            run_id, db_obj.name, schema_obj.name,
+                            table_obj.name, "compact", exc,
+                        )
                         log.exception(
                             "compaction: manual run failed for %s.%s.%s",
-                            db_obj.name,
-                            schema_obj.name,
-                            table_obj.name,
+                            db_obj.name, schema_obj.name, table_obj.name,
                         )
                         results.append(
                             {
@@ -213,6 +362,17 @@ class CompactionWorker(threading.Thread):
                 connection.close()
 
         compacted = [item for item in results if item.get("compacted")]
+        finished_at = time.time()
+        self._record_run(
+            run_id, "manual", force, started_at, finished_at,
+            "partial" if errors else "ok", scanned, compacted_count, skipped,
+            errors, files_before, files_after, bytes_before, bytes_after,
+        )
+        with self._stats_lock:
+            self.stats["runs"] += 1
+            self.stats["last_run"] = finished_at
+            self._last_finished_at = finished_at
+            self._last_status = "partial" if errors else "ok"
 
         return {
             "database": db.name,
@@ -329,6 +489,16 @@ class CompactionWorker(threading.Thread):
             except Exception as exc:
                 log.warning("compaction: merge failed for %s: %s", folder, exc)
                 out_path.unlink(missing_ok=True)
+                with self._stats_lock:
+                    current_run = self._current.get("run_id", "current")
+                self._record_error(
+                    current_run,
+                    database.name,
+                    schema.name,
+                    table.name,
+                    "merge",
+                    exc,
+                )
                 continue
 
             merged_from.extend(batch)
@@ -375,6 +545,11 @@ class CompactionWorker(threading.Thread):
             self.stats["files_removed"] += len(merged_from)
             self.stats["files_added"] += len(merged_to)
             self.stats["tables_compacted"] += 1
+            self._table_results[(database.name, schema.name, table.name)] = {
+                **outcome,
+                "last_attempt_at": time.time(),
+                "last_status": "ok",
+            }
 
         log.info(
             "compaction: %s.%s.%s merged %d file(s) into %d, removed %d old",

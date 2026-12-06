@@ -196,6 +196,105 @@ DEFAULT_PRIVILEGES_SCHEMA = pa.schema(
     ]
 )
 
+COMPACTION_STATUS_SCHEMA = pa.schema(
+    [
+        ("enabled", pa.bool_()),
+        ("worker_state", pa.string()),
+        ("running", pa.bool_()),
+        ("interval_seconds", pa.int64()),
+        ("min_file_size_bytes", pa.int64()),
+        ("min_files", pa.int64()),
+        ("target_file_size_bytes", pa.int64()),
+        ("grace_seconds", pa.int64()),
+        ("current_run_id", pa.string()),
+        ("current_database", pa.string()),
+        ("current_schema", pa.string()),
+        ("current_table", pa.string()),
+        ("current_phase", pa.string()),
+        ("current_started_at", pa.timestamp("us")),
+        ("last_run_started_at", pa.timestamp("us")),
+        ("last_run_finished_at", pa.timestamp("us")),
+        ("last_run_status", pa.string()),
+        ("last_error", pa.string()),
+        ("runs_total", pa.int64()),
+        ("tables_compacted_total", pa.int64()),
+        ("files_removed_total", pa.int64()),
+        ("files_added_total", pa.int64()),
+        ("bytes_before_total", pa.int64()),
+        ("bytes_after_total", pa.int64()),
+    ]
+)
+
+COMPACTION_TABLES_SCHEMA = pa.schema(
+    [
+        ("database_name", pa.string()),
+        ("schema_name", pa.string()),
+        ("table_name", pa.string()),
+        ("location", pa.string()),
+        ("file_count", pa.int64()),
+        ("total_bytes", pa.int64()),
+        ("small_file_count", pa.int64()),
+        ("small_bytes", pa.int64()),
+        ("candidate_file_count", pa.int64()),
+        ("candidate_bytes", pa.int64()),
+        ("eligible", pa.bool_()),
+        ("reason", pa.string()),
+        ("last_compacted_at", pa.timestamp("us")),
+        ("last_run_status", pa.string()),
+        ("pending_gc_files", pa.int64()),
+        ("pending_gc_bytes", pa.int64()),
+    ]
+)
+
+COMPACTION_RUNS_SCHEMA = pa.schema(
+    [
+        ("run_id", pa.string()),
+        ("trigger", pa.string()),
+        ("force", pa.bool_()),
+        ("started_at", pa.timestamp("us")),
+        ("finished_at", pa.timestamp("us")),
+        ("duration_seconds", pa.float64()),
+        ("status", pa.string()),
+        ("tables_scanned", pa.int64()),
+        ("tables_compacted", pa.int64()),
+        ("tables_skipped", pa.int64()),
+        ("files_before", pa.int64()),
+        ("files_after", pa.int64()),
+        ("bytes_before", pa.int64()),
+        ("bytes_after", pa.int64()),
+        ("error_count", pa.int64()),
+    ]
+)
+
+COMPACTION_ERRORS_SCHEMA = pa.schema(
+    [
+        ("occurred_at", pa.timestamp("us")),
+        ("run_id", pa.string()),
+        ("database_name", pa.string()),
+        ("schema_name", pa.string()),
+        ("table_name", pa.string()),
+        ("phase", pa.string()),
+        ("error", pa.string()),
+        ("error_class", pa.string()),
+        ("retryable", pa.bool_()),
+    ]
+)
+
+COMPACTION_FILES_SCHEMA = pa.schema(
+    [
+        ("database_name", pa.string()),
+        ("schema_name", pa.string()),
+        ("table_name", pa.string()),
+        ("file_name", pa.string()),
+        ("size_bytes", pa.int64()),
+        ("state", pa.string()),
+        ("age_seconds", pa.float64()),
+        ("removed_from_manifest_at", pa.timestamp("us")),
+        ("eligible_for_delete_at", pa.timestamp("us")),
+        ("location", pa.string()),
+    ]
+)
+
 SYSTEM_TABLES = frozenset(
     {
         "sessions",
@@ -208,6 +307,11 @@ SYSTEM_TABLES = frozenset(
         "system_metrics",
         "privileges",
         "default_privileges",
+        "compaction_status",
+        "compaction_tables",
+        "compaction_runs",
+        "compaction_errors",
+        "compaction_files",
     }
 )
 
@@ -275,6 +379,26 @@ def default_privileges_table(rows: list[dict]) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=DEFAULT_PRIVILEGES_SCHEMA)
 
 
+def compaction_status_table(rows: list[dict]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=COMPACTION_STATUS_SCHEMA)
+
+
+def compaction_tables_table(rows: list[dict]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=COMPACTION_TABLES_SCHEMA)
+
+
+def compaction_runs_table(rows: list[dict]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=COMPACTION_RUNS_SCHEMA)
+
+
+def compaction_errors_table(rows: list[dict]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=COMPACTION_ERRORS_SCHEMA)
+
+
+def compaction_files_table(rows: list[dict]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=COMPACTION_FILES_SCHEMA)
+
+
 def is_backup_query(sql: str) -> bool:
     try:
         expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
@@ -301,6 +425,11 @@ def execute_system_query(
     system_metric_rows: list[dict] | None = None,
     privilege_rows: list[dict] | None = None,
     default_privilege_rows: list[dict] | None = None,
+    compaction_status_rows: list[dict] | None = None,
+    compaction_table_rows: list[dict] | None = None,
+    compaction_run_rows: list[dict] | None = None,
+    compaction_error_rows: list[dict] | None = None,
+    compaction_file_rows: list[dict] | None = None,
 ) -> pa.Table:
     """Execute a user query against the session snapshot."""
     connection = duckdb.connect(":memory:")
@@ -328,6 +457,26 @@ def execute_system_query(
         connection.register(
             "sys_default_privileges",
             default_privileges_table(default_privilege_rows or []),
+        )
+        connection.register(
+            "sys_compaction_status",
+            compaction_status_table(compaction_status_rows or []),
+        )
+        connection.register(
+            "sys_compaction_tables",
+            compaction_tables_table(compaction_table_rows or []),
+        )
+        connection.register(
+            "sys_compaction_runs",
+            compaction_runs_table(compaction_run_rows or []),
+        )
+        connection.register(
+            "sys_compaction_errors",
+            compaction_errors_table(compaction_error_rows or []),
+        )
+        connection.register(
+            "sys_compaction_files",
+            compaction_files_table(compaction_file_rows or []),
         )
 
         connection.execute("CREATE SCHEMA IF NOT EXISTS mdtpdb")
@@ -369,6 +518,26 @@ def execute_system_query(
         connection.execute(
             "CREATE OR REPLACE VIEW mdtpdb.default_privileges "
             "AS SELECT * FROM sys_default_privileges"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdtpdb.compaction_status "
+            "AS SELECT * FROM sys_compaction_status"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdtpdb.compaction_tables "
+            "AS SELECT * FROM sys_compaction_tables"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdtpdb.compaction_runs "
+            "AS SELECT * FROM sys_compaction_runs"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdtpdb.compaction_errors "
+            "AS SELECT * FROM sys_compaction_errors"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdtpdb.compaction_files "
+            "AS SELECT * FROM sys_compaction_files"
         )
 
         return connection.execute(sql).to_arrow_table()
