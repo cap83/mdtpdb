@@ -1,0 +1,504 @@
+# Administrator guide
+
+This guide is for the person who runs the MDTPDB process, its storage and its
+network exposure. It describes the current **0.0.10** behaviour; the project is
+still early-stage, so keep the deployment small and keep backups.
+
+Related documents:
+
+- [Deploy on Linux](deploy.md) — Docker build, Compose, host specifics;
+- [Security review](security.md) — TLS, auth model and known gaps;
+- [Backup manifest](backup.md) — exact file list and restore procedure;
+- [Metrics](metrics.md) — Prometheus endpoint;
+- [Data loading](data-loading.md) — Flight and parquet-folder ingestion;
+- [SQL reference](sql-reference.md) — every supported statement.
+
+---
+
+## 1. What you operate
+
+MDTPDB is a single server process with three listeners:
+
+| Listener | Default | Purpose |
+|---|---|---|
+| PostgreSQL wire | `5432` | SQL clients, catalog DDL, DBeaver/psql |
+| Arrow Flight | `8815` | data loading, queries, health, compact, cancel, kill |
+| Metrics | `127.0.0.1:9090` | Prometheus `/metrics`, `/healthz` |
+
+The parent process owns the **catalog** (a DuckDB file in `data/system.db`) and
+spawns one child DuckDB process per session. Table data lives as parquet
+folders:
+
+```
+data/
+├── system.db                  # catalog
+└── <database>/<schema>/<table>/*.parquet
+```
+
+The parent does not execute user SQL. It authenticates, enforces limits,
+resolves the catalog and proxies to the session process. This is why a session
+is a process and why `shm-size` matters in Docker.
+
+---
+
+## 2. Deployment checklist
+
+### Docker
+
+```bash
+docker run -d --name mdtpdb \
+  --restart unless-stopped \
+  --shm-size=1g \
+  -p 55432:5432 -p 58815:8815 -p 127.0.0.1:9090:9090 \
+  -e MDTPDB_USER=admin \
+  -e MDTPDB_PASSWORD='change-me' \
+  -e MDTPDB_SUPERUSER=1 \
+  -e MDTPDB_METRICS_HOST=0.0.0.0 \
+  -e MDTPDB_METRICS_TOKEN='change-me-too' \
+  -v mdtpdb-data:/app/data \
+  -v /srv/mdtpdb/certs:/certs:ro \
+  cap83/mdtpdb:0.0.10
+```
+
+Checklist:
+
+- [ ] `--shm-size=1g` or more. The default 64 MiB breaks the second session.
+- [ ] A named volume for `/app/data`; this is the only persistent state.
+- [ ] A strong password. `admin`/`secret` is only for a local sandbox.
+- [ ] TLS certificates mounted read-only if the server is reachable off-host.
+- [ ] Metrics bound to loopback (or protected by a token/firewall).
+- [ ] PostgreSQL and Flight ports firewalled to known clients.
+- [ ] Backup procedure tested before loading important data.
+
+### Windows
+
+Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.0.10.exe` for a
+service, `MDTPDB-Setup-0.0.10.exe` for the current user). The server data and
+config live under the installation's data/config directories; the all-users
+installer creates the `MDTPDB` Windows service. Keep the data directory out of
+temporary folders and back it up as a directory.
+
+### Configuration
+
+The config is `config/server.yaml`; environment variables override the common
+settings. Minimum to review:
+
+```yaml
+host: 0.0.0.0
+pg_port: 5432
+flight_port: 8815
+
+sessions:
+  max_sessions: 8
+  resource_shares: 5
+  memory_fraction: 0.8
+  idle_timeout_seconds: 900
+
+compaction:
+  enabled: true
+  interval_seconds: 60
+  min_file_size_mb: 32
+  min_files: 4
+  target_file_size_mb: 128
+  grace_seconds: 300
+
+metrics:
+  enabled: true
+  host: 127.0.0.1
+  port: 9090
+  token: "change-me"
+```
+
+---
+
+## 3. First start and the administrator account
+
+On an empty catalog, `MDTPDB_USER` / `MDTPDB_PASSWORD` create the first user.
+`MDTPDB_SUPERUSER=1` makes it a superuser. The same variables update the
+password of an existing user on restart.
+
+**Current limitation:** 0.0.10 has no SQL `CREATE USER` / `CREATE ROLE`.
+Additional users and role management are not part of the public SQL surface yet.
+For now:
+
+- run with one administrator account (bootstrap);
+- use grants to model access for users that exist in the catalog;
+- do not expose a catalog with no users — authentication is open in that state.
+
+Create the first database:
+
+```sql
+CREATE DATABASE demo;
+```
+
+Then connect to `demo` and verify:
+
+```sql
+SELECT mdtpdb_version();
+SELECT 42;
+```
+
+Create a table over Flight or register a parquet folder; see
+[Data loading](data-loading.md).
+
+---
+
+## 4. Storage and databases
+
+- `CREATE DATABASE <name> [LOCATION '<folder>']` — creates the catalog entry and
+  folder. Default location is `data/<name>`.
+- `CREATE SCHEMA <name>` — schema inside the current database.
+- Managed tables are folders of parquet files; the catalog stores the file
+  manifest.
+- External tables store only a path; data is read in place and is read-only.
+- `DROP TABLE` removes the catalog entry; managed files are removed, external
+  files are not.
+
+Disk visibility:
+
+```sql
+SELECT * FROM mdtpdb.database_sizes ORDER BY size_bytes DESC;
+SELECT * FROM mdtpdb.table_sizes ORDER BY size_bytes DESC NULLS LAST;
+```
+
+`size_bytes` is the sum of local parquet files; external/S3 sizes may be `NULL`.
+These views are superuser-only.
+
+Watch the data volume separately with the host:
+
+```bash
+df -h /var/lib/docker/volumes/mdtpdb-data/_data
+```
+
+---
+
+## 5. Privileges
+
+Privileges: `SELECT`, `INSERT`, `CREATE`, `DELETE`, `CONNECT`, `ALL`.
+Objects: table, schema, database. A grant on a database/schema covers nested
+objects.
+
+```sql
+GRANT SELECT ON TABLE demo.public.sales TO alice;
+GRANT INSERT ON TABLE demo.public.sales TO alice;
+GRANT CREATE ON SCHEMA public TO alice;
+GRANT CONNECT ON DATABASE demo TO alice;
+```
+
+Inspect:
+
+```sql
+SELECT * FROM mdtpdb.privileges ORDER BY grantee, database_name, object_name;
+SELECT * FROM mdtpdb.default_privileges;
+```
+
+Default privileges for future objects:
+
+```sql
+SELECT mdtpdb_alter_default_privileges(
+    'GRANT', 'TABLES', 'SELECT', 'alice', 'admin', 'public');
+```
+
+The first argument is `GRANT`/`REVOKE`; see the SQL reference for the full
+signature. Superuser bypasses grants. A user with no grants at all is a
+transitional open mode — avoid it in shared deployments.
+
+---
+
+## 6. Sessions and resource limits
+
+Each session is a child process; `max_sessions` is a hard cap. Exceeding it
+returns `53300`.
+
+```sql
+SELECT * FROM mdtpdb.resources;
+SELECT * FROM mdtpdb.sessions;
+SELECT * FROM mdtpdb.active_queries ORDER BY cpu_seconds DESC;
+```
+
+Useful actions:
+
+```sql
+-- cancel one query; the session stays connected
+SELECT mdtpdb_cancel('<session_id>');
+
+-- terminate the session and its DuckDB child
+KILL '<session_id>';
+-- or: SELECT mdtpdb_kill('<session_id>');
+```
+
+A regular user may cancel/kill only their own sessions; a superuser may target
+any session. The current session cannot be killed (`55000`).
+
+Per-session resource requests:
+
+```sql
+SET mdtpdb_memory_limit = '2GB';
+SET mdtpdb_threads = 4;
+SET mdtpdb_memory_limit = 'auto';
+SET mdtpdb_threads = 0;
+```
+
+A `CONNECT` grant or superuser is required. See
+[User guide](user-guide.md) for the allocation model.
+
+Tuning:
+
+- keep `max_sessions` below what RAM/`/dev/shm` can support;
+- leave headroom for compaction and the parent;
+- use `resource_shares` to reserve memory for concurrent queries;
+- do not raise `threads_per_session` blindly: more DuckDB threads can increase
+  memory and CPU contention.
+
+---
+
+## 7. Compaction
+
+Small parquet files are merged by a background worker. The default thresholds
+are 32 MiB per small file, at least 4 files, target 128 MiB, grace 300 s.
+
+```sql
+SELECT * FROM mdtpdb.compaction_status;
+SELECT * FROM mdtpdb.compaction_tables ORDER BY small_bytes DESC NULLS LAST;
+SELECT * FROM mdtpdb.compaction_runs ORDER BY started_at DESC LIMIT 20;
+SELECT * FROM mdtpdb.compaction_errors ORDER BY occurred_at DESC LIMIT 20;
+```
+
+Manual run (Flight, superuser):
+
+```python
+client.compact(database="demo", table="sales", force=True)
+```
+
+or
+
+```bash
+python examples/compaction.py --uri grpc://127.0.0.1:8815 \
+  --user admin --password secret --database demo --table sales
+```
+
+What to watch:
+
+- `eligible=false, reason=below_min_files` — nothing to do yet;
+- `pending_gc_files` — old files waiting for `grace_seconds`;
+- `compaction_errors` non-empty — a table could not be merged;
+- a run with `tables_scanned>0` and `tables_compacted=0` for a long time —
+  thresholds may be too high for the load pattern.
+
+`compaction_files` is a per-file diagnostic view and scans the data folders;
+do not poll it in a dashboard.
+
+---
+
+## 8. Monitoring
+
+### SQL views
+
+```sql
+-- running queries and their resource use
+SELECT * FROM mdtpdb.active_queries ORDER BY cpu_seconds DESC;
+
+-- capacity
+SELECT * FROM mdtpdb.database_sizes;
+SELECT * FROM mdtpdb.table_sizes;
+
+-- host
+SELECT * FROM mdtpdb.system_metrics;
+
+-- compaction
+SELECT * FROM mdtpdb.compaction_status;
+```
+
+`active_queries` uses per-query CPU/I/O counters (query start baseline) and
+current RSS. `cpu_percent` is relative to one core and can exceed 100.
+`system_metrics` is sampled on access; `sample_interval_seconds` tells the
+interval used for the rates. Disk/network fields are `NULL` where the platform
+cannot provide them without extra dependencies (notably Windows).
+
+### Prometheus
+
+```bash
+curl -s -H "Authorization: Bearer change-me" \
+  http://127.0.0.1:9090/metrics | head
+```
+
+Scrape interval 15–30 s. Keep metrics on loopback or behind a firewall; use
+HTTPS when TLS is enabled.
+
+### Health
+
+Flight action `health` needs no session and reports version, sessions and
+compaction stats:
+
+```python
+from mdtpdb.protocols.flight_client import MdtpFlightClient
+print(MdtpFlightClient("grpc://127.0.0.1:8815").health())
+```
+
+---
+
+## 9. Backup and restore
+
+The catalog is a live DuckDB file; do not copy it with a plain `cp` while the
+server is writing. The supported file list is:
+
+```sql
+SELECT * FROM mdtpdb.backup_manifest;
+```
+
+Recommended procedure:
+
+1. Stop the server (or snapshot the whole data volume).
+2. Copy the catalog and all `managed_file` paths from the manifest.
+3. Copy external table folders separately if they are local; S3 stays in S3.
+4. Start the server and verify a few tables.
+
+For Docker:
+
+```bash
+docker stop mdtpdb
+docker run --rm \
+  -v mdtpdb-data:/data:ro \
+  -v /backup/mdtpdb:/backup \
+  alpine sh -c 'cp -a /data/. /backup/'
+docker start mdtpdb
+```
+
+Restore to the **same paths** and the same DuckDB version. Session temporary
+databases (`data/sessions`) and TLS keys are not in the manifest. Full details:
+[Backup manifest](backup.md).
+
+---
+
+## 10. TLS and network exposure
+
+### PostgreSQL
+
+The built-in listener is **TLS-only**: a plaintext client receives
+`FATAL: TLS is required`. Configure:
+
+```yaml
+tls:
+  enabled: true
+  cert_file: /certs/server.crt
+  key_file: /certs/server.key
+  ca_file: /certs/ca.crt
+```
+
+Client:
+
+```bash
+psql "host=db.example.com port=55432 dbname=demo user=admin \
+      sslmode=verify-full sslrootcert=/certs/ca.crt"
+```
+
+### Flight
+
+Use `grpc+tls://` and the CA:
+
+```python
+from pathlib import Path
+client = MdtpFlightClient(
+    "grpc+tls://db.example.com:58815",
+    tls_root_certs=Path("/certs/ca.crt").read_bytes(),
+)
+```
+
+Plain `grpc://` against a TLS listener fails. Flight login requires a session
+token; do not expose the Flight port without TLS to untrusted networks.
+
+### Metrics
+
+With TLS enabled, metrics use HTTPS with the same certificate. Set a bearer
+token and keep the port loopback-only:
+
+```yaml
+metrics:
+  host: 127.0.0.1
+  token: "change-me"
+```
+
+### Practical firewall
+
+Only expose:
+
+- PG port to application subnets;
+- Flight port to ingestion subnets;
+- metrics to the monitoring host (or scrape through a local agent).
+
+Do not publish `admin`/`secret`, and do not run with an empty user catalog in a
+shared network.
+
+---
+
+## 11. Upgrades and rollback
+
+### Docker
+
+```bash
+# 1. Back up the volume first (section 9)
+docker pull cap83/mdtpdb:0.0.10
+docker stop mdtpdb
+docker rename mdtpdb mdtpdb-old
+docker run -d --name mdtpdb ... cap83/mdtpdb:0.0.10
+# verify
+docker logs --tail 50 mdtpdb
+```
+
+If the new version fails, stop and start `mdtpdb-old` with the same volume. Do
+not run two containers against the same volume; DuckDB takes a file lock and
+the second server exits with `Conflicting lock is held`.
+
+### Windows
+
+Install the new version over the old one; the installer preserves the data
+directory. Verify the service and `SELECT mdtpdb_version()`; keep the previous
+installer for rollback.
+
+### Compatibility
+
+The catalog schema can change between releases. Keep a backup and read the
+release notes before a major upgrade. Rolling back after a catalog schema
+change may require the old binary plus the old catalog file.
+
+---
+
+## 12. Troubleshooting
+
+| Symptom | Check | Action |
+|---|---|---|
+| `53300: too many sessions` | `mdtpdb.resources`, active sessions | close idle sessions, raise `max_sessions` if RAM allows |
+| second session crashes in Docker | `--shm-size` | set at least 1 GiB |
+| `Conflicting lock is held` | another server using the same volume | stop the other container/process |
+| `42501` on a table | `mdtpdb.privileges` | grant `SELECT`/`INSERT`/`CREATE` |
+| query hangs | `mdtpdb.active_queries` | `mdtpdb_cancel`, then `KILL` if needed |
+| `57014` after cancel | normal | query was cancelled; session remains usable |
+| disk full | `database_sizes`, `compaction_tables`, host `df` | drop old tables, run compaction, expand volume |
+| compaction never runs | `compaction_status`, `compaction_errors` | check `enabled`, thresholds, table `reason` |
+| external table missing files | folder path / permissions | path must be visible to server uid 10001 |
+| Flight connection fails | URI scheme, TLS, port | `grpc+tls://` with CA for TLS servers |
+| PG plaintext rejected | TLS-only listener | use `sslmode=require` or `verify-full` |
+| data volume not writable | ownership | volume must be writable by uid 10001 |
+| high CPU without a query | host/compaction/metrics | inspect `system_metrics` and `compaction_status` |
+
+Useful commands:
+
+```bash
+docker logs --tail 200 mdtpdb
+docker stats mdtpdb
+psql "postgresql://admin:secret@127.0.0.1:55432/demo?sslmode=disable" \
+     -f examples/admin_checks.sql
+```
+
+---
+
+## 13. Current limitations
+
+- one server process, one catalog file — no horizontal scale-out;
+- users: only bootstrap/env, no SQL `CREATE USER`/`CREATE ROLE` yet;
+- managed S3 ingest is not implemented; S3 is read-only external tables;
+- Windows host metrics do not include disk/network rates;
+- no per-query statement timeout;
+- the project is early-stage; test upgrades and keep backups.
+
+For the full architecture and roadmap, see [Architecture](arch.md).

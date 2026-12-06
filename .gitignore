@@ -55,3 +55,6 @@ htmlcov/
 
 # Runtime catalog and table data (use config/catalog_template.duckdb)
 data/
+
+# Generated example data
+examples/output/

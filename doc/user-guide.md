@@ -178,6 +178,10 @@ Rules:
 
 ## 5. Loading data (Flight)
 
+For a complete comparison of Flight ingestion and parquet folders, batching
+advice and runnable scripts, see [Data loading](data-loading.md) and the
+[examples index](../examples/README.md).
+
 ```python
 import pyarrow as pa
 from mdtpdb.protocols.flight_client import MdtpFlightClient

@@ -28,7 +28,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
-  cap83/mdtpdb:0.0.5
+  cap83/mdtpdb:0.0.10
 ```
 
 The server starts on PostgreSQL `5432` and Arrow Flight `8815`. The Compose
@@ -126,4 +126,5 @@ DROP TABLE demo;
 - A table created with `CREATE TABLE ... AS SELECT` is a normal catalog table;
   `CREATE TABLE` without `AS SELECT` is not supported.
 - Data loading with a Python client is shown in
-  [`tools/flight_demo.py`](../tools/flight_demo.py) and the user guide.
+  [`examples/load_flight.py`](../examples/load_flight.py); see
+  [Data loading](data-loading.md) and the [examples index](../examples/README.md).

@@ -1,0 +1,106 @@
+# MDTPDB examples
+
+Runnable examples for loading and operating MDTPDB. They target the Python
+package in this repository; run them with the project virtual environment or
+after `pip install .`.
+
+## Prerequisites
+
+- a running server (default `grpc://127.0.0.1:8815` for Flight and
+  `127.0.0.1:5432` for PostgreSQL);
+- an existing database, for example `demo`:
+
+  ```sql
+  CREATE DATABASE demo;
+  ```
+
+- for the SQL examples: `psql` (the PostgreSQL client);
+- for TLS-enabled servers: `--tls-ca /path/to/ca.crt` and a `grpc+tls://` URI.
+
+The default credentials below match the development Docker Compose setup. Do
+not use `admin` / `secret` on a public host.
+
+## Flight loading
+
+| File | What it shows |
+|---|---|
+| `load_flight.py` | one Arrow table, `append` or `overwrite`, then a query |
+| `load_flight_batches.py` | several append batches followed by compaction |
+| `query_flight.py` | read-only SQL over Flight and a pandas printout |
+| `compaction.py` | explicit compaction run and health output |
+
+```powershell
+.\.venv\Scripts\python.exe examples\load_flight.py `
+    --uri grpc://127.0.0.1:8815 --user admin --password secret `
+    --database demo --rows 100000 --mode overwrite
+
+.\.venv\Scripts\python.exe examples\load_flight_batches.py `
+    --uri grpc://127.0.0.1:8815 --user admin --password secret `
+    --database demo --batches 8 --rows-per-batch 50000
+
+.\.venv\Scripts\python.exe examples\query_flight.py `
+    --uri grpc://127.0.0.1:8815 --user admin --password secret `
+    --database demo --sql "select region, count(*) from flight_sales group by region"
+```
+
+`put` writes a new `part-*.parquet` file, registers the table on first use, and
+returns JSON with `rows`, `file`, `registered` and `mode`. `overwrite` swaps the
+manifest atomically; old files are removed by compaction after `grace_seconds`.
+
+## Parquet folder
+
+1. Generate a small Hive-partitioned folder:
+
+   ```powershell
+   .\.venv\Scripts\python.exe examples\generate_parquet_folder.py
+   ```
+
+   Output goes to `examples/output/events/` with `year=2026/month=01/` and
+   `month=02/` partitions.
+
+2. Make the folder visible to the server. For Docker:
+
+   ```bash
+   docker cp examples/output/events mdtpdb:/app/data/external/events
+   docker exec -u root mdtpdb chown -R 10001:10001 /app/data/external/events
+   ```
+
+   For a source/Windows server, use the generated absolute path directly.
+
+3. Register and query it with `psql`:
+
+   ```bash
+   psql "postgresql://admin:secret@127.0.0.1:55432/main?sslmode=disable" \
+        -v folder=/app/data/external/events \
+        -f examples/load_parquet_folder.sql
+   ```
+
+   The SQL creates `parquet_demo`, `events_folder`, and checks row counts,
+   partition columns and `mdtpdb.table_sizes`.
+
+The external table is read-only: MDTPDB stores only the path and reads
+`**/*.parquet` in place. `DROP TABLE` removes the catalog entry but leaves the
+folder untouched. For S3 prefixes see [`doc/s3.md`](../doc/s3.md).
+
+## Administration
+
+`admin_checks.sql` is a superuser runbook for sessions, disk, host metrics,
+compaction and ACLs:
+
+```bash
+psql "postgresql://admin:secret@127.0.0.1:55432/demo?sslmode=disable" \
+     -f examples/admin_checks.sql
+```
+
+See [`doc/admin-guide.md`](../doc/admin-guide.md) for the full administrator
+guide and [`doc/data-loading.md`](../doc/data-loading.md) for loading strategy.
+
+## Notes
+
+- Flight does not execute catalog DDL. Create databases/schemas over PostgreSQL
+  first.
+- The scripts use `MdtpFlightClient` from this repository; no separate client
+  package is required.
+- Keep batches reasonably large. Many tiny files increase metadata and read
+  overhead; compaction merges them, but it is cheaper to avoid them.
+- The examples do not enable TLS; add `--tls-ca` for a TLS server.

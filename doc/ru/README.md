@@ -5,6 +5,9 @@
 - [Сценарии использования](use-cases.md) — аналитики, S3 parquet, BI-витрины для Superset;
 - [Быстрый старт](quickstart.md) — запуск, подключение, INSERT/SELECT, постоянная таблица;
 - [Руководство пользователя](user-guide.md) — подключение, SQL, каталог, загрузка, права, сессии;
+- [Загрузка данных](data-loading.md) — Flight, пакеты, папки parquet;
+- [Руководство администратора](admin-guide.md) — деплой, права, backup, TLS, compaction;
+- [Примеры](../../examples/README.md) — запускаемые скрипты загрузки, запросов и обслуживания.
 - [Архитектура](arch.md) — каталог, сессии, переписывание SQL, хранение, планы;
 - [SQL reference](sql-reference.md) — операторы, типы и функции;
 - [Приложение: функции DuckDB](functions-appendix.md) — сгенерированный список функций;
@@ -15,7 +18,7 @@
 - [Манифест бэкапа](backup.md) — файлы для файлового бэкапа.
 - [Обзор безопасности](security.md) — находки, TLS и чек-лист развёртывания.
 - [История версий](CHANGELOG.md) — release notes для каждой версии.
-- [Лицензия](../LICENSE) — Apache License 2.0; сторонние компоненты — [third-party notices](../THIRD_PARTY_NOTICES.md).
+- [Лицензия](../../LICENSE) — Apache License 2.0; сторонние компоненты — [third-party notices](../../THIRD_PARTY_NOTICES.md).
 - [English documentation](../README.md)
 
 Проект находится на ранней стадии разработки и не рекомендуется для
