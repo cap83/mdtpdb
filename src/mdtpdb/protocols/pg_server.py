@@ -854,7 +854,9 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self._cleanup_promotion(state)
             self.server.record_error()
             message = str(exc)
-            if "already exists" in message:
+            if "permission denied" in message.lower():
+                code = "42501"
+            elif "already exists" in message:
                 code = "42P07"
             elif "database" in message and "not found" in message:
                 code = "3D000"

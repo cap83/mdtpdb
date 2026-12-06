@@ -512,7 +512,7 @@ print(flight.health())
 
 ```python
 {
-  "status": "ok", "version": "0.1.6", "uptime_seconds": 125.4,
+  "status": "ok", "version": "0.1.7", "uptime_seconds": 125.4,
   "sessions": 1, "catalog_snapshot": 7, "databases": 2,
   "queries": 42, "errors": 1,
   "compaction": {"runs": 4, "tables_compacted": 2, "files_removed": 8,

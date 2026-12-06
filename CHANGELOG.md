@@ -3,6 +3,13 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.1.7] — 2026-12-07
+
+### Fixed
+
+- Permission errors from `CREATE TABLE ... AS SELECT` now return SQLSTATE
+  `42501` instead of a generic `XX000`.
+
 ## [0.1.6] — 2026-12-06
 
 ### Added
