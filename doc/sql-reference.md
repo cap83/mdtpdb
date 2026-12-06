@@ -207,6 +207,8 @@ Flight channel does not know them and rejects them as an unsupported statement.
 | `DROP TABLE [IF EXISTS] <name>` | Drops a catalog table and its entry | `DELETE`; the files of a managed table are deleted, an external folder is not |
 | `DROP VIEW [IF EXISTS] <name>` | Drops a view | `DELETE` |
 | `GRANT <privileges> ON [TABLE\|SCHEMA\|DATABASE] <object> TO <user>` | Grants privileges | `SELECT`, `INSERT`, `CREATE`, `DELETE`, `CONNECT`, `ALL`; a grant on an ancestor applies to nested objects |
+| `CREATE USER <name> WITH PASSWORD '<password>' [SUPERUSER]` | Creates a catalog user; logs the password redacted | Superuser; password at least 8 characters; new users must change it on first login |
+| `ALTER USER [CURRENT_USER\|<name>] WITH PASSWORD '<password>'` | Changes a password; `CURRENT_USER`/`SELF` targets the caller | Own password or superuser; clears the first-login flag |
 | `SELECT mdtpdb_alter_default_privileges('<action>', '<kind>', '<privileges>', '<grantee>'[, '<owner>'[, '<schema>']])` | A privileges template for future objects (tables/views or schemas) | `TABLES`: `SELECT`, `INSERT`, `DELETE`, `ALL`; `SCHEMAS`: `USAGE`, `CREATE`, `ALL`; the owner or a superuser can change it; existing objects are not changed. The `ALTER DEFAULT PRIVILEGES` syntax is rejected by DataFusion before MDTPDB |
 | `SELECT mdtpdb_query('<sql>')` | `SELECT * FROM mdtpdb_query('SELECT … ASOF JOIN …')` | Executes the inner SQL in the session, bypassing DataFusion; rewrite and privileges still apply; see 2.3.2 |
 | `SHOW DATABASES` | List of databases | Column `database_name` |

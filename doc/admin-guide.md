@@ -1,7 +1,7 @@
 # Administrator guide
 
 This guide is for the person who runs the MDTPDB process, its storage and its
-network exposure. It describes the current **0.1.2** behaviour; the project is
+network exposure. It describes the current **0.1.3** behaviour; the project is
 still early-stage, so keep the deployment small and keep backups.
 
 Related documents:
@@ -57,7 +57,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_METRICS_TOKEN='change-me-too' \
   -v mdtpdb-data:/app/data \
   -v /srv/mdtpdb/certs:/certs:ro \
-  cap83/mdtpdb:0.1.2
+  cap83/mdtpdb:0.1.3
 ```
 
 Checklist:
@@ -72,8 +72,8 @@ Checklist:
 
 ### Windows
 
-Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.1.2.exe` for a
-service, `MDTPDB-Setup-0.1.2.exe` for the current user). The server data and
+Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.1.3.exe` for a
+service, `MDTPDB-Setup-0.1.3.exe` for the current user). The server data and
 config live under the installation's data/config directories; the all-users
 installer creates the `MDTPDB` Windows service. Keep the data directory out of
 temporary folders and back it up as a directory.
@@ -117,13 +117,30 @@ On an empty catalog, `MDTPDB_USER` / `MDTPDB_PASSWORD` create the first user.
 `MDTPDB_SUPERUSER=1` makes it a superuser. The same variables update the
 password of an existing user on restart.
 
-**Current limitation:** 0.1.2 has no SQL `CREATE USER` / `CREATE ROLE`.
-Additional users and role management are not part of the public SQL surface yet.
-For now:
+PostgreSQL-compatible user management is available over the PG port:
 
-- run with one administrator account (bootstrap);
-- use grants to model access for users that exist in the catalog;
-- do not expose a catalog with no users — authentication is open in that state.
+```sql
+CREATE USER alice WITH PASSWORD 'initial-password';
+CREATE USER alice WITH PASSWORD 'initial-password' SUPERUSER;
+```
+
+New users (and a freshly bootstrapped administrator) must replace the initial
+password on first login. Until they do, every query except the password change
+returns `28000`:
+
+```sql
+ALTER USER current_user WITH PASSWORD 'new-password';
+```
+
+A superuser may change another user's password:
+
+```sql
+ALTER USER alice WITH PASSWORD 'reset-password';
+```
+
+The password is hashed with PBKDF2 and SQL logs are redacted. The Flight action
+`create_user` and `examples/create_user.py` provide the same operation for
+automation. A new user has no grants by default.
 
 Create the first database:
 
@@ -439,10 +456,10 @@ shared network.
 
 ```bash
 # 1. Back up the volume first (section 9)
-docker pull cap83/mdtpdb:0.1.2
+docker pull cap83/mdtpdb:0.1.3
 docker stop mdtpdb
 docker rename mdtpdb mdtpdb-old
-docker run -d --name mdtpdb ... cap83/mdtpdb:0.1.2
+docker run -d --name mdtpdb ... cap83/mdtpdb:0.1.3
 # verify
 docker logs --tail 50 mdtpdb
 ```

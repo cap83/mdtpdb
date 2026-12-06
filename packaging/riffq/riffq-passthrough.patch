@@ -22,7 +22,7 @@ diff --git a/src/lib.rs b/src/lib.rs
 index 518ade5..a75b08a 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -1874,6 +1874,59 @@ struct RouterQueryRunner {
+@@ -1874,6 +1874,65 @@ struct RouterQueryRunner {
      py_worker: Arc<PythonWorker>,
      /// The connection's catalog context, empty until its database is known.
      catalog_ctx: Arc<Mutex<Option<Arc<SessionContext>>>>,
@@ -41,6 +41,12 @@ index 518ade5..a75b08a 100644
 +    }
 +    if q.contains("pg_catalog") || q.contains("information_schema") {
 +        return false;
++    }
++    // User management is handled by the host, not DataFusion. In particular
++    // ALTER USER current_user must not be swallowed by the current_user
++    // compatibility exclusions below.
++    if q.starts_with("create user") || q.starts_with("alter user") {
++        return true;
 +    }
 +    // PostgreSQL session/version functions are answered by DataFusion's
 +    // catalog emulation with the client database/user, not by DuckDB.
@@ -76,7 +82,7 @@ index 518ade5..a75b08a 100644
 +            return false;
 +        }
 +    }
-+    ["select", "with", "insert", "update", "delete", "kill"]
++    ["select", "with", "insert", "update", "delete", "kill", "create", "alter"]
 +        .iter()
 +        .any(|prefix| q.starts_with(*prefix))
  }

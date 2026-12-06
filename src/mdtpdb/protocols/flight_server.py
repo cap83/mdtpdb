@@ -150,6 +150,34 @@ class MdtpFlightServer(flight.FlightServerBase):
             yield flight.Result(json.dumps(self.server.health()).encode())
             return
 
+        # CREATE USER: catalog user management (superuser only once users exist).
+        if action.type == "create_user":
+            payload = self._json_payload(action, "create_user")
+            caller = self._session_worker(context)
+            if self.server.user_must_change_password(caller.session.user):
+                raise flight.FlightServerError(
+                    "password change required before user management"
+                )
+            if self.server.users_configured() and not self.server.is_superuser(
+                caller.session.user
+            ):
+                raise flight.FlightServerError(
+                    "create_user requires a superuser"
+                )
+
+            try:
+                result = self.server.create_user(
+                    name=str(payload.get("user") or ""),
+                    password=str(payload.get("password") or ""),
+                    is_superuser=bool(payload.get("superuser", False)),
+                    update=bool(payload.get("update", False)),
+                )
+            except Exception as exc:
+                raise flight.FlightServerError(str(exc)) from exc
+
+            yield flight.Result(json.dumps(result).encode())
+            return
+
         # COMPACT: manual compaction run.
         if action.type == "compact":
             payload = self._json_payload(action, "compact")
@@ -272,6 +300,10 @@ class MdtpFlightServer(flight.FlightServerBase):
             flight.ActionType("logout", "Close a session. Body: session_id"),
             flight.ActionType("health", "Server status and counters"),
             flight.ActionType(
+                "create_user",
+                "Create/update a catalog user. Body: JSON {user, password, superuser, update}",
+            ),
+            flight.ActionType(
                 "compact",
                 "Run compaction now. Body: JSON {database, schema, table, force}",
             ),
@@ -304,6 +336,10 @@ class MdtpFlightServer(flight.FlightServerBase):
 
         worker = self._session_worker(context)
         user = worker.session.user
+        if self.server.user_must_change_password(user):
+            raise flight.FlightServerError(
+                "password change required: use ALTER USER current_user WITH PASSWORD"
+            )
         metrics = getattr(self.server, "metrics", None)
         started = time.perf_counter()
 
@@ -337,6 +373,11 @@ class MdtpFlightServer(flight.FlightServerBase):
     def get_flight_info(self, context, descriptor):
         worker = self._session_worker(context)
         sql = descriptor.command.decode()
+
+        if self.server.user_must_change_password(worker.session.user):
+            raise flight.FlightServerError(
+                "password change required: use ALTER USER current_user WITH PASSWORD"
+            )
 
         # The resource share depends on the number of concurrently running queries.
         self.server.assign_session_resources(worker)

@@ -28,7 +28,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
-  cap83/mdtpdb:0.1.2
+  cap83/mdtpdb:0.1.3
 ```
 
 The server starts on PostgreSQL `5432` and Arrow Flight `8815`. The Compose

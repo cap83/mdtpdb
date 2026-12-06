@@ -145,6 +145,27 @@ class MdtpFlightClient:
         result = next(self.client.do_action(flight.Action("health", b"")))
         return json.loads(result.body.to_pybytes() or b"{}")
 
+    def create_user(
+        self,
+        user: str,
+        password: str,
+        superuser: bool = False,
+        update: bool = False,
+    ) -> dict:
+        """Create or update a catalog user (requires a superuser session)."""
+        payload = {
+            "user": user,
+            "password": password,
+            "superuser": bool(superuser),
+            "update": bool(update),
+        }
+        result = next(
+            self.client.do_action(
+                flight.Action("create_user", json.dumps(payload).encode())
+            )
+        )
+        return json.loads(result.body.to_pybytes() or b"{}")
+
     def compact(
         self,
         database: str | None = None,

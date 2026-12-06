@@ -126,6 +126,8 @@ class UserMetadata(MetadataEntity):
     name: str
     password_hash: Optional[str] = None
     is_superuser: bool = False
+    # Newly created users must replace the initial password on first login.
+    must_change_password: bool = False
 
 
 @dataclass

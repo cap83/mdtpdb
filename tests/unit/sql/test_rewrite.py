@@ -427,17 +427,18 @@ def test_superuser_ignores_grants():
     assert "read_parquet('c:/data/orders')" in sql.lower()
 
 
-def test_no_grants_keeps_access_open():
+def test_no_grants_is_denied_for_named_user():
     md, db, schema, orders, _ = build_metadata()
     UserMetadata(name="alice")
 
-    sql = rewritten(
-        "select * from orders",
-        md,
-        context=SessionContext(user="alice", database="db"),
-    )
+    with pytest.raises(RewriteError) as exc:
+        rewritten(
+            "select * from orders",
+            md,
+            context=SessionContext(user="alice", database="db"),
+        )
 
-    assert "read_parquet('c:/data/orders')" in sql.lower()
+    assert exc.value.code == "42501"
 
 
 def test_legacy_location_is_built_from_database():

@@ -162,6 +162,52 @@ def _kill_target(sql: str) -> str | None:
     return match.group(1) if match else None
 
 
+_USER_NAME = r'(?:"(?P<quoted>[^"]+)"|(?P<plain>[A-Za-z_][A-Za-z0-9_.-]*))'
+_CREATE_USER = re.compile(
+    rf"^\s*create\s+user\s+{_USER_NAME}\s+"
+    r"(?:with\s+)?password\s+'(?P<password>(?:''|[^'])*)'"
+    r"(?:\s+(?P<superuser>superuser))?\s*;?\s*$",
+    re.IGNORECASE,
+)
+_ALTER_USER = re.compile(
+    rf"^\s*alter\s+user\s+{_USER_NAME}\s+"
+    r"(?:with\s+)?password\s+'(?P<password>(?:''|[^'])*)'\s*;?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _user_command(sql: str) -> dict | None:
+    """Parse CREATE USER / ALTER USER ... PASSWORD statements."""
+    sql = _strip_sql_comments(sql).strip()
+    match = _CREATE_USER.match(sql)
+    if match is not None:
+        name = match.group("quoted") or match.group("plain")
+        return {
+            "kind": "create",
+            "name": name,
+            "password": match.group("password").replace("''", "'"),
+            "superuser": bool(match.group("superuser")),
+        }
+    match = _ALTER_USER.match(sql)
+    if match is not None:
+        name = match.group("quoted") or match.group("plain")
+        return {
+            "kind": "alter",
+            "name": name,
+            "password": match.group("password").replace("''", "'"),
+        }
+    return None
+
+
+def _redact_sql(sql: str) -> str:
+    """Do not write passwords from user-management SQL to logs."""
+    return re.sub(
+        r"""(?is)(password\s+)(?:'(?:''|[^'])*'|"[^"]*"|\S+)""",
+        r"\1'***'",
+        sql,
+    )
+
+
 # DataFusion (inside riffq) rejects ALTER DEFAULT PRIVILEGES before the host
 # sees it. This function is the PG-safe interface:
 #   SELECT mdtpdb_alter_default_privileges(
@@ -427,8 +473,29 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         callback: Callable[..., None] = lambda *a, **k: None,
         **kwargs,
     ) -> None:
-        log.info("pg: query user=%s sql=%s", self.user, sql.strip())
+        log.info("pg: query user=%s sql=%s", self.user, _redact_sql(sql.strip()))
         self.server.record_query()
+
+        user_command = _user_command(sql)
+        if user_command is not None:
+            if kwargs.get("do_describe"):
+                self.send_reader(_empty_reader(), callback)
+                return
+            self._handle_user_command(user_command, callback)
+            return
+
+        if self.server.user_must_change_password(self.user):
+            self.server.record_error()
+            callback(
+                (
+                    "ERROR",
+                    "28000",
+                    "password change required: "
+                    "ALTER USER current_user WITH PASSWORD '<new password>'",
+                ),
+                is_error=True,
+            )
+            return
 
         # DBeaver may send a trailing `-- comment` as its own extended-protocol
         # statement. PostgreSQL treats that as an empty query, not as a syntax
@@ -896,6 +963,78 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                 "grantees": [", ".join(command.grantees)],
             }
         )
+        self.send_reader(self._arrow_reader(table), callback)
+
+    def _handle_user_command(self, command: dict, callback) -> None:
+        if self.server.user_must_change_password(self.user):
+            target = command.get("name", "")
+            is_self_alter = (
+                command["kind"] == "alter"
+                and target.lower() in ("current_user", "self", (self.user or "").lower())
+            )
+            if not is_self_alter:
+                self.server.record_error()
+                callback(
+                    (
+                        "ERROR",
+                        "28000",
+                        "password change required: "
+                        "ALTER USER current_user WITH PASSWORD '<new password>'",
+                    ),
+                    is_error=True,
+                )
+                return
+        try:
+            if command["kind"] == "create":
+                result = self.server.create_user(
+                    command["name"],
+                    command["password"],
+                    is_superuser=command["superuser"],
+                )
+                table = pa.table(
+                    {
+                        "user": [result["user"]],
+                        "created": [result["created"]],
+                        "must_change_password": [result["must_change_password"]],
+                    }
+                )
+            else:
+                target = command["name"]
+                if target.lower() in ("current_user", "self"):
+                    target = self.user or ""
+                result = self.server.change_password(
+                    target,
+                    command["password"],
+                    self.user,
+                )
+                if target.lower() == (self.user or "").lower():
+                    # The connection may not have opened a Flight session yet
+                    # (first-login password change); use the new password next.
+                    self.password = command["password"]
+                table = pa.table(
+                    {
+                        "user": [result["user"]],
+                        "password_changed": [result["password_changed"]],
+                    }
+                )
+        except LookupError as exc:
+            self.server.record_error()
+            callback(("ERROR", "42704", str(exc)), is_error=True)
+            return
+        except RewriteError as exc:
+            self.server.record_error()
+            callback(("ERROR", exc.code, str(exc)), is_error=True)
+            return
+        except ValueError as exc:
+            self.server.record_error()
+            code = "42710" if "already exists" in str(exc) else "22023"
+            callback(("ERROR", code, str(exc)), is_error=True)
+            return
+        except Exception as exc:
+            self.server.record_error()
+            callback(("ERROR", "XX000", str(exc)), is_error=True)
+            return
+
         self.send_reader(self._arrow_reader(table), callback)
 
     def _handle_cancel(self, session_id: str, callback) -> None:

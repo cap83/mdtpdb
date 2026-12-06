@@ -82,6 +82,46 @@ The external table is read-only: MDTPDB stores only the path and reads
 `**/*.parquet` in place. `DROP TABLE` removes the catalog entry but leaves the
 folder untouched. For S3 prefixes see [`doc/s3.md`](../doc/s3.md).
 
+## Create a user
+
+`create_user.py` creates or updates a catalog user through the Flight
+`create_user` action. The password is hashed on the server (PBKDF2) and is not
+written to SQL or logs.
+
+```powershell
+# interactive password prompts
+.\.venv\Scripts\python.exe examples\create_user.py --user alice --admin-password secret
+
+# generate a random password (printed once)
+.\.venv\Scripts\python.exe examples\create_user.py --user alice --admin-password secret --generate-password
+
+# update an existing user
+.\.venv\Scripts\python.exe examples\create_user.py --user alice --admin-password secret --update
+```
+
+The PostgreSQL-compatible SQL form is:
+
+```sql
+CREATE USER alice WITH PASSWORD 'initial-password';
+-- or:
+CREATE USER alice WITH PASSWORD 'initial-password' SUPERUSER;
+```
+
+A new user must change the initial password on first login. Until then every
+query fails with `28000` except the password change itself:
+
+```sql
+ALTER USER current_user WITH PASSWORD 'new-password';
+```
+
+The SQL examples are in `create_user.sql` and `change_password.sql`. A new user
+has no grants by default; grant the required privileges:
+
+```sql
+GRANT CONNECT ON DATABASE demo TO alice;
+GRANT SELECT ON TABLE demo.public.sales TO alice;
+```
+
 ## Administration
 
 `admin_checks.sql` is a superuser runbook for sessions, disk, host metrics,

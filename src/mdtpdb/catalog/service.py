@@ -100,7 +100,7 @@ class CatalogService:
             if isinstance(command, ShowSchemas):
                 return self._show_schemas(database_hint)
             if isinstance(command, ShowTables):
-                return self._show_tables(database_hint)
+                return self._show_tables(database_hint, user)
             if isinstance(command, CreateDatabase):
                 return self._create_database(command)
             if isinstance(command, CreateSchema):
@@ -992,14 +992,32 @@ class CatalogService:
         names = sorted(db.schemas)
         return pa.table({"schema_name": pa.array(names, type=pa.string())})
 
-    def _show_tables(self, database_hint: str | None) -> pa.Table:
+    def _show_tables(
+        self,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> pa.Table:
         db = self._database(database_hint)
 
         schema = db.schemas.get(self.default_schema)
         if schema is None:
             schema = next(iter(db.schemas.values()), None)
 
-        names = sorted(schema.tables) if schema is not None else []
+        if schema is None:
+            names = []
+        elif user is None:
+            names = sorted(schema.tables)
+        else:
+            checker = PermissionChecker(Metadata.get(), user)
+            names = []
+            for table in schema.tables.values():
+                try:
+                    checker.check_select(db, schema, table)
+                except RewriteError:
+                    continue
+                names.append(table.name)
+            names.sort()
+
         return pa.table({"table_name": pa.array(names, type=pa.string())})
 
     # --- helpers ----------------------------------------------------------

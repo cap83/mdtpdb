@@ -178,8 +178,8 @@ class PermissionChecker:
     """
     Table read privileges based on `catalog_grant`.
 
-    While no grant exists, access is open; otherwise a fresh catalog would be
-    unusable. As soon as grants appear, they take effect.
+    Anonymous/open mode (no users configured) remains open for bootstrap.
+    A named user with no grants has no access; grants must be issued explicitly.
     """
 
     def __init__(self, metadata: Metadata, user: str | None) -> None:
@@ -190,6 +190,10 @@ class PermissionChecker:
 
         if not user:
             return
+
+        # Named users are deny-by-default. If the name is unknown, keep the
+        # checker closed as well.
+        self.open = False
 
         users = _entities(metadata, "users", UserMetadata)
         for candidate in users:
@@ -219,7 +223,6 @@ class PermissionChecker:
         self.grants = [
             grant for grant in grants if grant.subject_oid in subjects
         ]
-        self.open = not self.grants
 
     def check(self, privileges, database, schema=None, table=None) -> None:
         """Check any privilege (SELECT/INSERT/CREATE/DELETE) on an object."""

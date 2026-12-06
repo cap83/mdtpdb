@@ -3,6 +3,29 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.1.3] — 2026-12-06
+
+### Added
+
+- PostgreSQL-compatible `CREATE USER <name> WITH PASSWORD '...' [SUPERUSER]`
+  and `ALTER USER [CURRENT_USER|<name>] WITH PASSWORD '...'`.
+- First-login password change: new users and a freshly bootstrapped
+  administrator must replace the initial password before other queries.
+  `ALTER USER current_user WITH PASSWORD '...'` clears the requirement.
+- Deny-by-default permissions for named users with no grants; `SHOW TABLES`
+  now shows only objects the user may read.
+- Runnable user-management scripts: `examples/create_user.py`,
+  `create_user.ps1`, `create_user.sh`, `create_user.sql`,
+  `change_password.sql`.
+
+### Fixed
+
+- PostgreSQL `CancelRequest` is handled by the TLS proxy and uses unique
+  per-connection backend keys, so DBeaver/JDBC Cancel cannot target the wrong
+  session.
+- Authentication reads the published metadata snapshot, avoiding transient
+  `Authentication failed` while `GRANT`/user creation refreshes the catalog.
+
 ## [0.1.2] — 2026-12-06
 
 ### Fixed
