@@ -41,7 +41,17 @@ from mdtpdb.core.resources import (
     ResourceManager,
     ResourceRequest,
 )
-from mdtpdb.core.sessions_view import execute_system_query, is_backup_query
+from mdtpdb.core.sessions_view import (
+    execute_system_query,
+    is_backup_query,
+    referenced_system_tables,
+)
+from mdtpdb.core.host_metrics import HostMetricsSampler
+from mdtpdb.core.system_views import (
+    default_privilege_rows,
+    privilege_rows,
+    storage_rows,
+)
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
 from mdtpdb.storage.s3 import configure_duckdb_s3
 from mdtpdb.storage.compaction import CompactionWorker
@@ -88,6 +98,7 @@ class MdtpServer:
         self._auth_open_warned = False
 
         self.resource_manager = ResourceManager(config.sessions)
+        self.host_metrics = HostMetricsSampler()
         resources = self.resource_manager.snapshot()
         log.info(
             "resources: %d CPU, %s RAM, max sessions=%d, shares=%d "
@@ -383,6 +394,13 @@ class MdtpServer:
                     "requested_memory_bytes": status["requested_memory_bytes"],
                     "requested_threads": status["requested_threads"],
                     "current_query_started_at": status["current_query_started_at"],
+                    "pid": status.get("pid"),
+                    "cpu_seconds": status.get("cpu_seconds"),
+                    "memory_bytes": status.get("memory_bytes"),
+                    "query_read_bytes": status.get("query_read_bytes"),
+                    "query_write_bytes": status.get("query_write_bytes"),
+                    "query_read_ops": status.get("query_read_ops"),
+                    "query_write_ops": status.get("query_write_ops"),
                 }
             )
             metrics.append(
@@ -390,6 +408,58 @@ class MdtpServer:
             )
 
         return sessions, metrics
+
+    def active_queries_snapshot(self, user: str | None = None) -> list[dict]:
+        """Rows for mdtpdb.active_queries (running queries only)."""
+        sessions, _ = self.sessions_snapshot(user)
+        now = time.time()
+        rows = []
+        for session in sessions:
+            if session.get("state") != "running":
+                continue
+            started = session.get("current_query_started_at")
+            duration = (
+                max(0.0, now - started.timestamp())
+                if hasattr(started, "timestamp")
+                else None
+            )
+            cpu_seconds = session.get("cpu_seconds")
+            cpu_percent = (
+                (100.0 * cpu_seconds / duration)
+                if cpu_seconds is not None and duration and duration > 0
+                else None
+            )
+            rows.append(
+                {
+                    "session_id": session["session_id"],
+                    "user_name": session.get("user_name"),
+                    "database_name": session.get("database_name"),
+                    "schema_name": session.get("schema_name"),
+                    "client": session.get("client"),
+                    "query": session.get("current_query"),
+                    "started_at": started,
+                    "duration_seconds": duration,
+                    "cpu_seconds": cpu_seconds,
+                    "cpu_percent": cpu_percent,
+                    "memory_bytes": session.get("memory_bytes"),
+                    "read_bytes": session.get("query_read_bytes"),
+                    "write_bytes": session.get("query_write_bytes"),
+                    "read_ops": session.get("query_read_ops"),
+                    "write_ops": session.get("query_write_ops"),
+                    "threads": session.get("threads"),
+                    "memory_limit_bytes": session.get("memory_limit_bytes"),
+                    "pid": session.get("pid"),
+                    "state": session.get("state"),
+                }
+            )
+        return rows
+
+    def system_metrics_snapshot(self) -> dict:
+        resources = self.resources_snapshot()
+        return self.host_metrics.sample(
+            resources.get("active_sessions", 0),
+            resources.get("active_queries", 0),
+        )
 
     def resources_snapshot(self) -> dict:
         """Resource plan plus current load (for mdtpdb.resources and health)."""
@@ -651,13 +721,51 @@ class MdtpServer:
                 )
             backup_rows = self.backup_manifest_rows()
 
+        referenced = referenced_system_tables(sql)
+        privileged = referenced & {
+            "database_sizes",
+            "table_sizes",
+            "system_metrics",
+            "privileges",
+            "default_privileges",
+        }
+        if privileged and not self.is_superuser(user):
+            raise RewriteError(
+                "system storage and privilege views require superuser", "42501"
+            )
+
         sessions, metrics = self.sessions_snapshot(user)
+        active_rows = (
+            self.active_queries_snapshot(user)
+            if "active_queries" in referenced
+            else []
+        )
+        storage_database_rows = []
+        storage_table_rows = []
+        if referenced & {"database_sizes", "table_sizes"}:
+            storage_database_rows, storage_table_rows = storage_rows(
+                self.metadata, self.metadata_store.version
+            )
         return execute_system_query(
             sql,
             sessions,
             metrics,
             [self.resources_snapshot()],
             backup_rows,
+            active_query_rows=active_rows,
+            database_size_rows=storage_database_rows,
+            table_size_rows=storage_table_rows,
+            system_metric_rows=[self.system_metrics_snapshot()]
+            if "system_metrics" in referenced
+            else [],
+            privilege_rows=(
+                privilege_rows(self.metadata) if "privileges" in referenced else []
+            ),
+            default_privilege_rows=(
+                default_privilege_rows(self.metadata)
+                if "default_privileges" in referenced
+                else []
+            ),
         )
 
     def ingest_table(self, payload: dict, data, user: str | None = None) -> dict:

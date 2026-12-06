@@ -11,6 +11,8 @@
   и её DuckDB-процесс. Суперпользователь может убить любую сессию, остальные —
   только свою. Текущую сессию убить нельзя.
 - Flight action `kill` с той же семантикой.
+- Операционные system views: `active_queries`, `database_sizes`,
+  `table_sizes`, `system_metrics`, `privileges` и `default_privileges`.
 
 ## [0.0.9] — 2026-12-06
 

@@ -136,10 +136,10 @@ the `docker compose` plugin is not installed — started via `docker run`).
 | Check | Result |
 |---|---|
 | `docker build -t mdtpdb:dev .` | image built; riffq 0.4.1 is built from sdist in the Rust stage (~10 min on 12 CPU) |
-| `docker run --rm mdtpdb:dev python -m pytest tests -q` | **226 passed** (3.9 s) |
+| `docker run --rm mdtpdb:dev python -m pytest tests -q` | **231 passed** (3.9 s) |
 | `docker run --rm mdtpdb:dev id -u` | `10001` (non-root) |
 | `docker compose up -d --no-build`, healthcheck | `healthy`, ports `55432`/`58815` reachable from outside |
-| `docker compose exec mdtpdb python -m pytest tests -q` | **226 passed** (3.8 s, as `mdtpdb`) |
+| `docker compose exec mdtpdb python -m pytest tests -q` | **231 passed** (3.8 s, as `mdtpdb`) |
 | DBeaver query `pg_namespace` + `pg_description` with `::REGCLASS` | 5 rows, no DataFusion error |
 | `current_schema()` | `public` |
 | `pg_catalog.pg_get_keywords()` (DBeaver autocomplete) | 0 rows, no error (compatibility stub) |

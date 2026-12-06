@@ -423,6 +423,37 @@ Permissions: a regular user sees only their own sessions, a superuser sees all.
 A long query does not block monitoring: queries from different connections are
 processed in parallel.
 
+### System views for capacity and security
+
+The `mdtpdb` schema also exposes operational views:
+
+```sql
+-- find the most expensive running query
+SELECT session_id, user_name, database_name, duration_seconds,
+       cpu_seconds, cpu_percent, memory_bytes, read_bytes, write_bytes
+FROM mdtpdb.active_queries
+ORDER BY cpu_seconds DESC;
+
+-- disk usage
+SELECT * FROM mdtpdb.database_sizes ORDER BY size_bytes DESC;
+SELECT * FROM mdtpdb.table_sizes ORDER BY size_bytes DESC;
+
+-- host I/O and network rates
+SELECT * FROM mdtpdb.system_metrics;
+
+-- access control
+SELECT * FROM mdtpdb.privileges;
+SELECT * FROM mdtpdb.default_privileges;
+```
+
+`active_queries` shows only queries whose `state` is `running`. Its
+`cpu_seconds` and I/O counters are measured from the start of the current
+query; `cpu_percent` can exceed 100 because a session may use several threads.
+`database_sizes` and `table_sizes` scan managed parquet folders; external S3
+tables have `size_bytes = NULL`. `system_metrics` returns one current row;
+rates are calculated from consecutive samples and unsupported host counters are
+`NULL`. The storage, host and ACL views require a superuser.
+
 ### Suspending idle sessions
 
 Temporary tables live in a separate DuckDB file

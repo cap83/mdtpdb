@@ -1,0 +1,130 @@
+from pathlib import Path
+
+from mdtpdb.catalog.metadata import (
+    DatabaseMetadata,
+    DefaultPrivilegeMetadata,
+    GrantMetadata,
+    Metadata,
+    SchemaMetadata,
+    TableMetadata,
+    UserMetadata,
+)
+from mdtpdb.core.sessions_view import (
+    execute_system_query,
+    referenced_system_tables,
+)
+from mdtpdb.core.system_views import (
+    default_privilege_rows,
+    privilege_rows,
+    storage_rows,
+)
+from mdtpdb.core.proc_stats import process_stats
+
+
+def make_metadata(tmp_path: Path):
+    Metadata.reset()
+    metadata = Metadata()
+    user = UserMetadata(name="admin", is_superuser=True)
+    database = DatabaseMetadata(name="demo", location=str(tmp_path), owner_oid=user.oid)
+    metadata.databases[database.name] = database
+    schema = SchemaMetadata(database_id=database.id, name="public", owner_oid=user.oid)
+    database.add_schema(schema)
+    table_dir = tmp_path / "public" / "sales"
+    table_dir.mkdir(parents=True)
+    (table_dir / "part.parquet").write_bytes(b"x" * 1234)
+    table = TableMetadata(
+        schema_id=schema.id,
+        name="sales",
+        location=str(table_dir),
+        owner_oid=user.oid,
+    )
+    schema.add_table(table)
+    metadata.users = [user]
+    metadata.roles = []
+    metadata.grants = [
+        GrantMetadata(
+            subject_oid=user.oid,
+            object_kind="table",
+            object_oid=table.oid,
+            privilege="SELECT",
+        )
+    ]
+    metadata.default_privileges = [
+        DefaultPrivilegeMetadata(
+            owner_oid=user.oid,
+            database_oid=database.id,
+            object_kind="table",
+            subject_oid=user.oid,
+            privilege="SELECT",
+        )
+    ]
+    return metadata, database, schema, table, user
+
+
+def test_storage_rows(tmp_path):
+    metadata, database, _, table, _ = make_metadata(tmp_path)
+
+    databases, tables = storage_rows(metadata, snapshot_version=7)
+
+    assert databases[0]["database_name"] == "demo"
+    assert databases[0]["size_bytes"] == 1234
+    assert databases[0]["snapshot_version"] == 7
+    assert tables[0]["table_name"] == "sales"
+    assert tables[0]["size_bytes"] == 1234
+    assert tables[0]["file_count"] == 1
+
+
+def test_privilege_rows(tmp_path):
+    metadata, database, schema, table, user = make_metadata(tmp_path)
+
+    rows = privilege_rows(metadata)
+    defaults = default_privilege_rows(metadata)
+
+    assert rows == [
+        {
+            "grantee": "admin",
+            "grantee_type": "user",
+            "grantor": "admin",
+            "privilege": "SELECT",
+            "object_type": "table",
+            "database_name": "demo",
+            "schema_name": "public",
+            "object_name": "sales",
+            "object_owner": "admin",
+            "grantable": False,
+        }
+    ]
+    assert defaults[0]["owner_name"] == "admin"
+    assert defaults[0]["schema_name"] == "*"
+
+
+def test_new_system_view_names_are_detected():
+    names = referenced_system_tables(
+        "select * from mdtpdb.database_sizes "
+        "join mdtpdb.active_queries using (database_name)"
+    )
+
+    assert names == {"database_sizes", "active_queries"}
+
+
+def test_new_views_are_queryable_with_empty_rows():
+    ddl = {
+        "active_queries": "select * from mdtpdb.active_queries",
+        "database_sizes": "select * from mdtpdb.database_sizes",
+        "table_sizes": "select * from mdtpdb.table_sizes",
+        "system_metrics": "select * from mdtpdb.system_metrics",
+        "privileges": "select * from mdtpdb.privileges",
+        "default_privileges": "select * from mdtpdb.default_privileges",
+    }
+    for name, sql in ddl.items():
+        table = execute_system_query(sql, [], [], [])
+        assert table.num_columns > 0, name
+
+
+def test_process_stats_reads_this_process():
+    import os
+
+    stats = process_stats(os.getpid())
+    assert stats is not None
+    assert stats["cpu_seconds"] >= 0
+    assert stats["memory_bytes"] is not None and stats["memory_bytes"] > 0

@@ -215,6 +215,12 @@ Flight channel does not know them and rejects them as an unsupported statement.
 | `SELECT mdtpdb_cancel('<session_id>')` | Cancels a query executing in a session | `session_id` from `mdtpdb.sessions`; `cancelled=false` for an idle one; `42704` for an unknown one; someone else's — only a superuser (`42501`) |
 | `KILL '<session_id>'` / `SELECT mdtpdb_kill('<session_id>')` | Terminates the session and its DuckDB child | The same ownership/superuser rules as cancel; `42704` for an unknown session; the current session is refused (`55000`) |
 | `SELECT * FROM mdtpdb.backup_manifest` | File-level backup manifest | Superuser only; returns catalog, managed parquet files and external URIs; see the [backup guide](backup.md) |
+| `SELECT * FROM mdtpdb.active_queries` | Live running queries with CPU, memory and per-query I/O | Own sessions for a regular user; all for a superuser |
+| `SELECT * FROM mdtpdb.database_sizes` | Disk size of each database | Superuser only |
+| `SELECT * FROM mdtpdb.table_sizes` | Disk size of each managed table (external S3 tables have no known size) | Superuser only |
+| `SELECT * FROM mdtpdb.system_metrics` | Latest host CPU, memory, disk and network rates | Superuser only |
+| `SELECT * FROM mdtpdb.privileges` | Flat list of grants on catalog objects | Superuser only |
+| `SELECT * FROM mdtpdb.default_privileges` | Default privileges for future objects | Superuser only |
 
 ### 2.3.1. Default privileges
 

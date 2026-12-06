@@ -15,6 +15,7 @@ import pyarrow as pa
 import pyarrow.flight as flight
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA, MetadataCache
 from mdtpdb.core.proc_io import process_io
+from mdtpdb.core.proc_stats import process_stats
 from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
 from mdtpdb.storage.s3 import configure_duckdb_s3
 
@@ -74,6 +75,8 @@ class SQLSessionWorker:
         self.current_query_started_at: float | None = None
         self.queries = 0
         self.last_activity = time.monotonic()
+        self._query_cpu_start: float | None = None
+        self._query_io_start: dict | None = None
 
         # Temporary tables live in a per-session DuckDB file, so the child
         # process can be closed and reopened without losing them.
@@ -271,6 +274,9 @@ class SQLSessionWorker:
             self.current_query_started_at = time.time()
             self.last_activity = time.monotonic()
             self.queries += 1
+            stats = process_stats(self.worker.pid if self.worker else None)
+            self._query_cpu_start = stats.get("cpu_seconds") if stats else None
+            self._query_io_start = stats
 
     def end_query(self) -> None:
         with self._status_lock:
@@ -279,6 +285,8 @@ class SQLSessionWorker:
             self.current_query = None
             self.current_query_started_at = None
             self.last_activity = time.monotonic()
+            self._query_cpu_start = None
+            self._query_io_start = None
 
     def set_effective_resources(
         self,
@@ -330,6 +338,25 @@ class SQLSessionWorker:
             queries = self.queries
             started_at = self.current_query_started_at
 
+        current_stats = process_stats(self.worker.pid if self.worker else None)
+        cpu_seconds = None
+        memory_bytes = None
+        query_read_bytes = query_write_bytes = None
+        query_read_ops = query_write_ops = None
+        if current_stats:
+            memory_bytes = current_stats.get("memory_bytes")
+            if self._query_cpu_start is not None and current_stats.get("cpu_seconds") is not None:
+                cpu_seconds = max(0.0, current_stats["cpu_seconds"] - self._query_cpu_start)
+            if self._query_io_start:
+                for key in ("read_bytes", "write_bytes", "read_ops", "write_ops"):
+                    current_value = current_stats.get(key)
+                    start_value = self._query_io_start.get(key)
+                    if current_value is not None and start_value is not None:
+                        if key == "read_bytes": query_read_bytes = max(0, current_value - start_value)
+                        elif key == "write_bytes": query_write_bytes = max(0, current_value - start_value)
+                        elif key == "read_ops": query_read_ops = max(0, current_value - start_value)
+                        else: query_write_ops = max(0, current_value - start_value)
+
         return {
             "session_id": self.session.session_id,
             "user_name": self.session.user,
@@ -349,6 +376,13 @@ class SQLSessionWorker:
             "current_query_started_at": (
                 datetime.fromtimestamp(started_at) if started_at else None
             ),
+            "pid": self.worker.pid if self.worker else None,
+            "cpu_seconds": cpu_seconds,
+            "memory_bytes": memory_bytes,
+            "query_read_bytes": query_read_bytes,
+            "query_write_bytes": query_write_bytes,
+            "query_read_ops": query_read_ops,
+            "query_write_ops": query_write_ops,
             "io": self._io_snapshot(),
         }
 
