@@ -21,5 +21,4 @@
 - [Лицензия](../../LICENSE) — Apache License 2.0; сторонние компоненты — [third-party notices](../../THIRD_PARTY_NOTICES.md).
 - [English documentation](../README.md)
 
-Проект находится на ранней стадии разработки и не рекомендуется для
-production.
+0.1.0 — первый стабильный релиз. Совместимость и обновление см. в [истории версий](CHANGELOG.md).

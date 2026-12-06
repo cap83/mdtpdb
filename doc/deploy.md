@@ -2,9 +2,8 @@
 
 MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend.
 
-> **Early stage of development.** The project is not recommended for production:
-> the API, catalog schema and formats may change; there are no guarantees of
-> stability or security. This section describes a test deployment.
+> **Stable 0.1.0.** This is the first stable release. Test upgrades and keep
+> backups; the catalog schema can still change between minor versions.
 
 For now the main scenario is a Docker container: it pins the Python version and
 dependencies and works the same on any Linux host.

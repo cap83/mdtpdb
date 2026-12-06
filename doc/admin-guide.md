@@ -1,7 +1,7 @@
 # Administrator guide
 
 This guide is for the person who runs the MDTPDB process, its storage and its
-network exposure. It describes the current **0.0.10** behaviour; the project is
+network exposure. It describes the current **0.1.0** behaviour; the project is
 still early-stage, so keep the deployment small and keep backups.
 
 Related documents:
@@ -57,7 +57,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_METRICS_TOKEN='change-me-too' \
   -v mdtpdb-data:/app/data \
   -v /srv/mdtpdb/certs:/certs:ro \
-  cap83/mdtpdb:0.0.10
+  cap83/mdtpdb:0.1.0
 ```
 
 Checklist:
@@ -72,8 +72,8 @@ Checklist:
 
 ### Windows
 
-Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.0.10.exe` for a
-service, `MDTPDB-Setup-0.0.10.exe` for the current user). The server data and
+Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.1.0.exe` for a
+service, `MDTPDB-Setup-0.1.0.exe` for the current user). The server data and
 config live under the installation's data/config directories; the all-users
 installer creates the `MDTPDB` Windows service. Keep the data directory out of
 temporary folders and back it up as a directory.
@@ -117,7 +117,7 @@ On an empty catalog, `MDTPDB_USER` / `MDTPDB_PASSWORD` create the first user.
 `MDTPDB_SUPERUSER=1` makes it a superuser. The same variables update the
 password of an existing user on restart.
 
-**Current limitation:** 0.0.10 has no SQL `CREATE USER` / `CREATE ROLE`.
+**Current limitation:** 0.1.0 has no SQL `CREATE USER` / `CREATE ROLE`.
 Additional users and role management are not part of the public SQL surface yet.
 For now:
 
@@ -437,10 +437,10 @@ shared network.
 
 ```bash
 # 1. Back up the volume first (section 9)
-docker pull cap83/mdtpdb:0.0.10
+docker pull cap83/mdtpdb:0.1.0
 docker stop mdtpdb
 docker rename mdtpdb mdtpdb-old
-docker run -d --name mdtpdb ... cap83/mdtpdb:0.0.10
+docker run -d --name mdtpdb ... cap83/mdtpdb:0.1.0
 # verify
 docker logs --tail 50 mdtpdb
 ```

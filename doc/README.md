@@ -21,4 +21,4 @@
 - [License](../LICENSE) — Apache License 2.0; see also [third-party notices](../THIRD_PARTY_NOTICES.md).
 - [Russian documentation](ru/README.md)
 
-The project is at an early stage and is not recommended for production.
+0.1.0 is the first stable release. See the [changelog](../CHANGELOG.md) for compatibility notes.

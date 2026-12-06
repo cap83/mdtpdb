@@ -29,7 +29,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -e MDTPDB_METRICS_TOKEN='change-me-too' \
   -v mdtpdb-data:/app/data \
-  cap83/mdtpdb:0.0.10
+  cap83/mdtpdb:0.1.0
 ```
 
 Обязательно:
@@ -46,7 +46,7 @@ docker run -d --name mdtpdb \
 каталоге. `MDTPDB_SUPERUSER=1` делает его суперпользователем. При рестарте
 пароль существующего пользователя обновляется.
 
-Ограничение 0.0.10: SQL `CREATE USER`/`CREATE ROLE` пока нет. Не оставляйте
+Ограничение 0.1.0: SQL `CREATE USER`/`CREATE ROLE` пока нет. Не оставляйте
 каталог без пользователей: в этом состоянии аутентификация открыта.
 
 Создайте базу:
@@ -198,10 +198,10 @@ Flight: `grpc+tls://` + CA. Metrics: HTTPS при включённом TLS + bea
 ## Обновление
 
 ```bash
-docker pull cap83/mdtpdb:0.0.10
+docker pull cap83/mdtpdb:0.1.0
 docker stop mdtpdb
 docker rename mdtpdb mdtpdb-old
-docker run -d --name mdtpdb ... cap83/mdtpdb:0.0.10
+docker run -d --name mdtpdb ... cap83/mdtpdb:0.1.0
 ```
 
 При ошибке верните `mdtpdb-old` с тем же volume. Не запускайте два контейнера

@@ -2,7 +2,7 @@
 ; Build with packaging\windows\build_installer.ps1.
 
 #define MyAppName "MDTPDB"
-#define MyAppVersion "0.0.10"
+#define MyAppVersion "0.1.0"
 #define MyAppExeName "mdtpdb.exe"
 #define ServiceName "MDTPDB"
 

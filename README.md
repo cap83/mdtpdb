@@ -12,7 +12,7 @@ per-session DuckDB engine.
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Version: **0.0.10**.
+Version: **0.1.0** — first stable release.
 
 > [!WARNING]
 > **Early-stage project.** MDTPDB is under active development and is **not
@@ -139,7 +139,7 @@ PostgreSQL feature; see the
 The published image includes the server and all dependencies:
 
 ```bash
-docker pull cap83/mdtpdb:0.0.10
+docker pull cap83/mdtpdb:0.1.0
 
 docker run -d --name mdtpdb \
   -p 55432:5432 -p 58815:8815 \
@@ -148,7 +148,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
-  cap83/mdtpdb:0.0.10
+  cap83/mdtpdb:0.1.0
 ```
 
 Connect:
@@ -167,11 +167,11 @@ A complete INSERT/SELECT example is in the
 ### Windows — GitHub Release
 
 Download the installers from
-[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.0.10):
+[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.1.0):
 
-- [MDTPDB-Setup-0.0.10.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.10/MDTPDB-Setup-0.0.10.exe)
+- [MDTPDB-Setup-0.1.0.exe](https://github.com/cap83/mdtpdb/releases/download/v0.1.0/MDTPDB-Setup-0.1.0.exe)
   — per-user installation, no administrator rights;
-- [MDTPDB-AllUsers-Setup-0.0.10.exe](https://github.com/cap83/mdtpdb/releases/download/v0.0.10/MDTPDB-AllUsers-Setup-0.0.10.exe)
+- [MDTPDB-AllUsers-Setup-0.1.0.exe](https://github.com/cap83/mdtpdb/releases/download/v0.1.0/MDTPDB-AllUsers-Setup-0.1.0.exe)
   — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
 
 After installation the server listens on PostgreSQL `5432`, Flight `8815` and
@@ -208,14 +208,6 @@ Windows project virtual environment:
 - [Windows build and installer](packaging/windows/README.md)
 - [Changelog](CHANGELOG.md) · [История версий](doc/ru/CHANGELOG.md)
 - [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
-
-## Mascot alternatives
-
-- [Original concept](assets/mascot-original.png) — the main duck-boss image;
-- [Simple vector draft](assets/mascot-simple.png) — simplified version, still being refined;
-- [Data duck](assets/mascot.png) — duck with parquet data blocks;
-- [Roast duck](assets/mascot-roast-duck.png) — golden roast duck character on a plate;
-- [Apple duck](assets/mascot-apple-duck.png) — cartoon duck with an apple in its beak.
 
 ## License
 

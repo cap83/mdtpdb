@@ -3,6 +3,27 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
+## [0.1.0] — 2026-12-06
+
+Первый стабильный релиз.
+
+### Добавлено
+
+- Руководство по загрузке данных: Arrow Flight, пакеты, compaction и
+  внешние таблицы из папок parquet.
+- Руководство администратора: деплой, права, лимиты, backup, TLS,
+  обновление и диагностика.
+- Запускаемые примеры: загрузка через Flight, пакетная загрузка, папки
+  parquet, запросы, compaction и административные проверки.
+
+### Вошло из 0.0.10
+
+- `KILL '<session_id>'` и Flight action `kill`.
+- Операционные system views: `active_queries`, `database_sizes`,
+  `table_sizes`, `system_metrics`, `privileges`, `default_privileges`.
+- System views compactor: `compaction_status`, `compaction_tables`,
+  `compaction_runs`, `compaction_errors`, `compaction_files`.
+
 ## [0.0.10] — 2026-12-06
 
 ### Добавлено
