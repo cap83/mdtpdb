@@ -130,6 +130,16 @@ def test_grant_on_schema():
     assert command.privileges == ["CREATE"]
 
 
+def test_revoke_parsing():
+    command = parse_command("REVOKE SELECT ON TABLE sales.public.orders FROM alice")
+
+    assert isinstance(command, Grant)
+    assert command.revoke is True
+    assert command.parts == ["sales", "public", "orders"]
+    assert command.user == "alice"
+    assert command.privileges == ["SELECT"]
+
+
 def test_create_table_as_parsing():
     command = parse_create_table_as(
         "CREATE TABLE analytics.public.persisted AS SELECT id FROM tmp"

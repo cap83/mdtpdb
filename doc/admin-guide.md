@@ -1,7 +1,7 @@
 # Administrator guide
 
 This guide is for the person who runs the MDTPDB process, its storage and its
-network exposure. It describes the current **0.1.3** behaviour; the project is
+network exposure. It describes the current **0.1.4** behaviour; the project is
 still early-stage, so keep the deployment small and keep backups.
 
 Related documents:
@@ -57,7 +57,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_METRICS_TOKEN='change-me-too' \
   -v mdtpdb-data:/app/data \
   -v /srv/mdtpdb/certs:/certs:ro \
-  cap83/mdtpdb:0.1.3
+  cap83/mdtpdb:0.1.4
 ```
 
 Checklist:
@@ -72,8 +72,8 @@ Checklist:
 
 ### Windows
 
-Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.1.3.exe` for a
-service, `MDTPDB-Setup-0.1.3.exe` for the current user). The server data and
+Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.1.4.exe` for a
+service, `MDTPDB-Setup-0.1.4.exe` for the current user). The server data and
 config live under the installation's data/config directories; the all-users
 installer creates the `MDTPDB` Windows service. Keep the data directory out of
 temporary folders and back it up as a directory.
@@ -456,10 +456,10 @@ shared network.
 
 ```bash
 # 1. Back up the volume first (section 9)
-docker pull cap83/mdtpdb:0.1.3
+docker pull cap83/mdtpdb:0.1.4
 docker stop mdtpdb
 docker rename mdtpdb mdtpdb-old
-docker run -d --name mdtpdb ... cap83/mdtpdb:0.1.3
+docker run -d --name mdtpdb ... cap83/mdtpdb:0.1.4
 # verify
 docker logs --tail 50 mdtpdb
 ```

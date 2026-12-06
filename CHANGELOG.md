@@ -3,6 +3,15 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.1.4] — 2026-12-06
+
+### Fixed
+
+- `REVOKE <privilege> ON [TABLE|SCHEMA|DATABASE] ... FROM <user>` now removes
+  the matching catalog grant. Previously the statement was parsed as a grant
+  and left access unchanged. `REVOKE ALL` removes all grants on the target
+  object.
+
 ## [0.1.3] — 2026-12-06
 
 ### Added

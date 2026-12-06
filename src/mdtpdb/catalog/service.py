@@ -251,6 +251,24 @@ class CatalogService:
         # CONNECT on the database grants the right to request more resources.
         allowed = ("SELECT", "INSERT", "CREATE", "DELETE", "CONNECT", "ALL")
 
+        if command.revoke:
+            names = {name.upper() for name in command.privileges}
+            remove_all = "ALL" in names
+            removed = 0
+            for grant in list(catalog.get_all(GrantMetadata)):
+                if grant.subject_oid != user.oid:
+                    continue
+                if grant.object_oid != target.oid:
+                    continue
+                if not remove_all and grant.privilege.upper() not in names:
+                    continue
+                self.repository.delete_object(GrantMetadata, grant.id)
+                removed += 1
+            if removed:
+                self.repository.load()
+                self.publish()
+            return None
+
         for privilege in command.privileges:
             name = privilege.upper()
             if name not in allowed:

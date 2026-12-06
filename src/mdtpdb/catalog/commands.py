@@ -82,6 +82,7 @@ class Grant:
     user: str = ""
     privileges: list[str] = field(default_factory=list)
     object_kind: str = "table"
+    revoke: bool = False
 
 
 @dataclass
@@ -228,8 +229,9 @@ def _table_parts(table: exp.Table) -> list[str]:
     ]
 
 
-def _grant_command(expression: exp.Grant) -> Grant:
-    """GRANT <priv> ON [TABLE|SCHEMA|DATABASE] <object> TO user."""
+def _grant_command(expression) -> Grant:
+    """GRANT/REVOKE <priv> ON [TABLE|SCHEMA|DATABASE] <object> ..."""
+    revoke = isinstance(expression, exp.Revoke)
     securable = expression.args.get("securable")
 
     if not isinstance(securable, exp.Table) or not isinstance(
@@ -283,6 +285,7 @@ def _grant_command(expression: exp.Grant) -> Grant:
         user=user,
         privileges=privileges,
         object_kind=kind,
+        revoke=revoke,
     )
 
 
@@ -461,7 +464,7 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
             if_exists=bool(expression.args.get("exists")),
         )
 
-    if isinstance(expression, exp.Grant):
+    if isinstance(expression, (exp.Grant, exp.Revoke)):
         return _grant_command(expression)
 
     if isinstance(expression, exp.Show):

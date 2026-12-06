@@ -158,6 +158,18 @@ def test_grant_select(catalog, workdir):
     assert len(MetadataObject.catalog.get_all(GrantMetadata)) == 1
 
 
+    service.execute(
+        Grant(
+            parts=["orders"],
+            user="alice",
+            privileges=["SELECT"],
+            revoke=True,
+        )
+    )
+    assert MetadataObject.catalog.get_all(GrantMetadata) == []
+    assert con.execute("select count(*) from catalog_grant").fetchone()[0] == 0
+
+
 def test_default_privileges_apply_to_new_table(catalog, workdir):
     service, con, _ = catalog
     service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
