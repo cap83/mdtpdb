@@ -102,6 +102,8 @@ class MdtpServer:
         self.manager = mp.Manager()
         self.metadata_store = MetadataStore(self.manager)
         self._lock = threading.RLock()
+        self._pg_connections: dict[tuple[str, int], object] = {}
+        self._pg_connections_lock = threading.Lock()
         self._auth_open_warned = False
 
         self.resource_manager = ResourceManager(config.sessions)
@@ -611,6 +613,30 @@ class MdtpServer:
             raise RuntimeError("session not found")
 
         return worker.export_parquet(select_sql, temp_path, final_path)
+
+    def register_pg_connection(self, ip: str, port: int, connection) -> None:
+        with self._pg_connections_lock:
+            self._pg_connections[(str(ip), int(port))] = connection
+
+    def unregister_pg_connection(self, ip: str, port: int) -> None:
+        with self._pg_connections_lock:
+            self._pg_connections.pop((str(ip), int(port)), None)
+
+    def cancel_pg_connection(self, ip: str, port: int) -> bool:
+        """Cancel the active query of a PG connection by its internal peer."""
+        with self._pg_connections_lock:
+            connection = self._pg_connections.get((str(ip), int(port)))
+        if connection is None:
+            return False
+        session_id = getattr(connection, "_session_id", None)
+        if not session_id:
+            return False
+        try:
+            self.cancel_query(session_id, getattr(connection, "user", None))
+            return True
+        except Exception:
+            log.exception("pg: cancel by peer failed")
+            return False
 
     def cancel_query(
         self,

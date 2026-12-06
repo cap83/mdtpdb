@@ -3,6 +3,15 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.1.1] — 2026-12-06
+
+### Fixed
+
+- PostgreSQL `CancelRequest` (the Cancel button in DBeaver/JDBC) now cancels
+  the active session query through the TLS proxy instead of being rejected.
+  The client connection stays usable, the query returns `57014`, and a
+  following query in the same session works normally.
+
 ## [0.1.0] — 2026-12-06
 
 First stable release.

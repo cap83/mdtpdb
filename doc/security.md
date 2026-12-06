@@ -1,6 +1,6 @@
 # Security review
 
-Date: 2026-12-05 · Version: 0.1.0 + current `main` changes.
+Date: 2026-12-05 · Version: 0.1.1 + current `main` changes.
 
 This is a focused review of the network-facing surface: PostgreSQL wire,
 Arrow Flight, the metrics endpoint, authentication, catalog checks and the
@@ -180,7 +180,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_METRICS_TOKEN='change-metrics-token' \
   -v /etc/mdtpdb/certs:/certs:ro \
   -v mdtpdb-data:/app/data \
-  cap83/mdtpdb:0.1.0
+  cap83/mdtpdb:0.1.1
 ```
 
 The key must be readable by the container UID (`10001`). A read-only mount plus

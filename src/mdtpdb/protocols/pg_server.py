@@ -335,6 +335,9 @@ class MdtpPostgresConnection(riffq.BaseConnection):
     ) -> None:
         self.client_addr = f"{ip}:{port}"
         self.client_metadata = metadata or {}
+        register = getattr(self.server, "register_pg_connection", None)
+        if register is not None:
+            register(ip, port, self)
         return callback(True)
 
     def handle_auth(
@@ -677,6 +680,9 @@ class MdtpPostgresConnection(riffq.BaseConnection):
 
         if self._session_id is not None:
             log.info("pg: disconnect session=%s user=%s", self._session_id, self.user)
+        unregister = getattr(self.server, "unregister_pg_connection", None)
+        if unregister is not None:
+            unregister(ip, port)
 
         self._client = None
         self._session_id = None
@@ -1145,6 +1151,7 @@ class MdtpPostgresServer:
                 backend_port,
                 server.config.tls.cert_file,
                 server.config.tls.key_file,
+                on_cancel=self._cancel_by_peer,
             )
         else:
             self._server = riffq.RiffqServer(self.address, connection_cls)
@@ -1171,6 +1178,12 @@ class MdtpPostgresServer:
             else:
                 setter(True)
                 log.info("pg: riffq query passthrough enabled")
+
+    def _cancel_by_peer(self, ip: str, port: int) -> bool:
+        resolver = getattr(self.server, "cancel_pg_connection", None)
+        if resolver is None:
+            return False
+        return bool(resolver(ip, port))
 
     def _serve_backend(self) -> None:
         try:
