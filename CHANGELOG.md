@@ -3,6 +3,14 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [Unreleased]
+
+### Fixed
+
+- Cancelling a query now force-kills the session's DuckDB child if the
+  interrupt does not unwind within two seconds. The session database is kept
+  on disk and reopened by the next query, so the connection is usable again.
+
 ## [0.0.8] — 2026-12-06
 
 ### Fixed

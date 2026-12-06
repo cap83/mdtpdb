@@ -1,5 +1,6 @@
 
 from mdtpdb.core.session.sql_session import SQLSession
+import logging
 import multiprocessing as mp
 from multiprocessing import shared_memory
 import os
@@ -19,6 +20,10 @@ from mdtpdb.storage.s3 import configure_duckdb_s3
 
 SLOT_SIZE = 8 * 1024 * 1024
 SLOTS = 4
+CANCEL_GRACE_SECONDS = 2.0
+CANCEL_POLL_SECONDS = 0.05
+
+log = logging.getLogger(__name__)
 
 class SQLSessionWorker:
 
@@ -135,6 +140,12 @@ class SQLSessionWorker:
                 worker.terminate()
                 worker.join(timeout=2)
 
+            # DuckDB can finish a C++ query before it observes the Python
+            # interrupt. If terminate did not unwind it, kill the child.
+            if worker.is_alive():
+                worker.kill()
+                worker.join(timeout=2)
+
         self.worker = None
         self.pending.clear()
 
@@ -180,8 +191,46 @@ class SQLSessionWorker:
     # --- session status ---------------------------------------------------
 
     def cancel(self) -> None:
-        """Ask the session process to interrupt its current query."""
+        """Interrupt the current query, killing the DuckDB child if needed.
+
+        DuckDB normally unwinds on ``conn.interrupt()``. A query that is stuck
+        in native code can ignore that interrupt and leave the session busy,
+        blocking every following query on the same connection. After a short
+        grace period, terminate the child process; the session database stays
+        on disk and is reopened by the next query.
+        """
         self.cancel_event.set()
+
+        deadline = time.monotonic() + CANCEL_GRACE_SECONDS
+        while time.monotonic() < deadline:
+            with self._status_lock:
+                if self.state != "running":
+                    return
+            time.sleep(CANCEL_POLL_SECONDS)
+
+        log.warning(
+            "sessions: cancel timed out for %s; force-killing DuckDB child",
+            self.session.session_id,
+        )
+
+        # Wake a parent waiting for the first result batch with the same
+        # cancellation error PostgreSQL clients expect.
+        if self.ready_queue is not None:
+            try:
+                self.ready_queue.put(
+                    ("error", "57014: canceling statement due to user request")
+                )
+            except Exception:
+                pass
+
+        with self._lifecycle_lock:
+            self._stop_process()
+            with self._status_lock:
+                self.last_query = self.current_query
+                self.state = "idle"
+                self.current_query = None
+                self.current_query_started_at = None
+                self.last_activity = time.monotonic()
 
     def export_parquet(
         self,
