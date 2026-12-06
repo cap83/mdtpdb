@@ -189,6 +189,26 @@ class MdtpFlightServer(flight.FlightServerBase):
             yield flight.Result(json.dumps(result).encode())
             return
 
+        # KILL: forcibly terminate another session and its DuckDB child.
+        if action.type == "kill":
+            payload = self._json_payload(action, "kill")
+            caller = self._session_worker(context)
+            target_id = payload.get("session_id") or caller.session.session_id
+
+            try:
+                result = self.server.kill_session(
+                    target_id,
+                    caller.session.user,
+                    caller_session_id=caller.session.session_id,
+                )
+            except LookupError as exc:
+                raise flight.FlightServerError(str(exc)) from exc
+            except Exception as exc:
+                raise flight.FlightServerError(str(exc)) from exc
+
+            yield flight.Result(json.dumps(result).encode())
+            return
+
         # LOGOUT: body is session_id; closes the session process.
         if action.type == "logout":
             session_id = action.body.to_pybytes().decode()
@@ -258,6 +278,10 @@ class MdtpFlightServer(flight.FlightServerBase):
             flight.ActionType(
                 "cancel",
                 "Cancel a running query. Body: JSON {session_id}",
+            ),
+            flight.ActionType(
+                "kill",
+                "Terminate a session and its DuckDB child. Body: JSON {session_id}",
             ),
         ]
 

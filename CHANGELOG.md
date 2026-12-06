@@ -3,6 +3,15 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [Unreleased]
+
+### Added
+
+- `KILL '<session_id>'` and `SELECT mdtpdb_kill('<session_id>')` terminate a
+  session and its DuckDB child. A superuser may kill any session; other users
+  may kill only their own. The current session is refused.
+- Flight action `kill` with the same semantics.
+
 ## [0.0.9] — 2026-12-06
 
 ### Fixed

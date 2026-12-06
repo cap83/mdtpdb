@@ -10,7 +10,7 @@ Metadata-Driven Tabular Platform, DuckDB Backend.
 - Version: `0.0.5`
 - Stage: **early development**, not for production
 - Environment: `.venv`, Python 3.12.10, Windows
-- Tests: `225 passed`
+- Tests: `226 passed`
 
 ---
 
@@ -692,7 +692,7 @@ in `data/main`, brought up both ports; via psycopg passed `CREATE DATABASE`,
 
 ## 12. Tests
 
-`225 passed`:
+`226 passed`:
 
 - `tests/unit/catalog/test_metadata.py` — types from the class tree, catalog
   roundtrip (JSON lists, grants, location), the “save after load” regression,

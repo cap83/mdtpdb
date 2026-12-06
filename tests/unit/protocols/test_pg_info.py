@@ -1,4 +1,4 @@
-from mdtpdb.protocols.pg_server import _info_call, _is_comment_only
+from mdtpdb.protocols.pg_server import _info_call, _is_comment_only, _kill_target
 
 
 def test_info_call_names():
@@ -25,6 +25,15 @@ def test_comment_only_statement():
     assert _is_comment_only("-- 8be7128d-...")
     assert _is_comment_only("  /* tail */  ")
     assert not _is_comment_only("SELECT 1 -- tail")
+
+
+def test_kill_target_forms():
+    sid = "8be7128d-1234-5678-9abc-def012345678"
+    assert _kill_target(f"KILL '{sid}'") == sid
+    assert _kill_target(f"kill {sid};") == sid
+    assert _kill_target(f"SELECT mdtpdb_kill('{sid}')") == sid
+    assert _kill_target("kill not-a-uuid") is None
+    assert _kill_target("select 1") is None
 
 
 def test_info_call_rejects_arguments_and_other_sql():

@@ -99,6 +99,15 @@ _CANCEL_QUERY = re.compile(
     re.IGNORECASE,
 )
 
+_KILL_QUERY = re.compile(
+    r"^\s*kill\s+(?:(?:'([^']+)')|([0-9a-fA-F-]{36}))\s*;?\s*$",
+    re.IGNORECASE,
+)
+_KILL_CALL = re.compile(
+    r"^\s*select\s+mdtpdb_kill\s*\(\s*'([^']+)'\s*\)\s*;?\s*$",
+    re.IGNORECASE,
+)
+
 
 _INFO_FUNCTIONS = frozenset(
     {
@@ -142,6 +151,14 @@ def _info_call(sql: str):
 
 def _cancel_target(sql: str) -> str | None:
     match = _CANCEL_QUERY.match(sql)
+    return match.group(1) if match else None
+
+
+def _kill_target(sql: str) -> str | None:
+    match = _KILL_QUERY.match(sql)
+    if match is not None:
+        return match.group(1) or match.group(2)
+    match = _KILL_CALL.match(sql)
     return match.group(1) if match else None
 
 
@@ -470,6 +487,11 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self._handle_cancel(cancel_target, callback)
             return
 
+        kill_target = _kill_target(sql)
+        if kill_target is not None:
+            self._handle_kill(kill_target, callback)
+            return
+
         try:
             default_privileges = _default_privileges_call(sql)
         except CommandError as exc:
@@ -535,6 +557,10 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         text = sql.strip().rstrip(";").strip()
         lowered = text.lower()
         first = lowered.split(None, 1)[0] if lowered else ""
+
+        if _kill_target(sql) is not None:
+            self.send_reader(_empty_reader(), callback)
+            return
 
         info_call = _info_call(sql)
         if info_call is not None:
@@ -888,6 +914,36 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                 "session_id": [result["session_id"]],
                 "user_name": [result["user_name"]],
                 "cancelled": [result["cancelled"]],
+            }
+        )
+        self.send_reader(self._arrow_reader(table), callback)
+
+    def _handle_kill(self, session_id: str, callback) -> None:
+        try:
+            result = self.server.kill_session(
+                session_id,
+                self.user,
+                caller_session_id=self._session_id,
+            )
+        except LookupError as exc:
+            self.server.record_error()
+            callback(("ERROR", "42704", str(exc)), is_error=True)
+            return
+        except RewriteError as exc:
+            self.server.record_error()
+            callback(("ERROR", exc.code, str(exc)), is_error=True)
+            return
+        except Exception as exc:
+            self.server.record_error()
+            code, message = _split_sqlstate(_first_line(exc))
+            callback(("ERROR", code, message), is_error=True)
+            return
+
+        table = pa.table(
+            {
+                "session_id": [result["session_id"]],
+                "user_name": [result["user_name"]],
+                "killed": [result["killed"]],
             }
         )
         self.send_reader(self._arrow_reader(table), callback)

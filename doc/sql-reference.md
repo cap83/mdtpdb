@@ -213,6 +213,7 @@ Flight channel does not know them and rejects them as an unsupported statement.
 | `SHOW SCHEMAS` | Schemas of the current database | Column `schema_name` |
 | `SHOW TABLES` | Tables of the default schema (`public`) | Column `table_name`; views and temporary tables are not in the list |
 | `SELECT mdtpdb_cancel('<session_id>')` | Cancels a query executing in a session | `session_id` from `mdtpdb.sessions`; `cancelled=false` for an idle one; `42704` for an unknown one; someone else's — only a superuser (`42501`) |
+| `KILL '<session_id>'` / `SELECT mdtpdb_kill('<session_id>')` | Terminates the session and its DuckDB child | The same ownership/superuser rules as cancel; `42704` for an unknown session; the current session is refused (`55000`) |
 | `SELECT * FROM mdtpdb.backup_manifest` | File-level backup manifest | Superuser only; returns catalog, managed parquet files and external URIs; see the [backup guide](backup.md) |
 
 ### 2.3.1. Default privileges

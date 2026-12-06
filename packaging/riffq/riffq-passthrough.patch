@@ -19,7 +19,7 @@ index 099a8a3..c29822f 100644
          """Install a lazy (callback-driven) catalog source for catalog emulation.
  
 diff --git a/src/lib.rs b/src/lib.rs
-index 518ade5..c497ec5 100644
+index 518ade5..a75b08a 100644
 --- a/src/lib.rs
 +++ b/src/lib.rs
 @@ -1874,6 +1874,59 @@ struct RouterQueryRunner {
@@ -76,7 +76,7 @@ index 518ade5..c497ec5 100644
 +            return false;
 +        }
 +    }
-+    ["select", "with", "insert", "update", "delete"]
++    ["select", "with", "insert", "update", "delete", "kill"]
 +        .iter()
 +        .any(|prefix| q.starts_with(*prefix))
  }

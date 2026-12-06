@@ -579,6 +579,53 @@ class MdtpServer:
             "cancelled": True,
         }
 
+    def kill_session(
+        self,
+        session_id: str,
+        requester: str | None = None,
+        caller_session_id: str | None = None,
+    ) -> dict:
+        """Forcibly terminate a session and its DuckDB child.
+
+        The catalog and other sessions are untouched. Killing the session that
+        is executing this command is refused: its response could not be
+        delivered and the connection would be torn down mid-command.
+        """
+        if caller_session_id and caller_session_id == session_id:
+            raise RewriteError("cannot kill the current session", "55000")
+
+        flight_server = getattr(self, "flight_server", None)
+        worker = None
+        if flight_server is not None:
+            with flight_server.lock:
+                worker = flight_server.workers.get(session_id)
+
+        if worker is None:
+            raise LookupError(f"session '{session_id}' not found")
+
+        if self.users_configured():
+            if not requester:
+                raise RewriteError(
+                    "permission denied to kill this session", "42501"
+                )
+            if not self.is_superuser(requester):
+                if (worker.session.user or "").lower() != requester.lower():
+                    raise RewriteError(
+                        "permission denied to kill this session", "42501"
+                    )
+
+        if flight_server is not None:
+            with flight_server.lock:
+                flight_server.workers.pop(session_id, None)
+                flight_server.session_tokens.pop(session_id, None)
+
+        worker.close()
+        return {
+            "session_id": session_id,
+            "user_name": worker.session.user,
+            "killed": True,
+        }
+
     def backup_manifest_rows(self) -> list[dict]:
         with self._lock:
             metadata = self.metadata
