@@ -50,26 +50,22 @@ def _read_exact(conn: socket.socket, size: int) -> bytes:
 
 
 def _pump(src: socket.socket, dst: socket.socket, on_backend_key=None) -> None:
-    """Copy bytes, optionally extracting the BackendKeyData ``K`` message.
+    """Copy bytes, rewriting BackendKeyData with a proxy-unique key.
 
-    Only the initial protocol messages are parsed. Once the backend key is
-    found there is no need to buffer result frames; from that point the proxy
-    is a plain byte pump again.
+    riffq currently sends the same ``K`` payload (pid=0, secret=0) for every
+    connection, so it cannot be used to identify a connection. The proxy
+    replaces the key with a random per-connection pair and keeps the mapping
+    for CancelRequest handling.
     """
     pending = bytearray()
-    key_seen = False
     try:
         while True:
             data = src.recv(65536)
             if not data:
                 break
-            dst.sendall(data)
-
-            if on_backend_key is None or key_seen:
-                continue
-
             pending.extend(data)
-            while len(pending) >= 5:
+
+            while on_backend_key is not None and len(pending) >= 5:
                 message_type = bytes(pending[0:1])
                 length = int.from_bytes(pending[1:5], "big")
                 frame_size = 1 + length
@@ -77,14 +73,31 @@ def _pump(src: socket.socket, dst: socket.socket, on_backend_key=None) -> None:
                     break
                 if message_type == b"K" and length == 12:
                     pid, secret = struct.unpack("!ii", pending[5:frame_size])
-                    on_backend_key(pid, secret)
-                    key_seen = True
-                    pending.clear()
-                    break
-                del pending[:frame_size]
+                    replacement = on_backend_key(pid, secret)
+                    if isinstance(replacement, tuple) and len(replacement) == 2:
+                        frame = b"K" + struct.pack(
+                            "!iii", 12, int(replacement[0]), int(replacement[1])
+                        )
+                    else:
+                        frame = bytes(pending[:frame_size])
+                    dst.sendall(frame)
+                    del pending[:frame_size]
+                    on_backend_key = None
+                else:
+                    dst.sendall(bytes(pending[:frame_size]))
+                    del pending[:frame_size]
+
+            if on_backend_key is None and pending:
+                dst.sendall(bytes(pending))
+                pending.clear()
     except OSError:
         pass
     finally:
+        if pending:
+            try:
+                dst.sendall(bytes(pending))
+            except OSError:
+                pass
         try:
             dst.shutdown(socket.SHUT_WR)
         except OSError:
@@ -176,11 +189,22 @@ class PgTlsProxy:
         backend = None
         cancel_key = None
 
-        def register_key(pid: int, secret: int) -> None:
+        def register_key(pid: int, secret: int):
             nonlocal cancel_key
-            cancel_key = (pid, secret)
-            with self._cancel_lock:
-                self._cancel_keys[cancel_key] = (tls, backend)
+            # Replace riffq's (0, 0) key with a unique pair so a CancelRequest
+            # cannot target another connection when several are open.
+            import secrets
+
+            while True:
+                candidate = (
+                    secrets.randbits(31) + 1,
+                    secrets.randbits(31) + 1,
+                )
+                with self._cancel_lock:
+                    if candidate not in self._cancel_keys:
+                        self._cancel_keys[candidate] = (tls, backend)
+                        cancel_key = candidate
+                        return candidate
 
         try:
             client.settimeout(10)

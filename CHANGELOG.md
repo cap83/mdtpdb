@@ -3,6 +3,14 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.1.2] — 2026-12-06
+
+### Fixed
+
+- The TLS proxy now replaces riffq's constant BackendKeyData `(0, 0)` with a
+  unique per-connection key. With several PG connections open, a CancelRequest
+  can no longer cancel the wrong session.
+
 ## [0.1.1] — 2026-12-06
 
 ### Fixed
