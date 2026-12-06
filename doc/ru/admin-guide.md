@@ -29,7 +29,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -e MDTPDB_METRICS_TOKEN='change-me-too' \
   -v mdtpdb-data:/app/data \
-  cap83/mdtpdb:0.1.8
+  cap83/mdtpdb:0.1.9
 ```
 
 Обязательно:
@@ -210,10 +210,10 @@ Flight: `grpc+tls://` + CA. Metrics: HTTPS при включённом TLS + bea
 ## Обновление
 
 ```bash
-docker pull cap83/mdtpdb:0.1.8
+docker pull cap83/mdtpdb:0.1.9
 docker stop mdtpdb
 docker rename mdtpdb mdtpdb-old
-docker run -d --name mdtpdb ... cap83/mdtpdb:0.1.8
+docker run -d --name mdtpdb ... cap83/mdtpdb:0.1.9
 ```
 
 При ошибке верните `mdtpdb-old` с тем же volume. Не запускайте два контейнера

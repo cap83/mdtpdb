@@ -667,7 +667,9 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                 # Execute the query with LIMIT 0: schema is preserved, but no
                 # rows are materialized and no side effects happen.
                 table = self._execute(
-                    f"select * from ({text}) as _mdtpdb_describe limit 0"
+                    "select * from (\n"
+                    f"{text}\n"
+                    ") as _mdtpdb_describe limit 0"
                 )
             elif first in ("show", "describe", "explain", "summarize"):
                 table = self._execute(text)

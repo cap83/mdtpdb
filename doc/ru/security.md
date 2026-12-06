@@ -1,6 +1,6 @@
 # Обзор безопасности
 
-Дата: 2026-12-05 · Версия: 0.1.8 + текущие изменения `main`.
+Дата: 2026-12-05 · Версия: 0.1.9 + текущие изменения `main`.
 
 Это обзор сетевой поверхности: PostgreSQL wire, Arrow Flight, endpoint
 метрик, аутентификация, проверки каталога и дефолтное развёртывание. Это не
@@ -179,7 +179,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_METRICS_TOKEN='change-metrics-token' \
   -v /etc/mdtpdb/certs:/certs:ro \
   -v mdtpdb-data:/app/data \
-  cap83/mdtpdb:0.1.8
+  cap83/mdtpdb:0.1.9
 ```
 
 Ключ должен быть читаем UID контейнера (`10001`). Лучше read-only mount и

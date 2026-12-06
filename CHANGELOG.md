@@ -3,6 +3,15 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.1.9] — 2026-12-07
+
+### Fixed
+
+- Prepared-statement `Describe` no longer breaks queries with trailing line
+  comments. The metadata wrapper now places the query on its own line before
+  the closing parenthesis, so `--comment` cannot consume it. This affected
+  DBeaver's `select ... --comment` path with `42601`.
+
 ## [0.1.8] — 2026-12-07
 
 ### Fixed
