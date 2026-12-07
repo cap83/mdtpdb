@@ -240,6 +240,26 @@ def _query_call(sql: str) -> str | None:
     return match.group("sql").replace("''", "'")
 
 
+_IMPORT_CALL = re.compile(
+    r"^\s*select\s+mdtpdb_import_duckdb\s*\(\s*"
+    r"'(?P<path>(?:[^']|'')*)'"
+    r"(?:\s*,\s*'(?P<name>(?:[^']|'')*)')?"
+    r"\s*\)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _import_call(sql: str):
+    """Decode SELECT mdtpdb_import_duckdb('path'[, 'database'])."""
+    match = _IMPORT_CALL.match(sql)
+    if match is None:
+        return None
+    return (
+        match.group("path").replace("''", "'"),
+        (match.group("name") or "").replace("''", "'").strip() or None,
+    )
+
+
 def _default_privileges_call(sql: str):
     match = _DEFAULT_PRIVILEGES_CALL.match(sql)
     if match is None:
@@ -507,6 +527,30 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         # Prepared statements call the handler twice: first to describe the
         # result (do_describe=True), then to execute. The describe phase must
         # not run DDL/DML or other side-effecting statements.
+        import_call = _import_call(sql)
+        if import_call is not None:
+            if kwargs.get("do_describe"):
+                # Prepared clients need the result shape, but must not run the
+                # import during Describe.
+                self.send_reader(
+                    self._arrow_reader(
+                        pa.table(
+                            {
+                                "database": pa.array([], type=pa.string()),
+                                "schemas": pa.array([], type=pa.int64()),
+                                "tables": pa.array([], type=pa.int64()),
+                                "rows": pa.array([], type=pa.int64()),
+                                "views_skipped": pa.array([], type=pa.int64()),
+                                "location": pa.array([], type=pa.string()),
+                            }
+                        )
+                    ),
+                    callback,
+                )
+                return
+            self._handle_import_duckdb(*import_call, callback)
+            return
+
         if kwargs.get("do_describe"):
             self._handle_describe(sql, callback)
             return
@@ -612,6 +656,42 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             return
 
         self.send_reader(reader, callback)
+
+    def _handle_import_duckdb(
+        self,
+        path: str,
+        name: str | None,
+        callback: Callable[..., None],
+    ) -> None:
+        try:
+            result = self.server.catalog.import_duckdb(
+                path,
+                name,
+                user=self.user,
+            )
+            table = pa.table(
+                {
+                    "database": [result["database"]],
+                    "schemas": [result["schemas"]],
+                    "tables": [result["tables"]],
+                    "rows": [result["rows"]],
+                    "views_skipped": [result["views_skipped"]],
+                    "location": [result["location"]],
+                }
+            )
+            self.send_reader(self._arrow_reader(table), callback)
+        except CatalogError as exc:
+            self.server.record_error()
+            code = (
+                "42501"
+                if "permission denied" in str(exc).lower()
+                else "XX000"
+            )
+            callback(("ERROR", code, str(exc)), is_error=True)
+        except Exception as exc:
+            log.exception("pg: DuckDB import failed")
+            self.server.record_error()
+            callback(("ERROR", "XX000", str(exc)), is_error=True)
 
     def _handle_describe(
         self,

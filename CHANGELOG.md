@@ -3,6 +3,15 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [Unreleased]
+
+### Added
+
+- `SELECT mdtpdb_import_duckdb('<path>'[, '<database>'])` imports a DuckDB
+  database file into a new parquet-backed catalog database. All base tables
+  from all user schemas are copied; `main` maps to `public`; views are counted
+  as skipped. Superuser only.
+
 ## [0.1.9] — 2026-12-07
 
 ### Fixed

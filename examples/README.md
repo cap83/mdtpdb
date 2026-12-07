@@ -47,6 +47,30 @@ not use `admin` / `secret` on a public host.
 returns JSON with `rows`, `file`, `registered` and `mode`. `overwrite` swaps the
 manifest atomically; old files are removed by compaction after `grace_seconds`.
 
+## DuckDB database import
+
+| File | What it shows |
+|---|---|
+| `import_duckdb.sql` | import the official DuckDB TPC-H database |
+
+Download the sample on the server host and mount it read-only:
+
+```bash
+mkdir -p /srv/mdtpdb-imports
+curl -L -o /srv/mdtpdb-imports/tpch-sf1.db \
+  https://blobs.duckdb.org/data/tpch-sf1.db
+docker run ... -v /srv/mdtpdb-imports:/imports:ro ...
+```
+
+Then run as a superuser:
+
+```sql
+SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch');
+```
+
+Reconnect with `database=tpch` and query `customer`, `lineitem`, etc. See
+[import-duckdb.md](../doc/import-duckdb.md) for details.
+
 ## Parquet folder
 
 1. Generate a small Hive-partitioned folder:

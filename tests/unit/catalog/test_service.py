@@ -612,3 +612,33 @@ def test_catalog_admin_commands_require_superuser(catalog, workdir):
             Grant(parts=["orders"], user="alice", privileges=["SELECT"]),
             user="alice",
         )
+
+
+def test_import_duckdb_file(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(
+        CreateDatabase(name="main", location=str(workdir / "main"))
+    )
+    UserMetadata(name="admin", is_superuser=True)
+
+    source = workdir / "source.duckdb"
+    source_con = duckdb.connect(str(source))
+    source_con.execute("create schema sales")
+    source_con.execute("create table sales.orders (id integer, amount double)")
+    source_con.execute("insert into sales.orders values (1, 10.0), (2, 20.0)")
+    source_con.execute("create table events (id integer)")
+    source_con.execute("insert into events values (7)")
+    source_con.execute("create view sales.big_orders as select * from sales.orders")
+    source_con.close()
+
+    result = service.import_duckdb(
+        str(source), "imported", user="admin"
+    )
+
+    assert result["database"] == "imported"
+    assert result["tables"] == 2
+    assert result["rows"] == 3
+    assert result["views_skipped"] == 1
+    assert Metadata.get().get_table("imported", "sales", "orders") is not None
+    assert Metadata.get().get_table("imported", "public", "events") is not None
+    assert Metadata.get().get_database("imported") is not None
