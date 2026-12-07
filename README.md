@@ -1,6 +1,6 @@
 # MDTPDB
 
-<img src="assets/mascot-original.png" alt="MDTPDB duck boss mascot" width="240" align="right">
+<img src="assets/mascot-0.1.10.jpg" alt="MDTPDB duck and PostgreSQL elephant" width="420" align="right">
 
 **Metadata-Driven Tabular Platform, DuckDB Backend** — an analytical database
 that speaks PostgreSQL on the client side, ingests data over Arrow Flight and
