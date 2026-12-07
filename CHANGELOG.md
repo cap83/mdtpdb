@@ -14,6 +14,8 @@ Notable changes in each released version. The same notes are published on the
   database file into a new parquet-backed catalog database. All base tables
   from all user schemas are copied; `main` maps to `public`; views are counted
   as skipped. Superuser only.
+- SQL regression suite (`tests/integration_sql`) with a runner that builds a
+  fresh image, starts a temporary server and executes end-to-end SQL scenarios.
 
 ## [0.1.9] — 2026-12-07
 
