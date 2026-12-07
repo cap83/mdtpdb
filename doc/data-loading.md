@@ -255,6 +255,52 @@ psql "postgresql://admin:secret@127.0.0.1:55432/main?sslmode=disable" \
 - **Size.** `mdtpdb.table_sizes.size_bytes` is `NULL` for external tables whose
   size is unknown (for example S3); local folders are measured.
 
+### Partitioning
+
+MDTPDB has **no managed `PARTITION BY`**. Flight ingest, `CREATE TABLE ... AS
+SELECT` and DuckDB import write flat `part-*.parquet` files into one table
+folder. The catalog has a `partition_columns` field, but it is reserved and is
+not populated by these commands.
+
+Partitioned data is supported through a **read-only external table** with a
+Hive-style folder layout:
+
+```text
+/app/data/external/events/
+  year=2026/
+    month=01/part-000.parquet
+    month=02/part-000.parquet
+```
+
+```sql
+CREATE EXTERNAL TABLE events_folder
+STORED AS PARQUET
+LOCATION '/app/data/external/events';
+
+SELECT year, month, count(*)
+FROM events_folder
+GROUP BY year, month
+ORDER BY year, month;
+```
+
+DuckDB infers `year` and `month` from the directory names. Filtering on those
+columns enables **partition pruning**: only matching partition files are
+opened. Check it with:
+
+```sql
+EXPLAIN SELECT *
+FROM events_folder
+WHERE year = 2026 AND month = '01';
+```
+
+The plan should show a file filter and fewer scanned files than the total
+number of partitions. Partition types are inferred (`year` is usually
+`BIGINT`, `month` is `VARCHAR`), so match the literal type or cast explicitly.
+
+External tables stay read-only: no `INSERT`, compaction, manifest or
+`PARTITION BY`; `DROP TABLE` leaves the folder untouched. The same Hive layout
+works for S3 prefixes.
+
 ### S3 prefixes
 
 S3 works the same way with an `s3://` location:

@@ -124,6 +124,53 @@ ORDER BY year, month;
 - `DROP TABLE` удаляет только запись каталога, parquet-файлы остаются;
 - для S3 используйте `LOCATION 's3://bucket/prefix/'`, см. [S3](s3.md).
 
+## Секционирование
+
+Управляемого `PARTITION BY` в MDTPDB нет: Flight ingest, `CREATE TABLE ... AS
+SELECT` и импорт DuckDB пишут плоские `part-*.parquet` в одну папку таблицы.
+Поле каталога `partition_columns` зарезервировано и этими командами не
+заполняется.
+
+Секционированные данные поддерживаются через **read-only внешнюю таблицу** с
+Hive-раскладкой:
+
+```text
+/app/data/external/events/
+  year=2026/
+    month=01/part-000.parquet
+    month=02/part-000.parquet
+```
+
+```sql
+CREATE EXTERNAL TABLE events_folder
+STORED AS PARQUET
+LOCATION '/app/data/external/events';
+
+SELECT year, month, count(*)
+FROM events_folder
+GROUP BY year, month
+ORDER BY year, month;
+```
+
+DuckDB выводит `year` и `month` из имён каталогов. Фильтр по этим колонкам
+включает **partition pruning**: открываются только файлы подходящих
+партиций. Проверка:
+
+```sql
+EXPLAIN SELECT *
+FROM events_folder
+WHERE year = 2026 AND month = '01';
+```
+
+В плане должны быть file filter и меньшее число сканируемых файлов, чем всего
+партиций. Типы партиций выводятся автоматически (`year` обычно `BIGINT`,
+`month` — `VARCHAR`), поэтому сравнивайте с литералом того же типа или
+делайте явный cast.
+
+Внешняя таблица остаётся read-only: нет `INSERT`, compaction, manifest и
+`PARTITION BY`; `DROP TABLE` не удаляет папку. Та же Hive-раскладка работает
+для S3-префиксов.
+
 ## Импорт базы DuckDB
 
 Импортирует отдельный файл DuckDB в новую базу MDTPDB на parquet. Файл

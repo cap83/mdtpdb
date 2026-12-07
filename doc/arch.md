@@ -180,7 +180,9 @@ after loading `save()` silently wrote nothing).
   `bool → BOOLEAN`;
 - `Optional[...]` and `int | AutoID` are unwrapped to the useful type;
 - `list[str]` (`tags`, `partition_columns`) is stored as **JSON text** in
-  VARCHAR and parsed back on load;
+  VARCHAR and parsed back on load; `partition_columns` is currently reserved and
+  is not populated by ingest/CTAS/import — external Hive partitions are inferred
+  by DuckDB at query time;
 - fields with `metadata={"storage": False}` do not get into the DB: `columns`,
   `schemas`, `tables`, `views`, `functions` — this is in-memory navigation.
 

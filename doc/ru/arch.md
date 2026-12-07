@@ -180,7 +180,9 @@ id, поэтому новые объекты не конфликтуют.
   `bool → BOOLEAN`;
 - `Optional[...]` и `int | AutoID` разворачиваются до полезного типа;
 - `list[str]` (`tags`, `partition_columns`) хранится **JSON-текстом** в
-  VARCHAR и разбирается обратно при загрузке;
+  VARCHAR и разбирается обратно при загрузке; `partition_columns` сейчас
+  зарезервировано и не заполняется ingest/CTAS/импортом — внешние Hive-партиции
+  выводит DuckDB во время запроса;
 - поля с `metadata={"storage": False}` в БД не попадают: `columns`,
   `schemas`, `tables`, `views`, `functions` — это навигация в памяти.
 
