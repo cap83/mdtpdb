@@ -24,4 +24,4 @@
 - [Лицензия](../../LICENSE) — Apache License 2.0; сторонние компоненты — [third-party notices](../../THIRD_PARTY_NOTICES.md).
 - [English documentation](../README.md)
 
-0.1.9 — текущий стабильный релиз. Совместимость и обновление см. в [истории версий](CHANGELOG.md).
+0.1.10 — текущий стабильный релиз. Совместимость и обновление см. в [истории версий](CHANGELOG.md).

@@ -3,7 +3,7 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## [Unreleased]
+## [0.1.10] — 2026-12-07
 
 ### Added
 
