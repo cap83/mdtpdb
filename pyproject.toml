@@ -21,8 +21,14 @@ dependencies = [
     "PyYAML"
 ]
 
+[project.optional-dependencies]
+test = ["psycopg[binary]>=3.2"]
+
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "integration: SQL regression tests that need a running MDTPDB server",
+]
