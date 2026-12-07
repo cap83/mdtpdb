@@ -1,22 +1,18 @@
 # Документация MDTPDB
 
-**Metadata-Driven Tabular Platform, DuckDB Backend.**
-
-- [Сценарии использования](use-cases.md) — аналитики, S3 parquet, BI-витрины для Superset;
-- [Быстрый старт](quickstart.md) — запуск, подключение, INSERT/SELECT, постоянная таблица;
-- [Руководство пользователя](user-guide.md) — подключение, SQL, каталог, загрузка, права, сессии;
-- [Загрузка данных](data-loading.md) — Flight, пакеты, папки parquet;
-- [Руководство администратора](admin-guide.md) — деплой, пользователи, роли, права, backup, TLS, compaction;
-- [Архитектура](arch.md) — каталог, протоколы, сессии, тесты, безопасность, планы;
-- [SQL reference](sql-reference.md) — операторы, типы и функции;
-- [Приложение: функции DuckDB](functions-appendix.md) — сгенерированный список функций;
-- [Бенчмарк](benchmark.md) — замеры загрузки и запросов;
-- [Деплой на Linux](deploy.md) — Docker, тесты, compose, диагностика.
-- [Метрики](metrics.md) — Prometheus endpoint и список метрик.
-- [Внешние таблицы S3](s3.md) — read-only parquet-префиксы в S3/MinIO.
-- [Манифест бэкапа](backup.md) — файлы для файлового бэкапа.
-- [История версий](CHANGELOG.md) — release notes для каждой версии.
-- [Лицензия](../../LICENSE) — Apache License 2.0; сторонние компоненты — [third-party notices](../../THIRD_PARTY_NOTICES.md).
+- [Сценарии использования](use-cases.md)
+- [Быстрый старт](quickstart.md)
+- [Загрузка данных](data-loading.md) · [Data loading (EN)](../data-loading.md)
+- [Руководство пользователя](user-guide.md) · [User guide (EN)](../user-guide.md)
+- [Руководство администратора](admin-guide.md) · [Administrator guide (EN)](../admin-guide.md)
+- [Архитектура](arch.md) · [Architecture (EN)](../arch.md)
+- [SQL reference](sql-reference.md) · [SQL reference (EN)](../sql-reference.md)
+- [Приложение: функции DuckDB](functions-appendix.md)
+- [Бенчмарк](benchmark.md)
+- [Деплой на Linux](deploy.md) · [Deploy on Linux (EN)](../deploy.md)
+- [Метрики](metrics.md) · [Metrics (EN)](../metrics.md)
+- [Внешние таблицы S3](s3.md) · [S3 external tables (EN)](../s3.md)
+- [Манифест бэкапа](backup.md) · [Backup manifest (EN)](../backup.md)
+- [История версий](CHANGELOG.md) · [Changelog (EN)](../../CHANGELOG.md)
+- [Лицензия](../../LICENSE) · [Third-party notices](../../THIRD_PARTY_NOTICES.md)
 - [English documentation](../README.md)
-
-0.1.10 — текущий стабильный релиз. Совместимость и обновление см. в [истории версий](CHANGELOG.md).

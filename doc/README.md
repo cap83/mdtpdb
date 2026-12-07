@@ -1,22 +1,18 @@
 # MDTPDB documentation
 
-**Metadata-Driven Tabular Platform, DuckDB Backend.**
-
-- [Use cases](use-cases.md) — analysts, S3 parquet, BI marts for Superset;
-- [Quick start](quickstart.md) — start, connect, INSERT/SELECT, make a table permanent;
-- [Data loading](data-loading.md) — Flight ingestion, batches, parquet folders ([RU](ru/data-loading.md));
-- [User guide](user-guide.md) — connection, SQL, catalog, data loading, permissions, sessions;
-- [Administrator guide](admin-guide.md) — deployment, users, roles, limits, backup, TLS, compaction, upgrades ([RU](ru/admin-guide.md));
-- [Architecture](arch.md) — catalog, protocols, sessions, rewriting, tests, security, roadmap;
-- [SQL reference](sql-reference.md) — supported statements, types and functions;
-- [DuckDB functions appendix](functions-appendix.md) — generated function list;
-- [Benchmark](benchmark.md) — load and query measurements;
-- [Deploy on Linux](deploy.md) — Docker build, tests, compose, troubleshooting.
-- [Metrics](metrics.md) — Prometheus endpoint and metric names.
-- [S3 external tables](s3.md) — read-only parquet prefixes in S3/MinIO.
-- [Backup manifest](backup.md) — files to copy for a file-level backup.
-- [Changelog](../CHANGELOG.md) — release notes for every version.
-- [License](../LICENSE) — Apache License 2.0; see also [third-party notices](../THIRD_PARTY_NOTICES.md).
+- [Use cases](use-cases.md)
+- [Quick start](quickstart.md)
+- [Data loading](data-loading.md) · [Загрузка данных (RU)](ru/data-loading.md)
+- [User guide](user-guide.md) · [Руководство пользователя (RU)](ru/user-guide.md)
+- [Administrator guide](admin-guide.md) · [Руководство администратора (RU)](ru/admin-guide.md)
+- [Architecture](arch.md) · [Архитектура (RU)](ru/arch.md)
+- [SQL reference](sql-reference.md) · [SQL reference (RU)](ru/sql-reference.md)
+- [DuckDB functions appendix](functions-appendix.md)
+- [Benchmark](benchmark.md)
+- [Deploy on Linux](deploy.md) · [Деплой на Linux (RU)](ru/deploy.md)
+- [Metrics](metrics.md) · [Метрики (RU)](ru/metrics.md)
+- [S3 external tables](s3.md) · [Внешние таблицы S3 (RU)](ru/s3.md)
+- [Backup manifest](backup.md) · [Манифест бэкапа (RU)](ru/backup.md)
+- [Changelog](../CHANGELOG.md) · [История версий](ru/CHANGELOG.md)
+- [License](../LICENSE) · [Third-party notices](../THIRD_PARTY_NOTICES.md)
 - [Russian documentation](ru/README.md)
-
-0.1.10 is the current stable release. See the [changelog](../CHANGELOG.md) for compatibility notes.
