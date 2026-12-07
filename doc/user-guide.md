@@ -557,7 +557,7 @@ print(flight.health())
 Full reference: [sql-reference.md](sql-reference.md) — statements, catalog
 commands, the type table (DuckDB → PostgreSQL → Arrow/parquet), and every
 DuckDB 1.5.4 function with its restrictions
-([appendix](functions-appendix.md)).
+([DuckDB 1.5 function documentation](https://duckdb.org/docs/1.5/sql/functions/overview)).
 
 In short: DuckDB types and functions are available, but permanent tables are
 read-only, file functions are blocked, and `TIME`/`INTERVAL` are lost in the

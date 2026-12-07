@@ -7,7 +7,6 @@
 - [Administrator guide](admin-guide.md)
 - [Architecture](arch.md)
 - [SQL reference](sql-reference.md)
-- [DuckDB functions appendix](functions-appendix.md)
 - [Benchmark](benchmark.md)
 - [Deployment](deployment.md)
 - [Building from source](building-from-source.md)

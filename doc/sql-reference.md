@@ -161,8 +161,8 @@ Notes when using DuckDB SQL through MDTPDB:
 - file-reading functions are not part of the supported dialect, even though
   they exist in DuckDB.
 
-The complete list of functions visible in the session is generated in the
-[DuckDB functions appendix](functions-appendix.md).
+The complete and version-specific function list is in the
+[DuckDB 1.5 documentation](https://duckdb.org/docs/1.5/sql/functions/overview).
 
 ## 6. Currently forbidden / unsupported
 

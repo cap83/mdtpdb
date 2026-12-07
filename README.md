@@ -201,7 +201,6 @@ Windows project virtual environment:
 - [Administrator guide](doc/admin-guide.md)
 - [Architecture](doc/arch.md)
 - [SQL reference](doc/sql-reference.md)
-- [DuckDB functions appendix](doc/functions-appendix.md)
 - [Benchmark](doc/benchmark.md)
 - [Deployment](doc/deployment.md)
 - [Building from source](doc/building-from-source.md)

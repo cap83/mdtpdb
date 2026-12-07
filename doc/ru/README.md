@@ -7,7 +7,6 @@
 - [Руководство администратора](admin-guide.md)
 - [Архитектура](arch.md)
 - [SQL reference](sql-reference.md)
-- [Приложение: функции DuckDB](functions-appendix.md)
 - [Бенчмарк](benchmark.md)
 - [Развёртывание](deployment.md)
 - [Сборка из источников](building-from-source.md)

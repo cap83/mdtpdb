@@ -506,7 +506,7 @@ print(flight.health())
 
 Полный справочник: [sql-reference.md](sql-reference.md) — операторы, команды
 каталога, таблица типов (DuckDB → PostgreSQL → Arrow/parquet) и все функции
-DuckDB 1.5.4 с ограничениями ([приложение](functions-appendix.md)).
+DuckDB 1.5.4 с ограничениями ([документация функций DuckDB 1.5](https://duckdb.org/docs/1.5/sql/functions/overview)).
 
 Коротко: доступны типы и функции DuckDB, но постоянные таблицы только
 читаются, файловые функции заблокированы, а `TIME`/`INTERVAL` в PG-результате
