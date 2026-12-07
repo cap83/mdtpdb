@@ -82,7 +82,7 @@ index 518ade5..a75b08a 100644
 +            return false;
 +        }
 +    }
-+    ["select", "with", "insert", "update", "delete", "kill", "create", "alter"]
++    [ "select", "with", "insert", "update", "delete", "kill", "create", "alter", "grant", "revoke", "drop" ]
 +        .iter()
 +        .any(|prefix| q.starts_with(*prefix))
  }
