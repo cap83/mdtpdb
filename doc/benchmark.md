@@ -2,6 +2,11 @@
 
 Measurements on synthetic data: `tools/benchmark.py`.
 
+> **Historical snapshot, not a performance guarantee.** Numbers depend on
+> hardware, DuckDB version, parquet layout, cache state and concurrent load.
+> Re-run `tools/benchmark.py` on your deployment before making capacity decisions.
+
+
 ## Test Bench
 
 - Windows, 12 CPU, 23.8 GiB RAM, local SSD;
