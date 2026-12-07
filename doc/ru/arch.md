@@ -498,6 +498,31 @@ SQLSTATE в тексте, число → схема и `GeneratorStream`.
 
 ## 8. Переписывание SQL и права
 
+### Путь запроса
+
+```text
+PostgreSQL-клиент (psql, psycopg, BI)
+  │ PostgreSQL wire
+  ▼
+riffq / PG frontend
+  ├─ команды каталога ──► родительский процесс: каталог DuckDB
+  │                       (CREATE DATABASE, GRANT, SHOW TABLES, ...)
+  │ Arrow Flight
+  ▼
+процесс сессии (свой DuckDB 1.5.4)
+  │ sqlglot: разбор → замена таблиц/вьюх каталога на read_parquet(...)
+  │         → проверка прав → генерация SQL
+  ▼
+DuckDB 1.5.4 → Arrow → riffq/PG wire → клиент
+```
+
+Имена таблиц каталога виртуальные: `orders` до исполнения заменяется на
+`read_parquet('<путь из каталога>')`. Путь и список файлов берутся из
+каталога; клиент не видит путь файловой системы. Команды каталога и
+системные view `mdtpdb.*` доступны на PostgreSQL-порту. Flight выполняет тот
+же rewrite, но без PG-команд каталога и no-op транзакций.
+
+
 `src/mdtpdb/sql/rewrite.py` — то, что раньше должен был делать SQLGate, но
 уже подключено к процессу сессии.
 

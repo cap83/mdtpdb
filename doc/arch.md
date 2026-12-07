@@ -497,6 +497,32 @@ there is no separate accounting of actually used memory.
 
 ## 8. SQL rewriting and privileges
 
+### Query path
+
+```text
+PostgreSQL client (psql, psycopg, BI)
+  │ PostgreSQL wire
+  ▼
+riffq / PG frontend
+  ├─ catalog commands ──► parent process: DuckDB catalog
+  │                       (CREATE DATABASE, GRANT, SHOW TABLES, ...)
+  │ Arrow Flight
+  ▼
+session process (its own DuckDB 1.5.4)
+  │ sqlglot: parse → replace catalog tables/views with read_parquet(...)
+  │         → check privileges → generate SQL
+  ▼
+DuckDB 1.5.4 → Arrow → riffq/PG wire → client
+```
+
+Catalog table names are virtual: `orders` is replaced by
+`read_parquet('<catalog location>')` before execution. The catalog supplies
+the location and file manifest; the client does not see the filesystem path.
+Catalog commands and `mdtpdb.*` system views exist on the PostgreSQL port.
+Flight can execute the same query rewrite, but it does not provide the PG
+catalog commands or transaction no-ops.
+
+
 `src/mdtpdb/sql/rewrite.py` — what SQLGate was supposed to do earlier, but
 is already wired into the session process.
 
