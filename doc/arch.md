@@ -714,6 +714,19 @@ in `data/main`, brought up both ports; via psycopg passed `CREATE DATABASE`,
     inside the project;
   - otherwise the tests work in the sandbox.
 
+### Deployment limitations
+
+- one server process and one catalog file; there is no horizontal scaling or
+  failover;
+- catalog and parquet data share one data volume; backup is a volume-level
+  operation;
+- Docker needs `--shm-size=1g` for more than one concurrent session;
+- the container runs as uid/gid `10001`; `/app` is writable for tests, so a
+  production deployment can make the code read-only and run tests separately;
+- the Windows all-users installer registers one service instance and keeps its
+  data in `%ProgramData%\MDTPDB`.
+
+
 ---
 
 ## 12. Tests

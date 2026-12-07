@@ -1,0 +1,148 @@
+# Развёртывание
+
+MDTPDB 0.1.10. Здесь описаны запуск опубликованного контейнера и установка
+Windows-сборки. Сборка из исходников — в
+[Сборка из источников](building-from-source.md).
+
+## 1. Docker-контейнер
+
+Требования: Docker Engine 24+ и не менее 1 GiB разделяемой памяти для
+небольшого числа одновременных сессий.
+
+### Базовый запуск
+
+```bash
+docker run -d --name mdtpdb \
+  --shm-size=1g \
+  -p 5432:5432 -p 8815:8815 -p 127.0.0.1:9090:9090 \
+  -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -v mdtpdb-data:/app/data \
+  cap83/mdtpdb:latest
+```
+
+Порты:
+
+- `5432` — PostgreSQL wire;
+- `8815` — Arrow Flight;
+- `9090` — метрики, по умолчанию loopback.
+
+Каталог (`data/system.db`) и parquet-данные находятся в томе `/app/data`.
+
+### Другие порты и каталог данных
+
+```bash
+docker run -d --name mdtpdb \
+  --shm-size=1g \
+  -p 55432:5432 -p 58815:8815 -p 127.0.0.1:9091:9090 \
+  -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -e MDTPDB_DB_NAME=main \
+  -e MDTPDB_METRICS_HOST=0.0.0.0 \
+  -v /srv/mdtpdb/data:/app/data \
+  cap83/mdtpdb:latest
+```
+
+Для bind mount каталог данных должен быть доступен на запись uid/gid `10001`.
+
+### Свой конфиг сервера
+
+```bash
+docker run ... \
+  -v /srv/mdtpdb/server.yaml:/app/config/server.yaml:ro \
+  cap83/mdtpdb:latest
+```
+
+Переменные bootstrap: `MDTPDB_USER`, `MDTPDB_PASSWORD`, `MDTPDB_SUPERUSER`,
+`MDTPDB_DB_NAME`, `MDTPDB_DB_PATH`.
+
+### Docker Compose
+
+```bash
+docker compose up -d
+docker compose logs -f mdtpdb
+docker compose down
+```
+
+Compose использует том `mdtpdb-data` и пробрасывает
+`55432`/`58815`/`9090`. `shm_size: "1gb"` обязателен для более чем одной
+одновременной сессии.
+
+### Проверка контейнера
+
+```bash
+docker exec mdtpdb python tools/smoke_test.py \
+  grpc://127.0.0.1:8815 admin secret
+```
+
+Smoke-тест выполняет `health`, `login`, `select 42` и `logout`.
+
+## 2. Установщик Windows
+
+Установщики приложены к GitHub release:
+
+- [`MDTPDB-Setup-0.1.10.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.1.10/MDTPDB-Setup-0.1.10.exe)
+  — установка для пользователя, без прав администратора;
+- [`MDTPDB-AllUsers-Setup-0.1.10.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.1.10/MDTPDB-AllUsers-Setup-0.1.10.exe)
+  — Program Files, ProgramData и служба `MDTPDB`; требуются права UAC.
+
+Установщики не подписаны; Windows SmartScreen может показать предупреждение.
+
+### Установка для пользователя
+
+Установщик:
+
+- ставит программу в `%LOCALAPPDATA%\Programs\MDTPDB`;
+- копирует `config\server.yaml` и `config\catalog_template.duckdb`;
+- создаёт ярлык в меню «Пуск»;
+- сохраняет `data\` и изменённый конфиг при удалении;
+- запускает сервер после установки (необязательный флажок).
+
+Порты по умолчанию: PostgreSQL `5432`, Flight `8815`, метрики
+`127.0.0.1:9090`. Если порты заняты, измените `config\server.yaml` до запуска.
+Данные лежат в `data\` внутри каталога установки. Метрики доступны только на
+loopback, поэтому правило firewall для них не добавляется.
+
+### Установка для всех пользователей
+
+Установщик требует прав администратора и:
+
+- ставит программу в `%ProgramFiles%\MDTPDB`;
+- хранит конфиг и данные в `%ProgramData%\MDTPDB`:
+  - `server.yaml` — редактируемый конфиг;
+  - `config\catalog_template.duckdb`;
+  - `data\` — каталог, parquet и файлы сессий;
+  - `logs\service.log` — вывод службы;
+- устанавливает NSSM и регистрирует службу `MDTPDB` с автозапуском;
+- добавляет входящие правила firewall для PostgreSQL и Flight; метрики
+  остаются на loopback;
+- показывает страницу портов (`5432`, `8815`, метрики `9090` по умолчанию);
+- сохраняет `%ProgramData%\MDTPDB` при удалении.
+
+Тихая установка:
+
+```powershell
+MDTPDB-AllUsers-Setup-0.1.10.exe /VERYSILENT /SUPPRESSMSGBOXES `
+    /PGPORT=55432 /FLIGHTPORT=58815 /METRICSPORT=9090
+```
+
+Управление службой:
+
+```powershell
+sc.exe query MDTPDB
+sc.exe stop MDTPDB
+sc.exe start MDTPDB
+```
+
+Порты и каталоги данных меняются в `%ProgramData%\MDTPDB\server.yaml` с
+последующим перезапуском службы.
+
+### Первое подключение в Windows
+
+В свежей установке пользователей каталога нет (открытый доступ). Перед
+выставлением портов в сеть создайте администратора:
+
+```sql
+CREATE USER admin WITH PASSWORD 'change-me' SUPERUSER;
+```
+
+Затем подключитесь к PostgreSQL-порту с этими данными и смените начальный
+пароль при первом входе.

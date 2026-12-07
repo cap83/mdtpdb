@@ -1,0 +1,150 @@
+# Deployment
+
+MDTPDB 0.1.10. This page covers running a published container and installing
+the Windows build. Building from sources is described in
+[Building from source](building-from-source.md).
+
+## 1. Docker container
+
+Requirements: Docker Engine 24+ and at least 1 GiB of shared memory for a small
+number of concurrent sessions.
+
+### Basic run
+
+```bash
+docker run -d --name mdtpdb \
+  --shm-size=1g \
+  -p 5432:5432 -p 8815:8815 -p 127.0.0.1:9090:9090 \
+  -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -v mdtpdb-data:/app/data \
+  cap83/mdtpdb:latest
+```
+
+Ports:
+
+- `5432` — PostgreSQL wire;
+- `8815` — Arrow Flight;
+- `9090` — metrics, loopback by default.
+
+The catalog (`data/system.db`) and parquet data live in the `/app/data`
+volume.
+
+### Custom ports and data directory
+
+```bash
+docker run -d --name mdtpdb \
+  --shm-size=1g \
+  -p 55432:5432 -p 58815:8815 -p 127.0.0.1:9091:9090 \
+  -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -e MDTPDB_DB_NAME=main \
+  -e MDTPDB_METRICS_HOST=0.0.0.0 \
+  -v /srv/mdtpdb/data:/app/data \
+  cap83/mdtpdb:latest
+```
+
+If the data directory is a bind mount, make it writable by uid/gid `10001`.
+
+### Custom server configuration
+
+```bash
+docker run ... \
+  -v /srv/mdtpdb/server.yaml:/app/config/server.yaml:ro \
+  cap83/mdtpdb:latest
+```
+
+Bootstrap variables: `MDTPDB_USER`, `MDTPDB_PASSWORD`, `MDTPDB_SUPERUSER`,
+`MDTPDB_DB_NAME`, `MDTPDB_DB_PATH`.
+
+### Docker Compose
+
+```bash
+docker compose up -d
+docker compose logs -f mdtpdb
+docker compose down
+```
+
+The compose file uses the `mdtpdb-data` volume and maps
+`55432`/`58815`/`9090` on the host. `shm_size: "1gb"` is required for more
+than one concurrent session.
+
+### Verify the running container
+
+```bash
+docker exec mdtpdb python tools/smoke_test.py \
+  grpc://127.0.0.1:8815 admin secret
+```
+
+The smoke test performs `health`, `login`, `select 42` and `logout`.
+
+## 2. Windows installer
+
+Installers are attached to the GitHub release:
+
+- [`MDTPDB-Setup-0.1.10.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.1.10/MDTPDB-Setup-0.1.10.exe)
+  — per-user installation, no administrator rights;
+- [`MDTPDB-AllUsers-Setup-0.1.10.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.1.10/MDTPDB-AllUsers-Setup-0.1.10.exe)
+  — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
+
+The installers are unsigned; Windows SmartScreen may show a warning.
+
+### Per-user installer
+
+The per-user installer:
+
+- installs into `%LOCALAPPDATA%\Programs\MDTPDB`;
+- copies `config\server.yaml` and `config\catalog_template.duckdb`;
+- creates a Start Menu shortcut;
+- keeps `data\` and the edited config on uninstall;
+- starts the server after installation (optional checkbox).
+
+Defaults: PostgreSQL `5432`, Flight `8815`, metrics `127.0.0.1:9090`. Edit
+`config\server.yaml` before starting if ports are busy. Data is stored in
+`data\` inside the installation folder. Metrics are loopback-only, so no
+firewall rule is added.
+
+### All-users installer
+
+The all-users installer requires administrator rights and:
+
+- installs into `%ProgramFiles%\MDTPDB`;
+- keeps config and data in `%ProgramData%\MDTPDB`:
+  - `server.yaml` — editable config;
+  - `config\catalog_template.duckdb`;
+  - `data\` — catalog, parquet data and session files;
+  - `logs\service.log` — service output;
+- installs NSSM and registers the `MDTPDB` Windows service with automatic
+  startup;
+- adds inbound firewall rules for PostgreSQL and Flight; metrics stay on
+  loopback;
+- shows a ports page (`5432`, `8815`, metrics `9090` by default);
+- keeps `%ProgramData%\MDTPDB` on uninstall.
+
+Unattended installation example:
+
+```powershell
+MDTPDB-AllUsers-Setup-0.1.10.exe /VERYSILENT /SUPPRESSMSGBOXES `
+    /PGPORT=55432 /FLIGHTPORT=58815 /METRICSPORT=9090
+```
+
+Service management:
+
+```powershell
+sc.exe query MDTPDB
+sc.exe stop MDTPDB
+sc.exe start MDTPDB
+```
+
+Change ports or data locations in `%ProgramData%\MDTPDB\server.yaml` and
+restart the service.
+
+### First connection on Windows
+
+A fresh installation has no catalog users (open access). For a network-facing
+installation, create an administrator before exposing the ports:
+
+```sql
+CREATE USER admin WITH PASSWORD 'change-me' SUPERUSER;
+```
+
+Then connect to the PostgreSQL port with the chosen credentials and change the
+initial password on first login.

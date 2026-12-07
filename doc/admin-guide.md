@@ -6,7 +6,7 @@ still early-stage, so keep the deployment small and keep backups.
 
 Related documents:
 
-- [Deploy on Linux](deploy.md) — Docker build, Compose, host specifics;
+- [Deployment](deployment.md)
 - [Security review](arch.md#16-security-review) — TLS, auth model and known gaps;
 - [Backup manifest](backup.md) — exact file list and restore procedure;
 - [Metrics](metrics.md) — Prometheus endpoint;
