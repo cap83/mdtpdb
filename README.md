@@ -202,6 +202,7 @@ Windows project virtual environment:
 - [DuckDB database import (EN)](doc/import-duckdb.md) · [Импорт базы DuckDB (RU)](doc/ru/import-duckdb.md)
 - [Roles (EN)](doc/roles.md) · [Роли (RU)](doc/ru/roles.md)
 - [SQL regression tests](tests/integration_sql/README.md) — run against a fresh image
+- [Function/operator coverage](tests/integration_sql/README.md#function-and-operator-coverage) — generated DuckDB catalog matrix
 - [Administrator guide (EN)](doc/admin-guide.md) — deployment, backup, compaction, security · [Руководство администратора (RU)](doc/ru/admin-guide.md)
 - [Examples](examples/README.md) — runnable scripts
 - [User guide (EN)](doc/user-guide.md) · [User guide (RU)](doc/ru/user-guide.md)

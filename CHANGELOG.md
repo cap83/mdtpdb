@@ -16,6 +16,9 @@ Notable changes in each released version. The same notes are published on the
   as skipped. Superuser only.
 - SQL regression suite (`tests/integration_sql`) with a runner that builds a
   fresh image, starts a temporary server and executes end-to-end SQL scenarios.
+- Catalog-driven DuckDB function/operator coverage: all 2,948 function
+  overloads/945 names are classified; 1,190 simple signatures have generated
+  `LIMIT 0` smoke checks and blocked functions are tested against `42501`.
 
 ## [0.1.9] — 2026-12-07
 

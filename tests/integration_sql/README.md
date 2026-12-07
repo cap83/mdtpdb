@@ -18,7 +18,35 @@ from the fast unit suite (`tests/unit`) and are **skipped by default** unless
 - roles: `CREATE ROLE`, `GRANT role TO user`, inheritance, default
   privileges, membership revoke, `DROP ROLE`;
 - superuser-only checks (`42501`);
-- superuser system views.
+- superuser system views;
+- DuckDB function/operator coverage: all catalog names are classified,
+  blocked functions must return `42501`, 1,190 generated simple scalar/aggregate
+  signatures are planned with `LIMIT 0`, and 35 operator expressions are
+  evaluated.
+
+## Function and operator coverage
+
+`coverage/duckdb_functions.json` is generated from `duckdb_functions()` by:
+
+```bash
+.venv/Scripts/python.exe tools/build_function_coverage.py
+```
+
+The manifest contains all 2,948 DuckDB 1.5.4 overloads (945 names), their
+parameters/types, the blocked-function policy and 1,190 executable smoke cases
+for simple scalar/aggregate signatures. `test_function_operator_coverage.py`
+checks:
+
+- every function name exposed by the live server is classified;
+- every blocked name returns `42501`;
+- every generated simple signature resolves/plans through MDTPDB;
+- operators from arithmetic to lists, structs, maps, JSON, lambdas and dates.
+
+The generated `LIMIT 0` checks validate parsing, rewriting, type resolution and
+transport. They do not replace semantic tests for every overload: table
+functions, macros, complex parameter/return types and extension-specific
+functions stay in the inventory but may not have a direct smoke call. Add
+targeted cases for those when a feature is introduced.
 
 ## Run against a new image
 
