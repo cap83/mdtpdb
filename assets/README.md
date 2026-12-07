@@ -1,8 +1,8 @@
 # Mascot
 
-## GitHub hero (0.1.10)
+## GitHub hero (0.1.11)
 
-`mascot-0.1.10.jpg` is the current README/GitHub hero: the MDTPDB duck meets
+`mascot-0.1.11.jpg` is the current README/GitHub hero: the MDTPDB duck meets
 the PostgreSQL elephant. The previous `mascot-original.png` is intentionally
 kept in this directory as the earlier mascot.
 
@@ -81,5 +81,5 @@ images remain as alternatives.
 
 `mascot-original.png` is the duck-boss concept supplied by the project owner:
 a hooded cyberpunk duck at a control table, connected by glowing strings to a
-team of smaller duck agents. It was the README mascot before 0.1.10. The simplified
+team of smaller duck agents. It was the README mascot before 0.1.11. The simplified
 vector draft remains in `mascot-simple.png` for a later iteration.
