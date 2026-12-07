@@ -3,6 +3,28 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.1.11] — 2026-12-08
+
+### Added
+
+- Online metadata-only backup over PostgreSQL:
+  `SELECT * FROM mdtpdb_backup_metadata('<server-path>')` creates a
+  standalone DuckDB catalog with users, roles, grants, default privileges,
+  table metadata, views and the schema version. The catalog is copied with
+  `COPY FROM DATABASE` under the catalog lock; parquet table data is not
+  included. Superuser only.
+- The same operation is available as the Flight action `backup_metadata` and
+  the optional `tools/backup_metadata.py` client.
+- Backup documentation now covers metadata-only backup and recovery after a
+  full server loss from metadata + file backups.
+
+### Documentation
+
+- Deployment and source-build chapters are separated.
+- External Hive partitioning and partition pruning are documented.
+- SQL reference now lists the supported commands, privileges and system
+  functions for the current version.
+
 ## [0.1.10] — 2026-12-07
 
 ### Added

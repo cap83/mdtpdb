@@ -2,12 +2,12 @@
 
 Metadata-Driven Tabular Platform, DuckDB Backend.
 
-> Снимок: 2026-12-07, ветка `main`, версия `0.1.10`, окружение Windows + Python 3.12.10.
+> Снимок: 2026-12-07, ветка `main`, версия `0.1.11`, окружение Windows + Python 3.12.10.
 > Документ описывает **целевую архитектуру** (видение) и то, **что уже
 > реализовано** из неё. Расхождения помечены явно.
 
 - Репозиторий: `https://github.com/cap83/mdtpdb`
-- Версия: `0.1.10`
+- Версия: `0.1.11`
 - Стадия: **ранняя разработка**, не для production
 - Окружение: `.venv`, Python 3.12.10, Windows
 - Тесты: `243 passed, 11 skipped`
@@ -316,7 +316,7 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
 - riffq 0.4.1: `handle_connect` получает `metadata` (user/database/
   application_name), неизвестная база отклоняется при подключении,
   `current_schema()` отдаёт `public`, а запрос DBeaver к
-  `pg_namespace`/`pg_description` с `::REGCLASS` выполняется (в 0.1.11 он падал
+  `pg_namespace`/`pg_description` с `::REGCLASS` выполняется (в 0.1.10 он падал
   в DataFusion).
 - `pg_catalog` и `information_schema` обслуживает riffq (`catalog_emulation=True`)
   из живого каталога: `databases/schemas/relations/columns` читаются из
@@ -964,7 +964,7 @@ sqlglot, PG-листенер с auth, проксирование PG → Flight, 
 
 ## 16. Обзор безопасности
 
-Дата: 2026-12-05 · Версия: 0.1.10 + текущие изменения `main`.
+Дата: 2026-12-05 · Версия: 0.1.11 + текущие изменения `main`.
 
 Это обзор сетевой поверхности: PostgreSQL wire, Arrow Flight, endpoint
 метрик, аутентификация, проверки каталога и дефолтное развёртывание. Это не

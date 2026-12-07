@@ -1,6 +1,6 @@
 # Deployment
 
-MDTPDB 0.1.10. This page covers running a published container and installing
+MDTPDB 0.1.11. This page covers running a published container and installing
 the Windows build. Building from sources is described in
 [Building from source](building-from-source.md).
 
@@ -101,9 +101,9 @@ The smoke test performs `health`, `login`, `select 42` and `logout`.
 
 Installers are attached to the GitHub release:
 
-- [`MDTPDB-Setup-0.1.10.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.1.10/MDTPDB-Setup-0.1.10.exe)
+- [`MDTPDB-Setup-0.1.11.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.1.11/MDTPDB-Setup-0.1.11.exe)
   — per-user installation, no administrator rights;
-- [`MDTPDB-AllUsers-Setup-0.1.10.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.1.10/MDTPDB-AllUsers-Setup-0.1.10.exe)
+- [`MDTPDB-AllUsers-Setup-0.1.11.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.1.11/MDTPDB-AllUsers-Setup-0.1.11.exe)
   — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
 
 The installers are unsigned; Windows SmartScreen may show a warning.
@@ -143,7 +143,7 @@ The all-users installer requires administrator rights and:
 Unattended installation example:
 
 ```powershell
-MDTPDB-AllUsers-Setup-0.1.10.exe /VERYSILENT /SUPPRESSMSGBOXES `
+MDTPDB-AllUsers-Setup-0.1.11.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /PGPORT=55432 /FLIGHTPORT=58815 /METRICSPORT=9090
 ```
 

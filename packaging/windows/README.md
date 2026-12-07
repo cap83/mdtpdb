@@ -3,7 +3,7 @@
 MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend.
 
 Published installers are attached to the GitHub release:
-<https://github.com/cap83/mdtpdb/releases/tag/v0.1.10>.
+<https://github.com/cap83/mdtpdb/releases/tag/v0.1.11>.
 
 Three artifacts are produced:
 
@@ -103,7 +103,7 @@ Requires administrator rights (UAC). It:
 For unattended installation the ports can be passed explicitly:
 
 ```powershell
-MDTPDB-AllUsers-Setup-0.1.10.exe /VERYSILENT /SUPPRESSMSGBOXES `
+MDTPDB-AllUsers-Setup-0.1.11.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /PGPORT=55432 /FLIGHTPORT=58815 /METRICSPORT=9090
 ```
 

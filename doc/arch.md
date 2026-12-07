@@ -2,12 +2,12 @@
 
 Metadata-Driven Tabular Platform, DuckDB Backend.
 
-> Snapshot: 2026-12-07, branch `main`, version `0.1.10`, environment Windows + Python 3.12.10.
+> Snapshot: 2026-12-07, branch `main`, version `0.1.11`, environment Windows + Python 3.12.10.
 > The document describes the **target architecture** (vision) and **what is already
 > implemented** from it. Discrepancies are marked explicitly.
 
 - Repository: `https://github.com/cap83/mdtpdb`
-- Version: `0.1.10`
+- Version: `0.1.11`
 - Stage: **early development**, not for production
 - Environment: `.venv`, Python 3.12.10, Windows
 - Tests: `243 passed, 11 skipped`
@@ -316,7 +316,7 @@ loss is possible. For now there is one writer (the parent process).
 - riffq 0.4.1: `handle_connect` receives `metadata` (user/database/
   application_name), an unknown database is rejected at connection,
   `current_schema()` returns `public`, and DBeaver's query to
-  `pg_namespace`/`pg_description` with `::REGCLASS` is executed (in 0.1.11 it failed
+  `pg_namespace`/`pg_description` with `::REGCLASS` is executed (in 0.1.10 it failed
   in DataFusion).
 - `pg_catalog` and `information_schema` are served by riffq (`catalog_emulation=True`)
   from the live catalog: `databases/schemas/relations/columns` are read from
@@ -965,7 +965,7 @@ grants on views, restriction of allowed paths.
 
 ## 16. Security review
 
-Date: 2026-12-05 · Version: 0.1.10 + current `main` changes.
+Date: 2026-12-05 · Version: 0.1.11 + current `main` changes.
 
 This is a focused review of the network-facing surface: PostgreSQL wire,
 Arrow Flight, the metrics endpoint, authentication, catalog checks and the
