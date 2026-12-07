@@ -72,6 +72,16 @@ def _lookup(mapping: dict, name: str):
     return None
 
 
+def _sql_literal(value) -> str:
+    """Quote a string literal for the catalog connection."""
+    return "'" + str(value).replace("'", "''") + "'"
+
+
+def _sql_identifier(value) -> str:
+    """Quote a DuckDB identifier."""
+    return '"' + str(value).replace('"', '""') + '"'
+
+
 class CatalogService:
     """
     Repository plus snapshot publication in one place.
@@ -94,6 +104,91 @@ class CatalogService:
 
         self._lock = threading.RLock()
         self._duck = duckdb.connect(":memory:")
+
+    # --- backup -----------------------------------------------------------
+
+    def backup_metadata(
+        self,
+        target,
+        metadata_db: str | None = None,
+    ) -> dict:
+        """Copy the live catalog to a standalone DuckDB file.
+
+        The catalog connection is copied with DuckDB's logical
+        ``COPY FROM DATABASE`` while holding the catalog lock. The target is
+        a normal DuckDB database with all ``catalog_*`` tables (users, roles,
+        grants, table metadata, views and the schema version), but no parquet
+        table data.
+        """
+        target_path = Path(target).expanduser()
+        if not target_path.is_absolute():
+            target_path = (Path.cwd() / target_path).resolve()
+        else:
+            target_path = target_path.resolve()
+
+        if metadata_db and str(metadata_db) != ":memory:":
+            source_path = Path(metadata_db).expanduser().resolve()
+            if target_path == source_path:
+                raise CatalogError("backup target must differ from the catalog path")
+            if target_path == Path(f"{source_path}.wal"):
+                raise CatalogError("backup target must not be the catalog WAL")
+
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        if target_path.exists():
+            raise CatalogError(f"backup target already exists: {target_path}")
+
+        temp_path = target_path.with_name(
+            f".{target_path.name}.{uuid4().hex[:12]}.tmp"
+        )
+        if temp_path.exists():
+            temp_path.unlink()
+
+        with self._lock:
+            connection = self.repository.con
+            source = connection.execute(
+                "SELECT current_database()"
+            ).fetchone()[0]
+            alias = f"_mdtpdb_backup_{uuid4().hex[:12]}"
+
+            try:
+                connection.execute(
+                    f"ATTACH {_sql_literal(temp_path)} AS {_sql_identifier(alias)}"
+                )
+                try:
+                    connection.execute(
+                        "COPY FROM DATABASE "
+                        f"{_sql_identifier(source)} "
+                        f"TO {_sql_identifier(alias)}"
+                    )
+                finally:
+                    try:
+                        connection.execute(
+                            f"DETACH {_sql_identifier(alias)}"
+                        )
+                    except Exception:
+                        # Keep the original failure; the temporary file is
+                        # removed below.
+                        pass
+            except Exception:
+                temp_path.unlink(missing_ok=True)
+                raise
+
+        try:
+            os.replace(temp_path, target_path)
+            try:
+                os.chmod(target_path, 0o600)
+            except OSError:
+                # chmod is advisory on Windows; the file is still usable.
+                pass
+        except Exception:
+            temp_path.unlink(missing_ok=True)
+            raise
+
+        return {
+            "path": str(target_path),
+            "size_bytes": target_path.stat().st_size,
+            "source_database": str(source),
+        }
 
     # --- entry point ------------------------------------------------------
 

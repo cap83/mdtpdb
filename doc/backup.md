@@ -50,6 +50,83 @@ databases (`data/sessions`) or configuration/certificate files.
 External tables have no managed file manifest. Copying their folder is the
 caller's decision and is not tracked by the catalog.
 
+## Metadata-only backup from a running server
+
+The catalog can be copied to a standalone DuckDB file without stopping the
+server. The parent process uses `COPY FROM DATABASE` under the catalog lock, so
+no live `.db`/WAL copy is involved.
+
+Connect with `psql` and call the SQL function:
+
+```bash
+psql "postgresql://admin:secret@127.0.0.1:5432/main" \
+  -c "SELECT * FROM mdtpdb_backup_metadata('/backups/mdtpdb-metadata-2026-12-07.duckdb');"
+```
+
+The path is interpreted on the **server** host or container. In Docker, mount a
+backup directory into the container and use the published PostgreSQL port:
+
+```bash
+docker run ... -v /srv/mdtpdb-backups:/backups cap83/mdtpdb:latest
+
+psql "postgresql://admin:secret@127.0.0.1:55432/main" \
+  -c "SELECT * FROM mdtpdb_backup_metadata('/backups/mdtpdb-metadata-2026-12-07.duckdb');"
+```
+
+`tools/backup_metadata.py` is an optional Flight-based client for the same
+operation; it is not required for the PostgreSQL workflow.
+
+The function is superuser-only when users are configured. It returns one row
+with `path`, `size_bytes`, `source_database` and `snapshot_version`. The
+resulting file is a normal DuckDB catalog and contains:
+
+- databases, schemas, tables and columns;
+- table locations and `files` manifest;
+- views and functions;
+- users and password hashes;
+- roles, role membership and grants;
+- default privileges;
+- the catalog schema version.
+
+It does **not** contain parquet table data, external S3 objects, TLS
+certificates or `config/server.yaml`.
+
+The SQL function returns the server-side path, file size, source database and
+snapshot version. If the target exists, it refuses to overwrite it.
+
+### Restore after a full server loss
+
+1. Stop MDTPDB.
+2. Restore the managed parquet files from the file backup to the paths recorded
+   in the catalog; restore external data/S3 outside MDTPDB.
+3. Put the metadata backup at the configured `metadata_db` path
+   (`data/system.db` by default).
+4. Remove an old `system.db.wal`, if present, so it is not mixed with the
+   restored catalog.
+5. Start the same MDTPDB/DuckDB version and verify users, grants and tables.
+
+```bash
+# while the container is stopped
+docker cp /backups/mdtpdb-metadata-2026-12-07.duckdb \
+  mdtpdb:/app/data/system.db
+docker exec -u root mdtpdb chown 10001:10001 /app/data/system.db
+docker start mdtpdb
+```
+
+The restored file already contains users and privileges; no extra `GRANT`
+statements are required. Keep the same data paths: catalog `location` values are
+not rewritten when the file is restored to another path.
+
+If `MDTPDB_USER`/`MDTPDB_PASSWORD` is set in the container environment, the
+startup bootstrap can update that user after restore. Unset those variables, or
+use the intended credentials and expect a password-change prompt.
+
+**Consistency note.** A metadata snapshot is only a metadata point-in-time. For
+a full backup, take the metadata snapshot and the parquet file backup at the
+same time, or stop the server and copy the whole data volume. If compaction
+removes old files between the two backups, the restored catalog may refer to
+files that no longer exist.
+
 ## Consistent backup
 
 The catalog is a live DuckDB file, and compaction may delete parquet files

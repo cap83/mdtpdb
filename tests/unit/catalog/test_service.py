@@ -679,3 +679,50 @@ def test_role_lifecycle_and_role_grants(catalog, workdir):
     service.drop_role("analysts", user="admin")
     assert not MetadataObject.catalog.get_all(RoleMetadata)
     assert not MetadataObject.catalog.get_all(GrantMetadata)
+
+
+def test_backup_metadata_is_standalone_catalog(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    folder = make_parquet(workdir)
+    service.execute(RegisterTable(parts=["orders"], location=str(folder)))
+    UserMetadata(name="admin", is_superuser=True)
+    service.execute(
+        Grant(parts=["orders"], user="admin", privileges=["SELECT"]),
+        user="admin",
+    )
+
+    target = workdir / "metadata-backup.duckdb"
+    result = service.backup_metadata(target)
+
+    assert result["path"] == str(target.resolve())
+    assert result["size_bytes"] > 0
+    assert target.is_file()
+
+    backup = duckdb.connect(str(target), read_only=True)
+    try:
+        assert backup.execute(
+            "select name, is_superuser from catalog_user"
+        ).fetchall() == [("admin", True)]
+        assert backup.execute(
+            "select count(*) from catalog_table"
+        ).fetchone()[0] == 1
+        assert backup.execute(
+            "select count(*) from catalog_grant"
+        ).fetchone()[0] == 1
+        assert backup.execute(
+            "select name from catalog_database"
+        ).fetchall() == [("db1",)]
+    finally:
+        backup.close()
+
+    with pytest.raises(CatalogError, match="already exists"):
+        service.backup_metadata(target)
+
+
+def test_backup_metadata_rejects_catalog_path(catalog, workdir):
+    service, _, _ = catalog
+    target = workdir / "source.duckdb"
+
+    with pytest.raises(CatalogError, match="differ"):
+        service.backup_metadata(target, metadata_db=str(target))

@@ -121,6 +121,7 @@ SELECT mdtpdb_alter_default_privileges(
 | `mdtpdb_is_superuser()` | является ли пользователь суперпользователем |
 | `mdtpdb_alter_default_privileges(...)` | управление правами по умолчанию |
 | `mdtpdb_import_duckdb('<path>'[, '<database>'])` | импорт файла DuckDB; только суперпользователь |
+| `mdtpdb_backup_metadata('<server-path>')` | копия каталога в отдельный DuckDB-файл; только суперпользователь |
 | `mdtpdb_query('<sql>')` | исполнение внутреннего SQL с rewrite и проверкой прав |
 | `mdtpdb_cancel('<session_id>')` | отмена выполняющегося запроса |
 | `mdtpdb_kill('<session_id>')` | завершение сессии и её DuckDB-процесса |

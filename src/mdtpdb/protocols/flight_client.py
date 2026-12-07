@@ -191,6 +191,23 @@ class MdtpFlightClient:
 
         return json.loads(result.body.to_pybytes() or b"{}")
 
+    def backup_metadata(self, path: str) -> dict:
+        """Create a standalone metadata-only DuckDB catalog backup.
+
+        ``path`` is a path on the server host/container. The file contains
+        catalog users, roles, grants and table metadata, but no parquet data.
+        """
+        result = next(
+            self.client.do_action(
+                flight.Action(
+                    "backup_metadata",
+                    json.dumps({"path": str(path)}).encode(),
+                )
+            )
+        )
+
+        return json.loads(result.body.to_pybytes() or b"{}")
+
     def logout(self) -> None:
         """Close the server session (session process and shared memory)."""
         session_id = self.middleware.session_id

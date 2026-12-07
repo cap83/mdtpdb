@@ -868,6 +868,27 @@ class MdtpServer:
         """Files needed for a file-level backup of the catalog and tables."""
         return backup_manifest_table(self.backup_manifest_rows())
 
+    def backup_metadata(self, path: str, user: str | None = None) -> dict:
+        """Create a standalone metadata-only DuckDB catalog backup.
+
+        The catalog is copied while holding the catalog lock, so users,
+        roles, grants and table metadata are consistent. Parquet data and
+        external objects are not included.
+        """
+        if self.users_configured() and not self.is_superuser(user):
+            raise PermissionError("backup_metadata requires a superuser")
+
+        target = str(path or "").strip()
+        if not target:
+            raise ValueError("backup_metadata: 'path' is required")
+
+        result = self.catalog.backup_metadata(
+            target,
+            metadata_db=self.config.metadata_db,
+        )
+        result["snapshot_version"] = self.metadata_store.version
+        return result
+
     def system_query(self, sql: str, user: str | None = None):
         """Query against the mdtpdb.* system tables."""
         backup_rows = []

@@ -199,6 +199,30 @@ class MdtpFlightServer(flight.FlightServerBase):
             yield flight.Result(json.dumps(result).encode())
             return
 
+        # BACKUP METADATA: standalone DuckDB catalog without parquet data.
+        if action.type == "backup_metadata":
+            payload = self._json_payload(action, "backup_metadata")
+            worker = self._session_worker(context)
+
+            if self.server.users_configured() and not self.server.is_superuser(
+                worker.session.user
+            ):
+                raise flight.FlightServerError(
+                    "backup_metadata requires a superuser"
+                )
+
+            try:
+                result = self.server.backup_metadata(
+                    str(payload.get("path") or ""),
+                    user=worker.session.user,
+                )
+            except Exception as exc:
+                log.info("flight: metadata backup failed: %s", exc)
+                raise flight.FlightServerError(str(exc)) from exc
+
+            yield flight.Result(json.dumps(result).encode())
+            return
+
         # CANCEL: stop the query running in a session.
         if action.type == "cancel":
             payload = self._json_payload(action, "cancel")
@@ -306,6 +330,10 @@ class MdtpFlightServer(flight.FlightServerBase):
             flight.ActionType(
                 "compact",
                 "Run compaction now. Body: JSON {database, schema, table, force}",
+            ),
+            flight.ActionType(
+                "backup_metadata",
+                "Copy the catalog to a standalone DuckDB file. Body: JSON {path}",
             ),
             flight.ActionType(
                 "cancel",

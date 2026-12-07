@@ -302,6 +302,22 @@ def _import_call(sql: str):
     )
 
 
+_BACKUP_METADATA_CALL = re.compile(
+    r"^\s*select\s+(?:\*\s+from\s+)?mdtpdb_backup_metadata\s*\(\s*"
+    r"'(?P<path>(?:[^']|'')*)'"
+    r"\s*\)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _backup_metadata_call(sql: str) -> str | None:
+    """Decode SELECT mdtpdb_backup_metadata('<server path>')."""
+    match = _BACKUP_METADATA_CALL.match(sql)
+    if match is None:
+        return None
+    return match.group("path").replace("''", "'")
+
+
 def _default_privileges_call(sql: str):
     match = _DEFAULT_PRIVILEGES_CALL.match(sql)
     if match is None:
@@ -589,6 +605,26 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         # Prepared statements call the handler twice: first to describe the
         # result (do_describe=True), then to execute. The describe phase must
         # not run DDL/DML or other side-effecting statements.
+        backup_path = _backup_metadata_call(sql)
+        if backup_path is not None:
+            if kwargs.get("do_describe"):
+                self.send_reader(
+                    self._arrow_reader(
+                        pa.table(
+                            {
+                                "path": pa.array([], type=pa.string()),
+                                "size_bytes": pa.array([], type=pa.int64()),
+                                "source_database": pa.array([], type=pa.string()),
+                                "snapshot_version": pa.array([], type=pa.int64()),
+                            }
+                        )
+                    ),
+                    callback,
+                )
+                return
+            self._handle_backup_metadata(backup_path, callback)
+            return
+
         import_call = _import_call(sql)
         if import_call is not None:
             if kwargs.get("do_describe"):
@@ -722,6 +758,33 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             return
 
         self.send_reader(reader, callback)
+
+    def _handle_backup_metadata(
+        self,
+        path: str,
+        callback: Callable[..., None],
+    ) -> None:
+        try:
+            result = self.server.backup_metadata(path, user=self.user)
+            table = pa.table(
+                {
+                    "path": [result["path"]],
+                    "size_bytes": [int(result["size_bytes"])],
+                    "source_database": [result["source_database"]],
+                    "snapshot_version": [int(result["snapshot_version"])],
+                }
+            )
+            self.send_reader(self._arrow_reader(table), callback)
+        except PermissionError as exc:
+            self.server.record_error()
+            callback(("ERROR", "42501", str(exc)), is_error=True)
+        except CatalogError as exc:
+            self.server.record_error()
+            callback(("ERROR", "XX000", str(exc)), is_error=True)
+        except Exception as exc:
+            log.exception("pg: metadata backup failed")
+            self.server.record_error()
+            callback(("ERROR", "XX000", str(exc)), is_error=True)
 
     def _handle_import_duckdb(
         self,

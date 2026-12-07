@@ -10,7 +10,7 @@ Metadata-Driven Tabular Platform, DuckDB Backend.
 - Version: `0.1.10`
 - Stage: **early development**, not for production
 - Environment: `.venv`, Python 3.12.10, Windows
-- Tests: `240 passed, 11 skipped`
+- Tests: `243 passed, 11 skipped`
 
 ---
 
@@ -733,7 +733,7 @@ in `data/main`, brought up both ports; via psycopg passed `CREATE DATABASE`,
 
 ## 12. Tests
 
-`240 passed, 11 skipped`:
+`243 passed, 11 skipped`:
 
 - `tests/unit/catalog/test_metadata.py` — types from the class tree, catalog
   roundtrip (JSON lists, grants, location), the “save after load” regression,
@@ -800,7 +800,7 @@ function overloads (945 names), checks 35 blocked names and executes 1,190
 simple scalar/aggregate signatures with `LIMIT 0` plus an operator matrix.
 Details: [`tests/integration_sql/README.md`](../tests/integration_sql/README.md).
 
-The fast unit suite remains separate: `240 passed, 11 skipped`; the 11 skipped
+The fast unit suite remains separate: `243 passed, 11 skipped`; the 11 skipped
 tests are the integration suite.
 
 ---

@@ -122,6 +122,7 @@ These functions are served by MDTPDB, not by DuckDB:
 | `mdtpdb_is_superuser()` | whether the current user is a superuser |
 | `mdtpdb_alter_default_privileges(...)` | manage default privileges |
 | `mdtpdb_import_duckdb('<path>'[, '<database>'])` | import a DuckDB file; superuser only |
+| `mdtpdb_backup_metadata('<server-path>')` | copy the catalog to a standalone DuckDB file; superuser only |
 | `mdtpdb_query('<sql>')` | execute inner SQL with rewrite and privileges still applied |
 | `mdtpdb_cancel('<session_id>')` | cancel a running query |
 | `mdtpdb_kill('<session_id>')` | terminate a session and its DuckDB child |

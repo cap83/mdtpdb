@@ -59,3 +59,18 @@ def test_role_commands():
         "kind": "revoke", "role": "analysts", "user": "alice"
     }
     assert _role_command("GRANT SELECT ON TABLE t TO alice") is None
+
+def test_backup_metadata_call_forms():
+    from mdtpdb.protocols.pg_server import _backup_metadata_call
+
+    assert _backup_metadata_call(
+        "SELECT mdtpdb_backup_metadata('/backups/meta.duckdb')"
+    ) == "/backups/meta.duckdb"
+    assert _backup_metadata_call(
+        "select * from mdtpdb_backup_metadata('C:\\\\tmp\\\\meta.duckdb');"
+    ) == "C:\\\\tmp\\\\meta.duckdb"
+    assert _backup_metadata_call(
+        "SELECT mdtpdb_backup_metadata('a''b.duckdb')"
+    ) == "a'b.duckdb"
+    assert _backup_metadata_call("select 1") is None
+    assert _backup_metadata_call("select mdtpdb_backup_metadata()") is None
