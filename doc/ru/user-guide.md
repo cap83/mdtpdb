@@ -1,7 +1,5 @@
 # MDTPDB — руководство пользователя
 
-English version: [../user-guide.md](../user-guide.md).
-
 MDTPDB (Metadata-Driven Tabular Platform, DuckDB Backend) — платформа для
 аналитической работы с табличными данными: каталог метаданных в DuckDB,
 данные — папки с parquet-файлами. Каталог определяет, какие таблицы есть, где

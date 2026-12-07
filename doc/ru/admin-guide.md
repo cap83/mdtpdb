@@ -1,8 +1,5 @@
 # Руководство администратора
 
-Краткая русская версия. Полное руководство:
-[Administrator guide](../admin-guide.md).
-
 ## Что работает
 
 - PostgreSQL wire: `5432`, SQL-клиенты, DDL каталога;
@@ -260,7 +257,7 @@ docker run --rm -v mdtpdb-data:/data:ro -v /backup/mdtpdb:/backup \
 docker start mdtpdb
 ```
 
-Подробнее: [Backup manifest](../backup.md).
+Подробнее: [Манифест бэкапа](backup.md).
 
 ## TLS и сеть
 

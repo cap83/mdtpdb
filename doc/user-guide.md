@@ -1,7 +1,5 @@
 # MDTPDB — user guide
 
-Russian version: [doc/ru/user-guide.md](ru/user-guide.md).
-
 MDTPDB (Metadata-Driven Tabular Platform, DuckDB Backend) is an analytical
 platform for tabular data: metadata lives in a DuckDB catalog, data lives in
 folders of parquet files. The catalog defines which tables exist, where their
