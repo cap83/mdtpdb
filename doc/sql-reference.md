@@ -117,7 +117,7 @@ parses `CREATE`/`DROP`/DML. Everything else is rejected with SQLSTATE `0A000`.
 | `GRANT <role> TO <user>` | `GRANT analysts TO alice` | Superuser only; role membership |
 | `REVOKE <role> FROM <user>` | `REVOKE analysts FROM alice` | Superuser only; role membership |
 | `SELECT mdtpdb_alter_default_privileges(…)` | `SELECT mdtpdb_alter_default_privileges('GRANT','TABLES','SELECT','alice')` | The standard default-privileges command, see 2.3.1 |
-| `SELECT mdtpdb_import_duckdb('<path>'[, '<database>'])` | `SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch')` | Superuser only; imports DuckDB base tables into a new parquet database; see [import-duckdb.md](import-duckdb.md) |
+| `SELECT mdtpdb_import_duckdb('<path>'[, '<database>'])` | `SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch')` | Superuser only; imports DuckDB base tables into a new parquet database; see [data loading](data-loading.md#4-importing-a-duckdb-database) |
 | `SELECT mdtpdb_query('<sql>')` | `SELECT * FROM mdtpdb_query('SELECT … ASOF JOIN …')` | Executes the inner SQL in the session, bypassing DataFusion; rewrite and privileges still apply; see 2.3.2 |
 | Catalog commands | `CREATE DATABASE`, `GRANT`, … | See 2.3 |
 

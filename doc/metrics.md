@@ -2,7 +2,7 @@
 
 MDTPDB exposes a small Prometheus-compatible endpoint from the parent process.
 It binds to `127.0.0.1` by default. An optional bearer token and HTTPS (when
-`tls.enabled` is true) protect it; see [Security review](security.md).
+`tls.enabled` is true) protect it; see [Security review](arch.md#16-security-review).
 
 ## Endpoint
 
@@ -68,7 +68,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
-  cap83/mdtpdb:0.1.10
+  cap83/mdtpdb:latest
 ```
 
 ## Prometheus

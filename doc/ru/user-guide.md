@@ -242,7 +242,7 @@ SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch');
 
 Существующие имена баз не перезаписываются. Полная процедура, пример с
 официальной TPC-H и замечания по безопасности — в
-[Импорт базы DuckDB](import-duckdb.md).
+[загрузка данных](data-loading.md#импорт-базы-duckdb).
 
 ## 6. Запросы
 
@@ -321,20 +321,6 @@ DataFusion разбирает только внешний `SELECT mdtpdb_query(.
 - если пользователю не выдан ни один грант, доступ открыт (переходный режим);
 - `do_put` → `INSERT`/`CREATE`; `DROP` → `DELETE`; `CREATE VIEW` → `CREATE`;
   ручная компактизация → суперпользователь.
-
-### Роли
-
-Роли без входа группируют права. Суперпользователь создаёт роли и назначает их:
-
-```sql
-CREATE ROLE analysts;
-GRANT analysts TO alice;
-GRANT SELECT ON TABLE demo.public.sales TO analysts;
-```
-
-Участник наследует все права всех назначенных ролей. Отзыв:
-`REVOKE analysts FROM alice`; `DROP ROLE analysts` удаляет роль, её членства и
-гранты. Подробнее — [Роли](roles.md).
 
 ### Права по умолчанию
 

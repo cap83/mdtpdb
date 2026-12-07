@@ -246,7 +246,7 @@ sequences are not copied. The result row reports `database`, `schemas`,
 `tables`, `rows`, `views_skipped` and `location`.
 
 Existing database names are never overwritten. See
-[Import a DuckDB database](import-duckdb.md) for the full procedure, the
+[data loading](data-loading.md#4-importing-a-duckdb-database) for the full procedure, the
 official TPC-H example and security notes.
 
 ## 6. Queries
@@ -326,20 +326,6 @@ everything inside.
 - if a user has no grants at all, access is open (transition mode);
 - `do_put` → `INSERT`/`CREATE`; `DROP` → `DELETE`; `CREATE VIEW` → `CREATE`;
   manual compaction → superuser only.
-
-### Roles
-
-Non-login roles group privileges. A superuser creates roles and assigns them:
-
-```sql
-CREATE ROLE analysts;
-GRANT analysts TO alice;
-GRANT SELECT ON TABLE demo.public.sales TO analysts;
-```
-
-A member inherits all privileges of every assigned role. Revoke with
-`REVOKE analysts FROM alice`; `DROP ROLE analysts` removes the role, its
-memberships and its grants. See [Roles](roles.md).
 
 ### Default privileges
 

@@ -7,7 +7,7 @@ still early-stage, so keep the deployment small and keep backups.
 Related documents:
 
 - [Deploy on Linux](deploy.md) — Docker build, Compose, host specifics;
-- [Security review](security.md) — TLS, auth model and known gaps;
+- [Security review](arch.md#16-security-review) — TLS, auth model and known gaps;
 - [Backup manifest](backup.md) — exact file list and restore procedure;
 - [Metrics](metrics.md) — Prometheus endpoint;
 - [Data loading](data-loading.md) — Flight and parquet-folder ingestion;
@@ -57,7 +57,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_METRICS_TOKEN='change-me-too' \
   -v mdtpdb-data:/app/data \
   -v /srv/mdtpdb/certs:/certs:ro \
-  cap83/mdtpdb:0.1.10
+  cap83/mdtpdb:latest
 ```
 
 Checklist:
@@ -187,26 +187,6 @@ Watch the data volume separately with the host:
 df -h /var/lib/docker/volumes/mdtpdb-data/_data
 ```
 
-### Importing an existing DuckDB file
-
-A standalone `.duckdb` file can be imported into a new catalog database. The
-file must be visible to the server process (mount it read-only or copy it into
-the data volume), and only a superuser can run the import:
-
-```sql
-SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch');
-```
-
-The import creates `data/<name>`, copies all base tables from all user schemas
-to parquet, maps DuckDB `main` to MDTPDB `public`, and registers the tables in
-the catalog. Views, indexes, constraints and sequences are not imported. The
-target database is never overwritten; choose a new name for another import.
-
-The function returns `database`, `schemas`, `tables`, `rows`,
-`views_skipped` and `location`. Imported objects obey normal
-`GRANT`/`REVOKE` rules; no grants are created automatically unless default
-privileges apply. See [Import a DuckDB database](import-duckdb.md).
-
 ---
 
 ## 5. Privileges
@@ -231,19 +211,85 @@ SELECT * FROM mdtpdb.default_privileges;
 
 ### Roles
 
-Non-login roles group privileges and are assigned to users by a superuser:
+MDTPDB supports PostgreSQL-style non-login roles: a role is a named group of
+privileges, and users inherit every privilege granted to a role they belong to.
+Roles require a superuser to create, drop or assign. A role cannot log in and
+cannot be a superuser.
+
+#### SQL
 
 ```sql
 CREATE ROLE analysts;
+CREATE ROLE auditors;
+
 GRANT analysts TO alice;
+GRANT auditors TO bob;
+
 GRANT SELECT ON TABLE demo.public.sales TO analysts;
+GRANT SELECT ON VIEW demo.public.sales_v TO analysts;
+
+REVOKE SELECT ON TABLE demo.public.sales FROM analysts;
 REVOKE analysts FROM alice;
-DROP ROLE analysts;
+
+DROP ROLE auditors;
+DROP ROLE IF EXISTS analysts;
 ```
 
-Role membership is inherited by the user. `mdtpdb.roles`, `mdtpdb.privileges`
-and `mdtpdb.default_privileges` show role assignments and grants
-(superuser-only). See [Roles](roles.md).
+A user can belong to several roles; the effective privileges are the union of
+the user's own grants and the grants of all assigned roles.
+
+#### What is inherited
+
+- `SELECT`, `INSERT`, `CREATE`, `DELETE` and `CONNECT` grants on databases,
+  schemas, tables and views;
+- default privileges whose grantee is a role (future objects created by the
+  owner);
+- role membership immediately after the catalog snapshot is refreshed; new
+  sessions always see it.
+
+System views for inspection (superuser only):
+
+```sql
+SELECT * FROM mdtpdb.roles;
+SELECT * FROM mdtpdb.privileges WHERE grantee_type = 'role';
+SELECT * FROM mdtpdb.default_privileges WHERE grantee_type = 'role';
+```
+
+#### Restrictions
+
+- roles cannot log in and have no password;
+- roles cannot be superusers;
+- nested role membership (`GRANT role1 TO role2`) is not supported; roles are
+  assigned to users only;
+- `SET ROLE` is not supported;
+- dropping a role removes its memberships and all of its grants;
+- only a superuser can run `CREATE ROLE`, `DROP ROLE`, `GRANT <role> TO`,
+  `REVOKE <role> FROM` or grant object privileges to a role.
+
+#### Errors
+
+| SQLSTATE | Meaning |
+|---|---|
+| `42501` | caller is not a superuser |
+| `42710` | role or user with this name already exists |
+| `42704` | role or user does not exist |
+
+#### Example: read-only analysts
+
+```sql
+CREATE USER alice WITH PASSWORD 'initial';
+-- alice changes her password on first login:
+-- ALTER USER current_user WITH PASSWORD 'new-password';
+
+CREATE ROLE analysts;
+GRANT analysts TO alice;
+GRANT SELECT ON TABLE demo.public.sales TO analysts;
+
+-- alice can now read sales; no direct table grant is needed.
+```
+
+The runnable SQL example is in
+[`examples/roles.sql`](../examples/roles.sql).
 
 Default privileges for future objects:
 
@@ -492,10 +538,10 @@ shared network.
 
 ```bash
 # 1. Back up the volume first (section 9)
-docker pull cap83/mdtpdb:0.1.10
+docker pull cap83/mdtpdb:latest
 docker stop mdtpdb
 docker rename mdtpdb mdtpdb-old
-docker run -d --name mdtpdb ... cap83/mdtpdb:0.1.10
+docker run -d --name mdtpdb ... cap83/mdtpdb:latest
 # verify
 docker logs --tail 50 mdtpdb
 ```

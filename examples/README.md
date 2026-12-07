@@ -69,7 +69,7 @@ SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch');
 ```
 
 Reconnect with `database=tpch` and query `customer`, `lineitem`, etc. See
-[import-duckdb.md](../doc/import-duckdb.md) for details.
+[data-loading.md](../doc/data-loading.md#4-importing-a-duckdb-database) for details.
 
 ## Roles
 
@@ -77,7 +77,7 @@ Reconnect with `database=tpch` and query `customer`, `lineitem`, etc. See
 |---|---|
 | `roles.sql` | create roles, assign users and grant inherited privileges |
 
-See [roles.md](../doc/roles.md) for behavior and restrictions.
+See [admin-guide.md](../doc/admin-guide.md#roles) for behavior and restrictions.
 
 ## Parquet folder
 
@@ -153,6 +153,24 @@ has no grants by default; grant the required privileges:
 GRANT CONNECT ON DATABASE demo TO alice;
 GRANT SELECT ON TABLE demo.public.sales TO alice;
 ```
+
+## Cross-database queries
+
+| File | What it shows |
+|---|---|
+| `cross_database.sql` | two databases, three-part names and a cross-database JOIN |
+
+## Views and permissions
+
+| File | What it shows |
+|---|---|
+| `view_permissions.sql` | view creation, strict view grants and revoking base-table access |
+
+## DuckDB SQL features
+
+| File | What it shows |
+|---|---|
+| `sql_features.sql` | CTE, windows, `QUALIFY`, semi/anti joins, `UNNEST`, structs and `PIVOT` |
 
 ## Administration
 

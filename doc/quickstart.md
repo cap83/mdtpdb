@@ -28,7 +28,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
-  cap83/mdtpdb:0.1.10
+  cap83/mdtpdb:latest
 ```
 
 The server starts on PostgreSQL `5432` and Arrow Flight `8815`. The Compose
@@ -127,7 +127,12 @@ DROP TABLE demo;
   `CREATE TABLE` without `AS SELECT` is not supported.
 - Data loading with a Python client is shown in
   [`examples/load_flight.py`](../examples/load_flight.py); see
-  [Data loading](data-loading.md) and the [examples index](../examples/README.md).
+  [Data loading](data-loading.md).
 - A standalone DuckDB database can be imported with
   `SELECT mdtpdb_import_duckdb('/path/file.duckdb', 'name');` (superuser only);
-  see [Import a DuckDB database](import-duckdb.md).
+  see [data loading](data-loading.md#4-importing-a-duckdb-database).
+
+## Examples
+
+More runnable loading, query and administration scripts are in the
+[examples catalogue](../examples/README.md).

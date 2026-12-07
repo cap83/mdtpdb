@@ -143,7 +143,7 @@ PostgreSQL feature; see the
 The published image includes the server and all dependencies:
 
 ```bash
-docker pull cap83/mdtpdb:0.1.10
+docker pull cap83/mdtpdb:latest
 
 docker run -d --name mdtpdb \
   -p 55432:5432 -p 58815:8815 \
@@ -152,7 +152,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
-  cap83/mdtpdb:0.1.10
+  cap83/mdtpdb:latest
 ```
 
 Connect:
@@ -199,21 +199,14 @@ Windows project virtual environment:
 - [Use cases (EN)](doc/use-cases.md) · [Сценарии использования (RU)](doc/ru/use-cases.md)
 - [Quick start (EN)](doc/quickstart.md) · [Quick start (RU)](doc/ru/quickstart.md)
 - [Data loading (EN)](doc/data-loading.md) — Flight, batches, parquet folders · [Загрузка данных (RU)](doc/ru/data-loading.md)
-- [DuckDB database import (EN)](doc/import-duckdb.md) · [Импорт базы DuckDB (RU)](doc/ru/import-duckdb.md)
-- [Roles (EN)](doc/roles.md) · [Роли (RU)](doc/ru/roles.md)
-- [SQL regression tests](tests/integration_sql/README.md) — run against a fresh image
-- [Function/operator coverage](tests/integration_sql/README.md#function-and-operator-coverage) — generated DuckDB catalog matrix
-- [Administrator guide (EN)](doc/admin-guide.md) — deployment, backup, compaction, security · [Руководство администратора (RU)](doc/ru/admin-guide.md)
-- [Examples](examples/README.md) — runnable scripts
+- [Administrator guide (EN)](doc/admin-guide.md) — deployment, users, roles, backup, compaction · [Руководство администратора (RU)](doc/ru/admin-guide.md)
 - [User guide (EN)](doc/user-guide.md) · [User guide (RU)](doc/ru/user-guide.md)
-- [Architecture (EN)](doc/arch.md) · [Architecture (RU)](doc/ru/arch.md)
+- [Architecture (EN)](doc/arch.md) — catalog, protocols, tests, security · [Архитектура (RU)](doc/ru/arch.md)
 - [SQL reference (EN)](doc/sql-reference.md) · [SQL reference (RU)](doc/ru/sql-reference.md)
 - [Deploy on Linux (EN)](doc/deploy.md) · [Deploy on Linux (RU)](doc/ru/deploy.md)
 - [Metrics (EN)](doc/metrics.md) · [Метрики (RU)](doc/ru/metrics.md)
 - [S3 external tables (EN)](doc/s3.md) · [Внешние таблицы S3 (RU)](doc/ru/s3.md)
 - [Backup manifest (EN)](doc/backup.md) · [Манифест бэкапа (RU)](doc/ru/backup.md)
-- [Security review (EN)](doc/security.md) · [Обзор безопасности (RU)](doc/ru/security.md)
-- [Windows build and installer](packaging/windows/README.md)
 - [Changelog](CHANGELOG.md) · [История версий](doc/ru/CHANGELOG.md)
 - [License](LICENSE) · [Third-party notices](THIRD_PARTY_NOTICES.md)
 

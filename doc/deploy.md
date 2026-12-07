@@ -18,10 +18,10 @@ dependencies and works the same on any Linux host.
 
 ```bash
 cd mdtpdb
-docker build -t mdtpdb:dev .
+docker build -t mdtpdb:latest .
 
 # full test suite inside the container
-docker run --rm mdtpdb:dev python -m pytest tests -q
+docker run --rm mdtpdb:latest python -m pytest tests -q
 ```
 
 The `Dockerfile` installs the package from `pyproject.toml` (`pip install .`), so
@@ -41,7 +41,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
-  mdtpdb:dev
+  mdtpdb:latest
 ```
 
 Ports: `5432` — PostgreSQL wire, `8815` — Arrow Flight, `9090` — metrics
@@ -83,7 +83,7 @@ In `docker-compose.yml`:
 The config is `config/server.yaml` inside the image. To use your own file:
 
 ```bash
-docker run ... -v /srv/mdtpdb/server.yaml:/app/config/server.yaml:ro mdtpdb:dev
+docker run ... -v /srv/mdtpdb/server.yaml:/app/config/server.yaml:ro mdtpdb:latest
 ```
 
 One-time bootstrap variables: `MDTPDB_USER`, `MDTPDB_PASSWORD`,
@@ -134,9 +134,9 @@ the `docker compose` plugin is not installed — started via `docker run`).
 
 | Check | Result |
 |---|---|
-| `docker build -t mdtpdb:dev .` | image built; riffq 0.4.1 is built from sdist in the Rust stage (~10 min on 12 CPU) |
-| `docker run --rm mdtpdb:dev python -m pytest tests -q` | **232 passed** (3.9 s) |
-| `docker run --rm mdtpdb:dev id -u` | `10001` (non-root) |
+| `docker build -t mdtpdb:latest .` | image built; riffq 0.4.1 is built from sdist in the Rust stage (~10 min on 12 CPU) |
+| `docker run --rm mdtpdb:latest python -m pytest tests -q` | **232 passed** (3.9 s) |
+| `docker run --rm mdtpdb:latest id -u` | `10001` (non-root) |
 | `docker compose up -d --no-build`, healthcheck | `healthy`, ports `55432`/`58815` reachable from outside |
 | `docker compose exec mdtpdb python -m pytest tests -q` | **232 passed** (3.8 s, as `mdtpdb`) |
 | DBeaver query `pg_namespace` + `pg_description` with `::REGCLASS` | 5 rows, no DataFusion error |
@@ -163,7 +163,7 @@ fails to resolve `files.pythonhosted.org`, although on the host itself and via
 `--dns 8.8.8.8` everything works. That is why `docker compose up --build` on this
 host failed at the `pip install` step; compose was tested as
 `docker compose up -d --no-build` with a non-root image built from the already
-existing `mdtpdb:dev`. In CI (GitHub Actions) the network is normal, and the build runs
+existing `mdtpdb:latest`. In CI (GitHub Actions) the network is normal, and the build runs
 with the standard `docker build`.
 
 ## 10. CI

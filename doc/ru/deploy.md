@@ -19,10 +19,10 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend.
 
 ```bash
 cd mdtpdb
-docker build -t mdtpdb:dev .
+docker build -t mdtpdb:latest .
 
 # полный набор тестов внутри контейнера
-docker run --rm mdtpdb:dev python -m pytest tests -q
+docker run --rm mdtpdb:latest python -m pytest tests -q
 ```
 
 `Dockerfile` ставит пакет из `pyproject.toml` (`pip install .`), поэтому
@@ -42,7 +42,7 @@ docker run -d --name mdtpdb \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
-  mdtpdb:dev
+  mdtpdb:latest
 ```
 
 Порты: `5432` — PostgreSQL wire, `8815` — Arrow Flight, `9090` — метрики
@@ -84,7 +84,7 @@ docker compose down
 Конфиг — `config/server.yaml` внутри образа. Для своего файла:
 
 ```bash
-docker run ... -v /srv/mdtpdb/server.yaml:/app/config/server.yaml:ro mdtpdb:dev
+docker run ... -v /srv/mdtpdb/server.yaml:/app/config/server.yaml:ro mdtpdb:latest
 ```
 
 Переменные разового bootstrap: `MDTPDB_USER`, `MDTPDB_PASSWORD`,
@@ -135,9 +135,9 @@ docker run ... -v /srv/mdtpdb/server.yaml:/app/config/server.yaml:ro mdtpdb:dev
 
 | Проверка | Результат |
 |---|---|
-| `docker build -t mdtpdb:dev .` | образ собран; riffq 0.4.1 собирается из sdist в Rust-стадии (~10 мин на 12 CPU) |
-| `docker run --rm mdtpdb:dev python -m pytest tests -q` | **232 passed** (3.9 s) |
-| `docker run --rm mdtpdb:dev id -u` | `10001` (non-root) |
+| `docker build -t mdtpdb:latest .` | образ собран; riffq 0.4.1 собирается из sdist в Rust-стадии (~10 мин на 12 CPU) |
+| `docker run --rm mdtpdb:latest python -m pytest tests -q` | **232 passed** (3.9 s) |
+| `docker run --rm mdtpdb:latest id -u` | `10001` (non-root) |
 | `docker compose up -d --no-build`, healthcheck | `healthy`, порты `55432`/`58815` доступны снаружи |
 | `docker compose exec mdtpdb python -m pytest tests -q` | **232 passed** (3.8 s, от `mdtpdb`) |
 | DBeaver-запрос `pg_namespace` + `pg_description` с `::REGCLASS` | 5 строк, ошибки DataFusion нет |
@@ -164,7 +164,7 @@ Linux-специфичных падений не обнаружено: `spawn`, 
 `--dns 8.8.8.8` всё работает. Поэтому `docker compose up --build` на этом
 хосте падал на шаге `pip install`; compose проверялся как
 `docker compose up -d --no-build` с non-root образом, собранным из уже
-готового `mdtpdb:dev`. В CI (GitHub Actions) сеть обычная, и сборка идёт
+готового `mdtpdb:latest`. В CI (GitHub Actions) сеть обычная, и сборка идёт
 штатным `docker build`.
 
 ## 10. CI

@@ -116,7 +116,7 @@ sqlglot с белым списком (`SELECT`, `UNION`, `SHOW`, `DESCRIBE`, `EX
 | `GRANT <role> TO <user>` | `GRANT analysts TO alice` | Только суперпользователь; членство в роли |
 | `REVOKE <role> FROM <user>` | `REVOKE analysts FROM alice` | Только суперпользователь; членство в роли |
 | `SELECT mdtpdb_alter_default_privileges(…)` | `SELECT mdtpdb_alter_default_privileges('GRANT','TABLES','SELECT','alice')` | Штатная команда прав по умолчанию, см. 2.3.1 |
-| `SELECT mdtpdb_import_duckdb('<путь>'[, '<база>'])` | `SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch')` | Только суперпользователь; импортирует таблицы DuckDB в новую parquet-базу; см. [import-duckdb.md](import-duckdb.md) |
+| `SELECT mdtpdb_import_duckdb('<путь>'[, '<база>'])` | `SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch')` | Только суперпользователь; импортирует таблицы DuckDB в новую parquet-базу; см. [загрузка данных](data-loading.md#импорт-базы-duckdb) |
 | `SELECT mdtpdb_query('<sql>')` | `SELECT * FROM mdtpdb_query('SELECT … ASOF JOIN …')` | Исполняет внутренний SQL в сессии в обход DataFusion; rewrite и права всё равно применяются, см. 2.3.2 |
 | Команды каталога | `CREATE DATABASE`, `GRANT`, … | См. 2.3 |
 
