@@ -127,3 +127,6 @@ DROP TABLE demo;
   без `AS SELECT` не поддерживается.
 - Загрузка данных из Python — в [`tools/flight_demo.py`](../../tools/flight_demo.py)
   и руководстве пользователя.
+- Отдельную базу DuckDB можно импортировать командой
+  `SELECT mdtpdb_import_duckdb('/path/file.duckdb', 'name');` (только
+  суперпользователь); см. [Импорт базы DuckDB](import-duckdb.md).

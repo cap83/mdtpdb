@@ -187,6 +187,26 @@ Watch the data volume separately with the host:
 df -h /var/lib/docker/volumes/mdtpdb-data/_data
 ```
 
+### Importing an existing DuckDB file
+
+A standalone `.duckdb` file can be imported into a new catalog database. The
+file must be visible to the server process (mount it read-only or copy it into
+the data volume), and only a superuser can run the import:
+
+```sql
+SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch');
+```
+
+The import creates `data/<name>`, copies all base tables from all user schemas
+to parquet, maps DuckDB `main` to MDTPDB `public`, and registers the tables in
+the catalog. Views, indexes, constraints and sequences are not imported. The
+target database is never overwritten; choose a new name for another import.
+
+The function returns `database`, `schemas`, `tables`, `rows`,
+`views_skipped` and `location`. Imported objects obey normal
+`GRANT`/`REVOKE` rules; no grants are created automatically unless default
+privileges apply. See [Import a DuckDB database](import-duckdb.md).
+
 ---
 
 ## 5. Privileges

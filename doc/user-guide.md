@@ -230,6 +230,25 @@ login, Arrow upload, Arrow/pandas queries, rerun with `--mode append` or
     --user admin --password secret --database demo
 ```
 
+### Importing a DuckDB database
+
+A standalone DuckDB file can be copied into a new MDTPDB database without a
+Flight client:
+
+```sql
+SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch');
+```
+
+The source file must be readable by the server process and the caller must be a
+superuser. All base tables from the file's user schemas are exported to
+parquet; DuckDB `main` becomes MDTPDB `public`. Views, indexes, constraints and
+sequences are not copied. The result row reports `database`, `schemas`,
+`tables`, `rows`, `views_skipped` and `location`.
+
+Existing database names are never overwritten. See
+[Import a DuckDB database](import-duckdb.md) for the full procedure, the
+official TPC-H example and security notes.
+
 ## 6. Queries
 
 ```sql

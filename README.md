@@ -75,6 +75,8 @@ MDTPDB adds a database layer around DuckDB:
   and resource limits;
 - **Arrow Flight `do_put`** as the ingestion path, plus catalog DDL and
   PostgreSQL-style privileges;
+- **DuckDB database import**: copy a standalone `.duckdb` file into a new
+  parquet-backed database with `mdtpdb_import_duckdb(...)`;
 - session lifecycle management: idle suspension, cancellation, monitoring and
   compaction.
 
@@ -195,6 +197,7 @@ Windows project virtual environment:
 - [Use cases (EN)](doc/use-cases.md) · [Сценарии использования (RU)](doc/ru/use-cases.md)
 - [Quick start (EN)](doc/quickstart.md) · [Quick start (RU)](doc/ru/quickstart.md)
 - [Data loading (EN)](doc/data-loading.md) — Flight, batches, parquet folders · [Загрузка данных (RU)](doc/ru/data-loading.md)
+- [DuckDB database import (EN)](doc/import-duckdb.md) · [Импорт базы DuckDB (RU)](doc/ru/import-duckdb.md)
 - [Administrator guide (EN)](doc/admin-guide.md) — deployment, backup, compaction, security · [Руководство администратора (RU)](doc/ru/admin-guide.md)
 - [Examples](examples/README.md) — runnable scripts
 - [User guide (EN)](doc/user-guide.md) · [User guide (RU)](doc/ru/user-guide.md)
