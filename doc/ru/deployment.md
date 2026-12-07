@@ -16,6 +16,7 @@ docker run -d --name mdtpdb \
   --shm-size=1g \
   -p 5432:5432 -p 8815:8815 -p 127.0.0.1:9090:9090 \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
   cap83/mdtpdb:latest
 ```
@@ -54,17 +55,37 @@ docker run ... \
 Переменные bootstrap: `MDTPDB_USER`, `MDTPDB_PASSWORD`, `MDTPDB_SUPERUSER`,
 `MDTPDB_DB_NAME`, `MDTPDB_DB_PATH`.
 
-### Docker Compose
+### Docker Compose с опубликованным образом
 
-```bash
-docker compose up -d
-docker compose logs -f mdtpdb
-docker compose down
+`docker-compose.yml` в репозитории — помощник для сборки из исходников
+(`build: .`, `image: mdtpdb:dev`). Для опубликованного контейнера используйте
+небольшой compose-файл с явным образом:
+
+```yaml
+services:
+  mdtpdb:
+    image: cap83/mdtpdb:latest
+    shm_size: "1gb"
+    ports:
+      - "55432:5432"
+      - "58815:8815"
+      - "127.0.0.1:9090:9090"
+    environment:
+      MDTPDB_USER: admin
+      MDTPDB_PASSWORD: secret
+    volumes:
+      - mdtpdb-data:/app/data
+volumes:
+  mdtpdb-data:
 ```
 
-Compose использует том `mdtpdb-data` и пробрасывает
-`55432`/`58815`/`9090`. `shm_size: "1gb"` обязателен для более чем одной
-одновременной сессии.
+```bash
+docker compose -f compose.yaml up -d
+docker compose -f compose.yaml logs -f mdtpdb
+docker compose -f compose.yaml down
+```
+
+`shm_size: "1gb"` обязателен для более чем одной одновременной сессии.
 
 ### Проверка контейнера
 

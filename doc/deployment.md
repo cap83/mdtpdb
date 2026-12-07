@@ -16,6 +16,7 @@ docker run -d --name mdtpdb \
   --shm-size=1g \
   -p 5432:5432 -p 8815:8815 -p 127.0.0.1:9090:9090 \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
   cap83/mdtpdb:latest
 ```
@@ -55,17 +56,37 @@ docker run ... \
 Bootstrap variables: `MDTPDB_USER`, `MDTPDB_PASSWORD`, `MDTPDB_SUPERUSER`,
 `MDTPDB_DB_NAME`, `MDTPDB_DB_PATH`.
 
-### Docker Compose
+### Docker Compose with the published image
 
-```bash
-docker compose up -d
-docker compose logs -f mdtpdb
-docker compose down
+The repository `docker-compose.yml` is a source-build helper (`build: .`,
+`image: mdtpdb:dev`). For a published container, use a small compose file
+that names the release image explicitly:
+
+```yaml
+services:
+  mdtpdb:
+    image: cap83/mdtpdb:latest
+    shm_size: "1gb"
+    ports:
+      - "55432:5432"
+      - "58815:8815"
+      - "127.0.0.1:9090:9090"
+    environment:
+      MDTPDB_USER: admin
+      MDTPDB_PASSWORD: secret
+    volumes:
+      - mdtpdb-data:/app/data
+volumes:
+  mdtpdb-data:
 ```
 
-The compose file uses the `mdtpdb-data` volume and maps
-`55432`/`58815`/`9090` on the host. `shm_size: "1gb"` is required for more
-than one concurrent session.
+```bash
+docker compose -f compose.yaml up -d
+docker compose -f compose.yaml logs -f mdtpdb
+docker compose -f compose.yaml down
+```
+
+`shm_size: "1gb"` is required for more than one concurrent session.
 
 ### Verify the running container
 

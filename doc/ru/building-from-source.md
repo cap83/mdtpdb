@@ -117,7 +117,7 @@ dist\installer\MDTPDB-AllUsers-Setup-0.1.10.exe
 
 Portable bundle — каталог `dist\mdtpdb`. Структура установщика, работа службы
 и подпись описаны в
-[`packaging/windows/README.md`](../../packaging/windows/README.md).
+`packaging/windows/README.md`.
 
 ## 4. CI
 
@@ -129,5 +129,5 @@ GitHub Actions (`.github/workflows/ci.yml`):
 - **SQL regression** — свежий контейнер и `tests/integration_sql`.
 
 SQL-регрессия описана в
-[`tests/integration_sql/README.md`](../../tests/integration_sql/README.md) и в
+`tests/integration_sql/README.md` и в
 главе архитектуры.

@@ -12,10 +12,10 @@ $env:MDTPDB_PASSWORD = "secret"
 .\.venv\Scripts\python.exe src\server.py
 ```
 
-Linux, Docker Compose:
+Linux, from a source checkout (Compose builds the local image):
 
 ```bash
-docker compose up -d
+docker compose up -d --build
 ```
 
 Or run the published image directly:

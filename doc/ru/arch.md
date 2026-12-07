@@ -2,15 +2,15 @@
 
 Metadata-Driven Tabular Platform, DuckDB Backend.
 
-> Снимок: 2026-12-04, ветка `main`, версия `0.0.5`, окружение Windows + Python 3.12.10.
+> Снимок: 2026-12-07, ветка `main`, версия `0.1.10`, окружение Windows + Python 3.12.10.
 > Документ описывает **целевую архитектуру** (видение) и то, **что уже
 > реализовано** из неё. Расхождения помечены явно.
 
 - Репозиторий: `https://github.com/cap83/mdtpdb`
-- Версия: `0.0.5`
+- Версия: `0.1.10`
 - Стадия: **ранняя разработка**, не для production
 - Окружение: `.venv`, Python 3.12.10, Windows
-- Тесты: `232 passed`
+- Тесты: `240 passed, 11 skipped`
 
 ---
 
@@ -795,7 +795,7 @@ privileges, комментарии, prepared statements и DuckDB-специфи
 Покрытие функций и операторов генерируется из `duckdb_functions()` скриптом
 `tools/build_function_coverage.py`: 2 948 перегрузок (945 имён), 35
 заблокированных имён, 1 190 простых scalar/aggregate сигнатур с `LIMIT 0` и
-матрица операторов. Подробнее — [`tests/integration_sql/README.md`](../../tests/integration_sql/README.md).
+матрица операторов. Подробнее — `tests/integration_sql/README.md`.
 
 Быстрый unit-набор остаётся отдельным: `240 passed, 11 skipped`; 11
 пропущенных — это интеграционный набор.

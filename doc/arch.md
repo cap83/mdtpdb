@@ -2,15 +2,15 @@
 
 Metadata-Driven Tabular Platform, DuckDB Backend.
 
-> Snapshot: 2026-12-04, branch `main`, version `0.0.5`, environment Windows + Python 3.12.10.
+> Snapshot: 2026-12-07, branch `main`, version `0.1.10`, environment Windows + Python 3.12.10.
 > The document describes the **target architecture** (vision) and **what is already
 > implemented** from it. Discrepancies are marked explicitly.
 
 - Repository: `https://github.com/cap83/mdtpdb`
-- Version: `0.0.5`
+- Version: `0.1.10`
 - Stage: **early development**, not for production
 - Environment: `.venv`, Python 3.12.10, Windows
-- Tests: `232 passed`
+- Tests: `240 passed, 11 skipped`
 
 ---
 
