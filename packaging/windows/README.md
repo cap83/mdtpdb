@@ -14,6 +14,20 @@ Two artifacts are produced:
 - **All-users installer** — `dist\installer\MDTPDB-AllUsers-Setup-<version>.exe`,
   Program Files + ProgramData + Windows service (administrator rights).
 
+## Required riffq patch
+
+The installer must be built with the MDTPDB-patched riffq wheel, not the
+official PyPI wheel. The patch adds query passthrough and routes
+`GRANT`/`REVOKE`/`DROP ROLE` to the MDTPDB host.
+
+```text
+packaging/riffq/riffq-passthrough.patch
+```
+
+Build and install the patched wheel before running the installer build; the
+full local/Windows procedure is in
+[Building from source](../../doc/building-from-source.md#2-local-python-environment).
+
 ## Build
 
 Requirements:

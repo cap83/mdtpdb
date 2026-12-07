@@ -12,9 +12,14 @@ docker build -t mdtpdb:latest .
 ```
 
 The Dockerfile installs the package from `pyproject.toml` and pins all Python
-dependencies in one place. On Linux, riffq 0.4.1 has no cp312 wheel, so the
-image builds it from the patched sdist in a separate Rust stage; the first
-build therefore needs network access and several minutes.
+dependencies. It builds riffq 0.4.1 from the sdist and applies
+`packaging/riffq/riffq-passthrough.patch` in a separate Rust stage. That patch
+is required: it adds query passthrough and routes `GRANT`/`REVOKE`/`DROP ROLE`
+statements to the MDTPDB host instead of DataFusion. Do not replace the resulting
+image layer with the official riffq wheel.
+
+The first build needs network access and several minutes for the Rust
+compilation.
 
 Run the test suite inside the built image:
 
@@ -22,17 +27,51 @@ Run the test suite inside the built image:
 docker run --rm mdtpdb:latest python -m pytest tests -q
 ```
 
-The image runs as the unprivileged user `mdtpdb` (uid/gid `10001`); the data
-and test directories belong to that user.
+The image runs as the unprivileged user `mdtpdb` (uid/gid `10001`).
 
 ## 2. Local Python environment
 
-Requirements: Python 3.12 and the project dependencies.
+Requirements:
+
+- Python 3.12;
+- Rust stable for building the patched riffq wheel;
+- on Windows, Visual Studio Build Tools (MSVC);
+- `patch` (on Windows, use the `patch.exe` from Git for Windows) or Git Bash.
+
+Install the project first:
 
 ```bash
 python -m venv .venv
 .venv/Scripts/python.exe -m pip install .   # Windows
 # .venv/bin/python -m pip install .         # Linux/macOS
+```
+
+`pip install .` installs the official `riffq==0.4.1`, which does **not** contain
+the MDTPDB passthrough patch. Build and force-install the patched wheel:
+
+```bash
+mkdir -p .build/riffq
+python -m pip download riffq==0.4.1 --no-deps --no-binary=:all: -d .build/riffq
+tar -xzf .build/riffq/riffq-0.4.1.tar.gz -C .build/riffq
+cd .build/riffq/riffq-0.4.1
+patch -p1 < ../../../packaging/riffq/riffq-passthrough.patch
+python -m pip wheel . --no-deps -w ../../../dist/wheels
+cd ../../..
+python -m pip install --force-reinstall --no-deps dist/wheels/riffq-0.4.1-*.whl
+```
+
+On Windows, use PowerShell/Git Bash equivalents and a Developer Command Prompt
+so `link.exe` and the MSVC headers are available. The patched wheel must be
+installed after `pip install .`; otherwise the official wheel remains active.
+
+Without this patch, standard role commands such as `GRANT analysts TO alice`
+and `DROP ROLE analysts` are parsed by DataFusion and fail, and some passthrough
+paths (including trailing-comment routing) are unavailable.
+
+Verify the patched module path:
+
+```bash
+python -c "import riffq; print(riffq.__file__)"
 ```
 
 Start the server from the source tree:
@@ -57,6 +96,8 @@ Run the unit tests:
 Prerequisites:
 
 - Python 3.12 with project dependencies and `pyinstaller`;
+- **patched riffq installed** in the active venv (section 2);
+- Visual Studio Build Tools / Rust were needed to build that wheel;
 - Inno Setup 6 (`ISCC.exe`);
 - NSSM (`packaging\windows\nssm.exe`) for the all-users service installer.
 
@@ -83,8 +124,8 @@ behavior and signing notes are in
 GitHub Actions (`.github/workflows/ci.yml`):
 
 - **tests** — Python 3.12, `pip install .`, unit pytest;
-- **docker** — image build, non-root check, unit tests inside the image,
-  server startup and smoke test;
+- **docker** — image build with the patched riffq stage, non-root check, unit
+  tests inside the image, server startup and smoke test;
 - **SQL regression** — fresh container and `tests/integration_sql`.
 
 The SQL regression suite is documented in

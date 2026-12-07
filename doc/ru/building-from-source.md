@@ -11,29 +11,67 @@ cd mdtpdb
 docker build -t mdtpdb:latest .
 ```
 
-Dockerfile ставит пакет из `pyproject.toml`, все Python-зависимости
-фиксируются в одном месте. На Linux для riffq 0.4.1 нет cp312-wheel, поэтому
-образ собирает его из пропатченного sdist в отдельной Rust-стадии; первая
-сборка требует сети и занимает несколько минут.
+Dockerfile ставит пакет из `pyproject.toml` и фиксирует Python-зависимости.
+riffq 0.4.1 собирается из sdist с патчем
+`packaging/riffq/riffq-passthrough.patch` в отдельной Rust-стадии. Патч
+обязателен: он добавляет query passthrough и направляет `GRANT`/`REVOKE`/
+`DROP ROLE` в хост MDTPDB вместо DataFusion. Не заменяйте этот слой официальным
+wheel-пакетом riffq.
 
-Тесты внутри собранного образа:
+Первая сборка требует сети и нескольких минут на компиляцию Rust.
+
+Тесты внутри образа:
 
 ```bash
 docker run --rm mdtpdb:latest python -m pytest tests -q
 ```
 
 Образ работает от непривилегированного пользователя `mdtpdb`
-(uid/gid `10001`); каталоги данных и тестов принадлежат ему.
+(uid/gid `10001`).
 
 ## 2. Локальное Python-окружение
 
-Требования: Python 3.12 и зависимости проекта.
+Требования:
+
+- Python 3.12;
+- Rust stable для сборки патченного wheel riffq;
+- в Windows — Visual Studio Build Tools (MSVC);
+- `patch` (в Windows — `patch.exe` из Git for Windows) или Git Bash.
+
+Сначала установите проект:
 
 ```bash
 python -m venv .venv
 .venv/Scripts/python.exe -m pip install .   # Windows
 # .venv/bin/python -m pip install .         # Linux/macOS
 ```
+
+`pip install .` ставит официальный `riffq==0.4.1`, в котором **нет**
+passthrough-патча MDTPDB. Соберите и принудительно установите патченный wheel:
+
+```bash
+mkdir -p .build/riffq
+python -m pip download riffq==0.4.1 --no-deps --no-binary=:all: -d .build/riffq
+tar -xzf .build/riffq/riffq-0.4.1.tar.gz -C .build/riffq
+cd .build/riffq/riffq-0.4.1
+patch -p1 < ../../../packaging/riffq/riffq-passthrough.patch
+python -m pip wheel . --no-deps -w ../../../dist/wheels
+cd ../../..
+python -m pip install --force-reinstall --no-deps dist/wheels/riffq-0.4.1-*.whl
+```
+
+В Windows используйте PowerShell/Git Bash и Developer Command Prompt, чтобы
+`link.exe` и заголовки MSVC были доступны. Патченный wheel нужно ставить после
+`pip install .`, иначе останется официальный wheel. В PowerShell передайте
+точное имя файла из `dist/wheels` вместо `*.whl`, если оболочка не раскрывает
+маску.
+
+Без патча стандартные команды ролей (`GRANT analysts TO alice`,
+`DROP ROLE analysts`) разбирает DataFusion, и они падают; часть passthrough-
+маршрутов, включая комментарии в конце SQL, тоже недоступна.
+
+Проверьте, что после запуска сервера команды ролей работают; ошибка парсера
+DataFusion означает, что патченный wheel не установлен.
 
 Запуск сервера из исходников:
 
@@ -58,6 +96,8 @@ Unit-тесты:
 Требования:
 
 - Python 3.12 с зависимостями проекта и `pyinstaller`;
+- **патченный riffq установлен в активном venv** (раздел 2);
+- Visual Studio Build Tools / Rust нужны были для сборки wheel;
 - Inno Setup 6 (`ISCC.exe`);
 - NSSM (`packaging\windows\nssm.exe`) для all-users установщика службы.
 
@@ -84,8 +124,8 @@ Portable bundle — каталог `dist\mdtpdb`. Структура устан�
 GitHub Actions (`.github/workflows/ci.yml`):
 
 - **tests** — Python 3.12, `pip install .`, unit pytest;
-- **docker** — сборка образа, проверка non-root, unit-тесты внутри образа,
-  запуск сервера и smoke-тест;
+- **docker** — сборка с патченной Rust-стадией riffq, проверка non-root,
+  unit-тесты внутри образа, запуск сервера и smoke-тест;
 - **SQL regression** — свежий контейнер и `tests/integration_sql`.
 
 SQL-регрессия описана в
