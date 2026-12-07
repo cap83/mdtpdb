@@ -107,6 +107,22 @@ SELECT * FROM mdtpdb.default_privileges;
 Значения прав: `SELECT`, `INSERT`, `CREATE`, `DELETE`, `CONNECT`, `ALL`.
 Право на базу/схему действует на вложенные объекты.
 
+## Роли
+
+Роли без входа группируют права; назначает их суперпользователь:
+
+```sql
+CREATE ROLE analysts;
+GRANT analysts TO alice;
+GRANT SELECT ON TABLE demo.public.sales TO analysts;
+REVOKE analysts FROM alice;
+DROP ROLE analysts;
+```
+
+Членство наследуется пользователем. `mdtpdb.roles`, `mdtpdb.privileges` и
+`mdtpdb.default_privileges` показывают роли и гранты (только суперпользователь).
+Подробнее — [Роли](roles.md).
+
 ## Ресурсы и сессии
 
 ```sql

@@ -175,6 +175,48 @@ _ALTER_USER = re.compile(
     re.IGNORECASE,
 )
 
+_ROLE_IDENT = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_.-]*)'
+_CREATE_ROLE = re.compile(
+    rf"^\s*create\s+role\s+(?P<role>{_ROLE_IDENT})\s*;?\s*$",
+    re.IGNORECASE,
+)
+_DROP_ROLE = re.compile(
+    rf"^\s*drop\s+role\s+(?P<if_exists>if\s+exists\s+)?"
+    rf"(?P<role>{_ROLE_IDENT})\s*;?\s*$",
+    re.IGNORECASE,
+)
+_ROLE_MEMBERSHIP = re.compile(
+    rf"^\s*(?P<action>grant|revoke)\s+(?P<role>{_ROLE_IDENT})\s+"
+    rf"(?P<direction>to|from)\s+(?P<user>{_ROLE_IDENT})\s*;?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _role_command(sql: str) -> dict | None:
+    """Parse CREATE/DROP ROLE and GRANT/REVOKE role membership."""
+    sql = _strip_sql_comments(sql).strip()
+    match = _CREATE_ROLE.match(sql)
+    if match is not None:
+        return {
+            "kind": "create",
+            "role": match.group("role").strip('"'),
+        }
+    match = _DROP_ROLE.match(sql)
+    if match is not None:
+        return {
+            "kind": "drop",
+            "role": match.group("role").strip('"'),
+            "if_exists": bool(match.group("if_exists")),
+        }
+    match = _ROLE_MEMBERSHIP.match(sql)
+    if match is not None:
+        return {
+            "kind": match.group("action").lower(),
+            "role": match.group("role").strip('"'),
+            "user": match.group("user").strip('"'),
+        }
+    return None
+
 
 def _user_command(sql: str) -> dict | None:
     """Parse CREATE USER / ALTER USER ... PASSWORD statements."""
@@ -517,6 +559,26 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             )
             return
 
+        role_command = _role_command(sql)
+        if role_command is not None:
+            if kwargs.get("do_describe"):
+                self.send_reader(
+                    self._arrow_reader(
+                        pa.table(
+                            {
+                                "command": pa.array([], type=pa.string()),
+                                "role": pa.array([], type=pa.string()),
+                                "user": pa.array([], type=pa.string()),
+                                "result": pa.array([], type=pa.string()),
+                            }
+                        )
+                    ),
+                    callback,
+                )
+                return
+            self._handle_role_command(role_command, callback)
+            return
+
         # DBeaver may send a trailing `-- comment` as its own extended-protocol
         # statement. PostgreSQL treats that as an empty query, not as a syntax
         # error, so answer with an empty result.
@@ -635,6 +697,10 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         if is_system_query(sql):
             try:
                 table = self.server.system_query(sql, self.user)
+            except RewriteError as exc:
+                self.server.record_error()
+                callback(("ERROR", exc.code, str(exc)), is_error=True)
+                return
             except Exception as exc:
                 self.server.record_error()
                 code, message = _split_sqlstate(_first_line(exc))
@@ -739,7 +805,12 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                 return
 
             if is_system_query(sql):
-                table = self.server.system_query(sql, self.user)
+                try:
+                    table = self.server.system_query(sql, self.user)
+                except RewriteError as exc:
+                    self.server.record_error()
+                    callback(("ERROR", exc.code, str(exc)), is_error=True)
+                    return
                 self.send_reader(self._arrow_reader(table), callback)
                 return
 
@@ -1052,6 +1123,82 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                 "grantees": [", ".join(command.grantees)],
             }
         )
+        self.send_reader(self._arrow_reader(table), callback)
+
+    def _handle_role_command(self, command: dict, callback) -> None:
+        try:
+            if command["kind"] == "create":
+                result = self.server.catalog.create_role(
+                    command["role"], user=self.user
+                )
+                table = pa.table(
+                    {
+                        "command": ["CREATE ROLE"],
+                        "role": [result["role"]],
+                        "user": [None],
+                        "result": ["created"],
+                    }
+                )
+            elif command["kind"] == "drop":
+                result = self.server.catalog.drop_role(
+                    command["role"],
+                    if_exists=bool(command.get("if_exists")),
+                    user=self.user,
+                )
+                table = pa.table(
+                    {
+                        "command": ["DROP ROLE"],
+                        "role": [result["role"]],
+                        "user": [None],
+                        "result": [
+                            "dropped" if result["dropped"] else "not_found"
+                        ],
+                    }
+                )
+            elif command["kind"] == "grant":
+                result = self.server.catalog.grant_role(
+                    command["role"], command["user"], user=self.user
+                )
+                table = pa.table(
+                    {
+                        "command": ["GRANT ROLE"],
+                        "role": [result["role"]],
+                        "user": [result["user"]],
+                        "result": ["granted"],
+                    }
+                )
+            else:
+                result = self.server.catalog.revoke_role(
+                    command["role"], command["user"], user=self.user
+                )
+                table = pa.table(
+                    {
+                        "command": ["REVOKE ROLE"],
+                        "role": [result["role"]],
+                        "user": [result["user"]],
+                        "result": [
+                            "revoked" if result["revoked"] else "not_member"
+                        ],
+                    }
+                )
+        except CatalogError as exc:
+            self.server.record_error()
+            message = str(exc)
+            if "permission denied" in message.lower():
+                code = "42501"
+            elif "already exists" in message.lower():
+                code = "42710"
+            elif "does not exist" in message.lower():
+                code = "42704"
+            else:
+                code = "XX000"
+            callback(("ERROR", code, message), is_error=True)
+            return
+        except Exception as exc:
+            self.server.record_error()
+            callback(("ERROR", "XX000", str(exc)), is_error=True)
+            return
+
         self.send_reader(self._arrow_reader(table), callback)
 
     def _handle_user_command(self, command: dict, callback) -> None:

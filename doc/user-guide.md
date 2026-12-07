@@ -327,6 +327,20 @@ everything inside.
 - `do_put` → `INSERT`/`CREATE`; `DROP` → `DELETE`; `CREATE VIEW` → `CREATE`;
   manual compaction → superuser only.
 
+### Roles
+
+Non-login roles group privileges. A superuser creates roles and assigns them:
+
+```sql
+CREATE ROLE analysts;
+GRANT analysts TO alice;
+GRANT SELECT ON TABLE demo.public.sales TO analysts;
+```
+
+A member inherits all privileges of every assigned role. Revoke with
+`REVOKE analysts FROM alice`; `DROP ROLE analysts` removes the role, its
+memberships and its grants. See [Roles](roles.md).
+
 ### Default privileges
 
 The supported command is the function `mdtpdb_alter_default_privileges`. It

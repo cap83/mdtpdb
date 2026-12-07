@@ -196,6 +196,13 @@ DEFAULT_PRIVILEGES_SCHEMA = pa.schema(
     ]
 )
 
+ROLES_SCHEMA = pa.schema(
+    [
+        ("role_name", pa.string()),
+        ("member_name", pa.string()),
+    ]
+)
+
 COMPACTION_STATUS_SCHEMA = pa.schema(
     [
         ("enabled", pa.bool_()),
@@ -307,6 +314,7 @@ SYSTEM_TABLES = frozenset(
         "system_metrics",
         "privileges",
         "default_privileges",
+        "roles",
         "compaction_status",
         "compaction_tables",
         "compaction_runs",
@@ -379,6 +387,10 @@ def default_privileges_table(rows: list[dict]) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=DEFAULT_PRIVILEGES_SCHEMA)
 
 
+def roles_table(rows: list[dict]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=ROLES_SCHEMA)
+
+
 def compaction_status_table(rows: list[dict]) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=COMPACTION_STATUS_SCHEMA)
 
@@ -425,6 +437,7 @@ def execute_system_query(
     system_metric_rows: list[dict] | None = None,
     privilege_rows: list[dict] | None = None,
     default_privilege_rows: list[dict] | None = None,
+    role_rows: list[dict] | None = None,
     compaction_status_rows: list[dict] | None = None,
     compaction_table_rows: list[dict] | None = None,
     compaction_run_rows: list[dict] | None = None,
@@ -457,6 +470,10 @@ def execute_system_query(
         connection.register(
             "sys_default_privileges",
             default_privileges_table(default_privilege_rows or []),
+        )
+        connection.register(
+            "sys_roles",
+            roles_table(role_rows or []),
         )
         connection.register(
             "sys_compaction_status",
@@ -518,6 +535,10 @@ def execute_system_query(
         connection.execute(
             "CREATE OR REPLACE VIEW mdtpdb.default_privileges "
             "AS SELECT * FROM sys_default_privileges"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdtpdb.roles "
+            "AS SELECT * FROM sys_roles"
         )
         connection.execute(
             "CREATE OR REPLACE VIEW mdtpdb.compaction_status "

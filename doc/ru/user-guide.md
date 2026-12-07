@@ -322,6 +322,20 @@ DataFusion разбирает только внешний `SELECT mdtpdb_query(.
 - `do_put` → `INSERT`/`CREATE`; `DROP` → `DELETE`; `CREATE VIEW` → `CREATE`;
   ручная компактизация → суперпользователь.
 
+### Роли
+
+Роли без входа группируют права. Суперпользователь создаёт роли и назначает их:
+
+```sql
+CREATE ROLE analysts;
+GRANT analysts TO alice;
+GRANT SELECT ON TABLE demo.public.sales TO analysts;
+```
+
+Участник наследует все права всех назначенных ролей. Отзыв:
+`REVOKE analysts FROM alice`; `DROP ROLE analysts` удаляет роль, её членства и
+гранты. Подробнее — [Роли](roles.md).
+
 ### Права по умолчанию
 
 Штатная команда — функция `mdtpdb_alter_default_privileges`. Она задаёт

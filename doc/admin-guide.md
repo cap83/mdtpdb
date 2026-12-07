@@ -229,6 +229,22 @@ SELECT * FROM mdtpdb.privileges ORDER BY grantee, database_name, object_name;
 SELECT * FROM mdtpdb.default_privileges;
 ```
 
+### Roles
+
+Non-login roles group privileges and are assigned to users by a superuser:
+
+```sql
+CREATE ROLE analysts;
+GRANT analysts TO alice;
+GRANT SELECT ON TABLE demo.public.sales TO analysts;
+REVOKE analysts FROM alice;
+DROP ROLE analysts;
+```
+
+Role membership is inherited by the user. `mdtpdb.roles`, `mdtpdb.privileges`
+and `mdtpdb.default_privileges` show role assignments and grants
+(superuser-only). See [Roles](roles.md).
+
 Default privileges for future objects:
 
 ```sql

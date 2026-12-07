@@ -5,6 +5,8 @@ from mdtpdb.catalog.metadata import (
     DatabaseMetadata,
     GrantMetadata,
     Metadata,
+    RoleMetadata,
+    RoleUserMetadata,
     SchemaMetadata,
     TableMetadata,
     UserMetadata,
@@ -454,3 +456,32 @@ def test_legacy_location_is_built_from_database():
     )
 
     assert "c:/data/db/public/legacy" in sql.lower()
+
+
+def test_role_grant_is_inherited_by_member():
+    md, db, schema, orders, _ = build_metadata()
+    alice = UserMetadata(name="alice")
+    role = RoleMetadata(name="analysts")
+    GrantMetadata(
+        subject_oid=role.oid,
+        object_kind="table",
+        object_oid=orders.oid,
+        privilege="SELECT",
+    )
+
+    with pytest.raises(RewriteError) as exc:
+        rewritten(
+            "select * from orders",
+            md,
+            context=SessionContext(user="alice", database="db"),
+        )
+    assert exc.value.code == "42501"
+
+    RoleUserMetadata(user_id=alice.id, role_id=role.id)
+
+    sql = rewritten(
+        "select * from orders",
+        md,
+        context=SessionContext(user="alice", database="db"),
+    )
+    assert "read_parquet('c:/data/orders')" in sql.lower()

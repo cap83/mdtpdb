@@ -111,6 +111,10 @@ sqlglot с белым списком (`SELECT`, `UNION`, `SHOW`, `DESCRIBE`, `EX
 | `SET` | `SET threads = 2`, `SET mdtpdb_memory_limit = '2GB'` | Применяется к DuckDB сессии; `SET mdtpdb_*` обрабатывает сервер (5.1) |
 | `PRAGMA` | `PRAGMA version` | Только про DuckDB-сессию, не про каталог MDTPDB (5.1) |
 | `SHOW DATABASES` / `SHOW SCHEMAS` / `SHOW TABLES` | `SHOW TABLES` | Команды каталога, см. 2.3 |
+| `CREATE ROLE <name>` | `CREATE ROLE analysts` | Только суперпользователь; роль без входа |
+| `DROP ROLE [IF EXISTS] <name>` | `DROP ROLE analysts` | Только суперпользователь; удаляет членства и гранты |
+| `GRANT <role> TO <user>` | `GRANT analysts TO alice` | Только суперпользователь; членство в роли |
+| `REVOKE <role> FROM <user>` | `REVOKE analysts FROM alice` | Только суперпользователь; членство в роли |
 | `SELECT mdtpdb_alter_default_privileges(…)` | `SELECT mdtpdb_alter_default_privileges('GRANT','TABLES','SELECT','alice')` | Штатная команда прав по умолчанию, см. 2.3.1 |
 | `SELECT mdtpdb_import_duckdb('<путь>'[, '<база>'])` | `SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch')` | Только суперпользователь; импортирует таблицы DuckDB в новую parquet-базу; см. [import-duckdb.md](import-duckdb.md) |
 | `SELECT mdtpdb_query('<sql>')` | `SELECT * FROM mdtpdb_query('SELECT … ASOF JOIN …')` | Исполняет внутренний SQL в сессии в обход DataFusion; rewrite и права всё равно применяются, см. 2.3.2 |

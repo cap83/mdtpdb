@@ -38,6 +38,8 @@ from mdtpdb.catalog.metadata import (
     GrantMetadata,
     Metadata,
     MetadataObject,
+    RoleMetadata,
+    RoleUserMetadata,
     SchemaMetadata,
     TableMetadata,
     UserMetadata,
@@ -472,21 +474,16 @@ class CatalogService:
         db, schema, target, object_kind = self._grant_target(command, database_hint)
 
         catalog = MetadataObject.catalog
-        user = next(
-            (
-                candidate
-                for candidate in catalog.get_all(UserMetadata)
-                if candidate.name.lower() == command.user.lower()
-            ),
-            None,
-        )
-        if user is None:
-            raise CatalogError(f"user '{command.user}' does not exist")
+        subject = self._grantee(command.user)
+        if subject is None:
+            raise CatalogError(
+                f"user or role '{command.user}' does not exist"
+            )
 
         existing = {
             (grant.object_oid, grant.privilege.upper())
             for grant in catalog.get_all(GrantMetadata)
-            if grant.subject_oid == user.oid
+            if grant.subject_oid == subject.oid
         }
 
         # CONNECT on the database grants the right to request more resources.
@@ -497,7 +494,7 @@ class CatalogService:
             remove_all = "ALL" in names
             removed = 0
             for grant in list(catalog.get_all(GrantMetadata)):
-                if grant.subject_oid != user.oid:
+                if grant.subject_oid != subject.oid:
                     continue
                 if grant.object_oid != target.oid:
                     continue
@@ -520,7 +517,7 @@ class CatalogService:
             if (target.oid, name) in existing:
                 continue
             GrantMetadata(
-                subject_oid=user.oid,
+                subject_oid=subject.oid,
                 object_kind=object_kind,
                 object_oid=target.oid,
                 privilege=name,
@@ -528,6 +525,117 @@ class CatalogService:
 
         self._persist()
         return None
+
+    def _role(self, name: str | None):
+        if not name:
+            return None
+        return next(
+            (
+                role
+                for role in MetadataObject.catalog.get_all(RoleMetadata)
+                if role.name.lower() == name.lower()
+            ),
+            None,
+        )
+
+    def _grantee(self, name: str | None):
+        user = self._user(name)
+        if user is not None:
+            return user
+        return self._role(name)
+
+    @staticmethod
+    def _role_name(name: str) -> str:
+        name = (name or "").strip()
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]{0,63}", name):
+            raise CatalogError(
+                "role name must start with a letter or underscore and "
+                "contain only letters, digits, '_', '.' or '-'"
+            )
+        return name
+
+    def create_role(self, name: str, user: str | None = None) -> dict:
+        self._require_superuser(user, "CREATE ROLE")
+        name = self._role_name(name)
+        if self._user(name) is not None or self._role(name) is not None:
+            raise CatalogError(f"role or user '{name}' already exists")
+        RoleMetadata(name=name)
+        self._persist()
+        return {"role": name, "created": True}
+
+    def drop_role(
+        self,
+        name: str,
+        if_exists: bool = False,
+        user: str | None = None,
+    ) -> dict:
+        self._require_superuser(user, "DROP ROLE")
+        role = self._role(name)
+        if role is None:
+            if if_exists:
+                return {"role": name, "dropped": False}
+            raise CatalogError(f"role '{name}' does not exist")
+
+        catalog = MetadataObject.catalog
+        for membership in list(catalog.get_all(RoleUserMetadata)):
+            if membership.role_id == role.id:
+                self.repository.delete_object(RoleUserMetadata, membership.id)
+        for grant in list(catalog.get_all(GrantMetadata)):
+            if grant.subject_oid == role.oid:
+                self.repository.delete_object(GrantMetadata, grant.id)
+        self.repository.delete_object(RoleMetadata, role.id)
+        self.repository.load()
+        self.publish()
+        return {"role": name, "dropped": True}
+
+    def grant_role(
+        self,
+        role_name: str,
+        user_name: str,
+        user: str | None = None,
+    ) -> dict:
+        self._require_superuser(user, "GRANT ROLE")
+        role = self._role(role_name)
+        member = self._user(user_name)
+        if role is None:
+            raise CatalogError(f"role '{role_name}' does not exist")
+        if member is None:
+            raise CatalogError(f"user '{user_name}' does not exist")
+        for membership in MetadataObject.catalog.get_all(RoleUserMetadata):
+            if membership.role_id == role.id and membership.user_id == member.id:
+                return {"role": role.name, "user": member.name, "granted": True}
+        RoleUserMetadata(user_id=member.id, role_id=role.id)
+        self._persist()
+        return {"role": role.name, "user": member.name, "granted": True}
+
+    def revoke_role(
+        self,
+        role_name: str,
+        user_name: str,
+        user: str | None = None,
+    ) -> dict:
+        self._require_superuser(user, "REVOKE ROLE")
+        role = self._role(role_name)
+        member = self._user(user_name)
+        if role is None:
+            raise CatalogError(f"role '{role_name}' does not exist")
+        if member is None:
+            raise CatalogError(f"user '{user_name}' does not exist")
+        removed = 0
+        for membership in list(
+            MetadataObject.catalog.get_all(RoleUserMetadata)
+        ):
+            if membership.role_id == role.id and membership.user_id == member.id:
+                self.repository.delete_object(RoleUserMetadata, membership.id)
+                removed += 1
+        if removed:
+            self.repository.load()
+            self.publish()
+        return {
+            "role": role.name,
+            "user": member.name,
+            "revoked": bool(removed),
+        }
 
     def _user(self, name: str | None):
         if not name:
@@ -578,9 +686,11 @@ class CatalogService:
 
         grantees = []
         for name in command.grantees:
-            grantee = self._user(name)
+            grantee = self._grantee(name)
             if grantee is None:
-                raise CatalogError(f"user '{name}' does not exist")
+                raise CatalogError(
+                    f"user or role '{name}' does not exist"
+                )
             grantees.append(grantee)
 
         if command.schemas:

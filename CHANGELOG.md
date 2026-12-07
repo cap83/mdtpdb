@@ -7,6 +7,9 @@ Notable changes in each released version. The same notes are published on the
 
 ### Added
 
+- PostgreSQL-style non-login roles: `CREATE ROLE`, `DROP ROLE`,
+  `GRANT <role> TO <user>`, `REVOKE <role> FROM <user>`. Users inherit grants
+  assigned to their roles; `mdtpdb.roles` lists memberships.
 - `SELECT mdtpdb_import_duckdb('<path>'[, '<database>'])` imports a DuckDB
   database file into a new parquet-backed catalog database. All base tables
   from all user schemas are copied; `main` maps to `public`; views are counted

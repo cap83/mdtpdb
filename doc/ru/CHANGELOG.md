@@ -7,6 +7,10 @@
 
 ### Добавлено
 
+- Роли PostgreSQL-стиля без входа: `CREATE ROLE`, `DROP ROLE`,
+  `GRANT <role> TO <user>`, `REVOKE <role> FROM <user>`. Пользователи
+  наследуют гранты назначенных ролей; `mdtpdb.roles` показывает членства.
+
 - `SELECT mdtpdb_import_duckdb('<путь>'[, '<база>'])` импортирует файл базы
   DuckDB в новую parquet-базу каталога. Копируются все обычные таблицы из
   пользовательских схем; `main` становится `public`; view пропускаются с

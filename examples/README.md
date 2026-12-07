@@ -71,6 +71,14 @@ SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch');
 Reconnect with `database=tpch` and query `customer`, `lineitem`, etc. See
 [import-duckdb.md](../doc/import-duckdb.md) for details.
 
+## Roles
+
+| File | What it shows |
+|---|---|
+| `roles.sql` | create roles, assign users and grant inherited privileges |
+
+See [roles.md](../doc/roles.md) for behavior and restrictions.
+
 ## Parquet folder
 
 1. Generate a small Hive-partitioned folder:

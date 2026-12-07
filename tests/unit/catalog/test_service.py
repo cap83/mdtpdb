@@ -24,6 +24,8 @@ from mdtpdb.catalog.metadata import (
     GrantMetadata,
     Metadata,
     MetadataObject,
+    RoleMetadata,
+    RoleUserMetadata,
     UserMetadata,
 )
 from mdtpdb.catalog.service import CatalogError, CatalogService
@@ -642,3 +644,38 @@ def test_import_duckdb_file(catalog, workdir):
     assert Metadata.get().get_table("imported", "sales", "orders") is not None
     assert Metadata.get().get_table("imported", "public", "events") is not None
     assert Metadata.get().get_database("imported") is not None
+
+
+def test_role_lifecycle_and_role_grants(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    folder = make_parquet(workdir)
+    service.execute(RegisterTable(parts=["orders"], location=str(folder)))
+    admin = UserMetadata(name="admin", is_superuser=True)
+    alice = UserMetadata(name="alice")
+
+    service.create_role("analysts", user="admin")
+    service.grant_role("analysts", "alice", user="admin")
+    assert any(
+        m.user_id == alice.id
+        for m in MetadataObject.catalog.get_all(RoleUserMetadata)
+    )
+
+    service.execute(
+        Grant(parts=["orders"], user="analysts", privileges=["SELECT"]),
+        user="admin",
+    )
+    role = next(
+        r for r in MetadataObject.catalog.get_all(RoleMetadata)
+        if r.name == "analysts"
+    )
+    assert any(
+        g.subject_oid == role.oid and g.privilege == "SELECT"
+        for g in MetadataObject.catalog.get_all(GrantMetadata)
+    )
+
+    service.revoke_role("analysts", "alice", user="admin")
+    assert not MetadataObject.catalog.get_all(RoleUserMetadata)
+    service.drop_role("analysts", user="admin")
+    assert not MetadataObject.catalog.get_all(RoleMetadata)
+    assert not MetadataObject.catalog.get_all(GrantMetadata)

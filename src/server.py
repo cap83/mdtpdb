@@ -50,6 +50,7 @@ from mdtpdb.core.host_metrics import HostMetricsSampler
 from mdtpdb.core.system_views import (
     default_privilege_rows,
     privilege_rows,
+    role_rows,
     storage_rows,
 )
 from mdtpdb.core.compaction_views import (
@@ -884,6 +885,7 @@ class MdtpServer:
             "system_metrics",
             "privileges",
             "default_privileges",
+            "roles",
             "compaction_status",
             "compaction_tables",
             "compaction_runs",
@@ -951,6 +953,9 @@ class MdtpServer:
                 default_privilege_rows(self.metadata)
                 if "default_privileges" in referenced
                 else []
+            ),
+            role_rows=(
+                role_rows(self.metadata) if "roles" in referenced else []
             ),
             compaction_status_rows=compaction_status_rows,
             compaction_table_rows=compaction_tables_data,

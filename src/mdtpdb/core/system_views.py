@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pyarrow as pa
+
 from mdtpdb.catalog.metadata import (
     DatabaseMetadata,
     DefaultPrivilegeMetadata,
@@ -177,6 +179,34 @@ def privilege_rows(metadata: Metadata) -> list[dict]:
                 "grantable": bool(grant.grantable),
             }
         )
+    return rows
+
+
+ROLES_SCHEMA = pa.schema(
+    [
+        ("role_name", pa.string()),
+        ("member_name", pa.string()),
+    ]
+)
+
+
+def role_rows(metadata: Metadata) -> list[dict]:
+    rows = []
+    for role in metadata.roles:
+        members = [
+            user
+            for user in metadata.users
+            if any(
+                m.role_id == role.id and m.user_id == user.id
+                for m in metadata.role_users
+            )
+        ]
+        if not members:
+            rows.append({"role_name": role.name, "member_name": None})
+        for member in members:
+            rows.append(
+                {"role_name": role.name, "member_name": member.name}
+            )
     return rows
 
 

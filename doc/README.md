@@ -6,6 +6,7 @@
 - [Quick start](quickstart.md) — start, connect, INSERT/SELECT, make a table permanent;
 - [Data loading](data-loading.md) — Flight ingestion, batches, parquet folders ([RU](ru/data-loading.md));
 - [DuckDB database import](import-duckdb.md) — import a `.duckdb` file into a new database ([RU](ru/import-duckdb.md));
+- [Roles](roles.md) — PostgreSQL-style role membership and inherited privileges ([RU](ru/roles.md));
 - [User guide](user-guide.md) — connection, SQL, catalog, data loading, permissions, sessions;
 - [Administrator guide](admin-guide.md) — deployment, users, limits, backup, TLS, compaction, upgrades ([RU](ru/admin-guide.md));
 - [Architecture](arch.md) — catalog, sessions, rewriting, storage, roadmap;

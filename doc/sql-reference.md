@@ -112,6 +112,10 @@ parses `CREATE`/`DROP`/DML. Everything else is rejected with SQLSTATE `0A000`.
 | `SET` | `SET threads = 2`, `SET mdtpdb_memory_limit = '2GB'` | Applied to the session's DuckDB; `SET mdtpdb_*` is handled by the server (5.1) |
 | `PRAGMA` | `PRAGMA version` | Only about the DuckDB session, not about the MDTPDB catalog (5.1) |
 | `SHOW DATABASES` / `SHOW SCHEMAS` / `SHOW TABLES` | `SHOW TABLES` | Catalog commands, see 2.3 |
+| `CREATE ROLE <name>` | `CREATE ROLE analysts` | Superuser only; non-login role |
+| `DROP ROLE [IF EXISTS] <name>` | `DROP ROLE analysts` | Superuser only; removes memberships and grants |
+| `GRANT <role> TO <user>` | `GRANT analysts TO alice` | Superuser only; role membership |
+| `REVOKE <role> FROM <user>` | `REVOKE analysts FROM alice` | Superuser only; role membership |
 | `SELECT mdtpdb_alter_default_privileges(…)` | `SELECT mdtpdb_alter_default_privileges('GRANT','TABLES','SELECT','alice')` | The standard default-privileges command, see 2.3.1 |
 | `SELECT mdtpdb_import_duckdb('<path>'[, '<database>'])` | `SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch')` | Superuser only; imports DuckDB base tables into a new parquet database; see [import-duckdb.md](import-duckdb.md) |
 | `SELECT mdtpdb_query('<sql>')` | `SELECT * FROM mdtpdb_query('SELECT … ASOF JOIN …')` | Executes the inner SQL in the session, bypassing DataFusion; rewrite and privileges still apply; see 2.3.2 |

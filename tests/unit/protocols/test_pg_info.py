@@ -1,4 +1,4 @@
-from mdtpdb.protocols.pg_server import _info_call, _is_comment_only, _kill_target
+from mdtpdb.protocols.pg_server import _info_call, _is_comment_only, _kill_target, _role_command
 
 
 def test_info_call_names():
@@ -40,3 +40,22 @@ def test_info_call_rejects_arguments_and_other_sql():
     assert _info_call("SELECT mdtpdb_version('x')") is None
     assert _info_call("SELECT 1") is None
     assert _info_call("SELECT mdtpdb_query('select 1')") is None
+
+
+def test_role_commands():
+    assert _role_command("CREATE ROLE analysts") == {
+        "kind": "create", "role": "analysts"
+    }
+    assert _role_command("create role \"Data Readers\";") == {
+        "kind": "create", "role": "Data Readers"
+    }
+    assert _role_command("DROP ROLE IF EXISTS analysts") == {
+        "kind": "drop", "role": "analysts", "if_exists": True
+    }
+    assert _role_command("GRANT analysts TO alice") == {
+        "kind": "grant", "role": "analysts", "user": "alice"
+    }
+    assert _role_command("REVOKE analysts FROM alice") == {
+        "kind": "revoke", "role": "analysts", "user": "alice"
+    }
+    assert _role_command("GRANT SELECT ON TABLE t TO alice") is None
