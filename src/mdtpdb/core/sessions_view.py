@@ -45,6 +45,9 @@ SESSIONS_SCHEMA = pa.schema(
         ("query_write_bytes", pa.int64()),
         ("query_read_ops", pa.int64()),
         ("query_write_ops", pa.int64()),
+        ("locked_by", pa.string()),
+        ("blocked_by", pa.string()),
+        ("lock_state", pa.string()),
     ]
 )
 
@@ -112,6 +115,9 @@ ACTIVE_QUERIES_SCHEMA = pa.schema(
         ("memory_limit_bytes", pa.int64()),
         ("pid", pa.int64()),
         ("state", pa.string()),
+        ("locked_by", pa.string()),
+        ("blocked_by", pa.string()),
+        ("lock_state", pa.string()),
     ]
 )
 

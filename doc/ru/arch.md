@@ -10,7 +10,7 @@ Metadata-Driven Tabular Platform, DuckDB Backend.
 - Версия: `0.1.11`
 - Стадия: **ранняя разработка**, не для production
 - Окружение: `.venv`, Python 3.12.10, Windows
-- Тесты: `243 passed, 11 skipped`
+- Тесты: `276 passed, 26 skipped`
 
 ---
 
@@ -58,7 +58,7 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой *
                     │                            ▼                                                    │
    Flight-клиент ──►│  Flight-сервер (flight_port) ──► менеджер сессий ──► процесс сессии (DuckDB)     │
    (загрузка данных)│                                                      ▲                        │
-                    │  каталог: DuckDB (metadata_db) ── MetadataStore ─────┘ снапшот каталога        │
+                    │  каталог: DuckDB (metadata_db) ── Metadata service (ZMQ) ─────┘ снапшот каталога        │
                     └───────────────────────────────────────────────────────────────────────────────┘
                                                                   процесс сессии:
                                                                     DuckDB файл сессии
@@ -67,7 +67,7 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой *
 ```
 
 Внизу страницы: процессы сессий живут отдельно от родителя, общаются через
-очереди, shared memory и снапшоты каталога.
+очереди, shared memory и сервис метаданных (ZMQ REQ/REP).
 
 ---
 
@@ -128,7 +128,9 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой *
 | `src/mdtpdb/core/session/sql_session_worker.py` | процесс-воркер, shared memory, протокол слотов, suspend/resume |
 | `src/mdtpdb/core/session/reaper.py` | приостановка простаивающих сессий, уборка осиротевших каталогов |
 | `src/mdtpdb/core/pg_types.py` | вложенные Arrow-типы → JSON/`text[]` для PG |
-| `src/mdtpdb/catalog/metadata.py` | модель каталога, grants, `MetadataStore`/`Cache` |
+| `src/mdtpdb/catalog/metadata.py` | модель каталога, grants, dirty-tracking, `MetadataStore`/`Cache` (legacy) |
+| `src/mdtpdb/catalog/lock.py` | отслеживаемый catalog lock: owner, waiters |
+| `src/mdtpdb/metadata_service/` | процесс сервиса метаданных, REQ/REP-транспорт, построение выборки для запроса |
 | `src/mdtpdb/catalog/duckdb_repository.py` | DDL/DML из dataclass, save/load |
 | `src/mdtpdb/catalog/sequence_manager.py` | `oid` и `id` (на тип) |
 | `src/mdtpdb/catalog/service.py` | операции каталога: создать базу/схему, зарегистрировать таблицу, SHOW |
@@ -258,19 +260,36 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
 - Ошибки (дубль, нет папки, нет схемы, нет базы) возвращаются как PG-ошибка.
 - Команды каталога обрабатывает PG-фронтенд; Flight-путь их не исполняет
   (кроме загрузки `do_put`, которая сама регистрирует таблицу).
+- `SELECT mdtpdb_refresh_metadata()` (superuser) явно перезагружает
+  каталог и публикует снапшот. Обычный DDL перезагрузку не делает.
 
 ---
 
 ## 5. Публикация метаданных между процессами
 
-- `MetadataStore` — `mp.Manager().dict()` с ключами `version` и `metadata`
-  (полный снапшот графа). Публикация: сначала данные, потом версия.
-- `MetadataCache` в процессе сессии сравнивает версию и при изменении
-  забирает снапшот.
-- Воркер вызывает `mc.refresh()` **перед каждой командой**.
+Метаданные хранит отдельный **процесс сервиса метаданных**. Он владеет
+каноническим снимком в памяти и принимает запросы через один ZeroMQ
+`REQ/REP`-сокет на `127.0.0.1`:
 
-Публикация двух ключей не атомарна; при нескольких писателях возможна
-потеря версии. Пока писатель один (родительский процесс).
+- родительский процесс публикует новый полный снимок после изменения каталога;
+- каждый процесс сессии отправляет `resolve` для своего SQL, пользователя,
+  базы и схемы;
+- сервис возвращает только таблицы/view, на которые ссылается запрос, роли
+  пользователя и относящиеся к нему гранты;
+- сессия не получает весь каталог и не использует `mp.Manager`.
+
+Родительский процесс сохраняет соединение с DuckDB-каталогом для
+персистентности, DDL и backup. Изменения каталога сериализуются одним локом,
+отслеживаются как dirty/deleted-объекты и записываются одним транзакционным
+`save_changes()`. Обычный DDL **не** перезагружает каталог: источником истины
+является граф в памяти, который публикуется в сервис после транзакции.
+`repository.load()` используется только при старте и в
+`SELECT mdtpdb_refresh_metadata()` (superuser).
+
+`MetadataVersion` — лёгкий счётчик для health, метрик и backup metadata;
+`MetadataStore`/`MetadataCache` оставлены для совместимости и в пути сессии
+не используются.
+
 
 ---
 
@@ -364,7 +383,8 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
   `schema_name`, `client`, `started_at`, `state` (`running`/`idle`),
   `current_query`, `last_query`, `queries`, `memory_limit_bytes`, `threads`,
   `resource_mode` (`share`/`os`/`requested`), `requested_memory_bytes`,
-  `requested_threads`, `current_query_started_at`;
+  `requested_threads`, `current_query_started_at`, `locked_by`,
+  `blocked_by`, `lock_state` (`holding`/`waiting`/NULL);
 - `mdtpdb.session_metrics`: `session_id`, `read_bytes`, `write_bytes`,
   `read_ops`, `write_ops` — накопительные счётчики процесса сессии;
 - `mdtpdb.resources`: одна строка — всего памяти/ядер, `resource_shares`,
@@ -398,17 +418,19 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
 `SQLSessionWorker`:
 
 - на сессию: `SharedMemory` = 4 слота × 8 МБ, имя = `session_id`;
-- очереди: `command_queue` (SQL), `empty_queue` (свободные слоты),
-  `ready_queue` (заполненные слоты);
+- control-каналы: ZeroMQ `PUSH/PULL` для команд и ответов
+  (одна пара на сессию);
+- `empty_queue` — небольшая multiprocessing-очередь только как пул свободных
+  слотов для shared-memory протокола Arrow;
 - процесс (`spawn`) открывает `duckdb.connect(session.duckdb)` — временные
   таблицы хранятся в файле сессии, а `CREATE TEMP TABLE` переписывается в
   обычный `CREATE TABLE` (TEMP снимается); в цикле:
-  ждёт команду → `mc.refresh()` (снапшот обновляется **после** получения
-  команды, иначе изменения каталога, сделанные пока сессия ждала, не видны) →
-  собирает имена временных таблиц (`duckdb_tables() WHERE database_name =
+  ждёт команду → запрашивает у сервиса метаданных таблицы/view и права,
+  нужные для запроса (**после** получения команды, чтобы изменения каталога,
+  сделанные пока сессия ждала, были видны) → собирает имена временных таблиц (`duckdb_tables() WHERE database_name =
   current_database()`; файл сессии) → **переписывает SQL** (`mdtpdb.sql.rewrite`) →
   `execute(...).to_arrow_reader(5000)` → каждый батч в свободный слот
-  (uint32 длина + Arrow IPC) → `ready_queue`;
+  (uint32 длина + Arrow IPC) → PUSH-канал ответов;
 - конец потока — `None` (батчи есть) или `("empty",)` (команда без
   результата: `DROP`, `SET`); ошибка — `("error", "42P01: текст")`;
 - статус сессии: `state` (`running`/`idle`), `current_query`, `last_query`,
@@ -666,7 +688,7 @@ sessions:
 Порядок старта (`MdtpServer.__init__`):
 
 1. `ResourceManager` — определяет память/ядра и считает лимиты сессий;
-2. `mp.Manager()` + `MetadataStore`;
+2. `MetadataServiceProcess` (ZMQ REQ/REP) после загрузки каталога;
 3. проверка/создание папки каталога;
 4. **если файла каталога нет — он копируется из эталона**
    (`config/catalog_template.duckdb`; пересобирается
@@ -733,7 +755,7 @@ sessions:
 
 ## 12. Тесты
 
-`243 passed, 11 skipped`:
+`276 passed, 26 skipped`:
 
 - `tests/unit/catalog/test_metadata.py` — типы из дерева классов, roundtrip
   каталога (JSON-списки, grants, location), регрессия «save после load»,
@@ -799,7 +821,7 @@ privileges, комментарии, prepared statements и DuckDB-специфи
 заблокированных имён, 1 190 простых scalar/aggregate сигнатур с `LIMIT 0` и
 матрица операторов. Подробнее — `tests/integration_sql/README.md`.
 
-Быстрый unit-набор остаётся отдельным: `243 passed, 11 skipped`; 11
+Быстрый unit-набор остаётся отдельным: `276 passed, 26 skipped`; 26
 пропущенных — это интеграционный набор.
 
 ---
@@ -1200,6 +1222,6 @@ client.logout()
 | сессия | процесс с DuckDB-файлом сессии, обслуживающий пользователя |
 | постоянная таблица | запись каталога + папка parquet |
 | временная таблица | таблица в DuckDB-файле сессии (CTAS), вне каталога; переживает приостановку |
-| снапшот | сериализованный граф `Metadata` в `MetadataStore` |
+| снапшот | актуальный граф `Metadata`, который хранит процесс сервиса метаданных |
 | слот | сегмент shared memory (8 МБ) для одного Arrow-батча |
 | oid | глобальный id объекта; `id` — локальный в пределах типа |

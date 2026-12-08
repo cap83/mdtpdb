@@ -17,10 +17,12 @@ ENV PATH="/root/.cargo/bin:${PATH}"
 # The patch is the only fork artifact in this repository; drop it once upstream
 # provides an equivalent hook.
 COPY packaging/riffq/riffq-passthrough.patch /tmp/riffq-passthrough.patch
+COPY packaging/riffq/riffq-type-compat.patch /tmp/riffq-type-compat.patch
 RUN pip download riffq==0.4.1 --no-deps --no-binary=:all: -d /src \
  && tar -xzf /src/riffq-0.4.1.tar.gz -C /src \
  && cd /src/riffq-0.4.1 \
  && patch -p1 < /tmp/riffq-passthrough.patch \
+ && patch -p1 < /tmp/riffq-type-compat.patch \
  && pip wheel . --no-deps -w /wheels
 
 

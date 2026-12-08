@@ -268,13 +268,47 @@ class DuckDBMetadataRepository(MetadataRepository):
             metadata_cls(**data)
 
     def save(self, metadata=None) -> None:
+        """Full save used at startup, migrations and an explicit repair."""
         catalog = MetadataObject.catalog
         if catalog is None:
             return
 
-        for metadata_cls in MetadataEntity.all():
-            for obj in catalog.get_all(metadata_cls):
-                self.save_object(obj)
+        self.con.execute("BEGIN TRANSACTION")
+        try:
+            for metadata_cls in MetadataEntity.all():
+                for obj in catalog.get_all(metadata_cls):
+                    self.save_object(obj)
+            self.con.execute("COMMIT")
+        except Exception:
+            self.con.execute("ROLLBACK")
+            raise
+        catalog.clear_changes()
+
+    def save_changes(self) -> None:
+        """Persist only objects marked dirty/deleted in one transaction."""
+        catalog = MetadataObject.catalog
+        if catalog is None:
+            return
+
+        changed, deleted = catalog.changes()
+        if not changed and not deleted:
+            return
+
+        self.con.execute("BEGIN TRANSACTION")
+        try:
+            for metadata_cls in MetadataEntity.all():
+                for obj in changed.get(metadata_cls, ()):
+                    self.save_object(obj)
+            # Children are not FK-linked, so class order is sufficient; this
+            # still mirrors the in-memory catalog exactly.
+            for metadata_cls in reversed(MetadataEntity.all()):
+                for obj_id in deleted.get(metadata_cls, ()):
+                    self.delete_object(metadata_cls, obj_id)
+            self.con.execute("COMMIT")
+        except Exception:
+            self.con.execute("ROLLBACK")
+            raise
+        catalog.clear_changes()
 
     def load(self) -> Metadata:
         metadata = Metadata.reset()
@@ -283,6 +317,8 @@ class DuckDBMetadataRepository(MetadataRepository):
             self.load_objects(metadata_cls)
 
         metadata.resolve_links()
+        if MetadataObject.catalog is not None:
+            MetadataObject.catalog.clear_changes()
         return metadata
 
 

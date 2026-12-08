@@ -65,15 +65,63 @@ class MetadataObject:
 
 
 class MetadataCatalog:
-    """Flat catalog object store: type -> id -> object."""
+    """Flat catalog object store plus dirty/deleted tracking.
+
+    Objects added by ``MetadataEntity.__post_init__`` are marked dirty
+    automatically. Attribute assignments mark existing objects dirty as well,
+    so a DDL operation only writes what it actually touched. Deletions are
+    recorded by ``remove`` and consumed by the repository in one transaction.
+    """
 
     def __init__(self) -> None:
         self.objects: dict[type, dict[int, "MetadataObject"]] = defaultdict(dict)
         self.oids: dict[int, "MetadataObject"] = {}
+        self.dirty: dict[type, dict[int, "MetadataObject"]] = defaultdict(dict)
+        self.deleted: dict[type, dict[int, int]] = defaultdict(dict)
 
     def add(self, obj: "MetadataObject") -> None:
         self.objects[type(obj)][obj.id] = obj
         self.oids[obj.oid] = obj
+        self.mark_dirty(obj)
+
+    def mark_dirty(self, obj: "MetadataObject") -> None:
+        obj_id = getattr(obj, "id", AUTO_ID)
+        if obj_id is AUTO_ID:
+            return
+        if self.get(type(obj), obj_id) is not obj:
+            # Construction before add(), or an object from an older catalog.
+            return
+        self.dirty[type(obj)][obj_id] = obj
+        self.deleted[type(obj)].pop(obj_id, None)
+
+    def remove(self, obj: "MetadataObject") -> None:
+        obj_id = getattr(obj, "id", AUTO_ID)
+        if obj_id is AUTO_ID:
+            return
+        cls = type(obj)
+        if self.objects.get(cls, {}).get(obj_id) is obj:
+            self.objects[cls].pop(obj_id, None)
+        if self.oids.get(obj.oid) is obj:
+            self.oids.pop(obj.oid, None)
+        self.dirty.get(cls, {}).pop(obj_id, None)
+        self.deleted[cls][obj_id] = obj_id
+
+    def changes(self):
+        changed: dict[type, list["MetadataObject"]] = {
+            cls: list(items.values())
+            for cls, items in self.dirty.items()
+            if items
+        }
+        deleted: dict[type, list[int]] = {
+            cls: list(ids.values())
+            for cls, ids in self.deleted.items()
+            if ids
+        }
+        return changed, deleted
+
+    def clear_changes(self) -> None:
+        self.dirty.clear()
+        self.deleted.clear()
 
     def get_all(self, cls: type) -> list:
         return list(self.objects.get(cls, {}).values())
@@ -92,6 +140,12 @@ class MetadataEntity(MetadataObject):
     id: int | AutoID = field(default=AUTO_ID, kw_only=True)
     oid: int | AutoID = field(default=AUTO_ID, kw_only=True)
     owner_oid: int = field(default=0, kw_only=True)
+
+    def __setattr__(self, name, value) -> None:
+        object.__setattr__(self, name, value)
+        catalog = type(self).catalog
+        if catalog is not None:
+            catalog.mark_dirty(self)
 
     def __post_init__(self) -> None:
         entity_type = type(self)
@@ -374,8 +428,23 @@ class Metadata:
 
 # --- metadata exchange between processes ----------------------------------
 
+class MetadataVersion:
+    """Monotonic metadata version shared with the parent and sessions."""
+
+    def __init__(self) -> None:
+        self._version = 0
+
+    @property
+    def version(self) -> int:
+        return self._version
+
+    def bump(self) -> int:
+        self._version += 1
+        return self._version
+
+
 class MetadataStore:
-    """Metadata snapshot available to child processes (mp.Manager)."""
+    """Legacy in-process snapshot store (kept for compatibility)."""
 
     def __init__(self, manager) -> None:
         self.store = manager.dict()

@@ -529,7 +529,7 @@ print(flight.health())
 
 ```python
 {
-  "status": "ok", "version": "0.1.11", "uptime_seconds": 125.4,
+  "status": "ok", "version": "0.1.12", "uptime_seconds": 125.4,
   "sessions": 1, "catalog_snapshot": 7, "databases": 2,
   "queries": 42, "errors": 1,
   "compaction": {"runs": 4, "tables_compacted": 2, "files_removed": 8,
@@ -560,8 +560,9 @@ DuckDB 1.5.4 function with its restrictions
 ([DuckDB 1.5 function documentation](https://duckdb.org/docs/1.5/sql/functions/overview)).
 
 In short: DuckDB types and functions are available, but permanent tables are
-read-only, file functions are blocked, and `TIME`/`INTERVAL` are lost in the
-PG result.
+read-only, file functions are blocked. With the patched riffq wheel,
+`TIME`/`INTERVAL` are returned as proper PostgreSQL types; `TIMETZ` keeps the
+local time but loses the original offset.
 
 ### Complex types
 

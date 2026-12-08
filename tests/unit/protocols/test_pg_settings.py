@@ -1,4 +1,4 @@
-from mdtpdb.protocols.pg_server import _is_client_setting
+from mdtpdb.protocols.pg_server import _is_client_setting, _show_setting
 
 
 def test_client_settings_are_noops():
@@ -18,3 +18,16 @@ def test_duckdb_settings_are_not_intercepted():
 def test_non_set_statements_are_not_intercepted():
     assert not _is_client_setting("SELECT 1")
     assert not _is_client_setting("BEGIN")
+
+
+def test_dbeaver_show_settings():
+    assert _show_setting("SHOW standard_conforming_strings") == (
+        "standard_conforming_strings",
+        "on",
+    )
+    assert _show_setting("show transaction isolation level") == (
+        "transaction_isolation",
+        "read committed",
+    )
+    assert _show_setting("SHOW search_path") == ("search_path", "public")
+    assert _show_setting("SHOW unknown_setting") is None

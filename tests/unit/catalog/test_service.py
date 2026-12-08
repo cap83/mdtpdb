@@ -1,3 +1,4 @@
+import json
 import threading
 from pathlib import Path
 
@@ -409,6 +410,19 @@ def test_ingest_appends_to_existing_table(catalog, workdir):
     assert len(table.files) == 2
 
 
+def test_ingest_append_persists_manifest(catalog, workdir):
+    service, con, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.ingest(["events"], pa.table({"id": [1]}))
+    service.ingest(["events"], pa.table({"id": [2]}))
+
+    row = con.execute(
+        "select files from catalog_table where name = 'events'"
+    ).fetchone()
+    assert row is not None
+    assert len(json.loads(row[0])) == 2
+
+
 def test_ingest_into_missing_database(catalog):
     service, _, _ = catalog
 
@@ -726,3 +740,54 @@ def test_backup_metadata_rejects_catalog_path(catalog, workdir):
 
     with pytest.raises(CatalogError, match="differ"):
         service.backup_metadata(target, metadata_db=str(target))
+
+def test_create_database_does_not_reload_catalog(catalog, workdir):
+    service, con, published = catalog
+
+    def fail_load():
+        raise AssertionError("repository.load() must not run during DDL")
+
+    service.repository.load = fail_load
+    service.execute(CreateDatabase(name="no_reload", location=str(workdir / "no_reload")))
+    assert workdir.joinpath("no_reload").is_dir()
+    assert published
+    assert con.execute("select count(*) from catalog_database").fetchone()[0] == 1
+
+def test_drop_table_does_not_reload_catalog(catalog, workdir):
+    service, con, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.ingest(["events"], pa.table({"id": [1, 2]}))
+
+    def fail_load():
+        raise AssertionError("repository.load() must not run during DROP")
+
+    service.repository.load = fail_load
+    service.execute(Drop(parts=["events"], kind="table"))
+
+    assert Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events") is None
+    assert con.execute("select count(*) from catalog_table").fetchone()[0] == 0
+    assert con.execute("select count(*) from catalog_column").fetchone()[0] == 0
+
+def test_register_table_saves_only_changed_entities(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    folder = make_parquet(workdir)
+
+    original_save_object = service.repository.save_object
+    saved = []
+
+    def counted(obj):
+        saved.append(type(obj).__name__)
+        return original_save_object(obj)
+
+    service.repository.save_object = counted
+    service.repository.load = lambda: (_ for _ in ()).throw(
+        AssertionError("repository.load() must not run during DDL")
+    )
+
+    service.execute(RegisterTable(parts=["orders"], location=str(folder)))
+
+    assert saved
+    assert set(saved) <= {"TableMetadata", "ColumnMetadata"}
+    assert "DatabaseMetadata" not in saved
+    assert "SchemaMetadata" not in saved

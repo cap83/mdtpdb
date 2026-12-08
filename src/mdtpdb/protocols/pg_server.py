@@ -38,6 +38,7 @@ from mdtpdb.catalog.service import CatalogError
 from mdtpdb.core.arrow_align import aligned_reader
 from mdtpdb.core.pg_types import normalize_for_pg
 from mdtpdb.core.resources import ResourceLimitError, parse_resource_setting
+from mdtpdb.catalog.lock import metadata_actor
 from mdtpdb.core.sessions_view import is_system_query
 from mdtpdb.sql.rewrite import RewriteError
 from mdtpdb.core.logger import log
@@ -118,6 +119,7 @@ _INFO_FUNCTIONS = frozenset(
         "mdtpdb_current_schema",
         "mdtpdb_uptime_seconds",
         "mdtpdb_catalog_version",
+        "mdtpdb_refresh_metadata",
         "mdtpdb_is_superuser",
     }
 )
@@ -125,7 +127,7 @@ _INFO_FUNCTIONS = frozenset(
 _INFO_CALL = re.compile(
     r"^\s*select\s+(?P<name>mdtpdb_(?:version|session_id|current_user|"
     r"current_database|current_schema|uptime_seconds|catalog_version|"
-    r"is_superuser))\s*\(\s*\)\s*"
+    r"refresh_metadata|is_superuser))\s*\(\s*\)\s*"
     r"(?:as\s+(?P<alias>[a-z_][a-z0-9_$]*))?\s*;?\s*$",
     re.IGNORECASE,
 )
@@ -283,7 +285,7 @@ def _query_call(sql: str) -> str | None:
 
 
 _IMPORT_CALL = re.compile(
-    r"^\s*select\s+mdtpdb_import_duckdb\s*\(\s*"
+    r"^\s*select\s+(?:\*\s+from\s+)?mdtpdb_import_duckdb\s*\(\s*"
     r"'(?P<path>(?:[^']|'')*)'"
     r"(?:\s*,\s*'(?P<name>(?:[^']|'')*)')?"
     r"\s*\)\s*;?\s*$",
@@ -395,6 +397,37 @@ def _is_client_setting(sql: str) -> bool:
         return False
 
     return assignment.this.name.lower() in _CLIENT_SETTINGS
+
+
+_SHOW_SETTING = re.compile(
+    r"^\s*show\s+(?P<name>[a-z_ ]+?)\s*;?\s*$",
+    re.IGNORECASE,
+)
+
+_SHOW_VALUES = {
+    "standard_conforming_strings": ("standard_conforming_strings", "on"),
+    "server_version": ("server_version", "15.0"),
+    "server_version_num": ("server_version_num", "150000"),
+    "client_encoding": ("client_encoding", "UTF8"),
+    "datestyle": ("DateStyle", "ISO, MDY"),
+    "timezone": ("TimeZone", "UTC"),
+    "time zone": ("TimeZone", "UTC"),
+    "search_path": ("search_path", "public"),
+    "application_name": ("application_name", "DBeaver"),
+    "transaction_isolation": ("transaction_isolation", "read committed"),
+    "transaction isolation level": ("transaction_isolation", "read committed"),
+    "integer_datetimes": ("integer_datetimes", "on"),
+    "extra_float_digits": ("extra_float_digits", "3"),
+}
+
+
+def _show_setting(sql: str):
+    """DBeaver/JDBC reads these PG settings during startup."""
+    match = _SHOW_SETTING.match(sql)
+    if match is None:
+        return None
+    name = " ".join(match.group("name").lower().split())
+    return _SHOW_VALUES.get(name)
 
 
 def _is_transaction_control(sql: str) -> bool:
@@ -527,7 +560,12 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             return callback(*args, **kwargs)
 
         try:
-            self._handle_query(sql, observed, **kwargs)
+            with metadata_actor(
+                session_id=self._session_id,
+                user=self.user,
+                query=_redact_sql(sql),
+            ):
+                self._handle_query(sql, observed, **kwargs)
         except Exception:
             status = "error"
             code = code or "XX000"
@@ -553,6 +591,11 @@ class MdtpPostgresConnection(riffq.BaseConnection):
     ) -> None:
         log.info("pg: query user=%s sql=%s", self.user, _redact_sql(sql.strip()))
         self.server.record_query()
+
+        viewdef = _viewdef_call(sql)
+        if viewdef is not None:
+            self._handle_viewdef(viewdef, callback)
+            return
 
         user_command = _user_command(sql)
         if user_command is not None:
@@ -682,6 +725,15 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         if _CURRENT_SCHEMA.match(sql):
             table = pa.table({"current_schema": ["public"]})
             self.send_reader(self._arrow_reader(table), callback)
+            return
+
+        show_setting = _show_setting(sql)
+        if show_setting is not None:
+            column, value = show_setting
+            self.send_reader(
+                self._arrow_reader(pa.table({column: [value]})),
+                callback,
+            )
             return
 
         info_call = _info_call(sql)
@@ -1115,6 +1167,14 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             return float(self.server.health()["uptime_seconds"])
         if name == "mdtpdb_catalog_version":
             return int(self.server.metadata_store.version)
+        if name == "mdtpdb_refresh_metadata":
+            if not self.server.is_superuser(self.user):
+                raise RewriteError(
+                    "permission denied to refresh metadata",
+                    "42501",
+                )
+            self.server.refresh_metadata()
+            return int(self.server.metadata_store.version)
         if name == "mdtpdb_is_superuser":
             return bool(self.server.is_superuser(self.user))
         raise ValueError(f"unknown mdtpdb info function: {name}")
@@ -1126,6 +1186,10 @@ class MdtpPostgresConnection(riffq.BaseConnection):
     def _handle_info_call(self, info_call, callback) -> None:
         try:
             table = self._info_table(*info_call)
+        except RewriteError as exc:
+            self.server.record_error()
+            callback(("ERROR", exc.code, str(exc)), is_error=True)
+            return
         except Exception as exc:
             self.server.record_error()
             code, message = _split_sqlstate(_first_line(exc))
@@ -1343,6 +1407,58 @@ class MdtpPostgresConnection(riffq.BaseConnection):
 
         self.send_reader(self._arrow_reader(table), callback)
 
+    def _handle_viewdef(self, call, callback) -> None:
+        """Answer pg_get_viewdef(oid|name[, pretty]) from the live catalog."""
+        argument, alias = call
+        metadata = self.server.snapshot()
+        view = None
+        database_name = self.database or self.server.config.default_db_name
+        schema_name = "public"
+
+        if argument.isdigit():
+            oid = int(argument)
+            for database in (metadata.databases.values() if metadata else []):
+                for schema_obj in database.schemas.values():
+                    for candidate in schema_obj.views.values():
+                        if candidate.oid == oid:
+                            view = candidate
+                            break
+                    if view is not None:
+                        break
+                if view is not None:
+                    break
+        else:
+            name = argument.strip()
+            if "::" in name:
+                name = name.split("::", 1)[0]
+            name = name.strip().strip("'").replace("''", "'")
+            parts = name.split(".")
+            if len(parts) == 3:
+                database_name, schema_name, name = parts
+            elif len(parts) == 2:
+                schema_name, name = parts
+            database = _find(metadata.databases, database_name) if metadata else None
+            schema_obj = _find(database.schemas, schema_name) if database else None
+            view = _find(schema_obj.views, name) if schema_obj else None
+
+        if view is None:
+            self.server.record_error()
+            callback(
+                (
+                    "ERROR",
+                    "42704",
+                    f"view definition is not available: {argument}",
+                ),
+                is_error=True,
+            )
+            return
+
+        column = alias or "pg_get_viewdef"
+        self.send_reader(
+            self._arrow_reader(pa.table({column: [view.sql]})),
+            callback,
+        )
+
     def _handle_cancel(self, session_id: str, callback) -> None:
         try:
             result = self.server.cancel_query(session_id, self.user)
@@ -1489,6 +1605,135 @@ def _find(mapping: dict, name: str):
     return None
 
 
+_VIEWDEF_CALL = re.compile(
+    r"^\s*select\s+(?:pg_catalog\.)?pg_get_viewdef\s*\(\s*"
+    r"(?P<arg>\d+|'(?:[^']|'')*'"
+    r"(?:\s*::\s*(?:regclass|text|oid|varchar))?)"
+    r"(?:\s*,\s*(?:true|false))?\s*\)"
+    r"(?:\s+as\s+(?P<alias>[a-z_][a-z0-9_$]*))?\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _viewdef_call(sql: str):
+    match = _VIEWDEF_CALL.match(sql)
+    if match is None:
+        return None
+    return match.group("arg"), match.group("alias")
+
+
+def _view_column_rows(
+    metadata,
+    database: str,
+    schema: str,
+    view,
+    seen: set[int] | None = None,
+):
+    """Infer output columns of a catalog view from its stored SELECT.
+
+    This covers the common DBeaver introspection paths: SELECT *, table.*,
+    explicit columns, aliases and joins over catalog tables/views. Expressions
+    that cannot be typed without executing the query are exposed as VARCHAR
+    so clients still get the correct column list.
+    """
+    if seen is None:
+        seen = set()
+    if view.oid in seen:
+        return []
+    seen = set(seen)
+    seen.add(view.oid)
+
+    try:
+        expression = sqlglot.parse_one(view.sql, read=MdtpDuckDB)
+    except Exception:
+        return []
+    select = expression if isinstance(expression, exp.Select) else expression.find(exp.Select)
+    if select is None:
+        return []
+
+    def relation_columns(db_name: str, schema_name: str, object_name: str):
+        db = _find(metadata.databases, db_name) if metadata else None
+        schema_obj = _find(db.schemas, schema_name) if db else None
+        if schema_obj is None:
+            return []
+        table_obj = _find(schema_obj.tables, object_name)
+        if table_obj is not None:
+            return [
+                (column.name, column.data_type, bool(column.nullable))
+                for column in table_obj.columns
+            ]
+        view_obj = _find(schema_obj.views, object_name)
+        if view_obj is not None:
+            return _view_column_rows(
+                metadata, db.name, schema_obj.name, view_obj, seen
+            )
+        return []
+
+    sources: dict[str, list[tuple[str, str, bool]]] = {}
+    ordered_sources: list[list[tuple[str, str, bool]]] = []
+    for table in select.find_all(exp.Table):
+        parts = [
+            part.name
+            for part in (
+                table.args.get("catalog"),
+                table.args.get("db"),
+                table.this,
+            )
+            if part is not None
+        ]
+        if len(parts) == 1:
+            db_name, schema_name, object_name = database, schema, parts[0]
+        elif len(parts) == 2:
+            db_name, schema_name, object_name = database, parts[0], parts[1]
+        elif len(parts) == 3:
+            db_name, schema_name, object_name = parts
+        else:
+            continue
+        columns = relation_columns(db_name, schema_name, object_name)
+        if not columns:
+            continue
+        alias = (table.alias_or_name or object_name).lower()
+        sources[alias] = columns
+        sources[object_name.lower()] = columns
+        ordered_sources.append(columns)
+
+    result: list[tuple[str, str, bool]] = []
+
+    def add_columns(columns):
+        for name, data_type, nullable in columns:
+            result.append((name, data_type, nullable))
+
+    for projection in select.expressions:
+        if isinstance(projection, exp.Star):
+            for columns in ordered_sources:
+                add_columns(columns)
+            continue
+        if (
+            isinstance(projection, exp.Column)
+            and isinstance(projection.this, exp.Star)
+        ):
+            qualifier = (projection.table or "").lower()
+            add_columns(sources.get(qualifier, []))
+            continue
+
+        name = projection.alias_or_name or projection.sql()
+        data_type = "VARCHAR"
+        nullable = True
+        if isinstance(projection, exp.Column):
+            qualifier = (projection.table or "").lower()
+            candidates = (
+                sources.get(qualifier, [])
+                if qualifier
+                else [column for columns in ordered_sources for column in columns]
+            )
+            for column_name, column_type, column_nullable in candidates:
+                if column_name.lower() == (projection.name or "").lower():
+                    data_type, nullable = column_type, column_nullable
+                    break
+        result.append((name, data_type, nullable))
+    return result
+
+
 class _PgCatalogSource:
     """Live metadata source for the riffq pg_catalog/information_schema."""
 
@@ -1548,15 +1793,28 @@ class _PgCatalogSource:
         db = _find(metadata.databases, database) if metadata else None
         schema_obj = _find(db.schemas, schema) if db else None
         table = _find(schema_obj.tables, relation) if schema_obj else None
+        view = _find(schema_obj.views, relation) if schema_obj else None
+
+        if table is not None:
+            columns = [
+                (column.name, column.data_type, bool(column.nullable))
+                for column in table.columns
+            ]
+        elif view is not None:
+            columns = _view_column_rows(
+                metadata, db.name, schema_obj.name, view
+            )
+        else:
+            columns = []
 
         callback(
             [
                 {
-                    "name": column.name,
-                    "type_oid": _pg_type_oid(column.data_type),
-                    "nullable": bool(column.nullable),
+                    "name": name,
+                    "type_oid": _pg_type_oid(data_type),
+                    "nullable": nullable,
                 }
-                for column in (table.columns if table else [])
+                for name, data_type, nullable in columns
             ]
         )
 

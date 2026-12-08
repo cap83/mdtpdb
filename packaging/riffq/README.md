@@ -14,15 +14,29 @@ bypassing DataFusion for ordinary user SQL.
 - drops trailing comments after the final semicolon in the simple-query batch
   splitter, so `SELECT ...; -- note` is one statement.
 
+## Type compatibility patch
+
+`riffq-type-compat.patch` is applied after the passthrough patch. It covers
+the Arrow-to-PG cases that are unambiguously wrong:
+
+- `TIME32/TIME64` — encoded as PostgreSQL `time` instead of NULL;
+- `INTERVAL/DURATION` — encoded as PostgreSQL `interval` instead of NULL;
+- `UINT64` — advertised/encoded as `numeric`, preserving values above
+  `i64::MAX`.
+
+`TIMETZ` still loses its original offset because Arrow has no timezone on
+`Time64`; `TIMESTAMP_NS` remains microsecond-limited by PostgreSQL.
+
 ## Apply
 
-The patch targets riffq `release-0.4.1`:
+The patches target riffq `release-0.4.1`:
 
 ```bash
 git clone https://github.com/ybrs/riffq.git
 cd riffq
 git checkout release-0.4.1
 git apply /path/to/riffq-passthrough.patch
+git apply /path/to/riffq-type-compat.patch
 pip wheel . --no-deps -w wheels
 ```
 

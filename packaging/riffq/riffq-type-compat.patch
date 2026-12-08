@@ -1,0 +1,239 @@
+diff --git a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -27,6 +27,7 @@
+ async-trait = "0.1"
+ hex = "0.4.3"
+ postgres-types = { version = "0.2", features = ["with-chrono-0_4"] }
++pg_interval = "0.6"
+ tokio-rustls = "0.26"
+ rustls-pemfile = "2"
+ rustls-pki-types = "1"
+diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
+--- a/src/pg/arrow_map.rs
++++ b/src/pg/arrow_map.rs
+@@ -30,7 +30,7 @@
+ /// `PostgreSQL` integer (`UInt32` -> INT8, for example) because
+ /// `PostgreSQL` has no unsigned integer types and the narrower signed type
+ /// would overflow on the upper half of the Arrow range. `UInt64` has no
+-/// wider target and is mapped to INT8 as the closest available type.
++/// wider target; it is mapped to NUMERIC so its full range survives.
+ ///
+ /// If you later add support for `PostgreSQL` domains or custom OIDs,
+ /// extend this function - **never** add ad-hoc matches elsewhere.
+@@ -48,7 +48,9 @@
+         // SMALLINT
+         Int8 | UInt8 | Int16 => Type::INT2,
+         UInt16 | Int32 => Type::INT4,
+-        UInt32 | Int64 | UInt64 => Type::INT8, // BIGINT
++        UInt32 | Int64 => Type::INT8, // BIGINT
++        // PostgreSQL has no unsigned 64-bit integer; NUMERIC preserves the value.
++        UInt64 => Type::NUMERIC,
+ 
+         /* -- floats & decimals ------------------- */
+         Float16 | Float32 => Type::FLOAT4,
+@@ -133,7 +135,7 @@
+         assert_eq!(arrow_type_to_pgwire(&DataType::UInt8), Type::INT2);
+         assert_eq!(arrow_type_to_pgwire(&DataType::UInt16), Type::INT4);
+         assert_eq!(arrow_type_to_pgwire(&DataType::UInt32), Type::INT8);
+-        assert_eq!(arrow_type_to_pgwire(&DataType::UInt64), Type::INT8);
++        assert_eq!(arrow_type_to_pgwire(&DataType::UInt64), Type::NUMERIC);
+     }
+ 
+     /// Half and single precision floats both map to FLOAT4 because
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -65,9 +65,10 @@
+     classify_set_statement, dispatch_query, get_base_session_context_with_lazy_catalog,
+ };
+ use postgres_types::FromSql;
++use pg_interval::Interval;
+ 
+ use arrow::datatypes::TimeUnit;
+-use chrono::{DateTime, Duration, NaiveDate};
++use chrono::{DateTime, Duration, NaiveDate, NaiveTime};
+ 
+ use pgwire::api::PgWireConnectionState;
+ use pgwire::api::auth::{DefaultServerParameterProvider, StartupHandler, finish_authentication};
+@@ -871,6 +872,12 @@
+         DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => {
+             encode_string_field(encoder, array, row)
+         }
++        DataType::Time32(_) | DataType::Time64(_) => {
++            encode_time_field(encoder, array, row)
++        }
++        DataType::Interval(_) | DataType::Duration(_) => {
++            encode_interval_field(encoder, array, row)
++        }
+         DataType::Date32 | DataType::Date64 | DataType::Timestamp(_, _) => {
+             encode_date_or_timestamp_field(encoder, array, row)
+         }
+@@ -997,18 +1004,13 @@
+                 .as_primitive::<arrow::array::types::UInt32Type>()
+                 .value(row),
+         ))),
+-        // Not a bounded conversion: a UInt64 value above i64::MAX is reinterpreted
+-        // as a negative i64 and the client is told a wrong number. It cannot be
+-        // encoded correctly here because src/pg/arrow_map.rs advertises UInt64
+-        // columns as INT8 and PostgreSQL has no wider integer type, so the value
+-        // has nowhere to go on the wire. Sending it right needs the column
+-        // advertised as a different type (NUMERIC), which is a wire-format change
+-        // and out of scope here.
++        // NUMERIC, not INT8: u64 is wider than PostgreSQL BIGINT. A text
++        // spelling preserves the full unsigned range.
+         DataType::UInt64 => encoder.encode_field(&Some(
+             array
+                 .as_primitive::<arrow::array::types::UInt64Type>()
+                 .value(row)
+-                .cast_signed(),
++                .to_string(),
+         )),
+         DataType::Float32 => encoder.encode_field(&Some(
+             array
+@@ -1051,6 +1053,132 @@
+ /// epoch) and Timestamp in all four Arrow time units. A date or instant chrono
+ /// cannot represent is written as NULL, which costs one value rather than the
+ /// whole row. Any other type is written as NULL too.
++/// Encode an Arrow time cell as a PostgreSQL TIME.
++///
++/// Arrow has no timezone on Time32/Time64; TIMETZ therefore reaches the wire
++/// as TIME without its original offset.
++fn encode_time_field(
++    encoder: &mut DataRowEncoder,
++    array: &dyn Array,
++    row: usize,
++) -> PgWireResult<()> {
++    use arrow::array::types::{
++        Time32MillisecondType, Time32SecondType, Time64MicrosecondType,
++        Time64NanosecondType,
++    };
++    use arrow::datatypes::TimeUnit;
++
++    let (seconds, nanos): (u32, u32) = match array.data_type() {
++        DataType::Time32(TimeUnit::Second) => {
++            let value = array
++                .as_primitive::<Time32SecondType>()
++                .value(row);
++            (u32::try_from(value).unwrap_or(0), 0)
++        }
++        DataType::Time32(TimeUnit::Millisecond) => {
++            let value = array
++                .as_primitive::<Time32MillisecondType>()
++                .value(row);
++            let millis = u32::try_from(value).unwrap_or(0);
++            (millis / 1_000, (millis % 1_000) * 1_000_000)
++        }
++        DataType::Time64(TimeUnit::Microsecond) => {
++            let value = array
++                .as_primitive::<Time64MicrosecondType>()
++                .value(row);
++            let micros = u64::try_from(value).unwrap_or(0);
++            (
++                u32::try_from(micros / 1_000_000).unwrap_or(0),
++                u32::try_from((micros % 1_000_000) * 1_000).unwrap_or(0),
++            )
++        }
++        DataType::Time64(TimeUnit::Nanosecond) => {
++            let value = array
++                .as_primitive::<Time64NanosecondType>()
++                .value(row);
++            let nanos = u64::try_from(value).unwrap_or(0);
++            (
++                u32::try_from(nanos / 1_000_000_000).unwrap_or(0),
++                u32::try_from(nanos % 1_000_000_000).unwrap_or(0),
++            )
++        }
++        _ => return encoder.encode_field(&Option::<&str>::None),
++    };
++
++    match NaiveTime::from_num_seconds_from_midnight_opt(seconds, nanos) {
++        Some(time) => encoder.encode_field(&Some(time)),
++        None => encoder.encode_field(&Option::<&str>::None),
++    }
++}
++
++/// Encode an Arrow interval/duration as a PostgreSQL INTERVAL.
++///
++/// MonthDayNano loses its nanosecond remainder because PostgreSQL intervals
++/// are microsecond-based. YearMonth uses months; DayTime uses days/millis.
++fn encode_interval_field(
++    encoder: &mut DataRowEncoder,
++    array: &dyn Array,
++    row: usize,
++) -> PgWireResult<()> {
++    use arrow::array::types::{
++        DurationMicrosecondType, DurationMillisecondType, DurationNanosecondType,
++        DurationSecondType, IntervalDayTimeType, IntervalMonthDayNanoType,
++        IntervalYearMonthType,
++    };
++    use arrow::datatypes::TimeUnit;
++
++    let interval = match array.data_type() {
++        DataType::Interval(arrow::datatypes::IntervalUnit::MonthDayNano) => {
++            let value = array
++                .as_primitive::<IntervalMonthDayNanoType>()
++                .value(row);
++            Interval::new(
++                value.months,
++                value.days,
++                value.nanoseconds.div_euclid(1_000),
++            )
++        }
++        DataType::Interval(arrow::datatypes::IntervalUnit::DayTime) => {
++            let value = array
++                .as_primitive::<IntervalDayTimeType>()
++                .value(row);
++            Interval::new(
++                0,
++                value.days,
++                i64::from(value.milliseconds) * 1_000,
++            )
++        }
++        DataType::Interval(arrow::datatypes::IntervalUnit::YearMonth) => {
++            let value = array
++                .as_primitive::<IntervalYearMonthType>()
++                .value(row);
++            Interval::new(value, 0, 0)
++        }
++        DataType::Duration(unit) => {
++            let micros: i64 = match unit {
++                TimeUnit::Second => array
++                    .as_primitive::<DurationSecondType>()
++                    .value(row)
++                    .saturating_mul(1_000_000),
++                TimeUnit::Millisecond => array
++                    .as_primitive::<DurationMillisecondType>()
++                    .value(row)
++                    .saturating_mul(1_000),
++                TimeUnit::Microsecond => array
++                    .as_primitive::<DurationMicrosecondType>()
++                    .value(row),
++                TimeUnit::Nanosecond => array
++                    .as_primitive::<DurationNanosecondType>()
++                    .value(row)
++                    .div_euclid(1_000),
++            };
++            Interval::new(0, 0, micros)
++        }
++        _ => return encoder.encode_field(&Option::<&str>::None),
++    };
++    encoder.encode_field(&Some(interval))
++}
++
+ fn encode_date_or_timestamp_field(
+     encoder: &mut DataRowEncoder,
+     array: &dyn Array,
+@@ -1887,6 +2015,12 @@
+     if q.is_empty() {
+         return false;
+     }
++    // DBeaver asks pg_get_viewdef(oid, true) while generating DDL. The host
++    // answers it from the live catalog; DataFusion's macro only knows one
++    // argument and cannot render MDTPDB views.
++    if q.contains("pg_get_viewdef") {
++        return true;
++    }
+     if q.contains("pg_catalog") || q.contains("information_schema") {
+         return false;
+     }

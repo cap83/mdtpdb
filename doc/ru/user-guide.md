@@ -479,7 +479,7 @@ print(flight.health())
 
 ```python
 {
-  "status": "ok", "version": "0.1.11", "uptime_seconds": 125.4,
+  "status": "ok", "version": "0.1.12", "uptime_seconds": 125.4,
   "sessions": 1, "catalog_snapshot": 7, "databases": 2,
   "queries": 42, "errors": 1,
   "compaction": {"runs": 4, "tables_compacted": 2, "files_removed": 8,
@@ -509,8 +509,9 @@ print(flight.health())
 DuckDB 1.5.4 с ограничениями ([документация функций DuckDB 1.5](https://duckdb.org/docs/1.5/sql/functions/overview)).
 
 Коротко: доступны типы и функции DuckDB, но постоянные таблицы только
-читаются, файловые функции заблокированы, а `TIME`/`INTERVAL` в PG-результате
-теряются.
+читаются, файловые функции заблокированы. С пропатченным riffq
+`TIME`/`INTERVAL` возвращаются как нормальные PostgreSQL-типы; `TIMETZ`
+сохраняет локальное время, но теряет исходный offset.
 
 ### Сложные типы
 
