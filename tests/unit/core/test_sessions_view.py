@@ -29,6 +29,9 @@ def _session_row(**overrides):
         "requested_memory_bytes": None,
         "requested_threads": None,
         "current_query_started_at": None,
+        "locked_by": None,
+        "blocked_by": None,
+        "lock_state": None,
     }
     row.update(overrides)
     return row
@@ -76,6 +79,9 @@ def test_empty_tables_keep_schema():
     assert sessions.schema.field("memory_limit_bytes").type == pa.int64()
     assert sessions.schema.field("threads").type == pa.int64()
     assert sessions.schema.field("resource_mode").type == pa.string()
+    assert sessions.schema.field("locked_by").type == pa.string()
+    assert sessions.schema.field("blocked_by").type == pa.string()
+    assert sessions.schema.field("lock_state").type == pa.string()
 
     assert metrics.num_rows == 0
     assert metrics.schema.field("read_bytes").type == pa.int64()
@@ -151,3 +157,47 @@ def test_process_io_shape():
 
     assert set(stats) == {"read_bytes", "write_bytes", "read_ops", "write_ops"}
     assert all(isinstance(value, int) for value in stats.values())
+
+
+def test_system_query_exposes_lock_fields():
+    sessions = [
+        _session_row(
+            session_id="s1",
+            state="running",
+            current_query="create table t",
+            locked_by="s1",
+            lock_state="holding",
+        ),
+        _session_row(
+            session_id="s2",
+            user_name="bob",
+            state="running",
+            current_query="drop table t",
+            locked_by="s1",
+            blocked_by="s1",
+            lock_state="waiting",
+        ),
+    ]
+
+    table = execute_system_query(
+        "select session_id, locked_by, blocked_by, lock_state "
+        "from mdtpdb.sessions order by session_id",
+        sessions,
+        [],
+        [_resources_row()],
+    )
+
+    assert table.to_pylist() == [
+        {
+            "session_id": "s1",
+            "locked_by": "s1",
+            "blocked_by": None,
+            "lock_state": "holding",
+        },
+        {
+            "session_id": "s2",
+            "locked_by": "s1",
+            "blocked_by": "s1",
+            "lock_state": "waiting",
+        },
+    ]

@@ -94,3 +94,13 @@ python -m pytest tests/integration_sql -m integration -q
 
 The suite creates unique `sqltest_<random>` databases, users and roles; it is
 intended for a disposable test instance. It never reuses names between runs.
+
+`test_catalog_persistence.py`, `test_live_topics.py` and
+`test_dbeaver_jdbc.py` start their own short-lived server so they can test
+restart persistence, Flight loading, catalog commands, system functions,
+joins, metadata backup and the DBeaver/JDBC handshake. Set
+`MDTPDB_TEST_SERVER_EXE` to run the topic suite against a built server (for
+example `dist/mdtpdb/mdtpdb.exe`). Set
+`MDTPDB_TEST_RIFFQ_TYPE_PATCH=1` when the riffq wheel includes the
+`riffq-type-compat.patch` (the type matrix otherwise skips). Set `MDTPDB_TEST_EXTERNAL_ONLY=1` when only
+an externally started server is available; self-started tests are then skipped.

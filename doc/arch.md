@@ -2,15 +2,15 @@
 
 Metadata-Driven Tabular Platform, DuckDB Backend.
 
-> Snapshot: 2026-12-07, branch `main`, version `0.1.11`, environment Windows + Python 3.12.10.
+> Snapshot: 2026-12-07, branch `main`, version `0.1.12`, environment Windows + Python 3.12.10.
 > The document describes the **target architecture** (vision) and **what is already
 > implemented** from it. Discrepancies are marked explicitly.
 
 - Repository: `https://github.com/cap83/mdtpdb`
-- Version: `0.1.11`
+- Version: `0.1.12`
 - Stage: **early development**, not for production
 - Environment: `.venv`, Python 3.12.10, Windows
-- Tests: `243 passed, 11 skipped`
+- Tests: `276 passed, 26 skipped`
 
 ---
 
@@ -58,7 +58,7 @@ Key decisions:
                     │                            ▼                                                  │
    Flight client ──►│  Flight server (flight_port) ──► session manager ──► session process (DuckDB) │
    (data loading)   │                                                      ▲                        │
-                    │  catalog: DuckDB (metadata_db) ── MetadataStore ─────┘ catalog snapshot       │
+                    │  catalog: DuckDB (metadata_db) ── Metadata service (ZMQ) ─────┘ catalog snapshot       │
                     └───────────────────────────────────────────────────────────────────────────────┘
                                                                   session process:
                                                                     DuckDB session file
@@ -67,7 +67,7 @@ Key decisions:
 ```
 
 At the bottom of the page: session processes live separately from the parent, communicate via
-queues, shared memory and catalog snapshots.
+queues, shared memory and the metadata service (ZMQ REQ/REP).
 
 ---
 
@@ -128,7 +128,9 @@ queues, shared memory and catalog snapshots.
 | `src/mdtpdb/core/session/sql_session_worker.py` | worker process, shared memory, slot protocol, suspend/resume |
 | `src/mdtpdb/core/session/reaper.py` | suspension of idle sessions, cleanup of orphaned directories |
 | `src/mdtpdb/core/pg_types.py` | nested Arrow types → JSON/`text[]` for PG |
-| `src/mdtpdb/catalog/metadata.py` | catalog model, grants, `MetadataStore`/`Cache` |
+| `src/mdtpdb/catalog/metadata.py` | catalog model, grants, dirty tracking, `MetadataStore`/`Cache` (legacy) |
+| `src/mdtpdb/catalog/lock.py` | tracked catalog lock: owner, waiters |
+| `src/mdtpdb/metadata_service/` | metadata service process, REQ/REP transport, query subset builder |
 | `src/mdtpdb/catalog/duckdb_repository.py` | DDL/DML from dataclass, save/load |
 | `src/mdtpdb/catalog/sequence_manager.py` | `oid` and `id` (per type) |
 | `src/mdtpdb/catalog/service.py` | catalog operations: create database/schema, register a table, SHOW |
@@ -258,19 +260,36 @@ object is a table, schema or database (`GRANT CREATE ON SCHEMA public TO alice`,
 - Errors (duplicate, no folder, no schema, no database) are returned as a PG error.
 - Catalog commands are handled by the PG frontend; the Flight path does not execute them
   (except the `do_put` load, which registers the table itself).
+- `SELECT mdtpdb_refresh_metadata()` (superuser) explicitly reloads the
+  catalog and republishes the snapshot. Normal DDL does not reload.
 
 ---
 
 ## 5. Publishing metadata between processes
 
-- `MetadataStore` — `mp.Manager().dict()` with keys `version` and `metadata`
-  (a full snapshot of the graph). Publication: data first, then version.
-- `MetadataCache` in the session process compares the version and, on change,
-  takes the snapshot.
-- The worker calls `mc.refresh()` **before every command**.
+Metadata is kept by a dedicated **metadata service process**. It owns the
+canonical in-memory snapshot and exposes one ZeroMQ `REQ/REP` socket on
+`127.0.0.1`:
 
-Publishing two keys is not atomic; with multiple writers a version
-loss is possible. For now there is one writer (the parent process).
+- the parent publishes a new full snapshot after a catalog change;
+- every session process sends a `resolve` request for its SQL, user, database
+  and schema;
+- the service returns only the tables/views referenced by that statement,
+  the user's roles and the matching grants;
+- a session does not receive the full catalog and does not use
+  `mp.Manager`.
+
+The parent keeps the DuckDB catalog connection for persistence, DDL and
+backup. Catalog mutations are serialized by one lock, tracked as dirty/deleted
+objects, and written by one transactional `save_changes()` call. A normal DDL
+does **not** reload the catalog: the in-memory graph is the source of truth and
+is published to the service after the transaction. `repository.load()` is used
+only at startup and by `SELECT mdtpdb_refresh_metadata()` (superuser).
+
+`MetadataVersion` is a lightweight counter used by health, metrics and backup
+metadata; `MetadataStore`/`MetadataCache` are legacy compatibility classes and
+are not used by the session path.
+
 
 ---
 
@@ -364,7 +383,8 @@ Schema `mdtpdb` (three tables, read by ordinary SQL):
   `schema_name`, `client`, `started_at`, `state` (`running`/`idle`),
   `current_query`, `last_query`, `queries`, `memory_limit_bytes`, `threads`,
   `resource_mode` (`share`/`os`/`requested`), `requested_memory_bytes`,
-  `requested_threads`, `current_query_started_at`;
+  `requested_threads`, `current_query_started_at`, `locked_by`,
+  `blocked_by`, `lock_state` (`holding`/`waiting`/NULL);
 - `mdtpdb.session_metrics`: `session_id`, `read_bytes`, `write_bytes`,
   `read_ops`, `write_ops` — cumulative counters of the session process;
 - `mdtpdb.resources`: one row — total memory/cores, `resource_shares`,
@@ -398,17 +418,19 @@ Visibility: a superuser sees all sessions, others — only their own
 `SQLSessionWorker`:
 
 - per session: `SharedMemory` = 4 slots × 8 MB, name = `session_id`;
-- queues: `command_queue` (SQL), `empty_queue` (free slots),
-  `ready_queue` (filled slots);
+- control channels: ZeroMQ `PUSH/PULL` for commands and replies
+  (one pair per session);
+- `empty_queue` — a small multiprocessing queue used only as a free-slot pool
+  for the shared-memory Arrow protocol;
 - the process (`spawn`) opens `duckdb.connect(session.duckdb)` — temporary
   tables are stored in the session file, and `CREATE TEMP TABLE` is rewritten into
   a regular `CREATE TABLE` (TEMP is stripped); in the loop:
-  waits for a command → `mc.refresh()` (the snapshot is refreshed **after** receiving
-  the command, otherwise catalog changes made while the session was waiting are not visible) →
-  collects the names of temporary tables (`duckdb_tables() WHERE database_name =
+  waits for a command → asks the metadata service for the query-scoped
+  tables/views and grants (**after** receiving the command, so catalog changes
+  made while the session was waiting are visible) → collects the names of temporary tables (`duckdb_tables() WHERE database_name =
   current_database()`; the session file) → **rewrites SQL** (`mdtpdb.sql.rewrite`) →
   `execute(...).to_arrow_reader(5000)` → each batch into a free slot
-  (uint32 length + Arrow IPC) → `ready_queue`;
+  (uint32 length + Arrow IPC) → the PUSH reply channel;
 - end of stream — `None` (there are batches) or `("empty",)` (a command without a
   result: `DROP`, `SET`); an error — `("error", "42P01: text")`;
 - session status: `state` (`running`/`idle`), `current_query`, `last_query`,
@@ -666,7 +688,7 @@ and of the port range, support for the old `port` key (mapped to `flight_port`).
 Startup order (`MdtpServer.__init__`):
 
 1. `ResourceManager` — determines memory/cores and computes session limits;
-2. `mp.Manager()` + `MetadataStore`;
+2. `MetadataServiceProcess` (ZMQ REQ/REP) after the catalog is loaded;
 3. check/create the catalog directory;
 4. **if the catalog file is missing — it is copied from the template**
    (`config/catalog_template.duckdb`; it is rebuilt by
@@ -733,7 +755,7 @@ in `data/main`, brought up both ports; via psycopg passed `CREATE DATABASE`,
 
 ## 12. Tests
 
-`243 passed, 11 skipped`:
+`276 passed, 26 skipped`:
 
 - `tests/unit/catalog/test_metadata.py` — types from the class tree, catalog
   roundtrip (JSON lists, grants, location), the “save after load” regression,
@@ -800,7 +822,7 @@ function overloads (945 names), checks 35 blocked names and executes 1,190
 simple scalar/aggregate signatures with `LIMIT 0` plus an operator matrix.
 Details: [`tests/integration_sql/README.md`](../tests/integration_sql/README.md).
 
-The fast unit suite remains separate: `243 passed, 11 skipped`; the 11 skipped
+The fast unit suite remains separate: `276 passed, 26 skipped`; the 26 skipped
 tests are the integration suite.
 
 ---
@@ -965,7 +987,7 @@ grants on views, restriction of allowed paths.
 
 ## 16. Security review
 
-Date: 2026-12-05 · Version: 0.1.11 + current `main` changes.
+Date: 2026-12-05 · Version: 0.1.12 + current `main` changes.
 
 This is a focused review of the network-facing surface: PostgreSQL wire,
 Arrow Flight, the metrics endpoint, authentication, catalog checks and the
@@ -1203,6 +1225,6 @@ client.logout()
 | session | a process with a per-session DuckDB file serving the user |
 | permanent table | catalog record + parquet folder |
 | temporary table | a table in the session's DuckDB file (CTAS), outside the catalog; survives suspension |
-| snapshot | the serialized `Metadata` graph in `MetadataStore` |
+| snapshot | the authoritative `Metadata` graph held by the metadata service process |
 | slot | a shared memory segment (8 MB) for one Arrow batch |
 | oid | the global id of an object; `id` is local within a type |

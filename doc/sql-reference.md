@@ -1,6 +1,6 @@
 # MDTPDB SQL reference
 
-**Current version: 0.1.11 · DuckDB 1.5.4.**
+**Current version: 0.1.12 · DuckDB 1.5.4.**
 
 MDTPDB has no SQL engine or SQL dialect of its own. Queries are executed by
 DuckDB 1.5.4 inside the session process. The MDTPDB layer adds catalog
@@ -158,7 +158,10 @@ Notes when using DuckDB SQL through MDTPDB:
 - one statement per request;
 - `STRUCT`/`MAP` values are returned as JSON text and `LIST` values as
   PostgreSQL arrays;
-- `TIME`/`INTERVAL` values may lose precision on the Arrow → PostgreSQL path;
+- `TIME`/`TIME WITH TIME ZONE` and `INTERVAL` are encoded as PostgreSQL
+  `time`/`interval` by the patched riffq wheel; `TIMETZ` loses its original
+  offset because Arrow has no timezone on `Time64`. `UINT64` is returned as
+  `numeric`; `TIMESTAMP_NS` is limited by PostgreSQL microsecond precision;
 - file-reading functions are not part of the supported dialect, even though
   they exist in DuckDB.
 

@@ -3,6 +3,42 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.1.12] — 2026-12-09
+
+### Added
+
+- Dedicated metadata service process over ZeroMQ REQ/REP. Sessions request only
+  the tables/views and grants needed by the current SQL; the full catalog is no
+  longer copied into every session process.
+- ZeroMQ PUSH/PULL control channels for session workers; the shared-memory slot
+  pool is kept for Arrow batches.
+- Dirty catalog persistence: one transaction for changed/deleted objects,
+  no `repository.load()` after normal DDL, and the explicit
+  `SELECT mdtpdb_refresh_metadata()` superuser function for a manual reload.
+- Catalog lock diagnostics in `mdtpdb.sessions` and `mdtpdb.active_queries`:
+  `locked_by`, `blocked_by`, `lock_state`.
+- `pg_get_viewdef()` support for DBeaver DDL generation and view columns in
+  `information_schema.columns` / `pg_catalog.pg_attribute`.
+- riffq type-compatibility patch: `TIME`/`TIMETZ` and `INTERVAL` are returned
+  as PostgreSQL types instead of NULL, and `UBIGINT` is returned as NUMERIC
+  without overflow.
+- Regression coverage for the metadata service, worker transport, dirty
+  persistence, restart, locks, DBeaver/JDBC, data loading, catalog commands,
+  joins, backup, EXPLAIN and Linux/Windows runs.
+
+### Fixed
+
+- `EXPLAIN` over a catalog view no longer loses the database metadata subset
+  and fails with `3D000`.
+- Worker restart after a child crash now cleans the old shared-memory segment.
+
+### Compatibility
+
+- Patched riffq is built into the Docker image and must be used for the
+  Windows/Linux type fixes. `TIMETZ` still loses its original offset,
+  `TIMESTAMP_NS` is limited by PostgreSQL microseconds, and JSON/ENUM/LIST
+  NULL-item limitations remain documented.
+
 ## [0.1.11] — 2026-12-08
 
 ### Added

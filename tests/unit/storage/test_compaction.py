@@ -101,6 +101,24 @@ def test_manual_compact_ignores_min_files(catalog, workdir):
     assert table.files[0].startswith("merged-")
 
 
+def test_compaction_persists_manifest(catalog, workdir):
+    service, con = catalog
+    load_blocks(service, workdir, blocks=5)
+
+    worker = CompactionWorker(service, Metadata.get, small_config())
+    worker.run_once()
+
+    row = con.execute(
+        "select files from catalog_table where name = 'events'"
+    ).fetchone()
+    assert row is not None
+    assert row[0].count("merged-") == 1
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    assert len(table.files) == 1
+    assert table.files[0].startswith("merged-")
+
+
 def test_manual_compact_unknown_table(catalog, workdir):
     service, _ = catalog
     load_blocks(service, workdir, blocks=2)

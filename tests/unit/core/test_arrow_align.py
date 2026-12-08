@@ -7,7 +7,9 @@ from mdtpdb.core.arrow_align import aligned_reader, align_batch
 
 def _assert_aligned(batch, width: int):
     for index in range(batch.num_columns):
-        for buffer in batch.column(index).buffers():
+        # Buffer 0 is the validity bitmap. It is a byte-oriented bitmap and
+        # is not required to be width-aligned; only the data buffer is.
+        for buffer in batch.column(index).buffers()[1:]:
             if buffer is not None:
                 assert buffer.address % width == 0
 

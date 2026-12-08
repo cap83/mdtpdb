@@ -3,6 +3,42 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
+## [0.1.12] — 2026-12-09
+
+### Добавлено
+
+- Отдельный процесс metadata service через ZeroMQ REQ/REP. Сессия запрашивает
+  только таблицы/view и права, нужные для текущего SQL; полный каталог больше
+  не копируется в каждый процесс сессии.
+- ZeroMQ PUSH/PULL для control-канала session worker; пул shared-memory слотов
+  сохранён для Arrow-батчей.
+- Dirty-сохранение каталога: одна транзакция для изменённых/удалённых объектов,
+  без `repository.load()` после обычного DDL; добавлена явная функция
+  `SELECT mdtpdb_refresh_metadata()` для ручной перезагрузки.
+- Диагностика catalog lock в `mdtpdb.sessions` и `mdtpdb.active_queries`:
+  `locked_by`, `blocked_by`, `lock_state`.
+- `pg_get_viewdef()` для генерации DDL в DBeaver и колонки view в
+  `information_schema.columns` / `pg_catalog.pg_attribute`.
+- Патч совместимости типов riffq: `TIME`/`TIMETZ` и `INTERVAL` возвращаются как
+  PostgreSQL-типы вместо NULL, `UBIGINT` — как NUMERIC без переполнения.
+- Регрессия для metadata service, worker transport, dirty persistence,
+  рестарта, локов, DBeaver/JDBC, загрузки данных, команд каталога, joins,
+  backup, EXPLAIN и прогонов Linux/Windows.
+
+### Исправлено
+
+- `EXPLAIN` над view больше не теряет database в metadata subset и не падает
+  с `3D000`.
+- Перезапуск worker после падения дочернего процесса очищает старый
+  shared-memory сегмент.
+
+### Совместимость
+
+- Патченный riffq собирается в Docker-образ и обязателен для исправлений типов
+  на Windows/Linux. `TIMETZ` по-прежнему теряет исходный offset,
+  `TIMESTAMP_NS` ограничен микросекундами PostgreSQL, ограничения JSON/ENUM и
+  NULL внутри LIST задокументированы.
+
 ## [0.1.11] — 2026-12-08
 
 ### Добавлено

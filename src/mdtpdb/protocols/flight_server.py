@@ -118,7 +118,7 @@ class MdtpFlightServer(flight.FlightServerBase):
                     )
 
             worker = SQLSessionWorker(
-                self.server.metadata_store,
+                self.server.metadata_service.endpoint,
                 user=user,
                 database=payload.get("database"),
                 schema=payload.get("schema") or DEFAULT_SCHEMA,

@@ -13,10 +13,10 @@ DuckDB; the parent process only accepts connections and hands out sessions.
 """
 
 import argparse
-import multiprocessing as mp
 import os
 import sys
 import threading
+from contextlib import contextmanager
 import time
 from pathlib import Path
 
@@ -29,7 +29,7 @@ from mdtpdb.catalog.metadata import (
     DatabaseMetadata,
     Metadata,
     MetadataObject,
-    MetadataStore,
+    MetadataVersion,
     SchemaMetadata,
     UserMetadata,
 )
@@ -73,6 +73,7 @@ from mdtpdb.core.auth import hash_password, verify_password
 from mdtpdb.core.backup import backup_manifest_table, build_backup_manifest
 from mdtpdb.core.config import DEFAULT_CONFIG_PATH, ServerConfig
 from mdtpdb.core.errors import StartupError
+from mdtpdb.metadata_service import MetadataServiceProcess
 from mdtpdb.core.logger import log
 from mdtpdb.core.metrics import Metrics, MetricsServer
 from mdtpdb.core.paths import ensure_writable_dir
@@ -100,8 +101,8 @@ class MdtpServer:
     def __init__(self, config: ServerConfig) -> None:
         self.config = config
 
-        self.manager = mp.Manager()
-        self.metadata_store = MetadataStore(self.manager)
+        self.metadata_store = MetadataVersion()
+        self.metadata_service = None
         self._lock = threading.RLock()
         self._pg_connections: dict[tuple[str, int], object] = {}
         self._pg_connections_lock = threading.Lock()
@@ -172,12 +173,19 @@ class MdtpServer:
 
         self.repository = DuckDBMetadataRepository(self.conn)
         self.load_metadata()
+        try:
+            self.metadata_service = MetadataServiceProcess()
+        except Exception as exc:
+            self.conn.close()
+            raise StartupError(
+                f"Cannot start metadata service: {exc}"
+            ) from exc
         self.bootstrap_from_env()
         self.refresh_metadata()
 
         self.catalog = CatalogService(
             self.repository,
-            self.refresh_metadata,
+            self.publish_metadata,
             default_database=config.default_db_name,
             default_schema=DEFAULT_SCHEMA,
         )
@@ -259,14 +267,29 @@ class MdtpServer:
     def load_metadata(self) -> None:
         self.metadata = self.repository.load()
 
-    def refresh_metadata(self) -> None:
-        """Reload the catalog from the DB and publish a snapshot for sessions."""
+    def publish_metadata(self) -> None:
+        """Publish the current in-memory snapshot without reloading it."""
         with self._lock:
-            self.metadata = self.repository.load()
-            version = self.metadata_store.publish(self.metadata)
+            version = self.metadata_store.bump()
+            if self.metadata_service is not None:
+                self.metadata_service.publish(self.metadata, version)
 
         log.info(
             "catalog: %d database(s), snapshot version %d",
+            len(self.metadata.databases),
+            version,
+        )
+
+    def refresh_metadata(self) -> None:
+        """Explicit/startup reload and republish; never used by normal DDL."""
+        with self._metadata_write_lock():
+            self.metadata = self.repository.load()
+            version = self.metadata_store.bump()
+            if self.metadata_service is not None:
+                self.metadata_service.publish(self.metadata, version)
+
+        log.info(
+            "catalog: reloaded %d database(s), snapshot version %d",
             len(self.metadata.databases),
             version,
         )
@@ -286,6 +309,19 @@ class MdtpServer:
                 for candidate in self.metadata.users
             )
 
+    @contextmanager
+    def _metadata_write_lock(self):
+        """All metadata writers take catalog lock first, then server lock."""
+        catalog = getattr(self, "catalog", None)
+        catalog_lock = getattr(catalog, "_lock", None)
+        if catalog_lock is None:
+            with self._lock:
+                yield
+        else:
+            with catalog_lock:
+                with self._lock:
+                    yield
+
     def create_user(
         self,
         name: str,
@@ -304,7 +340,7 @@ class MdtpServer:
         if len(password or "") < 8:
             raise ValueError("password must be at least 8 characters")
 
-        with self._lock:
+        with self._metadata_write_lock():
             catalog = MetadataObject.catalog
             if catalog is None:
                 raise RuntimeError("catalog is not initialized")
@@ -338,8 +374,9 @@ class MdtpServer:
                 created = False
                 updated = True
 
-            self.repository.save()
-            self.refresh_metadata()
+            self.repository.save_changes()
+            self.metadata.users = catalog.get_all(UserMetadata)
+            self.publish_metadata()
 
         log.info(
             "catalog: %s user '%s' (superuser=%s)",
@@ -377,7 +414,7 @@ class MdtpServer:
         if not target:
             raise ValueError("user name is required")
 
-        with self._lock:
+        with self._metadata_write_lock():
             catalog = MetadataObject.catalog
             if catalog is None:
                 raise RuntimeError("catalog is not initialized")
@@ -400,8 +437,8 @@ class MdtpServer:
 
             user.password_hash = hash_password(new_password)
             user.must_change_password = False
-            self.repository.save()
-            self.refresh_metadata()
+            self.repository.save_changes()
+            self.publish_metadata()
 
         log.info("catalog: changed password for user '%s'", target)
         return {
@@ -486,6 +523,13 @@ class MdtpServer:
             "resources": self.resources_snapshot(),
         }
 
+    def metadata_lock_snapshot(self) -> dict:
+        catalog = getattr(self, "catalog", None)
+        snapshot = getattr(catalog, "lock_snapshot", None)
+        if snapshot is None:
+            return {"owner": None, "waiters": []}
+        return snapshot()
+
     def sessions_snapshot(self, user: str | None = None):
         """
         Snapshot of sessions and their I/O metrics.
@@ -501,6 +545,27 @@ class MdtpServer:
 
         sessions = []
         metrics = []
+        lock = self.metadata_lock_snapshot()
+        owner = lock.get("owner") or {}
+        waiters = lock.get("waiters") or []
+        owner_session = owner.get("session_id")
+        owner_name = owner.get("session_id") or owner.get("user")
+
+        def wait_matches(status) -> bool:
+            session_id = status.get("session_id")
+            user_name = status.get("user_name")
+            for waiter in waiters:
+                waiter_session = waiter.get("session_id")
+                if waiter_session and session_id:
+                    if waiter_session == session_id:
+                        return True
+                elif (
+                    not waiter_session
+                    and user_name
+                    and (waiter.get("user") or "").lower() == user_name.lower()
+                ):
+                    return True
+            return False
 
         for worker in workers:
             status = worker.status()
@@ -534,6 +599,16 @@ class MdtpServer:
                     "query_write_bytes": status.get("query_write_bytes"),
                     "query_read_ops": status.get("query_read_ops"),
                     "query_write_ops": status.get("query_write_ops"),
+                    "locked_by": owner_name,
+                    "blocked_by": owner_name if wait_matches(status) else None,
+                    "lock_state": (
+                        "holding"
+                        if owner_session
+                        and owner_session == status["session_id"]
+                        else "waiting"
+                        if wait_matches(status)
+                        else None
+                    ),
                 }
             )
             metrics.append(
@@ -583,6 +658,9 @@ class MdtpServer:
                     "memory_limit_bytes": session.get("memory_limit_bytes"),
                     "pid": session.get("pid"),
                     "state": session.get("state"),
+                    "locked_by": session.get("locked_by"),
+                    "blocked_by": session.get("blocked_by"),
+                    "lock_state": session.get("lock_state"),
                 }
             )
         return rows
@@ -1189,6 +1267,12 @@ class MdtpServer:
             log.exception("flight: shutdown failed")
 
         self._flight_thread.join(timeout=5)
+        if getattr(self, "metadata_service", None) is not None:
+            try:
+                self.metadata_service.stop()
+            except Exception:
+                log.exception("metadata service: shutdown failed")
+
         try:
             self.conn.close()
         except Exception:

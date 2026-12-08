@@ -111,8 +111,8 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build_installer.ps1
 
 ```text
 dist\mdtpdb\mdtpdb.exe
-dist\installer\MDTPDB-Setup-0.1.11.exe
-dist\installer\MDTPDB-AllUsers-Setup-0.1.11.exe
+dist\installer\MDTPDB-Setup-0.1.12.exe
+dist\installer\MDTPDB-AllUsers-Setup-0.1.12.exe
 ```
 
 Portable bundle — каталог `dist\mdtpdb`. Структура установщика, работа службы

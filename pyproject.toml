@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 
 name = "mdtpdb"
-version = "0.1.11"
+version = "0.1.12"
 description = "Metadata-Driven Tabular Platform, DuckDB Backend (PostgreSQL wire + Arrow Flight + parquet)"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
@@ -14,6 +14,7 @@ requires-python = ">=3.10"
 dependencies = [
     "duckdb==1.5.4",
     "pyarrow==24.0.0",
+    "pyzmq==27.3.0",
     "riffq==0.4.1",
     "pytest==9.1.1",
     "sqlglot==30.12.0",

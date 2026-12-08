@@ -1,6 +1,6 @@
 # MDTPDB
 
-<img src="assets/mascot-0.1.11.jpg" alt="MDTPDB duck and PostgreSQL elephant" width="420" align="right">
+<img src="assets/mascot-0.1.12.jpg" alt="MDTPDB duck and PostgreSQL elephant" width="420" align="right">
 
 **Metadata-Driven Tabular Platform, DuckDB Backend** — an analytical database
 that speaks PostgreSQL on the client side, ingests data over Arrow Flight and
@@ -12,7 +12,7 @@ per-session DuckDB engine.
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Version: **0.1.11** — stable release series.
+Version: **0.1.12** — stable release series.
 
 > [!WARNING]
 > **Early-stage project.** MDTPDB is under active development and is **not
@@ -171,11 +171,11 @@ A complete INSERT/SELECT example is in the
 ### Windows — GitHub Release
 
 Download the installers from
-[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.1.11):
+[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.1.12):
 
-- [MDTPDB-Setup-0.1.11.exe](https://github.com/cap83/mdtpdb/releases/download/v0.1.11/MDTPDB-Setup-0.1.11.exe)
+- [MDTPDB-Setup-0.1.12.exe](https://github.com/cap83/mdtpdb/releases/download/v0.1.12/MDTPDB-Setup-0.1.12.exe)
   — per-user installation, no administrator rights;
-- [MDTPDB-AllUsers-Setup-0.1.11.exe](https://github.com/cap83/mdtpdb/releases/download/v0.1.11/MDTPDB-AllUsers-Setup-0.1.11.exe)
+- [MDTPDB-AllUsers-Setup-0.1.12.exe](https://github.com/cap83/mdtpdb/releases/download/v0.1.12/MDTPDB-AllUsers-Setup-0.1.12.exe)
   — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
 
 After installation the server listens on PostgreSQL `5432`, Flight `8815` and

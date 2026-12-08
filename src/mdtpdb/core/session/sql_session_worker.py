@@ -4,6 +4,8 @@ import logging
 import multiprocessing as mp
 from multiprocessing import shared_memory
 import os
+import pickle
+import queue
 import shutil
 import struct
 import threading
@@ -13,7 +15,9 @@ from pathlib import Path
 import duckdb
 import pyarrow as pa
 import pyarrow.flight as flight
-from mdtpdb.catalog.metadata import DEFAULT_SCHEMA, MetadataCache
+import zmq
+from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
+from mdtpdb.metadata_service import MetadataServiceClient, MetadataServiceError
 from mdtpdb.core.proc_io import process_io
 from mdtpdb.core.proc_stats import process_stats
 from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
@@ -26,11 +30,32 @@ CANCEL_POLL_SECONDS = 0.05
 
 log = logging.getLogger(__name__)
 
+
+class _ZmqCommandInbox:
+    """Child-side PULL adapter with the old Queue.get() interface."""
+
+    def __init__(self, socket) -> None:
+        self.socket = socket
+
+    def get(self):
+        return pickle.loads(self.socket.recv())
+
+
+class _ZmqReplyOutbox:
+    """Child-side PUSH adapter with the old Queue.put() interface."""
+
+    def __init__(self, socket) -> None:
+        self.socket = socket
+
+    def put(self, value) -> None:
+        self.socket.send(pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL))
+
+
 class SQLSessionWorker:
 
     def __init__(
         self,
-        store,
+        metadata_endpoint: str,
         user: str | None = None,
         database: str | None = None,
         schema: str = DEFAULT_SCHEMA,
@@ -49,7 +74,7 @@ class SQLSessionWorker:
             threads=threads,
         )
         self.pending = {}
-        self.store = store
+        self.metadata_endpoint = metadata_endpoint
         self.s3_config = s3_config
         self.ctx = mp.get_context("spawn")
 
@@ -89,13 +114,42 @@ class SQLSessionWorker:
         self.worker = None
         self.shm = None
         self.empty_queue = None
-        self.ready_queue = None
-        self.command_queue = None
+
+        # Command/reply channels are ZeroMQ PUSH/PULL; the slot queue stays
+        # a small multiprocessing queue because it is shared-memory
+        # backpressure, not a control channel.
+        self._zmq_context = zmq.Context()
+        self._command_socket = self._zmq_context.socket(zmq.PUSH)
+        self._command_socket.setsockopt(zmq.LINGER, 0)
+        self._command_endpoint = (
+            f"tcp://127.0.0.1:"
+            f"{self._command_socket.bind_to_random_port('tcp://127.0.0.1')}"
+        )
+        self._reply_socket = self._zmq_context.socket(zmq.PULL)
+        self._reply_socket.setsockopt(zmq.LINGER, 0)
+        self._reply_endpoint = (
+            f"tcp://127.0.0.1:"
+            f"{self._reply_socket.bind_to_random_port('tcp://127.0.0.1')}"
+        )
+        self._command_lock = threading.Lock()
+        self._reply_lock = threading.Lock()
+        self._fallback_replies = queue.Queue()
         self._start_process()
 
     # --- process lifecycle ------------------------------------------------
 
     def _start_process(self) -> None:
+        # A crash may leave the previous shared-memory segment and queues
+        # behind. Clean them before creating a new child with the same name.
+        if self.shm is not None:
+            try:
+                self.shm.close()
+                self.shm.unlink()
+            except Exception:
+                pass
+            self.shm = None
+        self.empty_queue = None
+
         # A suspend sets the event to unwind the old child; it must not cancel
         # the first query in the reopened session.
         self.cancel_event.clear()
@@ -107,9 +161,6 @@ class SQLSessionWorker:
             size=SLOT_SIZE * SLOTS,
         )
         self.empty_queue = self.ctx.Queue()
-        self.ready_queue = self.ctx.Queue()
-        self.command_queue = self.ctx.Queue()
-
         for slot in range(SLOTS):
             self.empty_queue.put(slot)
 
@@ -117,10 +168,10 @@ class SQLSessionWorker:
             target=self.in_process_executor,
             args=(
                 self.shm.name,
-                self.command_queue,
+                self._command_endpoint,
                 self.empty_queue,
-                self.ready_queue,
-                self.store,
+                self._reply_endpoint,
+                self.metadata_endpoint,
                 self.session.user,
                 self.session.current_db,
                 self.session.current_schema,
@@ -136,7 +187,10 @@ class SQLSessionWorker:
         if worker is not None and worker.is_alive():
             # Let a running query unwind before asking the loop to stop.
             self.cancel_event.set()
-            self.command_queue.put(None)
+            try:
+                self._send_command(None)
+            except Exception:
+                pass
             worker.join(timeout=3)
 
             if worker.is_alive():
@@ -161,8 +215,21 @@ class SQLSessionWorker:
 
         self.shm = None
         self.empty_queue = None
-        self.ready_queue = None
-        self.command_queue = None
+
+    def _send_command(self, command) -> None:
+        with self._command_lock:
+            self._command_socket.send(
+                pickle.dumps(command, protocol=pickle.HIGHEST_PROTOCOL)
+            )
+
+    def _recv_reply(self):
+        try:
+            return self._fallback_replies.get_nowait()
+        except queue.Empty:
+            pass
+        with self._reply_lock:
+            payload = self._reply_socket.recv()
+        return pickle.loads(payload)
 
     def ensure_started(self) -> None:
         """Start the child process if it was suspended."""
@@ -189,6 +256,12 @@ class SQLSessionWorker:
         """Stop the session process and remove its temporary database."""
         with self._lifecycle_lock:
             self._stop_process()
+            try:
+                self._command_socket.close(linger=0)
+                self._reply_socket.close(linger=0)
+                self._zmq_context.term()
+            except Exception:
+                pass
             shutil.rmtree(self.session_dir, ignore_errors=True)
 
     # --- session status ---------------------------------------------------
@@ -218,13 +291,16 @@ class SQLSessionWorker:
 
         # Wake a parent waiting for the first result batch with the same
         # cancellation error PostgreSQL clients expect.
-        if self.ready_queue is not None:
-            try:
-                self.ready_queue.put(
-                    ("error", "57014: canceling statement due to user request")
-                )
-            except Exception:
-                pass
+        fallback = getattr(self, "_fallback_replies", None)
+        if fallback is not None:
+            fallback.put(
+                ("error", "57014: canceling statement due to user request")
+            )
+        elif getattr(self, "ready_queue", None) is not None:
+            # Compatibility with older/custom workers.
+            self.ready_queue.put(
+                ("error", "57014: canceling statement due to user request")
+            )
 
         with self._lifecycle_lock:
             self._stop_process()
@@ -251,12 +327,12 @@ class SQLSessionWorker:
             if self.worker is None or not self.worker.is_alive():
                 self._start_process()
             self.begin_query(select_sql)
-            self.command_queue.put(
+            self._send_command(
                 ("export", select_sql, temp_path, final_path)
             )
 
         try:
-            response = self.ready_queue.get()
+            response = self._recv_reply()
 
             if isinstance(response, tuple) and response[0] == "exported":
                 return int(response[1])
@@ -389,7 +465,7 @@ class SQLSessionWorker:
     def get_schema_and_generator(self):
 
         try:
-            first = self.ready_queue.get()
+            first = self._recv_reply()
         except Exception:
             self.end_query()
             raise
@@ -420,7 +496,7 @@ class SQLSessionWorker:
                 self.empty_queue.put(first)
 
                 while True:
-                    slot = self.ready_queue.get()
+                    slot = self._recv_reply()
 
                     if slot is None:
                         break
@@ -440,7 +516,7 @@ class SQLSessionWorker:
             if self.worker is None or not self.worker.is_alive():
                 self._start_process()
             self.begin_query(command)
-            self.command_queue.put(command)
+            self._send_command(command)
 
     def _publish_io(self) -> None:
         """Update shared I/O counters (called in the child process)."""
@@ -459,6 +535,17 @@ class SQLSessionWorker:
         state.pop("worker", None)
         state.pop("_status_lock", None)
         state.pop("_lifecycle_lock", None)
+        # ZMQ sockets/contexts and the local fallback queue belong to the
+        # parent process; the child receives only endpoint strings.
+        for name in (
+            "_zmq_context",
+            "_command_socket",
+            "_reply_socket",
+            "_command_lock",
+            "_reply_lock",
+            "_fallback_replies",
+        ):
+            state.pop(name, None)
         return state
 
     def __setstate__(self, state):
@@ -482,10 +569,10 @@ class SQLSessionWorker:
     def in_process_executor(
         self,
         shm_name,
-        command_queue,
+        command_endpoint,
         empty_queue,
-        ready_queue,
-        store,
+        reply_endpoint,
+        metadata_endpoint,
         user,
         database,
         schema,
@@ -493,7 +580,17 @@ class SQLSessionWorker:
         s3_config=None,
     ):
         context = SessionContext(user=user, database=database, schema=schema)
-        mc = MetadataCache(store)
+        metadata_client = MetadataServiceClient(metadata_endpoint)
+
+        zmq_context = zmq.Context()
+        command_socket = zmq_context.socket(zmq.PULL)
+        command_socket.setsockopt(zmq.LINGER, 0)
+        command_socket.connect(command_endpoint)
+        reply_socket = zmq_context.socket(zmq.PUSH)
+        reply_socket.setsockopt(zmq.LINGER, 0)
+        reply_socket.connect(reply_endpoint)
+        command_queue = _ZmqCommandInbox(command_socket)
+        ready_queue = _ZmqReplyOutbox(reply_socket)
 
         shm = shared_memory.SharedMemory(name=shm_name)
         conn = duckdb.connect(database=db_path)
@@ -571,7 +668,6 @@ class SQLSessionWorker:
             if isinstance(command, tuple) and command[0] == "export":
                 _, select_sql, temp_path, final_path = command
 
-                mc.refresh()
                 apply_limits()
 
                 if self.cancel_event.is_set():
@@ -586,12 +682,18 @@ class SQLSessionWorker:
                     continue
 
                 try:
-                    if mc.metadata is None:
+                    metadata = metadata_client.resolve(
+                        select_sql,
+                        user=context.user,
+                        database=context.database,
+                        schema=context.schema,
+                    )
+                    if metadata is None:
                         raise RewriteError("catalog is not ready", "57P03")
 
                     sql = rewrite_sql(
                         select_sql,
-                        mc.metadata,
+                        metadata,
                         context,
                         temp_tables=self._temp_tables(conn),
                     )
@@ -651,21 +753,23 @@ class SQLSessionWorker:
                 self._publish_io()
                 continue
 
-            # Refresh the snapshot right before executing the command: the
-            # catalog may have changed while the session was waiting.
-            mc.refresh()
-
-            # Limits may have changed between queries (shares/resource request).
+            # Fetch only the tables/rights needed by this command.
             apply_limits()
 
             produced = False
             try:
-                if mc.metadata is None:
+                metadata = metadata_client.resolve(
+                    command,
+                    user=context.user,
+                    database=context.database,
+                    schema=context.schema,
+                )
+                if metadata is None:
                     raise RewriteError("catalog is not ready", "57P03")
 
                 sql = rewrite_sql(
                     command,
-                    mc.metadata,
+                    metadata,
                     context,
                     temp_tables=self._temp_tables(conn),
                 )
@@ -685,6 +789,9 @@ class SQLSessionWorker:
             except RewriteError as e:
                 # The client receives SQLSTATE and text; the session survives.
                 ready_queue.put(("error", f"{e.code}: {e}"))
+
+            except MetadataServiceError as e:
+                ready_queue.put(("error", f"57P03: metadata service unavailable: {e}"))
 
             except duckdb.InterruptException:
                 ready_queue.put(
@@ -717,6 +824,10 @@ class SQLSessionWorker:
 
         stop_watcher.set()
         watcher.join(timeout=1)
+        metadata_client.close()
+        command_socket.close(linger=0)
+        reply_socket.close(linger=0)
+        zmq_context.term()
         conn.close()
 
     def slot_offset(self, slot):

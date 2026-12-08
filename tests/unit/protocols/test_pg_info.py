@@ -15,6 +15,10 @@ def test_info_call_names():
         "mdtpdb_uptime_seconds",
         None,
     )
+    assert _info_call("SELECT mdtpdb_refresh_metadata()") == (
+        "mdtpdb_refresh_metadata",
+        None,
+    )
     assert _info_call("SELECT mdtpdb_version() /* note */") == (
         "mdtpdb_version",
         None,
@@ -74,3 +78,14 @@ def test_backup_metadata_call_forms():
     ) == "a'b.duckdb"
     assert _backup_metadata_call("select 1") is None
     assert _backup_metadata_call("select mdtpdb_backup_metadata()") is None
+
+
+def test_import_call_accepts_select_star_from_form():
+    from mdtpdb.protocols.pg_server import _import_call
+
+    assert _import_call(
+        "SELECT * FROM mdtpdb_import_duckdb('/tmp/source.duckdb', 'new_db')"
+    ) == ("/tmp/source.duckdb", "new_db")
+    assert _import_call(
+        "SELECT mdtpdb_import_duckdb('/tmp/source.duckdb')"
+    ) == ("/tmp/source.duckdb", None)

@@ -1,0 +1,217 @@
+"""DBeaver/JDBC-style handshake and metadata queries against a real server."""
+
+from __future__ import annotations
+
+import datetime
+import os
+import uuid
+
+import pytest
+
+psycopg = pytest.importorskip("psycopg")
+
+from live_server import ADMIN_PASSWORD, LiveServer
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def live_server():
+    if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
+        pytest.skip("self-started live server disabled for external-only CI")
+    server = LiveServer(max_sessions=4)
+    try:
+        server.start()
+        yield server
+    finally:
+        server.close()
+
+
+def _admin(server):
+    conn = server.connect_admin()
+    conn.autocommit = True
+    return conn
+
+
+def _new_database(conn) -> str:
+    name = f"dbeaver_{uuid.uuid4().hex[:10]}"
+    conn.execute(f"CREATE DATABASE {name}")
+    return name
+
+
+def test_dbeaver_startup_and_settings(live_server):
+    admin = _admin(live_server)
+    db = _new_database(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        # JDBC startup / session discovery.
+        assert conn.execute("SELECT current_schema()").fetchone()[0] == "public"
+        assert conn.execute("SELECT current_database()").fetchone()[0] == db
+        assert conn.execute("SELECT current_user").fetchone()[0] == "admin"
+        assert conn.execute("SELECT version()").fetchone()[0]
+
+        # DBeaver issues these as session setup; they must be harmless.
+        for setting in (
+            "SET application_name = 'DBeaver'",
+            "SET extra_float_digits = 3",
+            "SET statement_timeout = 0",
+            "SET search_path = public",
+            "SET client_encoding = 'UTF8'",
+            "SET TIME ZONE = 'UTC'",
+        ):
+            conn.execute(setting)
+
+        # DBeaver toggles transactions around metadata reads.
+        conn.execute("BEGIN")
+        conn.execute("COMMIT")
+
+        # PostgreSQL/JDBC metadata helpers used by the SQL editor.
+        keywords = conn.execute(
+            "SELECT word FROM pg_catalog.pg_get_keywords() LIMIT 3"
+        )
+        # The JDBC driver only needs a valid, typed result here; the current
+        # emulation intentionally returns no rows.
+        assert keywords.description
+        rows = conn.execute(
+            "SHOW standard_conforming_strings"
+        ).fetchall()
+        assert rows
+
+
+def test_dbeaver_catalog_metadata_queries(live_server):
+    admin = _admin(live_server)
+    db = _new_database(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        conn.execute(
+            "CREATE TABLE public.dbeaver_table AS "
+            "SELECT * FROM (VALUES (1, 'a'), (2, 'b')) AS t(id, name)"
+        )
+
+        # Connection-level catalog queries.
+        assert conn.execute(
+            "SELECT nspname FROM pg_catalog.pg_namespace "
+            "WHERE nspname IN ('public', 'pg_catalog') ORDER BY nspname"
+        ).fetchall()
+
+        classes = conn.execute(
+            "SELECT relname, relkind FROM pg_catalog.pg_class "
+            "WHERE relname = 'dbeaver_table'"
+        ).fetchall()
+        assert classes == [("dbeaver_table", "r")]
+
+        attributes = conn.execute(
+            "SELECT attname FROM pg_catalog.pg_attribute "
+            "WHERE attrelid = 'public.dbeaver_table'::regclass "
+            "ORDER BY attnum"
+        ).fetchall()
+        assert [row[0] for row in attributes] == ["id", "name"]
+
+        tables = conn.execute(
+            "SELECT table_schema, table_name, table_type "
+            "FROM information_schema.tables "
+            "WHERE table_name = 'dbeaver_table'"
+        ).fetchall()
+        assert tables == [("public", "dbeaver_table", "BASE TABLE")]
+
+        settings = conn.execute(
+            "SELECT name, setting FROM pg_catalog.pg_settings "
+            "WHERE name IN ('application_name', 'search_path') "
+            "ORDER BY name"
+        ).fetchall()
+        assert settings
+
+
+def test_dbeaver_extended_protocol_and_column_metadata(live_server):
+    admin = _admin(live_server)
+    db = _new_database(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        conn.execute(
+            "CREATE TABLE public.dbeaver_types AS "
+            "SELECT 1::INTEGER AS id, 'x'::VARCHAR AS name, "
+            "DATE '2026-01-02' AS day"
+        )
+
+        # Describe/execute path used by prepared JDBC statements.
+        cursor = conn.execute(
+            "SELECT id, name, day FROM public.dbeaver_types WHERE id = 1",
+            prepare=True,
+        )
+        assert [column.name for column in cursor.description] == [
+            "id",
+            "name",
+            "day",
+        ]
+        assert cursor.fetchall() == [
+            (1, "x", datetime.date(2026, 1, 2))
+        ]
+
+        # Zero-row describe: DBeaver uses this to build result tabs.
+        cursor = conn.execute(
+            "SELECT * FROM public.dbeaver_types LIMIT 0"
+        )
+        assert [column.name for column in cursor.description] == [
+            "id",
+            "name",
+            "day",
+        ]
+        assert cursor.fetchall() == []
+
+        # The editor's rollback on a failed statement must not poison the
+        # connection; a following query must still work.
+        with pytest.raises(psycopg.Error):
+            conn.execute("SELECT * FROM public.missing_table")
+        assert conn.execute("SELECT 42").fetchone()[0] == 42
+
+
+def test_dbeaver_view_definition_and_columns(live_server):
+    admin = _admin(live_server)
+    db = _new_database(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        conn.execute(
+            "CREATE TABLE public.nation AS "
+            "SELECT 1::INTEGER AS id, 'x'::VARCHAR AS name"
+        )
+        conn.execute(
+            "CREATE VIEW public.v_nation AS SELECT * FROM public.nation"
+        )
+
+        oid = conn.execute(
+            "SELECT oid FROM pg_catalog.pg_class WHERE relname = 'v_nation'"
+        ).fetchone()[0]
+        definition = conn.execute(
+            f"SELECT pg_catalog.pg_get_viewdef({oid}, true)"
+        ).fetchone()[0]
+        assert "nation" in definition.lower()
+
+        by_name = conn.execute(
+            "SELECT pg_catalog.pg_get_viewdef("
+            "'public.v_nation'::regclass, true)"
+        ).fetchone()[0]
+        assert "nation" in by_name.lower()
+
+        columns = conn.execute(
+            "SELECT column_name, data_type "
+            "FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = 'v_nation' "
+            "ORDER BY ordinal_position"
+        ).fetchall()
+        assert [row[0] for row in columns] == ["id", "name"]
+        assert [row[1].lower() for row in columns] == [
+            "integer",
+            "character varying",
+        ]
+
+        attributes = conn.execute(
+            "SELECT attname FROM pg_catalog.pg_attribute "
+            "WHERE attrelid = ("
+            "SELECT oid FROM pg_catalog.pg_class WHERE relname = 'v_nation'"
+            ") ORDER BY attnum"
+        ).fetchall()
+        assert [row[0] for row in attributes] == ["id", "name"]

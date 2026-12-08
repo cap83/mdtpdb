@@ -7,16 +7,18 @@ changes through the snapshot (`MetadataStore`) published after every
 operation.
 """
 
+import functools
 import os
 import re
 import shutil
-import threading
 from pathlib import Path
 from uuid import uuid4
 
 import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+from mdtpdb.catalog.lock import CatalogLock
 
 from mdtpdb.catalog.commands import (
     AlterDefaultPrivileges,
@@ -82,6 +84,15 @@ def _sql_identifier(value) -> str:
     return '"' + str(value).replace('"', '""') + '"'
 
 
+def _synchronized(method):
+    """Serialize metadata mutations on the single catalog lock."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
 class CatalogService:
     """
     Repository plus snapshot publication in one place.
@@ -102,8 +113,12 @@ class CatalogService:
         self.default_database = default_database
         self.default_schema = default_schema
 
-        self._lock = threading.RLock()
+        self._lock = CatalogLock()
         self._duck = duckdb.connect(":memory:")
+
+    def lock_snapshot(self) -> dict:
+        """Owner/waiters for mdtpdb.sessions diagnostics."""
+        return self._lock.snapshot()
 
     # --- backup -----------------------------------------------------------
 
@@ -192,6 +207,7 @@ class CatalogService:
 
     # --- entry point ------------------------------------------------------
 
+    @_synchronized
     def execute(
         self,
         command,
@@ -548,11 +564,15 @@ class CatalogService:
                 for schema in list(db.schemas.values()):
                     for table in list(schema.tables.values()):
                         for column in list(table.columns):
-                            self.repository.delete_object(ColumnMetadata, column.id)
-                        self.repository.delete_object(TableMetadata, table.id)
-                    self.repository.delete_object(SchemaMetadata, schema.id)
-                self.repository.delete_object(DatabaseMetadata, db.id)
-                self.publish()
+                            self._remove_entity(column)
+                        schema.tables.pop(table.name, None)
+                        self._remove_entity(table)
+                    db.schemas.pop(schema.name, None)
+                    self._remove_entity(schema)
+                Metadata.get().databases.pop(db.name, None)
+                self._remove_entity(db)
+                self._refresh_identity()
+                self._persist()
         finally:
             shutil.rmtree(location, ignore_errors=True)
 
@@ -595,11 +615,11 @@ class CatalogService:
                     continue
                 if not remove_all and grant.privilege.upper() not in names:
                     continue
-                self.repository.delete_object(GrantMetadata, grant.id)
+                self._remove_entity(grant)
                 removed += 1
             if removed:
-                self.repository.load()
-                self.publish()
+                self._refresh_identity()
+                self._persist()
             return None
 
         for privilege in command.privileges:
@@ -618,6 +638,7 @@ class CatalogService:
                 privilege=name,
             )
 
+        self._refresh_identity()
         self._persist()
         return None
 
@@ -649,15 +670,18 @@ class CatalogService:
             )
         return name
 
+    @_synchronized
     def create_role(self, name: str, user: str | None = None) -> dict:
         self._require_superuser(user, "CREATE ROLE")
         name = self._role_name(name)
         if self._user(name) is not None or self._role(name) is not None:
             raise CatalogError(f"role or user '{name}' already exists")
         RoleMetadata(name=name)
+        self._refresh_identity()
         self._persist()
         return {"role": name, "created": True}
 
+    @_synchronized
     def drop_role(
         self,
         name: str,
@@ -674,15 +698,16 @@ class CatalogService:
         catalog = MetadataObject.catalog
         for membership in list(catalog.get_all(RoleUserMetadata)):
             if membership.role_id == role.id:
-                self.repository.delete_object(RoleUserMetadata, membership.id)
+                self._remove_entity(membership)
         for grant in list(catalog.get_all(GrantMetadata)):
             if grant.subject_oid == role.oid:
-                self.repository.delete_object(GrantMetadata, grant.id)
-        self.repository.delete_object(RoleMetadata, role.id)
-        self.repository.load()
-        self.publish()
+                self._remove_entity(grant)
+        self._remove_entity(role)
+        self._refresh_identity()
+        self._persist()
         return {"role": name, "dropped": True}
 
+    @_synchronized
     def grant_role(
         self,
         role_name: str,
@@ -700,9 +725,11 @@ class CatalogService:
             if membership.role_id == role.id and membership.user_id == member.id:
                 return {"role": role.name, "user": member.name, "granted": True}
         RoleUserMetadata(user_id=member.id, role_id=role.id)
+        self._refresh_identity()
         self._persist()
         return {"role": role.name, "user": member.name, "granted": True}
 
+    @_synchronized
     def revoke_role(
         self,
         role_name: str,
@@ -721,11 +748,11 @@ class CatalogService:
             MetadataObject.catalog.get_all(RoleUserMetadata)
         ):
             if membership.role_id == role.id and membership.user_id == member.id:
-                self.repository.delete_object(RoleUserMetadata, membership.id)
+                self._remove_entity(membership)
                 removed += 1
         if removed:
-            self.repository.load()
-            self.publish()
+            self._refresh_identity()
+            self._persist()
         return {
             "role": role.name,
             "user": member.name,
@@ -745,6 +772,7 @@ class CatalogService:
             None,
         )
 
+    @_synchronized
     def _alter_default_privileges(
         self,
         command: AlterDefaultPrivileges,
@@ -841,15 +869,12 @@ class CatalogService:
                     and default.subject_oid in grantee_oids
                     and default.privilege.upper() in privileges
                 ):
-                    self.repository.delete_object(
-                        DefaultPrivilegeMetadata,
-                        default.id,
-                    )
+                    self._remove_entity(default)
                     removed += 1
 
             if removed:
-                self.repository.load()
-                self.publish()
+                self._refresh_identity()
+                self._persist()
             return None
 
         existing = {
@@ -888,6 +913,7 @@ class CatalogService:
                         grantable=command.grantable,
                     )
 
+        self._refresh_identity()
         self._persist()
         return None
 
@@ -1075,9 +1101,10 @@ class CatalogService:
                 raise CatalogError(f"view '{schema.name}.{name}' does not exist")
 
             self._authorize(user, ("DELETE",), database, schema, view)
-            self.repository.delete_object(ViewMetadata, view.id)
-            self.repository.load()
-            self.publish()
+            schema.views.pop(view.name, None)
+            self._remove_entity(view)
+            self._refresh_identity()
+            self._persist()
             return None
 
         table = _lookup(schema.tables, name)
@@ -1088,14 +1115,15 @@ class CatalogService:
 
         self._authorize(user, ("DELETE",), database, schema, table)
 
-        for column in table.columns:
-            self.repository.delete_object(ColumnMetadata, column.id)
+        for column in list(table.columns):
+            self._remove_entity(column)
 
-        self.repository.delete_object(TableMetadata, table.id)
+        schema.tables.pop(table.name, None)
+        self._remove_entity(table)
         self._remove_data(table)
 
-        self.repository.load()
-        self.publish()
+        self._refresh_identity()
+        self._persist()
         return None
 
     def _remove_data(self, table) -> None:
@@ -1143,6 +1171,7 @@ class CatalogService:
             database, schema, _ = self._table_scope(parts, database_hint)
             self._authorize(user, ("CREATE",), database, schema)
 
+    @_synchronized
     def begin_promotion(
         self,
         parts: list[str],
@@ -1219,6 +1248,7 @@ class CatalogService:
                 "rows": 0,
             }
 
+    @_synchronized
     def promote(
         self,
         parts: list[str],
@@ -1266,6 +1296,7 @@ class CatalogService:
                 pass
             raise
 
+    @_synchronized
     def finish_promotion(self, state: dict) -> dict:
         """Register the parquet file written by the session process."""
         with self._lock:
@@ -1306,6 +1337,7 @@ class CatalogService:
                 "mode": "overwrite" if state["replace"] else "create",
             }
 
+    @_synchronized
     def ingest(
         self,
         parts: list[str],
@@ -1396,6 +1428,7 @@ class CatalogService:
                 if existing.files:
                     if file_path.name not in existing.files:
                         existing.files.append(file_path.name)
+                        self._touch(existing)
                 else:
                     # External table (a ready dataset folder): the first
                     # ingest switches it to managed mode with a manifest.
@@ -1416,6 +1449,7 @@ class CatalogService:
                 "mode": mode,
             }
 
+    @_synchronized
     def apply_compaction(
         self,
         database: str,
@@ -1543,5 +1577,35 @@ class CatalogService:
         )
 
     def _persist(self) -> None:
-        self.repository.save(Metadata.get())
+        # Keep flat identity/grant lists in sync with objects created by
+        # nested helpers (for example default privileges applied to a new
+        # table). This is cheap: it does not traverse databases/tables.
+        self._refresh_identity()
+        self.repository.save_changes()
         self.publish()
+
+    def _refresh_identity(self) -> None:
+        """Refresh flat user/role/grant lists after a targeted change."""
+        metadata = Metadata.get()
+        catalog = MetadataObject.catalog
+        if catalog is None:
+            return
+        metadata.users = catalog.get_all(UserMetadata)
+        metadata.roles = catalog.get_all(RoleMetadata)
+        metadata.role_users = catalog.get_all(RoleUserMetadata)
+        metadata.grants = catalog.get_all(GrantMetadata)
+        metadata.default_privileges = catalog.get_all(
+            DefaultPrivilegeMetadata
+        )
+
+    def _touch(self, obj) -> None:
+        """Mark an object dirty after an in-place list/dict mutation."""
+        catalog = MetadataObject.catalog
+        if catalog is not None:
+            catalog.mark_dirty(obj)
+
+    def _remove_entity(self, obj) -> None:
+        """Remove an entity from the in-memory catalog and mark it deleted."""
+        catalog = MetadataObject.catalog
+        if catalog is not None:
+            catalog.remove(obj)
