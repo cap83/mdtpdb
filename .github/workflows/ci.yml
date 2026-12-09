@@ -39,6 +39,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
       - name: Build image
         run: docker build -t mdtpdb:ci .
 
@@ -82,8 +87,10 @@ jobs:
           MDTPDB_TEST_ADMIN_PASSWORD: "secret123"
           MDTPDB_TEST_EXTERNAL_ONLY: "1"
           MDTPDB_TEST_RIFFQ_TYPE_PATCH: "1"
+          PYTHONPATH: src
         run: |
-          python -m pip install "psycopg[binary]" pytest
+          python -m pip install "psycopg[binary]" pytest \
+            "duckdb==1.5.4" "pyarrow==24.0.0" PyYAML
           python -m pytest tests/integration_sql -m integration -q
 
       - name: Self-started integration tests inside image
