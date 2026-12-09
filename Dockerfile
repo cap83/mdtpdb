@@ -46,6 +46,7 @@ COPY src ./src
 RUN pip install --upgrade pip \
  && pip install /wheels/riffq-0.4.1-*.whl \
  && pip install . \
+ && pip install "psycopg[binary]" \
  && rm -rf /wheels
 
 COPY config ./config
