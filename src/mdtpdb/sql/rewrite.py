@@ -485,7 +485,7 @@ def _persist_temp_create(expression: exp.Expression) -> None:
         "properties",
         exp.Properties(expressions=kept) if kept else None,
     )
-    expression.meta["mdtpdb_temp_table"] = True
+    expression.meta["mdp_temp_table"] = True
 
 
 def _check_statement(expression: exp.Expression, temp_tables: set[str]) -> None:
@@ -499,7 +499,7 @@ def _check_statement(expression: exp.Expression, temp_tables: set[str]) -> None:
         if kind != "TABLE":
             raise RewriteError(f"CREATE {kind} is not supported", "0A000")
 
-        if expression.meta.get("mdtpdb_temp_table"):
+        if expression.meta.get("mdp_temp_table"):
             return
 
         raise RewriteError(

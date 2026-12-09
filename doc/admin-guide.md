@@ -1,7 +1,7 @@
 # Administrator guide
 
 This guide is for the person who runs the MDTPDB process, its storage and its
-network exposure. It describes the current **0.1.12** behaviour; the project is
+network exposure. It describes the current **0.2.0** behaviour; the project is
 still early-stage, so keep the deployment small and keep backups.
 
 Related documents:
@@ -72,8 +72,8 @@ Checklist:
 
 ### Windows
 
-Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.1.12.exe` for a
-service, `MDTPDB-Setup-0.1.12.exe` for the current user). The server data and
+Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.2.0.exe` for a
+service, `MDTPDB-Setup-0.2.0.exe` for the current user). The server data and
 config live under the installation's data/config directories; the all-users
 installer creates the `MDTPDB` Windows service. Keep the data directory out of
 temporary folders and back it up as a directory.
@@ -151,7 +151,7 @@ CREATE DATABASE demo;
 Then connect to `demo` and verify:
 
 ```sql
-SELECT mdtpdb_version();
+SELECT mdp_version();
 SELECT 42;
 ```
 
@@ -174,8 +174,8 @@ Create a table over Flight or register a parquet folder; see
 Disk visibility:
 
 ```sql
-SELECT * FROM mdtpdb.database_sizes ORDER BY size_bytes DESC;
-SELECT * FROM mdtpdb.table_sizes ORDER BY size_bytes DESC NULLS LAST;
+SELECT * FROM mdp.database_sizes ORDER BY size_bytes DESC;
+SELECT * FROM mdp.table_sizes ORDER BY size_bytes DESC NULLS LAST;
 ```
 
 `size_bytes` is the sum of local parquet files; external/S3 sizes may be `NULL`.
@@ -205,8 +205,8 @@ GRANT CONNECT ON DATABASE demo TO alice;
 Inspect:
 
 ```sql
-SELECT * FROM mdtpdb.privileges ORDER BY grantee, database_name, object_name;
-SELECT * FROM mdtpdb.default_privileges;
+SELECT * FROM mdp.privileges ORDER BY grantee, database_name, object_name;
+SELECT * FROM mdp.default_privileges;
 ```
 
 ### Roles
@@ -250,9 +250,9 @@ the user's own grants and the grants of all assigned roles.
 System views for inspection (superuser only):
 
 ```sql
-SELECT * FROM mdtpdb.roles;
-SELECT * FROM mdtpdb.privileges WHERE grantee_type = 'role';
-SELECT * FROM mdtpdb.default_privileges WHERE grantee_type = 'role';
+SELECT * FROM mdp.roles;
+SELECT * FROM mdp.privileges WHERE grantee_type = 'role';
+SELECT * FROM mdp.default_privileges WHERE grantee_type = 'role';
 ```
 
 #### Restrictions
@@ -294,7 +294,7 @@ The runnable SQL example is in
 Default privileges for future objects:
 
 ```sql
-SELECT mdtpdb_alter_default_privileges(
+SELECT mdp_alter_default_privileges(
     'GRANT', 'TABLES', 'SELECT', 'alice', 'admin', 'public');
 ```
 
@@ -310,20 +310,20 @@ Each session is a child process; `max_sessions` is a hard cap. Exceeding it
 returns `53300`.
 
 ```sql
-SELECT * FROM mdtpdb.resources;
-SELECT * FROM mdtpdb.sessions;
-SELECT * FROM mdtpdb.active_queries ORDER BY cpu_seconds DESC;
+SELECT * FROM mdp.resources;
+SELECT * FROM mdp.sessions;
+SELECT * FROM mdp.active_queries ORDER BY cpu_seconds DESC;
 ```
 
 Useful actions:
 
 ```sql
 -- cancel one query; the session stays connected
-SELECT mdtpdb_cancel('<session_id>');
+SELECT mdp_cancel('<session_id>');
 
 -- terminate the session and its DuckDB child
 KILL '<session_id>';
--- or: SELECT mdtpdb_kill('<session_id>');
+-- or: SELECT mdp_kill('<session_id>');
 ```
 
 A regular user may cancel/kill only their own sessions; a superuser may target
@@ -332,10 +332,10 @@ any session. The current session cannot be killed (`55000`).
 Per-session resource requests:
 
 ```sql
-SET mdtpdb_memory_limit = '2GB';
-SET mdtpdb_threads = 4;
-SET mdtpdb_memory_limit = 'auto';
-SET mdtpdb_threads = 0;
+SET mdp_memory_limit = '2GB';
+SET mdp_threads = 4;
+SET mdp_memory_limit = 'auto';
+SET mdp_threads = 0;
 ```
 
 A `CONNECT` grant or superuser is required. See
@@ -357,10 +357,10 @@ Small parquet files are merged by a background worker. The default thresholds
 are 32 MiB per small file, at least 4 files, target 128 MiB, grace 300 s.
 
 ```sql
-SELECT * FROM mdtpdb.compaction_status;
-SELECT * FROM mdtpdb.compaction_tables ORDER BY small_bytes DESC NULLS LAST;
-SELECT * FROM mdtpdb.compaction_runs ORDER BY started_at DESC LIMIT 20;
-SELECT * FROM mdtpdb.compaction_errors ORDER BY occurred_at DESC LIMIT 20;
+SELECT * FROM mdp.compaction_status;
+SELECT * FROM mdp.compaction_tables ORDER BY small_bytes DESC NULLS LAST;
+SELECT * FROM mdp.compaction_runs ORDER BY started_at DESC LIMIT 20;
+SELECT * FROM mdp.compaction_errors ORDER BY occurred_at DESC LIMIT 20;
 ```
 
 Manual run (Flight, superuser):
@@ -397,17 +397,17 @@ Ready-to-run examples: [`examples/admin_selects.sql`](../examples/admin_selects.
 
 ```sql
 -- running queries and their resource use
-SELECT * FROM mdtpdb.active_queries ORDER BY cpu_seconds DESC;
+SELECT * FROM mdp.active_queries ORDER BY cpu_seconds DESC;
 
 -- capacity
-SELECT * FROM mdtpdb.database_sizes;
-SELECT * FROM mdtpdb.table_sizes;
+SELECT * FROM mdp.database_sizes;
+SELECT * FROM mdp.table_sizes;
 
 -- host
-SELECT * FROM mdtpdb.system_metrics;
+SELECT * FROM mdp.system_metrics;
 
 -- compaction
-SELECT * FROM mdtpdb.compaction_status;
+SELECT * FROM mdp.compaction_status;
 ```
 
 `active_queries` uses per-query CPU/I/O counters (query start baseline) and
@@ -444,7 +444,7 @@ The catalog is a live DuckDB file; do not copy it with a plain `cp` while the
 server is writing. The supported file list is:
 
 ```sql
-SELECT * FROM mdtpdb.backup_manifest;
+SELECT * FROM mdp.backup_manifest;
 ```
 
 Recommended procedure:
@@ -553,7 +553,7 @@ the second server exits with `Conflicting lock is held`.
 ### Windows
 
 Install the new version over the old one; the installer preserves the data
-directory. Verify the service and `SELECT mdtpdb_version()`; keep the previous
+directory. Verify the service and `SELECT mdp_version()`; keep the previous
 installer for rollback.
 
 ### Compatibility
@@ -568,11 +568,11 @@ change may require the old binary plus the old catalog file.
 
 | Symptom | Check | Action |
 |---|---|---|
-| `53300: too many sessions` | `mdtpdb.resources`, active sessions | close idle sessions, raise `max_sessions` if RAM allows |
+| `53300: too many sessions` | `mdp.resources`, active sessions | close idle sessions, raise `max_sessions` if RAM allows |
 | second session crashes in Docker | `--shm-size` | set at least 1 GiB |
 | `Conflicting lock is held` | another server using the same volume | stop the other container/process |
-| `42501` on a table | `mdtpdb.privileges` | grant `SELECT`/`INSERT`/`CREATE` |
-| query hangs | `mdtpdb.active_queries` | `mdtpdb_cancel`, then `KILL` if needed |
+| `42501` on a table | `mdp.privileges` | grant `SELECT`/`INSERT`/`CREATE` |
+| query hangs | `mdp.active_queries` | `mdp_cancel`, then `KILL` if needed |
 | `57014` after cancel | normal | query was cancelled; session remains usable |
 | disk full | `database_sizes`, `compaction_tables`, host `df` | drop old tables, run compaction, expand volume |
 | compaction never runs | `compaction_status`, `compaction_errors` | check `enabled`, thresholds, table `reason` |

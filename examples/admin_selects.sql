@@ -1,5 +1,5 @@
 -- Administrator SELECT examples for MDTPDB 0.1.0+.
--- Run as a superuser: all mdtpdb.* views are available to superusers.
+-- Run as a superuser: all mdp.* views are available to superusers.
 --
 --   psql "postgresql://admin:secret@127.0.0.1:55432/demo?sslmode=require" \
 --        -f examples/admin_selects.sql
@@ -24,7 +24,7 @@ SELECT
     round(memory_bytes / 1048576.0, 1) AS memory_mb,
     round((read_bytes + write_bytes) / 1048576.0, 1) AS io_mb,
     pid
-FROM mdtpdb.active_queries
+FROM mdp.active_queries
 ORDER BY cpu_seconds DESC NULLS LAST
 LIMIT 10;
 
@@ -36,7 +36,7 @@ SELECT
     round(duration_seconds, 1) AS seconds,
     round(cpu_seconds, 1) AS cpu_seconds,
     round(memory_bytes / 1048576.0, 1) AS memory_mb
-FROM mdtpdb.active_queries
+FROM mdp.active_queries
 WHERE duration_seconds > 60
 ORDER BY duration_seconds DESC;
 
@@ -46,7 +46,7 @@ SELECT
     count(*) AS running_queries,
     round(sum(cpu_seconds), 1) AS total_cpu_seconds,
     round(sum(memory_bytes) / 1048576.0, 1) AS total_memory_mb
-FROM mdtpdb.active_queries
+FROM mdp.active_queries
 GROUP BY user_name
 ORDER BY total_cpu_seconds DESC NULLS LAST;
 
@@ -63,14 +63,14 @@ SELECT
     round(
         100.0 * size_bytes / nullif(sum(size_bytes) OVER (), 0), 1
     ) AS percent_of_total
-FROM mdtpdb.database_sizes
+FROM mdp.database_sizes
 ORDER BY size_bytes DESC;
 
 -- Top 20 tables by size.
 SELECT
     database_name, schema_name, table_name,
     size_human, file_count, external
-FROM mdtpdb.table_sizes
+FROM mdp.table_sizes
 ORDER BY size_bytes DESC NULLS LAST
 LIMIT 20;
 
@@ -81,7 +81,7 @@ WITH ranked AS (
         row_number() OVER (
             PARTITION BY database_name ORDER BY size_bytes DESC NULLS LAST
         ) AS rn
-    FROM mdtpdb.table_sizes
+    FROM mdp.table_sizes
 )
 SELECT database_name, schema_name, table_name, size_human
 FROM ranked
@@ -93,14 +93,14 @@ SELECT
     database_name, schema_name, table_name,
     file_count, size_human,
     round(size_bytes / nullif(file_count, 0) / 1048576.0, 1) AS avg_file_mb
-FROM mdtpdb.table_sizes
+FROM mdp.table_sizes
 WHERE file_count > 10
 ORDER BY file_count DESC
 LIMIT 20;
 
 -- External tables (local folder or S3).
 SELECT database_name, schema_name, table_name, size_human, location
-FROM mdtpdb.table_sizes
+FROM mdp.table_sizes
 WHERE external
 ORDER BY database_name, schema_name, table_name;
 
@@ -121,7 +121,7 @@ SELECT
     round(network_tx_bytes_per_sec / 1048576.0, 1) AS network_tx_mb_s,
     active_sessions,
     active_queries
-FROM mdtpdb.system_metrics;
+FROM mdp.system_metrics;
 
 -- Session capacity utilization.
 SELECT
@@ -129,7 +129,7 @@ SELECT
     active_sessions,
     active_queries,
     round(100.0 * active_sessions / nullif(max_sessions, 0), 1) AS session_percent
-FROM mdtpdb.resources;
+FROM mdp.resources;
 
 -- ===========================================================================
 -- 4. Access control
@@ -146,7 +146,7 @@ SELECT
     object_name,
     object_owner,
     grantable
-FROM mdtpdb.privileges
+FROM mdp.privileges
 ORDER BY grantee, database_name, schema_name, object_name, privilege;
 
 -- Grants per user.
@@ -154,13 +154,13 @@ SELECT
     grantee,
     count(*) AS grants,
     count(*) FILTER (WHERE grantable) AS grantable_grants
-FROM mdtpdb.privileges
+FROM mdp.privileges
 GROUP BY grantee
 ORDER BY grants DESC;
 
 -- Who can read a specific table?
 SELECT grantee, privilege, grantable
-FROM mdtpdb.privileges
+FROM mdp.privileges
 WHERE database_name = 'demo'
   AND schema_name = 'public'
   AND object_name = 'sales'
@@ -172,8 +172,8 @@ ORDER BY grantee, privilege;
 -- complete effective-permission calculator.
 SELECT
     ts.database_name, ts.schema_name, ts.table_name, ts.size_human
-FROM mdtpdb.table_sizes ts
-LEFT JOIN mdtpdb.privileges p
+FROM mdp.table_sizes ts
+LEFT JOIN mdp.privileges p
     ON p.database_name = ts.database_name
    AND p.schema_name = ts.schema_name
    AND p.object_name = ts.table_name
@@ -185,7 +185,7 @@ ORDER BY ts.size_bytes DESC NULLS LAST;
 SELECT
     owner_name, object_type, database_name, schema_name,
     grantee, grantee_type, privilege, grantable
-FROM mdtpdb.default_privileges
+FROM mdp.default_privileges
 ORDER BY owner_name, database_name, schema_name, grantee, privilege;
 
 -- ===========================================================================
@@ -201,7 +201,7 @@ SELECT
     last_error,
     runs_total, tables_compacted_total,
     files_removed_total, files_added_total
-FROM mdtpdb.compaction_status;
+FROM mdp.compaction_status;
 
 -- Tables that are ready to compact.
 SELECT
@@ -211,7 +211,7 @@ SELECT
     round(small_bytes / 1048576.0, 1) AS small_mb,
     pending_gc_files,
     round(pending_gc_bytes / 1048576.0, 1) AS pending_gc_mb
-FROM mdtpdb.compaction_tables
+FROM mdp.compaction_tables
 WHERE eligible
 ORDER BY small_bytes DESC NULLS LAST
 LIMIT 20;
@@ -226,7 +226,7 @@ SELECT
     round(bytes_before / 1048576.0, 1) AS before_mb,
     round(bytes_after / 1048576.0, 1) AS after_mb,
     error_count
-FROM mdtpdb.compaction_runs
+FROM mdp.compaction_runs
 ORDER BY started_at DESC
 LIMIT 10;
 
@@ -235,7 +235,7 @@ SELECT
     occurred_at, run_id,
     database_name, schema_name, table_name,
     phase, error_class, error
-FROM mdtpdb.compaction_errors
+FROM mdp.compaction_errors
 ORDER BY occurred_at DESC
 LIMIT 20;
 
@@ -245,7 +245,7 @@ SELECT
     round(size_bytes / 1048576.0, 1) AS size_mb,
     round(age_seconds / 3600.0, 1) AS age_hours,
     eligible_for_delete_at
-FROM mdtpdb.compaction_files
+FROM mdp.compaction_files
 WHERE state = 'pending_delete'
 ORDER BY eligible_for_delete_at NULLS LAST
 LIMIT 50;
@@ -261,6 +261,6 @@ SELECT
     round(a.cpu_seconds, 1) AS cpu_seconds,
     round(a.memory_bytes / 1048576.0, 1) AS memory_mb,
     d.size_human AS database_size
-FROM mdtpdb.active_queries a
-LEFT JOIN mdtpdb.database_sizes d USING (database_name)
+FROM mdp.active_queries a
+LEFT JOIN mdp.database_sizes d USING (database_name)
 ORDER BY a.cpu_seconds DESC NULLS LAST;

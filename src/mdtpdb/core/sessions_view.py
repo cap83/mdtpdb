@@ -1,12 +1,12 @@
 """
 System views for session monitoring.
 
-Users see them as regular tables in the `mdtpdb` schema:
+Users see them as regular tables in the `mdp` schema:
 
-    SELECT * FROM mdtpdb.sessions;
-    SELECT * FROM mdtpdb.session_metrics;
+    SELECT * FROM mdp.sessions;
+    SELECT * FROM mdp.session_metrics;
     SELECT s.user_name, m.read_bytes
-    FROM mdtpdb.sessions s JOIN mdtpdb.session_metrics m USING (session_id);
+    FROM mdp.sessions s JOIN mdp.session_metrics m USING (session_id);
 
 Session state lives in the parent process, so the PG frontend intercepts
 queries to these tables and executes them in a separate in-memory DuckDB:
@@ -331,7 +331,7 @@ SYSTEM_TABLES = frozenset(
 
 
 def referenced_system_tables(sql: str) -> set[str]:
-    """Names of mdtpdb.* system views referenced by a SQL statement."""
+    """Names of mdp.* system views referenced by a SQL statement."""
     try:
         expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
     except Exception:
@@ -340,7 +340,7 @@ def referenced_system_tables(sql: str) -> set[str]:
     referenced = set()
     for table in expression.find_all(exp.Table):
         database = table.args.get("db") or table.args.get("catalog")
-        if database is None or database.name.lower() != "mdtpdb":
+        if database is None or database.name.lower() != "mdp":
             continue
         name = table.name.lower()
         if name in SYSTEM_TABLES:
@@ -349,7 +349,7 @@ def referenced_system_tables(sql: str) -> set[str]:
 
 
 def is_system_query(sql: str) -> bool:
-    """Does the query reference a mdtpdb.* system view?"""
+    """Does the query reference a mdp.* system view?"""
     return bool(referenced_system_tables(sql))
 
 
@@ -425,7 +425,7 @@ def is_backup_query(sql: str) -> bool:
 
     for table in expression.find_all(exp.Table):
         database = table.args.get("db") or table.args.get("catalog")
-        if database is not None and database.name.lower() == "mdtpdb":
+        if database is not None and database.name.lower() == "mdp":
             if table.name.lower() == "backup_manifest":
                 return True
     return False
@@ -502,68 +502,68 @@ def execute_system_query(
             compaction_files_table(compaction_file_rows or []),
         )
 
-        connection.execute("CREATE SCHEMA IF NOT EXISTS mdtpdb")
+        connection.execute("CREATE SCHEMA IF NOT EXISTS mdp")
         connection.execute(
-            "CREATE OR REPLACE VIEW mdtpdb.sessions AS SELECT * FROM sys_sessions"
+            "CREATE OR REPLACE VIEW mdp.sessions AS SELECT * FROM sys_sessions"
         )
         connection.execute(
-            "CREATE OR REPLACE VIEW mdtpdb.session_metrics "
+            "CREATE OR REPLACE VIEW mdp.session_metrics "
             "AS SELECT * FROM sys_session_metrics"
         )
         connection.execute(
-            "CREATE OR REPLACE VIEW mdtpdb.resources "
+            "CREATE OR REPLACE VIEW mdp.resources "
             "AS SELECT * FROM sys_resources"
         )
         connection.execute(
-            "CREATE OR REPLACE VIEW mdtpdb.backup_manifest "
+            "CREATE OR REPLACE VIEW mdp.backup_manifest "
             "AS SELECT * FROM sys_backup_manifest"
         )
         connection.execute(
-            "CREATE OR REPLACE VIEW mdtpdb.active_queries "
+            "CREATE OR REPLACE VIEW mdp.active_queries "
             "AS SELECT * FROM sys_active_queries"
         )
         connection.execute(
-            "CREATE OR REPLACE VIEW mdtpdb.database_sizes "
+            "CREATE OR REPLACE VIEW mdp.database_sizes "
             "AS SELECT * FROM sys_database_sizes"
         )
         connection.execute(
-            "CREATE OR REPLACE VIEW mdtpdb.table_sizes "
+            "CREATE OR REPLACE VIEW mdp.table_sizes "
             "AS SELECT * FROM sys_table_sizes"
         )
         connection.execute(
-            "CREATE OR REPLACE VIEW mdtpdb.system_metrics "
+            "CREATE OR REPLACE VIEW mdp.system_metrics "
             "AS SELECT * FROM sys_system_metrics"
         )
         connection.execute(
-            "CREATE OR REPLACE VIEW mdtpdb.privileges "
+            "CREATE OR REPLACE VIEW mdp.privileges "
             "AS SELECT * FROM sys_privileges"
         )
         connection.execute(
-            "CREATE OR REPLACE VIEW mdtpdb.default_privileges "
+            "CREATE OR REPLACE VIEW mdp.default_privileges "
             "AS SELECT * FROM sys_default_privileges"
         )
         connection.execute(
-            "CREATE OR REPLACE VIEW mdtpdb.roles "
+            "CREATE OR REPLACE VIEW mdp.roles "
             "AS SELECT * FROM sys_roles"
         )
         connection.execute(
-            "CREATE OR REPLACE VIEW mdtpdb.compaction_status "
+            "CREATE OR REPLACE VIEW mdp.compaction_status "
             "AS SELECT * FROM sys_compaction_status"
         )
         connection.execute(
-            "CREATE OR REPLACE VIEW mdtpdb.compaction_tables "
+            "CREATE OR REPLACE VIEW mdp.compaction_tables "
             "AS SELECT * FROM sys_compaction_tables"
         )
         connection.execute(
-            "CREATE OR REPLACE VIEW mdtpdb.compaction_runs "
+            "CREATE OR REPLACE VIEW mdp.compaction_runs "
             "AS SELECT * FROM sys_compaction_runs"
         )
         connection.execute(
-            "CREATE OR REPLACE VIEW mdtpdb.compaction_errors "
+            "CREATE OR REPLACE VIEW mdp.compaction_errors "
             "AS SELECT * FROM sys_compaction_errors"
         )
         connection.execute(
-            "CREATE OR REPLACE VIEW mdtpdb.compaction_files "
+            "CREATE OR REPLACE VIEW mdp.compaction_files "
             "AS SELECT * FROM sys_compaction_files"
         )
 

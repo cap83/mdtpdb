@@ -7,7 +7,7 @@ upstream-систем. Бэкап опционален и выполняется
 Движок отдаёт точный список файлов:
 
 ```sql
-SELECT * FROM mdtpdb.backup_manifest;
+SELECT * FROM mdp.backup_manifest;
 ```
 
 Это read-only манифест; MDTPDB ничего не копирует.
@@ -60,7 +60,7 @@ external_table demo     public taxi   s3://my-bucket/taxi/
 
 ```bash
 psql "postgresql://admin:secret@127.0.0.1:5432/main" \
-  -c "SELECT * FROM mdtpdb_backup_metadata('/backups/mdtpdb-metadata-2026-12-07.duckdb');"
+  -c "SELECT * FROM mdp_backup_metadata('/backups/mdtpdb-metadata-2026-12-07.duckdb');"
 ```
 
 Путь указывается на **сервере или в контейнере**. В Docker смонтируйте каталог
@@ -70,7 +70,7 @@ psql "postgresql://admin:secret@127.0.0.1:5432/main" \
 docker run ... -v /srv/mdtpdb-backups:/backups cap83/mdtpdb:latest
 
 psql "postgresql://admin:secret@127.0.0.1:55432/main" \
-  -c "SELECT * FROM mdtpdb_backup_metadata('/backups/mdtpdb-metadata-2026-12-07.duckdb');"
+  -c "SELECT * FROM mdp_backup_metadata('/backups/mdtpdb-metadata-2026-12-07.duckdb');"
 ```
 
 `tools/backup_metadata.py` — необязательный Flight-клиент для той же операции;
@@ -142,7 +142,7 @@ period. Обычный `cp` при работающем сервере не да
 
 Online-режим:
 
-1. Прочитать `mdtpdb.backup_manifest` и запомнить `snapshot_version`.
+1. Прочитать `mdp.backup_manifest` и запомнить `snapshot_version`.
 2. Скопировать файлы и снова прочитать манифест.
 3. Если `snapshot_version` изменился — повторить.
 4. Сам каталог копировать snapshot'ом тома, а не `cp` открытого DuckDB-файла.
@@ -180,10 +180,10 @@ S3-внешние таблицы восстанавливать в MDTPDB не �
 ## Полезные запросы
 
 ```sql
-SELECT * FROM mdtpdb.backup_manifest WHERE kind = 'catalog';
+SELECT * FROM mdp.backup_manifest WHERE kind = 'catalog';
 
 SELECT path, size_bytes
-FROM mdtpdb.backup_manifest
+FROM mdp.backup_manifest
 WHERE kind = 'managed_file'
 ORDER BY path;
 ```

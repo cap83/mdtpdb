@@ -76,8 +76,8 @@ GRANT CONNECT ON DATABASE demo TO alice;
 Проверка:
 
 ```sql
-SELECT * FROM mdtpdb.privileges;
-SELECT * FROM mdtpdb.default_privileges;
+SELECT * FROM mdp.privileges;
+SELECT * FROM mdp.default_privileges;
 ```
 
 Значения прав: `SELECT`, `INSERT`, `CREATE`, `DELETE`, `CONNECT`, `ALL`.
@@ -122,9 +122,9 @@ DROP ROLE IF EXISTS analysts;
 Системные view для проверки (только суперпользователь):
 
 ```sql
-SELECT * FROM mdtpdb.roles;
-SELECT * FROM mdtpdb.privileges WHERE grantee_type = 'role';
-SELECT * FROM mdtpdb.default_privileges WHERE grantee_type = 'role';
+SELECT * FROM mdp.roles;
+SELECT * FROM mdp.privileges WHERE grantee_type = 'role';
+SELECT * FROM mdp.default_privileges WHERE grantee_type = 'role';
 ```
 
 ### Ограничения
@@ -165,22 +165,22 @@ GRANT SELECT ON TABLE demo.public.sales TO analysts;
 ## Ресурсы и сессии
 
 ```sql
-SELECT * FROM mdtpdb.resources;
-SELECT * FROM mdtpdb.sessions;
-SELECT * FROM mdtpdb.active_queries ORDER BY cpu_seconds DESC;
+SELECT * FROM mdp.resources;
+SELECT * FROM mdp.sessions;
+SELECT * FROM mdp.active_queries ORDER BY cpu_seconds DESC;
 ```
 
 Лимиты:
 
 ```sql
-SET mdtpdb_memory_limit = '2GB';
-SET mdtpdb_threads = 4;
+SET mdp_memory_limit = '2GB';
+SET mdp_threads = 4;
 ```
 
 Отмена и завершение:
 
 ```sql
-SELECT mdtpdb_cancel('<session_id>');
+SELECT mdp_cancel('<session_id>');
 KILL '<session_id>';
 ```
 
@@ -190,13 +190,13 @@ KILL '<session_id>';
 ## Мониторинг
 
 ```sql
-SELECT * FROM mdtpdb.database_sizes;
-SELECT * FROM mdtpdb.table_sizes;
-SELECT * FROM mdtpdb.system_metrics;
-SELECT * FROM mdtpdb.compaction_status;
-SELECT * FROM mdtpdb.compaction_tables;
-SELECT * FROM mdtpdb.compaction_runs;
-SELECT * FROM mdtpdb.compaction_errors;
+SELECT * FROM mdp.database_sizes;
+SELECT * FROM mdp.table_sizes;
+SELECT * FROM mdp.system_metrics;
+SELECT * FROM mdp.compaction_status;
+SELECT * FROM mdp.compaction_tables;
+SELECT * FROM mdp.compaction_runs;
+SELECT * FROM mdp.compaction_errors;
 ```
 
 `system_metrics` показывает CPU/RAM/диск/сеть на момент запроса; на Windows
@@ -238,7 +238,7 @@ client.compact(database="demo", table="sales", force=True)
 сервере. Список файлов:
 
 ```sql
-SELECT * FROM mdtpdb.backup_manifest;
+SELECT * FROM mdp.backup_manifest;
 ```
 
 Порядок:
@@ -299,11 +299,11 @@ docker run -d --name mdtpdb ... cap83/mdtpdb:latest
 
 | Симптом | Проверить | Действие |
 |---|---|---|
-| `53300` | `mdtpdb.resources` | закрыть сессии или поднять `max_sessions` |
+| `53300` | `mdp.resources` | закрыть сессии или поднять `max_sessions` |
 | вторая сессия падает | `--shm-size` | ≥ 1 GiB |
 | `Conflicting lock is held` | другой сервер на volume | остановить его |
-| `42501` | `mdtpdb.privileges` | выдать `SELECT`/`INSERT`/`CREATE` |
-| запрос висит | `mdtpdb.active_queries` | `mdtpdb_cancel`, затем `KILL` |
+| `42501` | `mdp.privileges` | выдать `SELECT`/`INSERT`/`CREATE` |
+| запрос висит | `mdp.active_queries` | `mdp_cancel`, затем `KILL` |
 | нет места | `database_sizes`, `compaction_tables`, `df` | удалить старые таблицы, compaction |
 | compaction не идёт | `compaction_status`, `compaction_errors` | проверить `enabled` и пороги |
 | внешняя таблица не читается | путь/права | путь должен видеть uid 10001 |

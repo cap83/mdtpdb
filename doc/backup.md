@@ -7,7 +7,7 @@ pipelines.
 The engine exposes the exact file set to copy through:
 
 ```sql
-SELECT * FROM mdtpdb.backup_manifest;
+SELECT * FROM mdp.backup_manifest;
 ```
 
 This is a read-only manifest; MDTPDB does not copy anything.
@@ -60,7 +60,7 @@ Connect with `psql` and call the SQL function:
 
 ```bash
 psql "postgresql://admin:secret@127.0.0.1:5432/main" \
-  -c "SELECT * FROM mdtpdb_backup_metadata('/backups/mdtpdb-metadata-2026-12-07.duckdb');"
+  -c "SELECT * FROM mdp_backup_metadata('/backups/mdtpdb-metadata-2026-12-07.duckdb');"
 ```
 
 The path is interpreted on the **server** host or container. In Docker, mount a
@@ -70,7 +70,7 @@ backup directory into the container and use the published PostgreSQL port:
 docker run ... -v /srv/mdtpdb-backups:/backups cap83/mdtpdb:latest
 
 psql "postgresql://admin:secret@127.0.0.1:55432/main" \
-  -c "SELECT * FROM mdtpdb_backup_metadata('/backups/mdtpdb-metadata-2026-12-07.duckdb');"
+  -c "SELECT * FROM mdp_backup_metadata('/backups/mdtpdb-metadata-2026-12-07.duckdb');"
 ```
 
 `tools/backup_metadata.py` is an optional Flight-based client for the same
@@ -141,7 +141,7 @@ Recommended:
 
 Online mode:
 
-1. Read `mdtpdb.backup_manifest` and record `snapshot_version`.
+1. Read `mdp.backup_manifest` and record `snapshot_version`.
 2. Copy files; after copying, read the manifest again.
 3. If `snapshot_version` changed, repeat the backup.
 4. For the catalog itself use a volume/filesystem snapshot, not a live
@@ -182,11 +182,11 @@ Back those up separately if needed.
 
 ```sql
 -- where is the catalog?
-SELECT * FROM mdtpdb.backup_manifest WHERE kind = 'catalog';
+SELECT * FROM mdp.backup_manifest WHERE kind = 'catalog';
 
 -- only managed parquet files
 SELECT path, size_bytes
-FROM mdtpdb.backup_manifest
+FROM mdp.backup_manifest
 WHERE kind = 'managed_file'
 ORDER BY path;
 ```

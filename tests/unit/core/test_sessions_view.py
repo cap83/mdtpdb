@@ -56,12 +56,12 @@ def _resources_row():
 
 
 def test_detects_system_queries():
-    assert is_system_query("select * from mdtpdb.sessions")
-    assert is_system_query("select * from mdtpdb.session_metrics")
-    assert is_system_query("select * from mdtpdb.resources")
+    assert is_system_query("select * from mdp.sessions")
+    assert is_system_query("select * from mdp.session_metrics")
+    assert is_system_query("select * from mdp.resources")
     assert is_system_query(
-        "select s.session_id from mdtpdb.sessions s "
-        "join mdtpdb.session_metrics m using (session_id)"
+        "select s.session_id from mdp.sessions s "
+        "join mdp.session_metrics m using (session_id)"
     )
 
     assert not is_system_query("select * from events")
@@ -99,8 +99,8 @@ def test_system_query_joins_sessions_and_metrics():
     ]
 
     table = execute_system_query(
-        "select s.user_name, m.read_bytes from mdtpdb.sessions s "
-        "join mdtpdb.session_metrics m using (session_id)",
+        "select s.user_name, m.read_bytes from mdp.sessions s "
+        "join mdp.session_metrics m using (session_id)",
         [_session_row()],
         metrics,
         [_resources_row()],
@@ -119,7 +119,7 @@ def test_system_query_filters_by_state():
     ]
 
     table = execute_system_query(
-        "select session_id, current_query from mdtpdb.sessions "
+        "select session_id, current_query from mdp.sessions "
         "where state = 'running'",
         sessions,
         [],
@@ -134,7 +134,7 @@ def test_system_query_filters_by_state():
 def test_system_query_reads_resources():
     table = execute_system_query(
         "select resource_shares, active_queries, "
-        "memory_per_share_human from mdtpdb.resources",
+        "memory_per_share_human from mdp.resources",
         [],
         [],
         [_resources_row()],
@@ -181,7 +181,7 @@ def test_system_query_exposes_lock_fields():
 
     table = execute_system_query(
         "select session_id, locked_by, blocked_by, lock_state "
-        "from mdtpdb.sessions order by session_id",
+        "from mdp.sessions order by session_id",
         sessions,
         [],
         [_resources_row()],

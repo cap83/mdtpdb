@@ -3,6 +3,23 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.2.0] — 2026-12-09
+
+### Breaking changes
+
+- The public SQL namespace was renamed from `mdtpdb_*` to `mdp_*`.
+  SQL functions, session settings, the system schema and Prometheus metric
+  names now use `mdp` (for example `mdp_query()`, `mdp.sessions`,
+  `mdp_threads`, `mdp_queries_total`).
+- The old `mdtpdb_*` SQL names and `mdtpdb.*` schema are removed. The Python
+  package, `MDTPDB_*` environment variables and product name remain unchanged.
+
+### Compatibility
+
+- No deprecated aliases are provided in this release.
+- Existing SQL scripts, views, backups containing old view SQL, Grafana
+  dashboards and Prometheus alert rules must be updated.
+
 ## [0.1.12] — 2026-12-09
 
 ### Added

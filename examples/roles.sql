@@ -16,8 +16,8 @@ GRANT SELECT ON TABLE demo.public.sales TO analysts;
 GRANT SELECT ON VIEW demo.public.sales_v TO analysts;
 
 -- Inspect (superuser only):
-SELECT * FROM mdtpdb.roles;
-SELECT * FROM mdtpdb.privileges WHERE grantee_type = 'role';
+SELECT * FROM mdp.roles;
+SELECT * FROM mdp.privileges WHERE grantee_type = 'role';
 
 -- Revoke a role and a privilege.
 REVOKE SELECT ON TABLE demo.public.sales FROM analysts;

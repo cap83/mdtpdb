@@ -129,7 +129,7 @@ DROP TABLE demo;
   [`examples/load_flight.py`](../examples/load_flight.py); see
   [Data loading](data-loading.md).
 - A standalone DuckDB database can be imported with
-  `SELECT mdtpdb_import_duckdb('/path/file.duckdb', 'name');` (superuser only);
+  `SELECT mdp_import_duckdb('/path/file.duckdb', 'name');` (superuser only);
   see [data loading](data-loading.md#4-importing-a-duckdb-database).
 
 ## Examples

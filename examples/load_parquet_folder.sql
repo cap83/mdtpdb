@@ -31,7 +31,7 @@ ORDER BY year, month;
 
 -- External table size: the folder is read in place, data is not copied.
 SELECT database_name, table_name, file_count, size_bytes
-FROM mdtpdb.table_sizes
+FROM mdp.table_sizes
 WHERE table_name = 'events_folder';
 
 -- Drop removes only the catalog entry; parquet files stay on disk.

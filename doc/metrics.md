@@ -90,23 +90,23 @@ gauges (sessions, catalog objects, disk) on each scrape; there is no expensive
 
 | Metric | Type | Description |
 |---|---|---|
-| `mdtpdb_up` | gauge | exporter is running |
-| `mdtpdb_build_info{version}` | gauge | running version |
-| `mdtpdb_uptime_seconds` | gauge | parent process uptime |
-| `mdtpdb_process_cpu_seconds_total` | counter | process CPU time |
-| `mdtpdb_process_resident_memory_bytes` | gauge | RSS, best effort |
-| `mdtpdb_data_disk_free_bytes` | gauge | free space on the data volume |
+| `mdp_up` | gauge | exporter is running |
+| `mdp_build_info{version}` | gauge | running version |
+| `mdp_uptime_seconds` | gauge | parent process uptime |
+| `mdp_process_cpu_seconds_total` | counter | process CPU time |
+| `mdp_process_resident_memory_bytes` | gauge | RSS, best effort |
+| `mdp_data_disk_free_bytes` | gauge | free space on the data volume |
 
 ### Queries
 
 | Metric | Type | Labels |
 |---|---|---|
-| `mdtpdb_queries_total` | counter | `protocol=pg\|flight`, `status=ok\|error\|canceled` |
-| `mdtpdb_query_duration_seconds` | histogram | `protocol` |
-| `mdtpdb_active_queries` | gauge | `protocol` |
-| `mdtpdb_errors_total` | counter | `code_class` |
-| `mdtpdb_auth_failures_total` | counter | `reason` |
-| `mdtpdb_permission_denied_total` | counter | — |
+| `mdp_queries_total` | counter | `protocol=pg\|flight`, `status=ok\|error\|canceled` |
+| `mdp_query_duration_seconds` | histogram | `protocol` |
+| `mdp_active_queries` | gauge | `protocol` |
+| `mdp_errors_total` | counter | `code_class` |
+| `mdp_auth_failures_total` | counter | `reason` |
+| `mdp_permission_denied_total` | counter | — |
 
 For PG, the duration is measured around the complete handler, including the
 Flight session call and result preparation. For Flight queries it covers the
@@ -116,18 +116,18 @@ Flight session call and result preparation. For Flight queries it covers the
 
 | Metric | Type | Labels |
 |---|---|---|
-| `mdtpdb_sessions` | gauge | `state=running\|idle\|suspended` |
-| `mdtpdb_catalog_objects` | gauge | `kind=database\|schema\|table\|view` |
-| `mdtpdb_catalog_snapshot_version` | gauge | — |
+| `mdp_sessions` | gauge | `state=running\|idle\|suspended` |
+| `mdp_catalog_objects` | gauge | `kind=database\|schema\|table\|view` |
+| `mdp_catalog_snapshot_version` | gauge | — |
 
 ### Flight ingestion
 
 | Metric | Type |
 |---|---|
-| `mdtpdb_flight_ingest_total{status}` | counter |
-| `mdtpdb_flight_ingest_rows_total` | counter |
-| `mdtpdb_flight_ingest_bytes_total` | counter |
-| `mdtpdb_flight_ingest_duration_seconds` | histogram |
+| `mdp_flight_ingest_total{status}` | counter |
+| `mdp_flight_ingest_rows_total` | counter |
+| `mdp_flight_ingest_bytes_total` | counter |
+| `mdp_flight_ingest_duration_seconds` | histogram |
 
 ## Labels and cardinality
 

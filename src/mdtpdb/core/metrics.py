@@ -162,48 +162,48 @@ class Metrics:
         self._started_at = time.time()
 
         self._queries = _CounterFamily(
-            "mdtpdb_queries_total",
+            "mdp_queries_total",
             "Queries handled, by protocol and result.",
             ("protocol", "status"),
         )
         self._query_duration = _HistogramFamily(
-            "mdtpdb_query_duration_seconds",
+            "mdp_query_duration_seconds",
             "End-to-end query duration, by protocol.",
             ("protocol",),
             QUERY_BUCKETS,
         )
         self._errors = _CounterFamily(
-            "mdtpdb_errors_total",
+            "mdp_errors_total",
             "Query errors, by SQLSTATE class.",
             ("code_class",),
         )
         self._auth_failures = _CounterFamily(
-            "mdtpdb_auth_failures_total",
+            "mdp_auth_failures_total",
             "Authentication failures.",
             ("reason",),
         )
         self._permission_denied = _CounterFamily(
-            "mdtpdb_permission_denied_total",
+            "mdp_permission_denied_total",
             "Queries rejected by privilege checks.",
             (),
         )
         self._ingest = _CounterFamily(
-            "mdtpdb_flight_ingest_total",
+            "mdp_flight_ingest_total",
             "Arrow Flight do_put requests.",
             ("status",),
         )
         self._ingest_rows = _CounterFamily(
-            "mdtpdb_flight_ingest_rows_total",
+            "mdp_flight_ingest_rows_total",
             "Rows loaded through Arrow Flight.",
             (),
         )
         self._ingest_bytes = _CounterFamily(
-            "mdtpdb_flight_ingest_bytes_total",
+            "mdp_flight_ingest_bytes_total",
             "Arrow data bytes loaded through Flight.",
             (),
         )
         self._ingest_duration = _HistogramFamily(
-            "mdtpdb_flight_ingest_duration_seconds",
+            "mdp_flight_ingest_duration_seconds",
             "Arrow Flight ingestion duration.",
             (),
             INGEST_BUCKETS,
@@ -318,52 +318,52 @@ class Metrics:
         )
 
         lines = [
-            "# HELP mdtpdb_up Whether the exporter is running.",
-            "# TYPE mdtpdb_up gauge",
-            "mdtpdb_up 1",
-            "# HELP mdtpdb_build_info Build information.",
-            "# TYPE mdtpdb_build_info gauge",
-            f'mdtpdb_build_info{{version="{_escape(__version__)}"}} 1',
-            "# HELP mdtpdb_uptime_seconds Process uptime.",
-            "# TYPE mdtpdb_uptime_seconds gauge",
-            f"mdtpdb_uptime_seconds {uptime:.3f}",
-            "# HELP mdtpdb_sessions Sessions by state.",
-            "# TYPE mdtpdb_sessions gauge",
+            "# HELP mdp_up Whether the exporter is running.",
+            "# TYPE mdp_up gauge",
+            "mdp_up 1",
+            "# HELP mdp_build_info Build information.",
+            "# TYPE mdp_build_info gauge",
+            f'mdp_build_info{{version="{_escape(__version__)}"}} 1',
+            "# HELP mdp_uptime_seconds Process uptime.",
+            "# TYPE mdp_uptime_seconds gauge",
+            f"mdp_uptime_seconds {uptime:.3f}",
+            "# HELP mdp_sessions Sessions by state.",
+            "# TYPE mdp_sessions gauge",
         ]
         for state in ("running", "idle", "suspended"):
             lines.append(
-                f'mdtpdb_sessions{{state="{state}"}} {sessions.get(state, 0)}'
+                f'mdp_sessions{{state="{state}"}} {sessions.get(state, 0)}'
             )
         lines += [
-            "# HELP mdtpdb_active_queries Queries currently executing.",
-            "# TYPE mdtpdb_active_queries gauge",
+            "# HELP mdp_active_queries Queries currently executing.",
+            "# TYPE mdp_active_queries gauge",
         ]
         for protocol in ("pg", "flight"):
             lines.append(
-                f'mdtpdb_active_queries{{protocol="{protocol}"}} '
+                f'mdp_active_queries{{protocol="{protocol}"}} '
                 f"{active.get(protocol, 0)}"
             )
         lines += [
-            "# HELP mdtpdb_catalog_objects Catalog objects by kind.",
-            "# TYPE mdtpdb_catalog_objects gauge",
+            "# HELP mdp_catalog_objects Catalog objects by kind.",
+            "# TYPE mdp_catalog_objects gauge",
         ]
         for kind in ("database", "schema", "table", "view"):
             lines.append(
-                f'mdtpdb_catalog_objects{{kind="{kind}"}} {catalog.get(kind, 0)}'
+                f'mdp_catalog_objects{{kind="{kind}"}} {catalog.get(kind, 0)}'
             )
         lines += [
-            "# HELP mdtpdb_catalog_snapshot_version Current catalog snapshot.",
-            "# TYPE mdtpdb_catalog_snapshot_version gauge",
-            f"mdtpdb_catalog_snapshot_version {snapshot_version}",
-            "# HELP mdtpdb_data_disk_free_bytes Free bytes on the data volume.",
-            "# TYPE mdtpdb_data_disk_free_bytes gauge",
-            f"mdtpdb_data_disk_free_bytes {disk_free}",
-            "# HELP mdtpdb_process_cpu_seconds_total Process CPU time.",
-            "# TYPE mdtpdb_process_cpu_seconds_total counter",
-            f"mdtpdb_process_cpu_seconds_total {time.process_time():.3f}",
-            "# HELP mdtpdb_process_resident_memory_bytes Resident set size.",
-            "# TYPE mdtpdb_process_resident_memory_bytes gauge",
-            f"mdtpdb_process_resident_memory_bytes {_resident_memory_bytes()}",
+            "# HELP mdp_catalog_snapshot_version Current catalog snapshot.",
+            "# TYPE mdp_catalog_snapshot_version gauge",
+            f"mdp_catalog_snapshot_version {snapshot_version}",
+            "# HELP mdp_data_disk_free_bytes Free bytes on the data volume.",
+            "# TYPE mdp_data_disk_free_bytes gauge",
+            f"mdp_data_disk_free_bytes {disk_free}",
+            "# HELP mdp_process_cpu_seconds_total Process CPU time.",
+            "# TYPE mdp_process_cpu_seconds_total counter",
+            f"mdp_process_cpu_seconds_total {time.process_time():.3f}",
+            "# HELP mdp_process_resident_memory_bytes Resident set size.",
+            "# TYPE mdp_process_resident_memory_bytes gauge",
+            f"mdp_process_resident_memory_bytes {_resident_memory_bytes()}",
         ]
         lines.extend(query_lines)
         return "\n".join(lines) + "\n"

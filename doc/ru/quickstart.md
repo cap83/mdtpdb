@@ -128,7 +128,7 @@ DROP TABLE demo;
 - Загрузка данных из Python — в [`tools/flight_demo.py`](../../tools/flight_demo.py)
   и руководстве пользователя.
 - Отдельную базу DuckDB можно импортировать командой
-  `SELECT mdtpdb_import_duckdb('/path/file.duckdb', 'name');` (только
+  `SELECT mdp_import_duckdb('/path/file.duckdb', 'name');` (только
   суперпользователь); см. [загрузка данных](data-loading.md#импорт-базы-duckdb).
 
 ## Примеры

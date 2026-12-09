@@ -179,7 +179,7 @@ WHERE year = 2026 AND month = '01';
 ### SQL
 
 ```sql
-SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch');
+SELECT mdp_import_duckdb('/imports/tpch-sf1.db', 'tpch');
 ```
 
 Имя `name` необязательно — без него используется имя файла. Имя базы должно
@@ -221,7 +221,7 @@ docker run ... -v /srv/mdtpdb-imports:/imports:ro ...
 Выполните под суперпользователем:
 
 ```sql
-SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch');
+SELECT mdp_import_duckdb('/imports/tpch-sf1.db', 'tpch');
 ```
 
 Затем подключитесь к базе `tpch`:

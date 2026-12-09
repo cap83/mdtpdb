@@ -117,7 +117,7 @@ class CatalogService:
         self._duck = duckdb.connect(":memory:")
 
     def lock_snapshot(self) -> dict:
-        """Owner/waiters for mdtpdb.sessions diagnostics."""
+        """Owner/waiters for mdp.sessions diagnostics."""
         return self._lock.snapshot()
 
     # --- backup -----------------------------------------------------------
@@ -163,7 +163,7 @@ class CatalogService:
             source = connection.execute(
                 "SELECT current_database()"
             ).fetchone()[0]
-            alias = f"_mdtpdb_backup_{uuid4().hex[:12]}"
+            alias = f"_mdp_backup_{uuid4().hex[:12]}"
 
             try:
                 connection.execute(

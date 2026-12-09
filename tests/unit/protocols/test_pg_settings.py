@@ -12,7 +12,7 @@ def test_client_settings_are_noops():
 def test_duckdb_settings_are_not_intercepted():
     assert not _is_client_setting("SET threads = 2")
     assert not _is_client_setting("SET memory_limit = '2GB'")
-    assert not _is_client_setting("SET mdtpdb_threads = 2")
+    assert not _is_client_setting("SET mdp_threads = 2")
 
 
 def test_non_set_statements_are_not_intercepted():

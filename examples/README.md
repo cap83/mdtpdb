@@ -65,7 +65,7 @@ docker run ... -v /srv/mdtpdb-imports:/imports:ro ...
 Then run as a superuser:
 
 ```sql
-SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch');
+SELECT mdp_import_duckdb('/imports/tpch-sf1.db', 'tpch');
 ```
 
 Reconnect with `database=tpch` and query `customer`, `lineitem`, etc. See
@@ -108,7 +108,7 @@ See [admin-guide.md](../doc/admin-guide.md#roles) for behavior and restrictions.
    ```
 
    The SQL creates `parquet_demo`, `events_folder`, and checks row counts,
-   partition columns and `mdtpdb.table_sizes`.
+   partition columns and `mdp.table_sizes`.
 
 The external table is read-only: MDTPDB stores only the path and reads
 `**/*.parquet` in place. `DROP TABLE` removes the catalog entry but leaves the

@@ -1,4 +1,4 @@
-"""Host CPU, memory, disk and network rates for mdtpdb.system_metrics.
+"""Host CPU, memory, disk and network rates for mdp.system_metrics.
 
 Linux uses /proc; Windows supplies CPU and memory through kernel32. Disk and
 network rates are None on platforms where the dependency-free path cannot

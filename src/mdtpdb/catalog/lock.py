@@ -9,7 +9,7 @@ from contextvars import ContextVar
 
 
 _actor: ContextVar[dict | None] = ContextVar(
-    "mdtpdb_metadata_actor",
+    "mdp_metadata_actor",
     default=None,
 )
 
@@ -43,7 +43,7 @@ class CatalogLock:
     """Reentrant lock that records its owner and waiting threads.
 
     The lock is still a `threading.RLock`; the extra state is only for
-    diagnostics (``mdtpdb.sessions.locked_by`` / ``blocked_by``).
+    diagnostics (``mdp.sessions.locked_by`` / ``blocked_by``).
     """
 
     def __init__(self) -> None:

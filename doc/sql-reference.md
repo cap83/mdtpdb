@@ -1,10 +1,10 @@
 # MDTPDB SQL reference
 
-**Current version: 0.1.12 · DuckDB 1.5.4.**
+**Current version: 0.2.0 · DuckDB 1.5.4.**
 
 MDTPDB has no SQL engine or SQL dialect of its own. Queries are executed by
 DuckDB 1.5.4 inside the session process. The MDTPDB layer adds catalog
-commands, privilege checks, table/view rewriting and `mdtpdb.*` functions and
+commands, privilege checks, table/view rewriting and `mdp.*` functions and
 views. The query path is described in
 [Architecture](arch.md#query-path).
 
@@ -44,7 +44,7 @@ available on the PostgreSQL port.
 | `UPDATE` | `UPDATE top SET amount = 0 WHERE ...` | Temporary tables only |
 | `DELETE` | `DELETE FROM top WHERE ...` | Temporary tables only |
 | `DESCRIBE` | `DESCRIBE sales;` | Rewritten like a query |
-| `SET` | `SET threads = 2;` / `SET mdtpdb_memory_limit = '2GB';` | Session setting; `mdtpdb_*` is handled by the server |
+| `SET` | `SET threads = 2;` / `SET mdp_memory_limit = '2GB';` | Session setting; `mdp_*` is handled by the server |
 | `KILL '<session_id>'` | `KILL '8be7128d-...';` | Terminates a session you own, or any session as superuser |
 
 One statement per request. Transactions (`BEGIN`/`COMMIT`/`ROLLBACK`) are
@@ -95,10 +95,10 @@ Use the supported function form; the standard `ALTER DEFAULT PRIVILEGES`
 statement is not exposed on the PostgreSQL port:
 
 ```sql
-SELECT mdtpdb_alter_default_privileges(
+SELECT mdp_alter_default_privileges(
   'GRANT', 'TABLES', 'SELECT', 'alice', 'admin', 'public'
 );
-SELECT mdtpdb_alter_default_privileges(
+SELECT mdp_alter_default_privileges(
   'REVOKE', 'TABLES', 'SELECT', 'alice', 'admin', 'public'
 );
 ```
@@ -112,22 +112,24 @@ These functions are served by MDTPDB, not by DuckDB:
 
 | Function | Result / purpose |
 |---|---|
-| `mdtpdb_version()` | MDTPDB version |
-| `mdtpdb_session_id()` | current Flight session UUID |
-| `mdtpdb_current_user()` | authenticated PostgreSQL user |
-| `mdtpdb_current_database()` | selected database or configured default |
-| `mdtpdb_current_schema()` | current schema (`public`) |
-| `mdtpdb_uptime_seconds()` | server uptime |
-| `mdtpdb_catalog_version()` | catalog snapshot version |
-| `mdtpdb_is_superuser()` | whether the current user is a superuser |
-| `mdtpdb_alter_default_privileges(...)` | manage default privileges |
-| `mdtpdb_import_duckdb('<path>'[, '<database>'])` | import a DuckDB file; superuser only |
-| `mdtpdb_backup_metadata('<server-path>')` | copy the catalog to a standalone DuckDB file; superuser only |
-| `mdtpdb_query('<sql>')` | execute inner SQL with rewrite and privileges still applied |
-| `mdtpdb_cancel('<session_id>')` | cancel a running query |
-| `mdtpdb_kill('<session_id>')` | terminate a session and its DuckDB child |
+| `mdp_version()` | MDTPDB version |
+| `mdp_session_id()` | current Flight session UUID |
+| `mdp_current_user()` | authenticated PostgreSQL user |
+| `mdp_current_database()` | selected database or configured default |
+| `mdp_current_schema()` | current schema (`public`) |
+| `mdp_uptime_seconds()` | server uptime |
+| `mdp_catalog_version()` | catalog snapshot version |
+| `mdp_is_superuser()` | whether the current user is a superuser |
+| `mdp_alter_default_privileges(...)` | manage default privileges |
+| `mdp_import_duckdb('<path>'[, '<database>'])` | import a DuckDB file; superuser only |
+| `mdp_backup_metadata('<server-path>')` | copy the catalog to a standalone DuckDB file; superuser only |
+| `mdp_query('<sql>')` | execute inner SQL with rewrite and privileges still applied |
+| `mdp_cancel('<session_id>')` | cancel a running query |
+| `mdp_kill('<session_id>')` | terminate a session and its DuckDB child |
 
-System views (selected with `SELECT * FROM mdtpdb.<name>`):
+> **0.2.0:** the old `mdtpdb_*` SQL names and `mdtpdb.*` schema were removed; the Python package and `MDTPDB_*` environment variables are unchanged.
+
+System views (selected with `SELECT * FROM mdp.<name>`):
 
 ```text
 sessions, session_metrics, resources, backup_manifest, active_queries,
@@ -184,9 +186,9 @@ The following are rejected (`42501`, `0A000` or a parser error):
   user-defined functions;
 - multiple statements or scripts in one query;
 - transactions with real isolation or rollback;
-- direct access to `mdtpdb.*` system views over Flight.
+- direct access to `mdp.*` system views over Flight.
 
-`mdtpdb_query('<sql>')` is the supported escape hatch for DuckDB SQL that would
+`mdp_query('<sql>')` is the supported escape hatch for DuckDB SQL that would
 otherwise be rejected by DataFusion; it still goes through rewrite and
 privilege checks.
 

@@ -186,7 +186,7 @@ def test_parse_size_invalid():
 
 def test_parse_resource_setting_memory():
     request = parse_resource_setting(
-        "SET mdtpdb_memory_limit = '2GB'"
+        "SET mdp_memory_limit = '2GB'"
     )
 
     assert request is not None
@@ -195,7 +195,7 @@ def test_parse_resource_setting_memory():
 
 
 def test_parse_resource_setting_threads():
-    request = parse_resource_setting("SET mdtpdb_threads = 4")
+    request = parse_resource_setting("SET mdp_threads = 4")
 
     assert request is not None
     assert request.threads == 4
@@ -204,9 +204,9 @@ def test_parse_resource_setting_threads():
 
 def test_parse_resource_setting_reset():
     assert parse_resource_setting(
-        "SET mdtpdb_memory_limit = 'auto'"
+        "SET mdp_memory_limit = 'auto'"
     ).clear_memory
-    assert parse_resource_setting("SET mdtpdb_threads = 0").clear_threads
+    assert parse_resource_setting("SET mdp_threads = 0").clear_threads
 
 
 def test_parse_resource_setting_ignores_other_sql():
@@ -216,7 +216,7 @@ def test_parse_resource_setting_ignores_other_sql():
 
 def test_parse_resource_setting_invalid_threads():
     with pytest.raises(ResourceLimitError):
-        parse_resource_setting("SET mdtpdb_threads = 'many'")
+        parse_resource_setting("SET mdp_threads = 'many'")
 
 
 def test_format_bytes():

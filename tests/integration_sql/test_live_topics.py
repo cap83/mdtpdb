@@ -110,7 +110,7 @@ def test_flight_loading_append_overwrite_and_import(live_server):
     import_db = f"import_{uuid.uuid4().hex[:10]}"
     with live_server.connect() as conn:
         result = conn.execute(
-            f"SELECT * FROM mdtpdb_import_duckdb("
+            f"SELECT * FROM mdp_import_duckdb("
             f"'{source.as_posix()}', '{import_db}')"
         ).fetchone()
         assert result is not None
@@ -195,7 +195,7 @@ def test_catalog_command_matrix(live_server):
         conn.execute(f"GRANT {role} TO {user}")
         conn.execute(f"GRANT SELECT ON TABLE staging.ext TO {role}")
         conn.execute(
-            "SELECT mdtpdb_alter_default_privileges("
+            "SELECT mdp_alter_default_privileges("
             f"'GRANT','TABLES','SELECT','{role}','admin','public')"
         )
         conn.execute("SHOW DATABASES").fetchall()
@@ -220,16 +220,16 @@ def test_system_functions(live_server):
     admin.close()
 
     with live_server.connect() as conn:
-        assert conn.execute("SELECT mdtpdb_version()").fetchone()[0]
-        assert conn.execute("SELECT mdtpdb_current_database()").fetchone()[0] == "main"
-        assert conn.execute("SELECT mdtpdb_current_schema()").fetchone()[0] == "public"
-        assert conn.execute("SELECT mdtpdb_current_user()").fetchone()[0] == "admin"
-        assert conn.execute("SELECT mdtpdb_session_id()").fetchone()[0]
-        assert conn.execute("SELECT mdtpdb_uptime_seconds()").fetchone()[0] >= 0
-        assert conn.execute("SELECT mdtpdb_catalog_version()").fetchone()[0] >= 1
-        assert conn.execute("SELECT mdtpdb_is_superuser()").fetchone()[0] is True
-        assert conn.execute("SELECT mdtpdb_query('select 42')").fetchone()[0] == 42
-        assert conn.execute("SELECT mdtpdb_refresh_metadata()").fetchone()[0] >= 1
+        assert conn.execute("SELECT mdp_version()").fetchone()[0]
+        assert conn.execute("SELECT mdp_current_database()").fetchone()[0] == "main"
+        assert conn.execute("SELECT mdp_current_schema()").fetchone()[0] == "public"
+        assert conn.execute("SELECT mdp_current_user()").fetchone()[0] == "admin"
+        assert conn.execute("SELECT mdp_session_id()").fetchone()[0]
+        assert conn.execute("SELECT mdp_uptime_seconds()").fetchone()[0] >= 0
+        assert conn.execute("SELECT mdp_catalog_version()").fetchone()[0] >= 1
+        assert conn.execute("SELECT mdp_is_superuser()").fetchone()[0] is True
+        assert conn.execute("SELECT mdp_query('select 42')").fetchone()[0] == 42
+        assert conn.execute("SELECT mdp_refresh_metadata()").fetchone()[0] >= 1
 
 
 def test_backup_metadata_pg_and_flight(live_server):
@@ -241,7 +241,7 @@ def test_backup_metadata_pg_and_flight(live_server):
         )
         backup_path = live_server.root / "backup.duckdb"
         rows = admin.execute(
-            f"SELECT * FROM mdtpdb_backup_metadata('{backup_path.as_posix()}')"
+            f"SELECT * FROM mdp_backup_metadata('{backup_path.as_posix()}')"
         ).fetchall()
         assert rows
         assert backup_path.exists()
@@ -278,7 +278,7 @@ def test_startup_parameters_and_environment(live_server):
     finally:
         client.logout()
     with live_server.connect() as conn:
-        assert conn.execute("SELECT mdtpdb_is_superuser()").fetchone()[0] is True
+        assert conn.execute("SELECT mdp_is_superuser()").fetchone()[0] is True
 
 
 def test_explain_view_keeps_database_context(live_server):
@@ -318,7 +318,7 @@ def test_type_compat_time_interval_and_ubigint(live_server):
 
     def query(expression: str):
         inner = f"SELECT {expression} AS v"
-        outer = "SELECT mdtpdb_query('" + inner.replace("'", "''") + "')"
+        outer = "SELECT mdp_query('" + inner.replace("'", "''") + "')"
         with live_server.connect() as conn:
             return conn.execute(outer)
 

@@ -819,7 +819,7 @@ class SQLSessionWorker:
                 # next query in this session.
                 self.cancel_event.clear()
 
-                # Session process I/O metrics for mdtpdb.session_metrics.
+                # Session process I/O metrics for mdp.session_metrics.
                 self._publish_io()
 
         stop_watcher.set()

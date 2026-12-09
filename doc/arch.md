@@ -2,12 +2,12 @@
 
 Metadata-Driven Tabular Platform, DuckDB Backend.
 
-> Snapshot: 2026-12-07, branch `main`, version `0.1.12`, environment Windows + Python 3.12.10.
+> Snapshot: 2026-12-07, branch `main`, version `0.2.0`, environment Windows + Python 3.12.10.
 > The document describes the **target architecture** (vision) and **what is already
 > implemented** from it. Discrepancies are marked explicitly.
 
 - Repository: `https://github.com/cap83/mdtpdb`
-- Version: `0.1.12`
+- Version: `0.2.0`
 - Stage: **early development**, not for production
 - Environment: `.venv`, Python 3.12.10, Windows
 - Tests: `276 passed, 26 skipped`
@@ -92,21 +92,21 @@ queues, shared memory and the metadata service (ZMQ REQ/REP).
 | SQL rewriting by the catalog in the session | **works** (SQLGate replaced with `sql/rewrite.py`) |
 | Privileges: SELECT check by grants | **works** (table/schema/database) |
 | `GRANT SELECT ON … TO user` | **works** |
-| Default privileges | **works** via `mdtpdb_alter_default_privileges(...)`; the `ALTER DEFAULT PRIVILEGES` syntax is blocked by DataFusion |
+| Default privileges | **works** via `mdp_alter_default_privileges(...)`; the `ALTER DEFAULT PRIVILEGES` syntax is blocked by DataFusion |
 | Closing the session on disconnect (`logout`) | **works** |
 | Data loading via Flight (`do_put`) | **works** (parquet + registration) |
 | Compaction of small parquet files | **works** (background + manual run) |
 | Overwrite and data deletion (`mode=overwrite`, `DROP TABLE/VIEW`) | **works** |
 | Catalog views (`CREATE VIEW`, inline at query time) | **works** |
 | Load privileges (`INSERT`/`CREATE`/`DELETE`) | **works** |
-| Session monitoring (`mdtpdb.sessions`, `mdtpdb.session_metrics`) | **works** |
+| Session monitoring (`mdp.sessions`, `mdp.session_metrics`) | **works** |
 | Session count limit and conditional resource sharing (shares/OS) | **works** |
-| Requesting more resources for a session (`SET mdtpdb_*`, `CONNECT` privilege) | **works** |
+| Requesting more resources for a session (`SET mdp_*`, `CONNECT` privilege) | **works** |
 | `pg_catalog` / `information_schema` for psql clients | **works** (riffq lazy catalog) |
 | Health-check and counters (Flight action `health`) | **works** |
 | SQL without a result (`DROP`, `SET`) | **works** (empty result, not an error) |
 | Authentication on the Flight port | **works** if the catalog has users |
-| Cancelling a running query | **works** (`mdtpdb_cancel`, Flight action `cancel`) |
+| Cancelling a running query | **works** (`mdp_cancel`, Flight action `cancel`) |
 | Suspending idle sessions | **works** (session DuckDB file) |
 | Complex types (`LIST`, `STRUCT`, `MAP`, `JSON`) | **works**: Flight — natively; PG — `text[]`/JSON text |
 | Prepared statements (pgJDBC/DBeaver) | **works**; describe phase without side effects |
@@ -255,12 +255,12 @@ object is a table, schema or database (`GRANT CREATE ON SCHEMA public TO alice`,
   remain. As in PostgreSQL, the template does not apply to existing objects.
   The `ALTER DEFAULT PRIVILEGES` parser exists, but the PG frontend (DataFusion inside
   riffq) rejects this syntax before MDTPDB, so on the PG port
-  `SELECT mdtpdb_alter_default_privileges(...)` is used.
+  `SELECT mdp_alter_default_privileges(...)` is used.
 - `SHOW` responds with a table: `database_name` / `schema_name` / `table_name`.
 - Errors (duplicate, no folder, no schema, no database) are returned as a PG error.
 - Catalog commands are handled by the PG frontend; the Flight path does not execute them
   (except the `do_put` load, which registers the table itself).
-- `SELECT mdtpdb_refresh_metadata()` (superuser) explicitly reloads the
+- `SELECT mdp_refresh_metadata()` (superuser) explicitly reloads the
   catalog and republishes the snapshot. Normal DDL does not reload.
 
 ---
@@ -284,7 +284,7 @@ backup. Catalog mutations are serialized by one lock, tracked as dirty/deleted
 objects, and written by one transactional `save_changes()` call. A normal DDL
 does **not** reload the catalog: the in-memory graph is the source of truth and
 is published to the service after the transaction. `repository.load()` is used
-only at startup and by `SELECT mdtpdb_refresh_metadata()` (superuser).
+only at startup and by `SELECT mdp_refresh_metadata()` (superuser).
 
 `MetadataVersion` is a lightweight counter used by health, metrics and backup
 metadata; `MetadataStore`/`MetadataCache` are legacy compatibility classes and
@@ -349,7 +349,7 @@ are not used by the session path.
   - catalog commands (`CREATE DATABASE/SCHEMA/VIEW`,
     `CREATE EXTERNAL TABLE`, `DROP`, `GRANT`, `SHOW …`) are executed by
     `CatalogService` in the parent process — they do not reach Flight;
-  - queries to `mdtpdb.sessions` / `mdtpdb.session_metrics` are intercepted and
+  - queries to `mdp.sessions` / `mdp.session_metrics` are intercepted and
     executed in the parent process over a snapshot of sessions (see 6.3);
   - transaction commands (`BEGIN`/`COMMIT`/`ROLLBACK`/`START TRANSACTION` …)
     are handled locally and return an empty result — the session does not hold
@@ -372,29 +372,29 @@ Limitations of the current PG layer:
 
 - “the current schema” is not switched: `SET search_path` does not affect
   rewriting, always `default_schema`;
-- query cancellation exists (`SELECT mdtpdb_cancel('<session_id>')`), there are no
+- query cancellation exists (`SELECT mdp_cancel('<session_id>')`), there are no
   timeouts or execution limits.
 
 ### 6.3 Session monitoring
 
 Schema `mdtpdb` (three tables, read by ordinary SQL):
 
-- `mdtpdb.sessions`: `session_id`, `user_name`, `database_name`,
+- `mdp.sessions`: `session_id`, `user_name`, `database_name`,
   `schema_name`, `client`, `started_at`, `state` (`running`/`idle`),
   `current_query`, `last_query`, `queries`, `memory_limit_bytes`, `threads`,
   `resource_mode` (`share`/`os`/`requested`), `requested_memory_bytes`,
   `requested_threads`, `current_query_started_at`, `locked_by`,
   `blocked_by`, `lock_state` (`holding`/`waiting`/NULL);
-- `mdtpdb.session_metrics`: `session_id`, `read_bytes`, `write_bytes`,
+- `mdp.session_metrics`: `session_id`, `read_bytes`, `write_bytes`,
   `read_ops`, `write_ops` — cumulative counters of the session process;
-- `mdtpdb.resources`: one row — total memory/cores, `resource_shares`,
+- `mdp.resources`: one row — total memory/cores, `resource_shares`,
   share size, `os` mode limits, `max_sessions`, `active_sessions`,
   `active_queries`.
 
 The data lives in the parent process, so queries to these tables are
 intercepted by the PG frontend (`core/sessions_view.is_system_query`), which puts the
 snapshot into Arrow tables, registers them in a separate in-memory DuckDB under
-the names `mdtpdb.sessions` / `mdtpdb.session_metrics` / `mdtpdb.resources` and
+the names `mdp.sessions` / `mdp.session_metrics` / `mdp.resources` and
 executes the query there — that is why `WHERE`, `JOIN`, `ORDER BY` and
 aggregates work.
 
@@ -406,7 +406,7 @@ Sources:
   `/proc/self/io`; the child process updates `mp.Value` after every command;
 - `client` — PG passes `ip:port` to Flight-login;
 - resources — `assign_session_resources` before the query (see 7.1); the user's
-  request — `SET mdtpdb_memory_limit` / `SET mdtpdb_threads`.
+  request — `SET mdp_memory_limit` / `SET mdp_threads`.
 
 Visibility: a superuser sees all sessions, others — only their own
 (`server.sessions_snapshot(user)`).
@@ -442,12 +442,12 @@ Visibility: a superuser sees all sessions, others — only their own
   returns the schema via `LIMIT 0`/an empty result and **does not execute**
   DDL/DML. Empty results preserve the schema (one zero-row batch), otherwise
   pgwire loses RowDescription;
-- `worker.status()` returns a snapshot for `mdtpdb.sessions` / `session_metrics`;
+- `worker.status()` returns a snapshot for `mdp.sessions` / `session_metrics`;
 - cancellation: `worker.cancel()` sets `mp.Event`; the child watcher thread, when
   `query_running=1`, calls `conn.interrupt()`, DuckDB raises
   `InterruptException` → the client receives `57014`, the session continues to work.
   If the session is idle, `server.cancel_query()` returns
-  `cancelled=false`; the command `SELECT mdtpdb_cancel('<id>')` and the Flight action
+  `cancelled=false`; the command `SELECT mdp_cancel('<id>')` and the Flight action
   `cancel` check privileges (own session or superuser);
 - lifecycle: `SQLSessionWorker` keeps the path
   `<sessions.storage_dir>/<session_id>/session.duckdb`; `suspend()` closes
@@ -467,7 +467,7 @@ A command error **does not kill the session**; `close()` sends `None`, waits for
 frees shared memory and deletes the session directory.
 
 Limitations: no TTL (there is idle suspension) and no session pool; there is a limit on
-the number of sessions, query cancellation — via `mdtpdb_cancel` / Flight action
+the number of sessions, query cancellation — via `mdp_cancel` / Flight action
 `cancel`.
 
 ---
@@ -503,17 +503,17 @@ Application:
 
 Requesting resources by the user:
 
-- `SET mdtpdb_memory_limit = '2GB' | 'auto'`, `SET mdtpdb_threads = N | 0` —
+- `SET mdp_memory_limit = '2GB' | 'auto'`, `SET mdp_threads = N | 0` —
   intercepted by the PG frontend (`parse_resource_setting`), do not reach DuckDB;
 - privilege: superuser or a `CONNECT` grant on the database (`ALL` also works);
   otherwise `42501`; values are validated (≥ 64 MiB, ≤ total memory, 1..CPU) —
   otherwise `22023`;
 - the request is stored in the session and survives queries; `auto`/`0` return
   automatic mode;
-- the effective and requested limits are visible in `mdtpdb.sessions`
+- the effective and requested limits are visible in `mdp.sessions`
   (`memory_limit_bytes`, `threads`, `resource_mode`,
   `requested_memory_bytes`, `requested_threads`), the settings — in
-  `mdtpdb.resources` and `health.resources`.
+  `mdp.resources` and `health.resources`.
 
 Limitations: shares are not redistributed between sessions, and in `os` mode
 memory is not reserved (each session can take up to 80% of RAM — the OS is responsible for that);
@@ -542,7 +542,7 @@ DuckDB 1.5.4 → Arrow → riffq/PG wire → client
 Catalog table names are virtual: `orders` is replaced by
 `read_parquet('<catalog location>')` before execution. The catalog supplies
 the location and file manifest; the client does not see the filesystem path.
-Catalog commands and `mdtpdb.*` system views exist on the PostgreSQL port.
+Catalog commands and `mdp.*` system views exist on the PostgreSQL port.
 Flight can execute the same query rewrite, but it does not provide the PG
 catalog commands or transaction no-ops.
 
@@ -601,7 +601,7 @@ Privileges (`PermissionChecker`) are computed from the catalog snapshot
 
 Privileges are also checked on writes: `do_put` (INSERT/CREATE), `DROP`
 (DELETE), `CREATE VIEW`/`CREATE TABLE` (CREATE), `compact` (superuser),
-`SET mdtpdb_*` (CONNECT on the database).
+`SET mdp_*` (CONNECT on the database).
 
 The legacy `sqlgate` module and its test have been removed: the only implementation of
 rewriting is now `sql/rewrite.py`.
@@ -776,21 +776,21 @@ in `data/main`, brought up both ports; via psycopg passed `CREATE DATABASE`,
   port/YAML/host errors, the `sessions` block (values, ranges, type);
 - `tests/unit/core/test_resources.py` — resource shares, `os` mode when
   exceeded, requested limits, per-session minimum, unknown memory,
-  `parse_size`, parsing of `SET mdtpdb_*`, `format_bytes`;
+  `parse_size`, parsing of `SET mdp_*`, `format_bytes`;
 - `tests/unit/core/test_reaper.py` — suspension of an idle session (an active one is not
   touched), deletion of orphaned directories, full storage cleanup;
 - `tests/unit/core/test_pg_types.py` — STRUCT/MAP → JSON, nested MAPs,
   NULL, primitive lists → `text[]`, string lists unchanged;
 - `tests/unit/protocols/test_pg_default_privileges.py` — parsing of
-  `mdtpdb_alter_default_privileges(...)`, owner/schema, errors of the form;
+  `mdp_alter_default_privileges(...)`, owner/schema, errors of the form;
 - `tests/unit/protocols/test_pg_cancel.py` — parsing of
-  `SELECT mdtpdb_cancel('<id>')` (including `SELECT * FROM ...`), rejection for
+  `SELECT mdp_cancel('<id>')` (including `SELECT * FROM ...`), rejection for
   other SQL;
 - `tests/unit/protocols/test_pg_settings.py` — client `SET`s
   (`application_name`, `extra_float_digits`, `SET TIME ZONE`) do not go to
-  DuckDB, while ordinary `SET threads`/`SET mdtpdb_*` are not intercepted;
+  DuckDB, while ordinary `SET threads`/`SET mdp_*` are not intercepted;
 - `tests/unit/core/test_sessions_view.py` — recognition of system queries,
-  schema of empty tables, JOIN/FILTER over `mdtpdb.sessions`, the form of I/O metrics;
+  schema of empty tables, JOIN/FILTER over `mdp.sessions`, the form of I/O metrics;
 - `tests/unit/core/test_arrow_align.py` — decimal128 alignment (including
   nullable), preservation of the schema of an empty result and of ordinary columns;
 - `tests/unit/sql/test_rewrite.py` — table rewriting (qualifications, JOIN,
@@ -866,11 +866,11 @@ Integration testing of PG+Flight was performed manually (see section 6.2).
 | — | `sum(bigint)` (decimal128) crashed the riffq worker with an alignment panic | `core/arrow_align` copies wide buffers into aligned ones; IPC for the rest |
 | — | a long query blocked all PG connections (riffq calls the handler in a single thread) | `handle_query` goes to a `ThreadPoolExecutor` |
 | — | `REGISTER TABLE` did not pass the riffq parser (DataFusion) | the user syntax is `CREATE EXTERNAL TABLE … LOCATION` |
-| — | there was no session monitoring | `mdtpdb.sessions` / `mdtpdb.session_metrics`, process I/O, current query |
+| — | there was no session monitoring | `mdp.sessions` / `mdp.session_metrics`, process I/O, current query |
 | — | there was no session count limit | `sessions.max_sessions`, error `53300`, the slot is freed on logout |
 | — | there were no memory/core limits per session | `ResourceManager` + `SET memory_limit`/`SET threads` in the worker |
 | — | resource division was fixed by `max_sessions` | shares (`resource_shares`), on excess — `os` mode |
-| — | it was impossible to request more resources | `SET mdtpdb_memory_limit` / `SET mdtpdb_threads`, `CONNECT` privilege, visible in monitoring |
+| — | it was impossible to request more resources | `SET mdp_memory_limit` / `SET mdp_threads`, `CONNECT` privilege, visible in monitoring |
 | — | parallel loading was serialized on the parquet write | writing outside the catalog lock (`.tmp` + `os.replace`), manifest under the lock |
 | — | `os` mode gave every session all cores (96 threads for 12 cores) | `threads = max(1, cpus // active_queries)` |
 | — | a repeated query after a login refusal failed | the client is reset, the next query logs in again |
@@ -942,11 +942,11 @@ schema/database via SQL.
   schema and database;
 - catalog views (`CREATE VIEW`, inline substitution, `kind=view` in `pg_catalog`);
 - password in Flight-login, mandatory session for `do_put`/`compact`;
-- session monitoring: `mdtpdb.sessions` / `mdtpdb.session_metrics` (start,
+- session monitoring: `mdp.sessions` / `mdp.session_metrics` (start,
   current query, process I/O);
 - session count limit and conditional resource sharing: shares, `os` mode, requesting
   resources with a command with the `CONNECT` privilege (`health.resources`,
-  `mdtpdb.resources`).
+  `mdp.resources`).
 
 Remaining from phase 3: structured logs, view columns in `information_schema`,
 grants on views, restriction of allowed paths.
@@ -987,7 +987,7 @@ grants on views, restriction of allowed paths.
 
 ## 16. Security review
 
-Date: 2026-12-05 · Version: 0.1.12 + current `main` changes.
+Date: 2026-12-05 · Version: 0.2.0 + current `main` changes.
 
 This is a focused review of the network-facing surface: PostgreSQL wire,
 Arrow Flight, the metrics endpoint, authentication, catalog checks and the
@@ -1013,7 +1013,7 @@ default deployment. It is not a formal penetration test.
   salt; comparison is constant-time (`core/auth.py`).
 - SQL rewrite blocks `ATTACH`, `COPY`, `INSTALL`, `LOAD` and direct file
   functions such as `read_parquet`/`read_csv`.
-- Catalog grants are checked before queries; `mdtpdb_query` still goes through
+- Catalog grants are checked before queries; `mdp_query` still goes through
   the normal rewrite and permission layer.
 - The container runs as the unprivileged `mdtpdb` user.
 - Prepared statements use a describe phase without DDL/DML side effects.
@@ -1133,7 +1133,7 @@ with a missing or wrong token gets `invalid session token`.
 `MdtpFlightClient` handles both values transparently. Older clients that only
 send `session-id` must be upgraded; this is an intentional API break. The
 session token is not written to logs, while the UUID still appears in
-`mdtpdb.sessions` for monitoring.
+`mdp.sessions` for monitoring.
 
 For defence in depth, keep Flight on a trusted network/mTLS as well; the token
 is a bearer credential too, just not one exposed in ordinary logs.

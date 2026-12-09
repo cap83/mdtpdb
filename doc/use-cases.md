@@ -57,7 +57,7 @@ and temporary tables. Analysts do not manage DuckDB files or parquet paths.
 **Limits:** permanent tables are read-only for SQL clients; load them through
 Arrow Flight or promote a temporary table. Catalog-table joins and some exotic
 syntax are limited by the PG frontend (see the SQL reference); use a wide mart
-or `mdtpdb_query('<sql>')` when needed.
+or `mdp_query('<sql>')` when needed.
 
 ## 2. Read parquet folders from S3 with PostgreSQL tools
 
@@ -102,7 +102,7 @@ without S3 SDK code; DuckDB `httpfs` handles range reads and schema inference.
 **Limits:** external S3 tables are read-only; MDTPDB does not ingest, compact or
 delete S3 objects. S3 credentials are server-wide, not per user. Catalog joins
 have the usual PG-frontend limitation; for complex joins use a wide external
-table, a temporary table, or `mdtpdb_query('<sql>')`.
+table, a temporary table, or `mdp_query('<sql>')`.
 
 ## 3. Publish marts for reports (for example Superset)
 
@@ -154,7 +154,7 @@ DuckDB serves aggregates quickly; grants keep the reporting user read-only.
 
 **Limits:** no transactions/OLTP; keep Superset metadata in its own database,
 not in MDTPDB. Complex joins and some PostgreSQL-specific SQL may need a wide
-mart or `mdtpdb_query`. Use separate marts for large dashboards rather than
+mart or `mdp_query`. Use separate marts for large dashboards rather than
 joining many catalog tables per chart.
 
 ## Choosing a shape

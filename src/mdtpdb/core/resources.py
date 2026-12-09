@@ -11,8 +11,8 @@ Resource manager: how much memory and how many cores a session gets.
   (`max(1, cpus // active_queries)`) so the total thread pool does not grow;
   actual distribution is left to the OS;
 - a user with the `CONNECT` privilege on the database (or a superuser) may
-  request more resources for their session via `SET mdtpdb_memory_limit` /
-  `SET mdtpdb_threads`.
+  request more resources for their session via `SET mdp_memory_limit` /
+  `SET mdp_threads`.
 
 Settings live in the `sessions` block of YAML (see SessionsConfig).
 """
@@ -32,8 +32,8 @@ MIN_SESSION_MEMORY = 64 * MB
 # DuckDB uses ~80% of memory by default; we give the same in "os" mode.
 DEFAULT_MEMORY_HEADROOM = 0.8
 
-RESOURCE_MEMORY_SETTING = "mdtpdb_memory_limit"
-RESOURCE_THREADS_SETTING = "mdtpdb_threads"
+RESOURCE_MEMORY_SETTING = "mdp_memory_limit"
+RESOURCE_THREADS_SETTING = "mdp_threads"
 
 
 class ResourceLimitError(ValueError):
@@ -162,7 +162,7 @@ class ResourceLimits:
 
 @dataclass(frozen=True)
 class ResourceRequest:
-    """Parsed SET mdtpdb_* command (what exactly to change)."""
+    """Parsed SET mdp_* command (what exactly to change)."""
 
     memory_bytes: int | None = None
     threads: int | None = None
@@ -296,7 +296,7 @@ class ResourceManager:
 
 def parse_resource_setting(sql: str) -> ResourceRequest | None:
     """
-    Parse `SET mdtpdb_memory_limit = '2GB'` / `SET mdtpdb_threads = 4`.
+    Parse `SET mdp_memory_limit = '2GB'` / `SET mdp_threads = 4`.
 
     Returns None when this is not a resource command.
     """
@@ -349,11 +349,11 @@ def parse_resource_setting(sql: str) -> ResourceRequest | None:
                 number = int(str(text).strip())
             except ValueError as exc:
                 raise ResourceLimitError(
-                    "mdtpdb_threads must be an integer"
+                    "mdp_threads must be an integer"
                 ) from exc
 
             if number < 0:
-                raise ResourceLimitError("mdtpdb_threads must be >= 0")
+                raise ResourceLimitError("mdp_threads must be >= 0")
 
             if number == 0:
                 request = ResourceRequest(

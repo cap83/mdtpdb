@@ -1,4 +1,4 @@
-"""Row builders for mdtpdb.compaction_* system views."""
+"""Row builders for mdp.compaction_* system views."""
 
 from __future__ import annotations
 

@@ -83,9 +83,9 @@ def test_backup_manifest_table_has_stable_columns(tmp_path):
 
 
 def test_backup_manifest_system_table():
-    assert is_backup_query("select * from mdtpdb.backup_manifest")
-    assert is_backup_query("select path from mdtpdb.backup_manifest where kind='catalog'")
-    assert not is_backup_query("select * from mdtpdb.sessions")
+    assert is_backup_query("select * from mdp.backup_manifest")
+    assert is_backup_query("select path from mdp.backup_manifest where kind='catalog'")
+    assert not is_backup_query("select * from mdp.sessions")
 
     rows = [
         {
@@ -102,7 +102,7 @@ def test_backup_manifest_system_table():
         }
     ]
     table = execute_system_query(
-        "select kind, path, size_bytes from mdtpdb.backup_manifest",
+        "select kind, path, size_bytes from mdp.backup_manifest",
         [],
         [],
         [],

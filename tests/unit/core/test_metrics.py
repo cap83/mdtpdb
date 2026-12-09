@@ -37,30 +37,30 @@ def test_metrics_render_counters_histograms_and_gauges():
 
     text = metrics.render()
 
-    assert 'mdtpdb_queries_total{protocol="pg",status="ok"} 1' in text
-    assert 'mdtpdb_queries_total{protocol="pg",status="error"} 1' in text
-    assert 'mdtpdb_errors_total{code_class="42"} 1' in text
-    assert "mdtpdb_permission_denied_total 1" in text
-    assert 'mdtpdb_auth_failures_total{reason="invalid"} 1' in text
-    assert "mdtpdb_query_duration_seconds_count" in text
+    assert 'mdp_queries_total{protocol="pg",status="ok"} 1' in text
+    assert 'mdp_queries_total{protocol="pg",status="error"} 1' in text
+    assert 'mdp_errors_total{code_class="42"} 1' in text
+    assert "mdp_permission_denied_total 1" in text
+    assert 'mdp_auth_failures_total{reason="invalid"} 1' in text
+    assert "mdp_query_duration_seconds_count" in text
     assert (
-        'mdtpdb_query_duration_seconds_bucket{protocol="pg",le="0.1"} 0'
+        'mdp_query_duration_seconds_bucket{protocol="pg",le="0.1"} 0'
         in text
     )
     assert (
-        'mdtpdb_query_duration_seconds_bucket{protocol="pg",le="0.25"} 1'
+        'mdp_query_duration_seconds_bucket{protocol="pg",le="0.25"} 1'
         in text
     )
     assert (
-        'mdtpdb_query_duration_seconds_bucket{protocol="pg",le="0.5"} 2'
+        'mdp_query_duration_seconds_bucket{protocol="pg",le="0.5"} 2'
         in text
     )
-    assert "mdtpdb_flight_ingest_rows_total 10" in text
-    assert "mdtpdb_flight_ingest_bytes_total 1024" in text
-    assert 'mdtpdb_sessions{state="running"} 1' in text
-    assert 'mdtpdb_catalog_objects{kind="table"} 1' in text
-    assert "mdtpdb_catalog_snapshot_version 7" in text
-    assert "mdtpdb_build_info" in text
+    assert "mdp_flight_ingest_rows_total 10" in text
+    assert "mdp_flight_ingest_bytes_total 1024" in text
+    assert 'mdp_sessions{state="running"} 1' in text
+    assert 'mdp_catalog_objects{kind="table"} 1' in text
+    assert "mdp_catalog_snapshot_version 7" in text
+    assert "mdp_build_info" in text
 
 
 def test_metrics_http_endpoint():
@@ -74,7 +74,7 @@ def test_metrics_http_endpoint():
         with urlopen(f"http://{server.address}/metrics", timeout=5) as response:
             body = response.read().decode("utf-8")
             assert response.status == 200
-            assert "mdtpdb_queries_total" in body
+            assert "mdp_queries_total" in body
         with urlopen(f"http://{server.address}/healthz", timeout=5) as response:
             assert response.read() == b"ok\n"
     finally:
@@ -99,6 +99,6 @@ def test_metrics_http_token():
         )
         with urlopen(request, timeout=5) as response:
             assert response.status == 200
-            assert "mdtpdb_up" in response.read().decode("utf-8")
+            assert "mdp_up" in response.read().decode("utf-8")
     finally:
         server.stop()

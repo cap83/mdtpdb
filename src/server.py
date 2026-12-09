@@ -618,7 +618,7 @@ class MdtpServer:
         return sessions, metrics
 
     def active_queries_snapshot(self, user: str | None = None) -> list[dict]:
-        """Rows for mdtpdb.active_queries (running queries only)."""
+        """Rows for mdp.active_queries (running queries only)."""
         sessions, _ = self.sessions_snapshot(user)
         now = time.time()
         rows = []
@@ -673,7 +673,7 @@ class MdtpServer:
         )
 
     def resources_snapshot(self) -> dict:
-        """Resource plan plus current load (for mdtpdb.resources and health)."""
+        """Resource plan plus current load (for mdp.resources and health)."""
         snapshot = dict(self.resource_manager.snapshot())
 
         flight_server = getattr(self, "flight_server", None)
@@ -968,7 +968,7 @@ class MdtpServer:
         return result
 
     def system_query(self, sql: str, user: str | None = None):
-        """Query against the mdtpdb.* system tables."""
+        """Query against the mdp.* system tables."""
         backup_rows = []
         if is_backup_query(sql):
             if not self.is_superuser(user):

@@ -1,10 +1,10 @@
 # MDTPDB: справочник SQL
 
-**Текущая версия: 0.1.12 · DuckDB 1.5.4.**
+**Текущая версия: 0.2.0 · DuckDB 1.5.4.**
 
 У MDTPDB нет собственного SQL-движка или диалекта. Запросы исполняет DuckDB
 1.5.4 в процессе сессии. Слой MDTPDB добавляет команды каталога, проверку
-прав, переписывание таблиц/view и функции/view `mdtpdb.*`. Путь запроса
+прав, переписывание таблиц/view и функции/view `mdp.*`. Путь запроса
 описан в [архитектуре](arch.md#путь-запроса).
 
 Здесь перечислены только команды и функции MDTPDB, поддерживаемые в текущей
@@ -42,7 +42,7 @@ PostgreSQL-порту.
 | `UPDATE` | `UPDATE top SET amount = 0 WHERE ...` | Только временные таблицы |
 | `DELETE` | `DELETE FROM top WHERE ...` | Только временные таблицы |
 | `DESCRIBE` | `DESCRIBE sales;` | Переписывается как запрос |
-| `SET` | `SET threads = 2;` / `SET mdtpdb_memory_limit = '2GB';` | Настройка сессии; `mdtpdb_*` обрабатывает сервер |
+| `SET` | `SET threads = 2;` / `SET mdp_memory_limit = '2GB';` | Настройка сессии; `mdp_*` обрабатывает сервер |
 | `KILL '<session_id>'` | `KILL '8be7128d-...';` | Завершает свою сессию или любую под суперпользователем |
 
 Один оператор на запрос. Транзакции (`BEGIN`/`COMMIT`/`ROLLBACK`) принимаются
@@ -93,10 +93,10 @@ DROP ROLE analysts;
 на PostgreSQL-порту не выставлен:
 
 ```sql
-SELECT mdtpdb_alter_default_privileges(
+SELECT mdp_alter_default_privileges(
   'GRANT', 'TABLES', 'SELECT', 'alice', 'admin', 'public'
 );
-SELECT mdtpdb_alter_default_privileges(
+SELECT mdp_alter_default_privileges(
   'REVOKE', 'TABLES', 'SELECT', 'alice', 'admin', 'public'
 );
 ```
@@ -111,22 +111,24 @@ SELECT mdtpdb_alter_default_privileges(
 
 | Функция | Результат / назначение |
 |---|---|
-| `mdtpdb_version()` | версия MDTPDB |
-| `mdtpdb_session_id()` | UUID текущей Flight-сессии |
-| `mdtpdb_current_user()` | аутентифицированный пользователь PostgreSQL |
-| `mdtpdb_current_database()` | выбранная база или default из конфига |
-| `mdtpdb_current_schema()` | текущая схема (`public`) |
-| `mdtpdb_uptime_seconds()` | uptime сервера |
-| `mdtpdb_catalog_version()` | версия снимка каталога |
-| `mdtpdb_is_superuser()` | является ли пользователь суперпользователем |
-| `mdtpdb_alter_default_privileges(...)` | управление правами по умолчанию |
-| `mdtpdb_import_duckdb('<path>'[, '<database>'])` | импорт файла DuckDB; только суперпользователь |
-| `mdtpdb_backup_metadata('<server-path>')` | копия каталога в отдельный DuckDB-файл; только суперпользователь |
-| `mdtpdb_query('<sql>')` | исполнение внутреннего SQL с rewrite и проверкой прав |
-| `mdtpdb_cancel('<session_id>')` | отмена выполняющегося запроса |
-| `mdtpdb_kill('<session_id>')` | завершение сессии и её DuckDB-процесса |
+| `mdp_version()` | версия MDTPDB |
+| `mdp_session_id()` | UUID текущей Flight-сессии |
+| `mdp_current_user()` | аутентифицированный пользователь PostgreSQL |
+| `mdp_current_database()` | выбранная база или default из конфига |
+| `mdp_current_schema()` | текущая схема (`public`) |
+| `mdp_uptime_seconds()` | uptime сервера |
+| `mdp_catalog_version()` | версия снимка каталога |
+| `mdp_is_superuser()` | является ли пользователь суперпользователем |
+| `mdp_alter_default_privileges(...)` | управление правами по умолчанию |
+| `mdp_import_duckdb('<path>'[, '<database>'])` | импорт файла DuckDB; только суперпользователь |
+| `mdp_backup_metadata('<server-path>')` | копия каталога в отдельный DuckDB-файл; только суперпользователь |
+| `mdp_query('<sql>')` | исполнение внутреннего SQL с rewrite и проверкой прав |
+| `mdp_cancel('<session_id>')` | отмена выполняющегося запроса |
+| `mdp_kill('<session_id>')` | завершение сессии и её DuckDB-процесса |
 
-Системные view (запрос `SELECT * FROM mdtpdb.<name>`):
+> **0.2.0:** старые SQL-имена `mdtpdb_*` и схема `mdtpdb.*` удалены; Python-пакет и переменные окружения `MDTPDB_*` не менялись.
+
+Системные view (запрос `SELECT * FROM mdp.<name>`):
 
 ```text
 sessions, session_metrics, resources, backup_manifest, active_queries,
@@ -181,9 +183,9 @@ JOIN, CTE, оконные функции, агрегаты, scalar-функци�
   пользовательские функции;
 - несколько операторов или скриптов в одном запросе;
 - транзакции с реальной изоляцией и откатом;
-- прямой доступ к системным view `mdtpdb.*` через Flight.
+- прямой доступ к системным view `mdp.*` через Flight.
 
-`mdtpdb_query('<sql>')` — поддерживаемый обходной путь для DuckDB SQL, который
+`mdp_query('<sql>')` — поддерживаемый обходной путь для DuckDB SQL, который
 иначе отклоняется DataFusion; rewrite и проверка прав всё равно применяются.
 
 ## Ссылки

@@ -1,6 +1,6 @@
 # Развёртывание
 
-MDTPDB 0.1.12. Здесь описаны запуск опубликованного контейнера и установка
+MDTPDB 0.2.0. Здесь описаны запуск опубликованного контейнера и установка
 Windows-сборки. Сборка из исходников — в
 [Сборка из источников](building-from-source.md).
 
@@ -100,9 +100,9 @@ Smoke-тест выполняет `health`, `login`, `select 42` и `logout`.
 
 Установщики приложены к GitHub release:
 
-- [`MDTPDB-Setup-0.1.12.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.1.12/MDTPDB-Setup-0.1.12.exe)
+- [`MDTPDB-Setup-0.2.0.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.2.0/MDTPDB-Setup-0.2.0.exe)
   — установка для пользователя, без прав администратора;
-- [`MDTPDB-AllUsers-Setup-0.1.12.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.1.12/MDTPDB-AllUsers-Setup-0.1.12.exe)
+- [`MDTPDB-AllUsers-Setup-0.2.0.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.2.0/MDTPDB-AllUsers-Setup-0.2.0.exe)
   — Program Files, ProgramData и служба `MDTPDB`; требуются права UAC.
 
 Установщики не подписаны; Windows SmartScreen может показать предупреждение.
@@ -141,7 +141,7 @@ loopback, поэтому правило firewall для них не добавл
 Тихая установка:
 
 ```powershell
-MDTPDB-AllUsers-Setup-0.1.12.exe /VERYSILENT /SUPPRESSMSGBOXES `
+MDTPDB-AllUsers-Setup-0.2.0.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /PGPORT=55432 /FLIGHTPORT=58815 /METRICSPORT=9090
 ```
 

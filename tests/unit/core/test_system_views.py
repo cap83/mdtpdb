@@ -100,8 +100,8 @@ def test_privilege_rows(tmp_path):
 
 def test_new_system_view_names_are_detected():
     names = referenced_system_tables(
-        "select * from mdtpdb.database_sizes "
-        "join mdtpdb.active_queries using (database_name)"
+        "select * from mdp.database_sizes "
+        "join mdp.active_queries using (database_name)"
     )
 
     assert names == {"database_sizes", "active_queries"}
@@ -109,17 +109,17 @@ def test_new_system_view_names_are_detected():
 
 def test_new_views_are_queryable_with_empty_rows():
     ddl = {
-        "active_queries": "select * from mdtpdb.active_queries",
-        "database_sizes": "select * from mdtpdb.database_sizes",
-        "table_sizes": "select * from mdtpdb.table_sizes",
-        "system_metrics": "select * from mdtpdb.system_metrics",
-        "privileges": "select * from mdtpdb.privileges",
-        "default_privileges": "select * from mdtpdb.default_privileges",
-        "compaction_status": "select * from mdtpdb.compaction_status",
-        "compaction_tables": "select * from mdtpdb.compaction_tables",
-        "compaction_runs": "select * from mdtpdb.compaction_runs",
-        "compaction_errors": "select * from mdtpdb.compaction_errors",
-        "compaction_files": "select * from mdtpdb.compaction_files",
+        "active_queries": "select * from mdp.active_queries",
+        "database_sizes": "select * from mdp.database_sizes",
+        "table_sizes": "select * from mdp.table_sizes",
+        "system_metrics": "select * from mdp.system_metrics",
+        "privileges": "select * from mdp.privileges",
+        "default_privileges": "select * from mdp.default_privileges",
+        "compaction_status": "select * from mdp.compaction_status",
+        "compaction_tables": "select * from mdp.compaction_tables",
+        "compaction_runs": "select * from mdp.compaction_runs",
+        "compaction_errors": "select * from mdp.compaction_errors",
+        "compaction_files": "select * from mdp.compaction_files",
     }
     for name, sql in ddl.items():
         table = execute_system_query(sql, [], [], [])

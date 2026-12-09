@@ -89,23 +89,23 @@ scrape_configs:
 
 | Метрика | Тип | Описание |
 |---|---|---|
-| `mdtpdb_up` | gauge | exporter работает |
-| `mdtpdb_build_info{version}` | gauge | запущенная версия |
-| `mdtpdb_uptime_seconds` | gauge | uptime родительского процесса |
-| `mdtpdb_process_cpu_seconds_total` | counter | CPU-время процесса |
-| `mdtpdb_process_resident_memory_bytes` | gauge | RSS, по возможности |
-| `mdtpdb_data_disk_free_bytes` | gauge | свободное место на томе данных |
+| `mdp_up` | gauge | exporter работает |
+| `mdp_build_info{version}` | gauge | запущенная версия |
+| `mdp_uptime_seconds` | gauge | uptime родительского процесса |
+| `mdp_process_cpu_seconds_total` | counter | CPU-время процесса |
+| `mdp_process_resident_memory_bytes` | gauge | RSS, по возможности |
+| `mdp_data_disk_free_bytes` | gauge | свободное место на томе данных |
 
 ### Запросы
 
 | Метрика | Тип | Labels |
 |---|---|---|
-| `mdtpdb_queries_total` | counter | `protocol=pg\|flight`, `status=ok\|error\|canceled` |
-| `mdtpdb_query_duration_seconds` | histogram | `protocol` |
-| `mdtpdb_active_queries` | gauge | `protocol` |
-| `mdtpdb_errors_total` | counter | `code_class` |
-| `mdtpdb_auth_failures_total` | counter | `reason` |
-| `mdtpdb_permission_denied_total` | counter | — |
+| `mdp_queries_total` | counter | `protocol=pg\|flight`, `status=ok\|error\|canceled` |
+| `mdp_query_duration_seconds` | histogram | `protocol` |
+| `mdp_active_queries` | gauge | `protocol` |
+| `mdp_errors_total` | counter | `code_class` |
+| `mdp_auth_failures_total` | counter | `reason` |
+| `mdp_permission_denied_total` | counter | — |
 
 Для PG длительность измеряется вокруг всего обработчика, включая вызов
 Flight-сессии и подготовку результата. Для Flight — фаза `exec_sql` до
@@ -115,18 +115,18 @@ Flight-сессии и подготовку результата. Для Flight 
 
 | Метрика | Тип | Labels |
 |---|---|---|
-| `mdtpdb_sessions` | gauge | `state=running\|idle\|suspended` |
-| `mdtpdb_catalog_objects` | gauge | `kind=database\|schema\|table\|view` |
-| `mdtpdb_catalog_snapshot_version` | gauge | — |
+| `mdp_sessions` | gauge | `state=running\|idle\|suspended` |
+| `mdp_catalog_objects` | gauge | `kind=database\|schema\|table\|view` |
+| `mdp_catalog_snapshot_version` | gauge | — |
 
 ### Загрузка через Flight
 
 | Метрика | Тип |
 |---|---|
-| `mdtpdb_flight_ingest_total{status}` | counter |
-| `mdtpdb_flight_ingest_rows_total` | counter |
-| `mdtpdb_flight_ingest_bytes_total` | counter |
-| `mdtpdb_flight_ingest_duration_seconds` | histogram |
+| `mdp_flight_ingest_total{status}` | counter |
+| `mdp_flight_ingest_rows_total` | counter |
+| `mdp_flight_ingest_bytes_total` | counter |
+| `mdp_flight_ingest_duration_seconds` | histogram |
 
 ## Labels и кардинальность
 

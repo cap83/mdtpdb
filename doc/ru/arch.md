@@ -92,21 +92,21 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой *
 | Переписывание SQL по каталогу в сессии | **работает** (SQLGate заменён на `sql/rewrite.py`) |
 | Права: проверка SELECT по грантам | **работает** (таблица/схема/база) |
 | `GRANT SELECT ON … TO user` | **работает** |
-| Права по умолчанию | **работает** через `mdtpdb_alter_default_privileges(...)`; синтаксис `ALTER DEFAULT PRIVILEGES` блокирует DataFusion |
+| Права по умолчанию | **работает** через `mdp_alter_default_privileges(...)`; синтаксис `ALTER DEFAULT PRIVILEGES` блокирует DataFusion |
 | Закрытие сессии по отключению (`logout`) | **работает** |
 | Загрузка данных через Flight (`do_put`) | **работает** (parquet + регистрация) |
 | Компактизация мелких parquet-файлов | **работает** (фон + ручной запуск) |
 | Overwrite и удаление данных (`mode=overwrite`, `DROP TABLE/VIEW`) | **работает** |
 | Вьюхи каталога (`CREATE VIEW`, inline при запросе) | **работает** |
 | Права на загрузку (`INSERT`/`CREATE`/`DELETE`) | **работает** |
-| Мониторинг сессий (`mdtpdb.sessions`, `mdtpdb.session_metrics`) | **работает** |
+| Мониторинг сессий (`mdp.sessions`, `mdp.session_metrics`) | **работает** |
 | Лимит числа сессий и условное деление ресурсов (доли/ОС) | **работает** |
-| Запрос сессии больше ресурсов (`SET mdtpdb_*`, право `CONNECT`) | **работает** |
+| Запрос сессии больше ресурсов (`SET mdp_*`, право `CONNECT`) | **работает** |
 | `pg_catalog` / `information_schema` для psql-клиентов | **работает** (lazy-каталог riffq) |
 | Health-check и счётчики (Flight action `health`) | **работает** |
 | SQL без результата (`DROP`, `SET`) | **работает** (пустой результат, не ошибка) |
 | Аутентификация на Flight-порту | **работает**, если в каталоге есть пользователи |
-| Отмена выполняющегося запроса | **работает** (`mdtpdb_cancel`, Flight action `cancel`) |
+| Отмена выполняющегося запроса | **работает** (`mdp_cancel`, Flight action `cancel`) |
 | Приостановка простаивающих сессий | **работает** (DuckDB-файл сессии) |
 | Сложные типы (`LIST`, `STRUCT`, `MAP`, `JSON`) | **работает**: Flight — нативно; PG — `text[]`/JSON-текст |
 | Prepared statements (pgJDBC/DBeaver) | **работает**; describe-фаза без side effects |
@@ -255,12 +255,12 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
   остаются. Как и в PostgreSQL, на существующие объекты шаблон не действует.
   Парсер `ALTER DEFAULT PRIVILEGES` есть, но PG-фронтенд (DataFusion внутри
   riffq) отклоняет этот синтаксис до MDTPDB, поэтому на PG-порту используется
-  `SELECT mdtpdb_alter_default_privileges(...)`.
+  `SELECT mdp_alter_default_privileges(...)`.
 - `SHOW` отвечает таблицей: `database_name` / `schema_name` / `table_name`.
 - Ошибки (дубль, нет папки, нет схемы, нет базы) возвращаются как PG-ошибка.
 - Команды каталога обрабатывает PG-фронтенд; Flight-путь их не исполняет
   (кроме загрузки `do_put`, которая сама регистрирует таблицу).
-- `SELECT mdtpdb_refresh_metadata()` (superuser) явно перезагружает
+- `SELECT mdp_refresh_metadata()` (superuser) явно перезагружает
   каталог и публикует снапшот. Обычный DDL перезагрузку не делает.
 
 ---
@@ -284,7 +284,7 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
 `save_changes()`. Обычный DDL **не** перезагружает каталог: источником истины
 является граф в памяти, который публикуется в сервис после транзакции.
 `repository.load()` используется только при старте и в
-`SELECT mdtpdb_refresh_metadata()` (superuser).
+`SELECT mdp_refresh_metadata()` (superuser).
 
 `MetadataVersion` — лёгкий счётчик для health, метрик и backup metadata;
 `MetadataStore`/`MetadataCache` оставлены для совместимости и в пути сессии
@@ -349,7 +349,7 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
   - команды каталога (`CREATE DATABASE/SCHEMA/VIEW`,
     `CREATE EXTERNAL TABLE`, `DROP`, `GRANT`, `SHOW …`) исполняет
     `CatalogService` в родительском процессе — до Flight они не доходят;
-  - запросы к `mdtpdb.sessions` / `mdtpdb.session_metrics` перехватываются и
+  - запросы к `mdp.sessions` / `mdp.session_metrics` перехватываются и
     исполняются в родительском процессе над снимком сессий (см. 6.3);
   - команды транзакций (`BEGIN`/`COMMIT`/`ROLLBACK`/`START TRANSACTION` …)
     обрабатываются локально и возвращают пустой результат — сессия транзакций
@@ -372,29 +372,29 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
 
 - «текущая схема» не переключается: `SET search_path` не влияет на
   переписывание, всегда `default_schema`;
-- отмена запроса есть (`SELECT mdtpdb_cancel('<session_id>')`), нет
+- отмена запроса есть (`SELECT mdp_cancel('<session_id>')`), нет
   таймаутов и лимитов на выполнение.
 
 ### 6.3 Мониторинг сессий
 
 Схема `mdtpdb` (три таблицы, читаются обычным SQL):
 
-- `mdtpdb.sessions`: `session_id`, `user_name`, `database_name`,
+- `mdp.sessions`: `session_id`, `user_name`, `database_name`,
   `schema_name`, `client`, `started_at`, `state` (`running`/`idle`),
   `current_query`, `last_query`, `queries`, `memory_limit_bytes`, `threads`,
   `resource_mode` (`share`/`os`/`requested`), `requested_memory_bytes`,
   `requested_threads`, `current_query_started_at`, `locked_by`,
   `blocked_by`, `lock_state` (`holding`/`waiting`/NULL);
-- `mdtpdb.session_metrics`: `session_id`, `read_bytes`, `write_bytes`,
+- `mdp.session_metrics`: `session_id`, `read_bytes`, `write_bytes`,
   `read_ops`, `write_ops` — накопительные счётчики процесса сессии;
-- `mdtpdb.resources`: одна строка — всего памяти/ядер, `resource_shares`,
+- `mdp.resources`: одна строка — всего памяти/ядер, `resource_shares`,
   размер доли, лимиты режима `os`, `max_sessions`, `active_sessions`,
   `active_queries`.
 
 Данные живут в родительском процессе, поэтому запросы к этим таблицам
 перехватывает PG-фронтенд (`core/sessions_view.is_system_query`), складывает
 снимок в Arrow-таблицы, регистрирует их в отдельном in-memory DuckDB под
-именами `mdtpdb.sessions` / `mdtpdb.session_metrics` / `mdtpdb.resources` и
+именами `mdp.sessions` / `mdp.session_metrics` / `mdp.resources` и
 исполняет запрос там — поэтому работают `WHERE`, `JOIN`, `ORDER BY` и
 агрегаты.
 
@@ -406,7 +406,7 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
   `/proc/self/io`; дочерний процесс обновляет `mp.Value` после каждой команды;
 - `client` — PG передаёт `ip:port` в Flight-login;
 - ресурсы — `assign_session_resources` перед запросом (см. 7.1); запрос
-  пользователя — `SET mdtpdb_memory_limit` / `SET mdtpdb_threads`.
+  пользователя — `SET mdp_memory_limit` / `SET mdp_threads`.
 
 Видимость: суперпользователь видит все сессии, остальные — только свои
 (`server.sessions_snapshot(user)`).
@@ -442,12 +442,12 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
   возвращает схему через `LIMIT 0`/пустой результат и **не выполняет**
   DDL/DML. Пустые результаты сохраняют схему (один zero-row batch), иначе
   pgwire теряет RowDescription;
-- `worker.status()` отдаёт снимок для `mdtpdb.sessions` / `session_metrics`;
+- `worker.status()` отдаёт снимок для `mdp.sessions` / `session_metrics`;
 - отмена: `worker.cancel()` ставит `mp.Event`; дочерний watcher-поток при
   `query_running=1` вызывает `conn.interrupt()`, DuckDB бросает
   `InterruptException` → клиенту уходит `57014`, сессия продолжает работу.
   Если сессия простаивает, `server.cancel_query()` возвращает
-  `cancelled=false`; команда `SELECT mdtpdb_cancel('<id>')` и Flight action
+  `cancelled=false`; команда `SELECT mdp_cancel('<id>')` и Flight action
   `cancel` проверяют права (своя сессия или суперпользователь);
 - жизненный цикл: `SQLSessionWorker` хранит путь
   `<sessions.storage_dir>/<session_id>/session.duckdb`; `suspend()` закрывает
@@ -467,7 +467,7 @@ SQLSTATE в тексте, число → схема и `GeneratorStream`.
 освобождает shared memory и удаляет каталог сессии.
 
 Ограничения: нет TTL (есть приостановка по простою) и пула сессий; лимит
-числа сессий есть, отмена запроса — через `mdtpdb_cancel` / Flight action
+числа сессий есть, отмена запроса — через `mdp_cancel` / Flight action
 `cancel`.
 
 ---
@@ -503,7 +503,7 @@ SQLSTATE в тексте, число → схема и `GeneratorStream`.
 
 Запрос ресурсов пользователем:
 
-- `SET mdtpdb_memory_limit = '2GB' | 'auto'`, `SET mdtpdb_threads = N | 0` —
+- `SET mdp_memory_limit = '2GB' | 'auto'`, `SET mdp_threads = N | 0` —
   перехватываются PG-фронтендом (`parse_resource_setting`), до DuckDB не
   доходят;
 - право: суперпользователь или грант `CONNECT` на базу (`ALL` тоже подходит);
@@ -511,10 +511,10 @@ SQLSTATE в тексте, число → схема и `GeneratorStream`.
   иначе `22023`;
 - запрос хранится в сессии и переживает запросы; `auto`/`0` возвращают
   автоматический режим;
-- действующие и запрошенные лимиты видны в `mdtpdb.sessions`
+- действующие и запрошенные лимиты видны в `mdp.sessions`
   (`memory_limit_bytes`, `threads`, `resource_mode`,
   `requested_memory_bytes`, `requested_threads`), настройки — в
-  `mdtpdb.resources` и `health.resources`.
+  `mdp.resources` и `health.resources`.
 
 Ограничения: доли не перераспределяются между сессиями, а в режиме `os`
 память не резервируется (каждая сессия может занять до 80% RAM — за это
@@ -543,7 +543,7 @@ DuckDB 1.5.4 → Arrow → riffq/PG wire → клиент
 Имена таблиц каталога виртуальные: `orders` до исполнения заменяется на
 `read_parquet('<путь из каталога>')`. Путь и список файлов берутся из
 каталога; клиент не видит путь файловой системы. Команды каталога и
-системные view `mdtpdb.*` доступны на PostgreSQL-порту. Flight выполняет тот
+системные view `mdp.*` доступны на PostgreSQL-порту. Flight выполняет тот
 же rewrite, но без PG-команд каталога и no-op транзакций.
 
 
@@ -601,7 +601,7 @@ DuckDB 1.5.4 → Arrow → riffq/PG wire → клиент
 
 Права проверяются и на запись: `do_put` (INSERT/CREATE), `DROP`
 (DELETE), `CREATE VIEW`/`CREATE TABLE` (CREATE), `compact` (superuser),
-`SET mdtpdb_*` (CONNECT на базу).
+`SET mdp_*` (CONNECT на базу).
 
 Legacy-модуль `sqlgate` и его тест удалены: единственная реализация
 переписывания теперь `sql/rewrite.py`.
@@ -776,21 +776,21 @@ sessions:
   ошибки портов/YAML/host, блок `sessions` (значения, диапазоны, тип);
 - `tests/unit/core/test_resources.py` — доли ресурсов, режим `os` при
   превышении, запрошенные лимиты, минимум на сессию, неизвестная память,
-  `parse_size`, разбор `SET mdtpdb_*`, `format_bytes`;
+  `parse_size`, разбор `SET mdp_*`, `format_bytes`;
 - `tests/unit/core/test_reaper.py` — приостановка idle-сессии (активная не
   трогается), удаление осиротевших каталогов, полная очистка storage;
 - `tests/unit/core/test_pg_types.py` — STRUCT/MAP → JSON, вложенные MAP,
   NULL, примитивные списки → `text[]`, строковые списки без изменений;
 - `tests/unit/protocols/test_pg_default_privileges.py` — разбор
-  `mdtpdb_alter_default_privileges(...)`, владелец/схема, ошибки вида;
+  `mdp_alter_default_privileges(...)`, владелец/схема, ошибки вида;
 - `tests/unit/protocols/test_pg_cancel.py` — разбор
-  `SELECT mdtpdb_cancel('<id>')` (включая `SELECT * FROM ...`), отказ для
+  `SELECT mdp_cancel('<id>')` (включая `SELECT * FROM ...`), отказ для
   прочего SQL;
 - `tests/unit/protocols/test_pg_settings.py` — клиентские `SET`
   (`application_name`, `extra_float_digits`, `SET TIME ZONE`) не уходят в
-  DuckDB, а обычные `SET threads`/`SET mdtpdb_*` не перехватываются;
+  DuckDB, а обычные `SET threads`/`SET mdp_*` не перехватываются;
 - `tests/unit/core/test_sessions_view.py` — распознавание системных запросов,
-  схема пустых таблиц, JOIN/FILTER по `mdtpdb.sessions`, форма I/O-метрик;
+  схема пустых таблиц, JOIN/FILTER по `mdp.sessions`, форма I/O-метрик;
 - `tests/unit/core/test_arrow_align.py` — выравнивание decimal128 (включая
   nullable), сохранение схемы пустого результата и обычных колонок;
 - `tests/unit/sql/test_rewrite.py` — переписывание таблиц (квалификации, JOIN,
@@ -865,11 +865,11 @@ privileges, комментарии, prepared statements и DuckDB-специфи
 | — | `sum(bigint)` (decimal128) ронял воркер riffq паникой выравнивания | `core/arrow_align` копирует широкие буферы в выровненные; IPC для остальных |
 | — | долгий запрос блокировал все PG-соединения (riffq зовёт обработчик в одном потоке) | `handle_query` уходит в `ThreadPoolExecutor` |
 | — | `REGISTER TABLE` не проходил парсер riffq (DataFusion) | пользовательский синтаксис — `CREATE EXTERNAL TABLE … LOCATION` |
-| — | не было мониторинга сессий | `mdtpdb.sessions` / `mdtpdb.session_metrics`, I/O процесса, текущий запрос |
+| — | не было мониторинга сессий | `mdp.sessions` / `mdp.session_metrics`, I/O процесса, текущий запрос |
 | — | не было лимита числа сессий | `sessions.max_sessions`, ошибка `53300`, слот освобождается при logout |
 | — | не было лимитов памяти/ядер на сессию | `ResourceManager` + `SET memory_limit`/`SET threads` в воркере |
 | — | деление ресурсов было фиксированным по `max_sessions` | доли (`resource_shares`), при превышении — режим `os` |
-| — | нельзя было запросить больше ресурсов | `SET mdtpdb_memory_limit` / `SET mdtpdb_threads`, право `CONNECT`, видно в мониторинге |
+| — | нельзя было запросить больше ресурсов | `SET mdp_memory_limit` / `SET mdp_threads`, право `CONNECT`, видно в мониторинге |
 | — | параллельная загрузка сериализовалась на записи parquet | запись вне лока каталога (`.tmp` + `os.replace`), манифест под локом |
 | — | режим `os` давал каждой сессии все ядра (96 потоков на 12 ядер) | `threads = max(1, cpus // active_queries)` |
 | — | повторный запрос после отказа login падал | клиент сбрасывается, следующий запрос логинится заново |
@@ -941,11 +941,11 @@ sqlglot, PG-листенер с auth, проксирование PG → Flight, 
   схему и базу;
 - вьюхи каталога (`CREATE VIEW`, inline-подстановка, `kind=view` в `pg_catalog`);
 - пароль в Flight-login, обязательная сессия для `do_put`/`compact`;
-- мониторинг сессий: `mdtpdb.sessions` / `mdtpdb.session_metrics` (старт,
+- мониторинг сессий: `mdp.sessions` / `mdp.session_metrics` (старт,
   текущий запрос, I/O процесса);
 - лимит числа сессий и условное деление ресурсов: доли, режим `os`, запрос
   ресурсов командой с правом `CONNECT` (`health.resources`,
-  `mdtpdb.resources`).
+  `mdp.resources`).
 
 Осталось из фазы 3: структурные логи, колонки вьюх в `information_schema`,
 гранты на вьюхи, ограничение разрешённых путей.
@@ -1012,7 +1012,7 @@ sqlglot, PG-листенер с auth, проксирование PG → Flight, 
   сравнение constant-time (`core/auth.py`).
 - SQL rewrite блокирует `ATTACH`, `COPY`, `INSTALL`, `LOAD` и прямые файловые
   функции (`read_parquet`, `read_csv`).
-- Гранты каталога проверяются до запроса; `mdtpdb_query` также проходит
+- Гранты каталога проверяются до запроса; `mdp_query` также проходит
   обычный rewrite и проверку прав.
 - Контейнер работает от непривилегированного пользователя `mdtpdb`.
 - Prepared statements не выполняют DDL/DML на фазе describe.
@@ -1131,7 +1131,7 @@ session-token: <random secret>
 `MdtpFlightClient` передаёт оба значения автоматически. Старые клиенты,
 отправляющие только `session-id`, нужно обновить; это намеренный API-break.
 Сам session token не пишется в логи, UUID по-прежнему виден в
-`mdtpdb.sessions` для мониторинга.
+`mdp.sessions` для мониторинга.
 
 Для defence in depth оставьте Flight в доверенной сети/mTLS: токен тоже
 bearer-credential, просто не попадает в обычные логи.

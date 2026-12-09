@@ -207,15 +207,15 @@ def test_roles_inheritance_defaults_and_system_views(base_data, admin):
         )
     with connect(database=db, user=user, password=USER_PASSWORD) as conn:
         assert conn.execute("SELECT count(*) FROM sales.orders").fetchone()[0] == 4
-        expect_sqlstate(conn, "SELECT * FROM mdtpdb.roles", "42501")
+        expect_sqlstate(conn, "SELECT * FROM mdp.roles", "42501")
     with connect(database=db) as conn:
         rows = conn.execute(
-            "SELECT role_name, member_name FROM mdtpdb.roles "
+            "SELECT role_name, member_name FROM mdp.roles "
             f"WHERE role_name = '{role}'"
         ).fetchall()
         assert rows == [(role, user)]
         grants = conn.execute(
-            "SELECT grantee, grantee_type, privilege FROM mdtpdb.privileges "
+            "SELECT grantee, grantee_type, privilege FROM mdp.privileges "
             f"WHERE grantee_type = 'role' AND grantee = '{role}'"
         ).fetchall()
         assert grants == [(role, "role", "SELECT")]
@@ -223,7 +223,7 @@ def test_roles_inheritance_defaults_and_system_views(base_data, admin):
     # Default privilege granted to a role is inherited by its member.
     with connect(database=db) as conn:
         conn.execute(
-            "SELECT mdtpdb_alter_default_privileges("
+            "SELECT mdp_alter_default_privileges("
             f"'GRANT','TABLES','SELECT','{role}','admin','public')"
         )
         conn.execute(
@@ -237,7 +237,7 @@ def test_roles_inheritance_defaults_and_system_views(base_data, admin):
 
     with connect(database=db) as conn:
         conn.execute(
-            "SELECT mdtpdb_alter_default_privileges("
+            "SELECT mdp_alter_default_privileges("
             f"'REVOKE','TABLES','SELECT','{role}','admin','public')"
         )
         conn.execute(
@@ -258,7 +258,7 @@ def test_roles_inheritance_defaults_and_system_views(base_data, admin):
     with connect(database=db) as conn:
         conn.execute(f"DROP ROLE {role}")
         remaining = conn.execute(
-            f"SELECT count(*) FROM mdtpdb.roles WHERE role_name = '{role}'"
+            f"SELECT count(*) FROM mdp.roles WHERE role_name = '{role}'"
         ).fetchone()[0]
     assert remaining == 0
 

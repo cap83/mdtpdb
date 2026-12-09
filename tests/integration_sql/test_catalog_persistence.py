@@ -235,7 +235,7 @@ def test_refresh_metadata_is_superuser_only(live_server):
 
     with live_server.connect(user=name, password=USER_PASSWORD) as user:
         with pytest.raises(psycopg.Error) as exc:
-            user.execute("SELECT mdtpdb_refresh_metadata()")
+            user.execute("SELECT mdp_refresh_metadata()")
         assert exc.value.sqlstate == "42501"
 
 
@@ -270,7 +270,7 @@ def test_concurrent_ddl_and_user_creation(live_server):
             ).fetchone()[0] == 1
         cursor = conn.execute(
             "SELECT session_id, user_name, locked_by, blocked_by, lock_state "
-            "FROM mdtpdb.sessions"
+            "FROM mdp.sessions"
         )
         assert [item.name for item in cursor.description] == [
             "session_id",

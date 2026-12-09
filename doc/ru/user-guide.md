@@ -81,20 +81,20 @@ PostgreSQL-порту, и на Flight.
 DuckDB (80% RAM), а ядра делятся между активными запросами
 (`cpus // active_queries`), чтобы суммарный пул потоков не превышал ядра.
 `memory_per_session_mb` и `threads_per_session` задают размер доли вручную.
-Посмотреть план и текущую загрузку можно в `mdtpdb.resources` и в `health`.
+Посмотреть план и текущую загрузку можно в `mdp.resources` и в `health`.
 
 Запросить больше ресурсов можно командой (нужно право `CONNECT` на базу или
 суперпользователь):
 
 ```sql
 -- память на сессию
-SET mdtpdb_memory_limit = '2GB';
+SET mdp_memory_limit = '2GB';
 -- ядра на сессию
-SET mdtpdb_threads = 4;
+SET mdp_threads = 4;
 -- вернуть автоматическую долю
-SET mdtpdb_memory_limit = 'auto';
+SET mdp_memory_limit = 'auto';
 -- вернуть автоматические ядра
-SET mdtpdb_threads = 0;
+SET mdp_threads = 0;
 ```
 
 Право выдаётся так: `GRANT CONNECT ON DATABASE analytics TO alice`.
@@ -228,7 +228,7 @@ login, загрузка Arrow-таблицы, запросы в Arrow/pandas, п
 Отдельный файл DuckDB можно скопировать в новую базу MDTPDB без Flight-клиента:
 
 ```sql
-SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch');
+SELECT mdp_import_duckdb('/imports/tpch-sf1.db', 'tpch');
 ```
 
 Файл должен быть доступен процессу сервера, а вызывающий пользователь должен
@@ -289,10 +289,10 @@ CREATE TABLE events_archive AS SELECT * FROM tmp;
 Некоторые конструкции DuckDB отклоняются PG-фронтендом до того, как их увидит
 MDTPDB. Главный пример — `ASOF JOIN`: DataFusion ожидает `MATCH_CONDITION`, а
 DuckDB использует `ON`. Такой запрос можно выполнить в сессии через
-`mdtpdb_query`:
+`mdp_query`:
 
 ```sql
-SELECT * FROM mdtpdb_query('
+SELECT * FROM mdp_query('
     SELECT t.symbol, t.ts, q.price
     FROM trades t
     ASOF JOIN quotes q
@@ -301,12 +301,12 @@ SELECT * FROM mdtpdb_query('
 ');
 ```
 
-DataFusion разбирает только внешний `SELECT mdtpdb_query(...)`. Внутренний SQL
+DataFusion разбирает только внешний `SELECT mdp_query(...)`. Внутренний SQL
 исполняется в сессии и по-прежнему проходит обычное переписывание, разрешение
 таблиц каталога, проверку прав и запрещённых функций. Одинарные кавычки внутри
 строки удваиваются (`''`). Prepared statements поддерживаются.
 
-`mdtpdb_query` предназначен для read-запросов, которые не может разобрать
+`mdp_query` предназначен для read-запросов, которые не может разобрать
 фронтенд; это не способ обойти права или запрет файловых функций.
 
 ## 7. Права
@@ -322,11 +322,11 @@ DataFusion разбирает только внешний `SELECT mdtpdb_query(.
 
 ### Права по умолчанию
 
-Штатная команда — функция `mdtpdb_alter_default_privileges`. Она задаёт
+Штатная команда — функция `mdp_alter_default_privileges`. Она задаёт
 права для объектов, которые появятся позже:
 
 ```sql
-SELECT mdtpdb_alter_default_privileges(
+SELECT mdp_alter_default_privileges(
     'GRANT', 'TABLES', 'SELECT', 'alice', 'bob', 'public');
 ```
 
@@ -403,16 +403,16 @@ flight.compact(database="analytics")                  # вся база
 ```sql
 SELECT session_id, user_name, database_name, schema_name, client,
        started_at, state, current_query, last_query, queries
-FROM mdtpdb.sessions;
+FROM mdp.sessions;
 
-SELECT * FROM mdtpdb.session_metrics;
+SELECT * FROM mdp.session_metrics;
 
 SELECT s.user_name, m.read_bytes, m.write_bytes
-FROM mdtpdb.sessions s
-JOIN mdtpdb.session_metrics m USING (session_id);
+FROM mdp.sessions s
+JOIN mdp.session_metrics m USING (session_id);
 ```
 
-`mdtpdb.sessions`:
+`mdp.sessions`:
 
 | Колонка | Значение |
 |---|---|
@@ -429,11 +429,11 @@ JOIN mdtpdb.session_metrics m USING (session_id);
 | `requested_memory_bytes`, `requested_threads` | запрошенные пользователем лимиты |
 | `current_query_started_at` | когда начался текущий запрос |
 
-`mdtpdb.resources` — одна строка с настройками: всего памяти и ядер,
+`mdp.resources` — одна строка с настройками: всего памяти и ядер,
 `resource_shares`, размер доли, лимиты режима `os`, `max_sessions`,
 `active_sessions`, `active_queries`.
 
-`mdtpdb.session_metrics` — накопительные счётчики процесса сессии:
+`mdp.session_metrics` — накопительные счётчики процесса сессии:
 `read_bytes`, `write_bytes`, `read_ops`, `write_ops` (реальные счётчики ОС:
 Windows `GetProcessIoCounters`, Linux `/proc/self/io`).
 
@@ -459,10 +459,10 @@ Windows `GetProcessIoCounters`, Linux `/proc/self/io`).
 
 ```sql
 SELECT session_id, user_name, current_query
-FROM mdtpdb.sessions
+FROM mdp.sessions
 WHERE state = 'running';
 
-SELECT mdtpdb_cancel('<session_id>');
+SELECT mdp_cancel('<session_id>');
 ```
 
 Ответ: `session_id`, `user_name`, `cancelled`. Если сессия простаивает —
@@ -479,7 +479,7 @@ print(flight.health())
 
 ```python
 {
-  "status": "ok", "version": "0.1.12", "uptime_seconds": 125.4,
+  "status": "ok", "version": "0.2.0", "uptime_seconds": 125.4,
   "sessions": 1, "catalog_snapshot": 7, "databases": 2,
   "queries": 42, "errors": 1,
   "compaction": {"runs": 4, "tables_compacted": 2, "files_removed": 8,
@@ -499,7 +499,7 @@ print(flight.health())
 | `0A000` | оператор не поддержан |
 | `42601` | синтаксическая ошибка |
 | `53300` | превышен лимит числа сессий |
-| `22023` | некорректный запрос ресурсов (`SET mdtpdb_*`) |
+| `22023` | некорректный запрос ресурсов (`SET mdp_*`) |
 | `57P03` | каталог ещё не готов (сессия стартовала раньше снапшота) |
 
 ## 13. Поддерживаемые типы и функции

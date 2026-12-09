@@ -81,20 +81,20 @@ that, the artificial split is disabled: session memory stays at the DuckDB
 default (80% of RAM), while cores are divided between active queries
 (`cpus // active_queries`) so the total thread pool does not exceed the cores.
 `memory_per_session_mb` / `threads_per_session` set the share size manually.
-The plan and current load are visible in `mdtpdb.resources` and in `health`.
+The plan and current load are visible in `mdp.resources` and in `health`.
 
 A user may request more resources for their session (requires the `CONNECT`
 privilege on the database or a superuser):
 
 ```sql
 -- per-session memory
-SET mdtpdb_memory_limit = '2GB';
+SET mdp_memory_limit = '2GB';
 -- per-session threads
-SET mdtpdb_threads = 4;
+SET mdp_threads = 4;
 -- back to the automatic share
-SET mdtpdb_memory_limit = 'auto';
+SET mdp_memory_limit = 'auto';
 -- back to automatic threads
-SET mdtpdb_threads = 0;
+SET mdp_threads = 0;
 ```
 
 Grant the privilege with: `GRANT CONNECT ON DATABASE analytics TO alice`.
@@ -234,7 +234,7 @@ A standalone DuckDB file can be copied into a new MDTPDB database without a
 Flight client:
 
 ```sql
-SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch');
+SELECT mdp_import_duckdb('/imports/tpch-sf1.db', 'tpch');
 ```
 
 The source file must be readable by the server process and the caller must be a
@@ -294,10 +294,10 @@ Blocked: `ATTACH`, `COPY`, `INSTALL`, `LOAD`, direct file access
 A few DuckDB constructs are rejected by the PostgreSQL frontend before MDTPDB
 sees them. The main example is `ASOF JOIN`: DataFusion expects
 `MATCH_CONDITION`, while DuckDB uses `ON`. Execute such a query in the session
-with `mdtpdb_query`:
+with `mdp_query`:
 
 ```sql
-SELECT * FROM mdtpdb_query('
+SELECT * FROM mdp_query('
     SELECT t.symbol, t.ts, q.price
     FROM trades t
     ASOF JOIN quotes q
@@ -306,12 +306,12 @@ SELECT * FROM mdtpdb_query('
 ');
 ```
 
-Only the outer `SELECT mdtpdb_query(...)` is parsed by DataFusion. The inner SQL
+Only the outer `SELECT mdp_query(...)` is parsed by DataFusion. The inner SQL
 is executed in the session and still goes through the normal rewrite, catalog
 resolution, permissions and forbidden-function checks. Double single quotes
 inside the string (`''`). Prepared statements are supported.
 
-`mdtpdb_query` is intended for read queries that the frontend cannot parse; it
+`mdp_query` is intended for read queries that the frontend cannot parse; it
 is not a way to bypass privileges or file-access restrictions.
 
 ## 7. Permissions
@@ -327,11 +327,11 @@ everything inside.
 
 ### Default privileges
 
-The supported command is the function `mdtpdb_alter_default_privileges`. It
+The supported command is the function `mdp_alter_default_privileges`. It
 defines privileges for objects that do not exist yet:
 
 ```sql
-SELECT mdtpdb_alter_default_privileges(
+SELECT mdp_alter_default_privileges(
     'GRANT', 'TABLES', 'SELECT', 'alice', 'bob', 'public');
 ```
 
@@ -406,16 +406,16 @@ The system schema `mdtpdb` exposes running sessions and their metrics:
 ```sql
 SELECT session_id, user_name, database_name, schema_name, client,
        started_at, state, current_query, last_query, queries
-FROM mdtpdb.sessions;
+FROM mdp.sessions;
 
-SELECT * FROM mdtpdb.session_metrics;
+SELECT * FROM mdp.session_metrics;
 
 SELECT s.user_name, m.read_bytes, m.write_bytes
-FROM mdtpdb.sessions s
-JOIN mdtpdb.session_metrics m USING (session_id);
+FROM mdp.sessions s
+JOIN mdp.session_metrics m USING (session_id);
 ```
 
-`mdtpdb.sessions`:
+`mdp.sessions`:
 
 | Column | Meaning |
 |---|---|
@@ -432,11 +432,11 @@ JOIN mdtpdb.session_metrics m USING (session_id);
 | `requested_memory_bytes`, `requested_threads` | limits requested by the user |
 | `current_query_started_at` | when the current query started |
 
-`mdtpdb.resources` — a single row with settings: total memory and CPUs,
+`mdp.resources` — a single row with settings: total memory and CPUs,
 `resource_shares`, share size, the `os`-mode limits, `max_sessions`,
 `active_sessions`, `active_queries`.
 
-`mdtpdb.session_metrics` holds cumulative per-process counters:
+`mdp.session_metrics` holds cumulative per-process counters:
 `read_bytes`, `write_bytes`, `read_ops`, `write_ops` (real OS counters:
 Windows `GetProcessIoCounters`, Linux `/proc/self/io`).
 
@@ -452,19 +452,19 @@ The `mdtpdb` schema also exposes operational views:
 -- find the most expensive running query
 SELECT session_id, user_name, database_name, duration_seconds,
        cpu_seconds, cpu_percent, memory_bytes, read_bytes, write_bytes
-FROM mdtpdb.active_queries
+FROM mdp.active_queries
 ORDER BY cpu_seconds DESC;
 
 -- disk usage
-SELECT * FROM mdtpdb.database_sizes ORDER BY size_bytes DESC;
-SELECT * FROM mdtpdb.table_sizes ORDER BY size_bytes DESC;
+SELECT * FROM mdp.database_sizes ORDER BY size_bytes DESC;
+SELECT * FROM mdp.table_sizes ORDER BY size_bytes DESC;
 
 -- host I/O and network rates
-SELECT * FROM mdtpdb.system_metrics;
+SELECT * FROM mdp.system_metrics;
 
 -- access control
-SELECT * FROM mdtpdb.privileges;
-SELECT * FROM mdtpdb.default_privileges;
+SELECT * FROM mdp.privileges;
+SELECT * FROM mdp.default_privileges;
 ```
 
 `active_queries` shows only queries whose `state` is `running`. Its
@@ -478,11 +478,11 @@ rates are calculated from consecutive samples and unsupported host counters are
 Compaction has its own views:
 
 ```sql
-SELECT * FROM mdtpdb.compaction_status;
-SELECT * FROM mdtpdb.compaction_tables ORDER BY small_bytes DESC;
-SELECT * FROM mdtpdb.compaction_runs ORDER BY started_at DESC LIMIT 20;
-SELECT * FROM mdtpdb.compaction_errors ORDER BY occurred_at DESC;
-SELECT * FROM mdtpdb.compaction_files
+SELECT * FROM mdp.compaction_status;
+SELECT * FROM mdp.compaction_tables ORDER BY small_bytes DESC;
+SELECT * FROM mdp.compaction_runs ORDER BY started_at DESC LIMIT 20;
+SELECT * FROM mdp.compaction_errors ORDER BY occurred_at DESC;
+SELECT * FROM mdp.compaction_files
 WHERE database_name = 'demo' AND table_name = 'sales';
 ```
 
@@ -509,10 +509,10 @@ Find the running query and cancel it:
 
 ```sql
 SELECT session_id, user_name, current_query
-FROM mdtpdb.sessions
+FROM mdp.sessions
 WHERE state = 'running';
 
-SELECT mdtpdb_cancel('<session_id>');
+SELECT mdp_cancel('<session_id>');
 ```
 
 The result contains `session_id`, `user_name`, `cancelled`. An idle session
@@ -529,7 +529,7 @@ print(flight.health())
 
 ```python
 {
-  "status": "ok", "version": "0.1.12", "uptime_seconds": 125.4,
+  "status": "ok", "version": "0.2.0", "uptime_seconds": 125.4,
   "sessions": 1, "catalog_snapshot": 7, "databases": 2,
   "queries": 42, "errors": 1,
   "compaction": {"runs": 4, "tables_compacted": 2, "files_removed": 8,
@@ -549,7 +549,7 @@ print(flight.health())
 | `0A000` | statement not supported |
 | `42601` | syntax error |
 | `53300` | session limit exceeded |
-| `22023` | invalid resource request (`SET mdtpdb_*`) |
+| `22023` | invalid resource request (`SET mdp_*`) |
 | `57P03` | catalog not ready yet |
 
 ## 13. Supported types and functions

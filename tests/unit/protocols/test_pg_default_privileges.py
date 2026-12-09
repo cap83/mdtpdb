@@ -6,7 +6,7 @@ from mdtpdb.protocols.pg_server import _default_privileges_call
 
 def test_default_privileges_call_is_parsed():
     command = _default_privileges_call(
-        "SELECT mdtpdb_alter_default_privileges("
+        "SELECT mdp_alter_default_privileges("
         "'GRANT', 'TABLES', 'SELECT, INSERT', 'alice', 'bob', 'public')"
     )
 
@@ -21,7 +21,7 @@ def test_default_privileges_call_is_parsed():
 
 def test_default_privileges_call_without_owner_and_schema():
     command = _default_privileges_call(
-        "SELECT mdtpdb_alter_default_privileges("
+        "SELECT mdp_alter_default_privileges("
         "'REVOKE', 'SCHEMAS', 'USAGE', 'alice')"
     )
 
@@ -34,6 +34,6 @@ def test_default_privileges_call_without_owner_and_schema():
 def test_default_privileges_call_rejects_bad_kind():
     with pytest.raises(CommandError):
         _default_privileges_call(
-            "SELECT mdtpdb_alter_default_privileges("
+            "SELECT mdp_alter_default_privileges("
             "'GRANT', 'SEQUENCES', 'SELECT', 'alice')"
         )

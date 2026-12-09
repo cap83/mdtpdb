@@ -252,7 +252,7 @@ psql "postgresql://admin:secret@127.0.0.1:55432/main?sslmode=disable" \
   require re-registering the table.
 - **Permissions.** Reading the table still requires `SELECT`; direct
   `read_parquet` calls are blocked.
-- **Size.** `mdtpdb.table_sizes.size_bytes` is `NULL` for external tables whose
+- **Size.** `mdp.table_sizes.size_bytes` is `NULL` for external tables whose
   size is unknown (for example S3); local folders are measured.
 
 ### Partitioning
@@ -323,7 +323,7 @@ The source file must be readable by the MDTPDB server process.
 ### SQL
 
 ```sql
-SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch');
+SELECT mdp_import_duckdb('/imports/tpch-sf1.db', 'tpch');
 ```
 
 `name` is optional; without it the file stem is used. The database name must
@@ -367,7 +367,7 @@ docker run ... -v /srv/mdtpdb-imports:/imports:ro ...
 Run as a superuser:
 
 ```sql
-SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch');
+SELECT mdp_import_duckdb('/imports/tpch-sf1.db', 'tpch');
 ```
 
 Then reconnect to database `tpch`:

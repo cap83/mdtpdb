@@ -5,7 +5,7 @@
 --     https://blobs.duckdb.org/data/tpch-sf1.db
 --
 -- Connect as a superuser and run:
-SELECT mdtpdb_import_duckdb('/imports/tpch-sf1.db', 'tpch');
+SELECT mdp_import_duckdb('/imports/tpch-sf1.db', 'tpch');
 
 -- Reconnect with database=tpch, then:
 SHOW SCHEMAS;

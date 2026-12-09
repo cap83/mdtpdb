@@ -93,10 +93,10 @@ _CURRENT_SCHEMA = re.compile(
     re.IGNORECASE,
 )
 
-# `SELECT mdtpdb_cancel('<session_id>')` cancels a running query. The session
-# id is visible in mdtpdb.sessions.
+# `SELECT mdp_cancel('<session_id>')` cancels a running query. The session
+# id is visible in mdp.sessions.
 _CANCEL_QUERY = re.compile(
-    r"^\s*select\s+(?:\*\s+from\s+)?mdtpdb_cancel\s*\(\s*'([^']+)'\s*\)\s*;?\s*$",
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_cancel\s*\(\s*'([^']+)'\s*\)\s*;?\s*$",
     re.IGNORECASE,
 )
 
@@ -105,27 +105,27 @@ _KILL_QUERY = re.compile(
     re.IGNORECASE,
 )
 _KILL_CALL = re.compile(
-    r"^\s*select\s+mdtpdb_kill\s*\(\s*'([^']+)'\s*\)\s*;?\s*$",
+    r"^\s*select\s+mdp_kill\s*\(\s*'([^']+)'\s*\)\s*;?\s*$",
     re.IGNORECASE,
 )
 
 
 _INFO_FUNCTIONS = frozenset(
     {
-        "mdtpdb_version",
-        "mdtpdb_session_id",
-        "mdtpdb_current_user",
-        "mdtpdb_current_database",
-        "mdtpdb_current_schema",
-        "mdtpdb_uptime_seconds",
-        "mdtpdb_catalog_version",
-        "mdtpdb_refresh_metadata",
-        "mdtpdb_is_superuser",
+        "mdp_version",
+        "mdp_session_id",
+        "mdp_current_user",
+        "mdp_current_database",
+        "mdp_current_schema",
+        "mdp_uptime_seconds",
+        "mdp_catalog_version",
+        "mdp_refresh_metadata",
+        "mdp_is_superuser",
     }
 )
 
 _INFO_CALL = re.compile(
-    r"^\s*select\s+(?P<name>mdtpdb_(?:version|session_id|current_user|"
+    r"^\s*select\s+(?P<name>mdp_(?:version|session_id|current_user|"
     r"current_database|current_schema|uptime_seconds|catalog_version|"
     r"refresh_metadata|is_superuser))\s*\(\s*\)\s*"
     r"(?:as\s+(?P<alias>[a-z_][a-z0-9_$]*))?\s*;?\s*$",
@@ -254,10 +254,10 @@ def _redact_sql(sql: str) -> str:
 
 # DataFusion (inside riffq) rejects ALTER DEFAULT PRIVILEGES before the host
 # sees it. This function is the PG-safe interface:
-#   SELECT mdtpdb_alter_default_privileges(
+#   SELECT mdp_alter_default_privileges(
 #       'GRANT', 'TABLES', 'SELECT', 'alice', 'bob', 'public');
 _DEFAULT_PRIVILEGES_CALL = re.compile(
-    r"^\s*select\s+mdtpdb_alter_default_privileges\s*\(\s*"
+    r"^\s*select\s+mdp_alter_default_privileges\s*\(\s*"
     r"'(?P<action>[^']*)'\s*,\s*"
     r"'(?P<kind>[^']*)'\s*,\s*"
     r"'(?P<privileges>[^']*)'\s*,\s*"
@@ -270,14 +270,14 @@ _DEFAULT_PRIVILEGES_CALL = re.compile(
 
 
 _QUERY_CALL = re.compile(
-    r"^\s*select\s+(?:\*\s+from\s+)?mdtpdb_query\s*\(\s*"
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_query\s*\(\s*"
     r"'(?P<sql>(?:[^']|'')*)'\s*\)\s*;?\s*$",
     re.IGNORECASE,
 )
 
 
 def _query_call(sql: str) -> str | None:
-    """Decode the inner SQL of SELECT mdtpdb_query('<sql>')."""
+    """Decode the inner SQL of SELECT mdp_query('<sql>')."""
     match = _QUERY_CALL.match(sql)
     if match is None:
         return None
@@ -285,7 +285,7 @@ def _query_call(sql: str) -> str | None:
 
 
 _IMPORT_CALL = re.compile(
-    r"^\s*select\s+(?:\*\s+from\s+)?mdtpdb_import_duckdb\s*\(\s*"
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_import_duckdb\s*\(\s*"
     r"'(?P<path>(?:[^']|'')*)'"
     r"(?:\s*,\s*'(?P<name>(?:[^']|'')*)')?"
     r"\s*\)\s*;?\s*$",
@@ -294,7 +294,7 @@ _IMPORT_CALL = re.compile(
 
 
 def _import_call(sql: str):
-    """Decode SELECT mdtpdb_import_duckdb('path'[, 'database'])."""
+    """Decode SELECT mdp_import_duckdb('path'[, 'database'])."""
     match = _IMPORT_CALL.match(sql)
     if match is None:
         return None
@@ -305,7 +305,7 @@ def _import_call(sql: str):
 
 
 _BACKUP_METADATA_CALL = re.compile(
-    r"^\s*select\s+(?:\*\s+from\s+)?mdtpdb_backup_metadata\s*\(\s*"
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_backup_metadata\s*\(\s*"
     r"'(?P<path>(?:[^']|'')*)'"
     r"\s*\)\s*;?\s*$",
     re.IGNORECASE | re.DOTALL,
@@ -313,7 +313,7 @@ _BACKUP_METADATA_CALL = re.compile(
 
 
 def _backup_metadata_call(sql: str) -> str | None:
-    """Decode SELECT mdtpdb_backup_metadata('<server path>')."""
+    """Decode SELECT mdp_backup_metadata('<server path>')."""
     match = _BACKUP_METADATA_CALL.match(sql)
     if match is None:
         return None
@@ -328,13 +328,13 @@ def _default_privileges_call(sql: str):
     kind = match.group("kind").strip().upper()
     if kind not in ("TABLES", "SCHEMAS"):
         raise CommandError(
-            "mdtpdb_alter_default_privileges: kind must be TABLES or SCHEMAS"
+            "mdp_alter_default_privileges: kind must be TABLES or SCHEMAS"
         )
 
     action = match.group("action").strip().upper()
     if action not in ("GRANT", "REVOKE"):
         raise CommandError(
-            "mdtpdb_alter_default_privileges: action must be GRANT or REVOKE"
+            "mdp_alter_default_privileges: action must be GRANT or REVOKE"
         )
 
     owner = (match.group("owner") or "").strip() or None
@@ -767,9 +767,9 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self._handle_default_privileges(default_privileges, callback)
             return
 
-        # Request for extra resources: SET mdtpdb_memory_limit / threads.
+        # Request for extra resources: SET mdp_memory_limit / threads.
         lowered = sql.lower()
-        if "mdtpdb_memory_limit" in lowered or "mdtpdb_threads" in lowered:
+        if "mdp_memory_limit" in lowered or "mdp_threads" in lowered:
             try:
                 request = parse_resource_setting(sql)
             except ResourceLimitError as exc:
@@ -781,7 +781,7 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                 self._handle_resource_request(request, callback)
                 return
 
-        # Session monitoring: mdtpdb.sessions / mdtpdb.session_metrics.
+        # Session monitoring: mdp.sessions / mdp.session_metrics.
         if is_system_query(sql):
             try:
                 table = self.server.system_query(sql, self.user)
@@ -905,7 +905,7 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self.send_reader(self._arrow_reader(table), callback)
             return
 
-        # A prepared SELECT mdtpdb_query(...) describes the inner query.
+        # A prepared SELECT mdp_query(...) describes the inner query.
         raw_query = _query_call(sql)
         if raw_query is not None:
             if depth >= 2:
@@ -935,7 +935,7 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                 table = self._execute(
                     "select * from (\n"
                     f"{text}\n"
-                    ") as _mdtpdb_describe limit 0"
+                    ") as _mdp_describe limit 0"
                 )
             elif first in ("show", "describe", "explain", "summarize"):
                 table = self._execute(text)
@@ -1151,23 +1151,23 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         self.send_reader(_empty_reader(), callback)
 
     def _info_value(self, name: str):
-        if name == "mdtpdb_version":
+        if name == "mdp_version":
             return __version__
-        if name == "mdtpdb_session_id":
+        if name == "mdp_session_id":
             with self._lock:
                 self._login()
                 return self._session_id
-        if name == "mdtpdb_current_user":
+        if name == "mdp_current_user":
             return self.user or ""
-        if name == "mdtpdb_current_database":
+        if name == "mdp_current_database":
             return self.database or self.server.config.default_db_name
-        if name == "mdtpdb_current_schema":
+        if name == "mdp_current_schema":
             return "public"
-        if name == "mdtpdb_uptime_seconds":
+        if name == "mdp_uptime_seconds":
             return float(self.server.health()["uptime_seconds"])
-        if name == "mdtpdb_catalog_version":
+        if name == "mdp_catalog_version":
             return int(self.server.metadata_store.version)
-        if name == "mdtpdb_refresh_metadata":
+        if name == "mdp_refresh_metadata":
             if not self.server.is_superuser(self.user):
                 raise RewriteError(
                     "permission denied to refresh metadata",
@@ -1175,7 +1175,7 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                 )
             self.server.refresh_metadata()
             return int(self.server.metadata_store.version)
-        if name == "mdtpdb_is_superuser":
+        if name == "mdp_is_superuser":
             return bool(self.server.is_superuser(self.user))
         raise ValueError(f"unknown mdtpdb info function: {name}")
 
@@ -1202,13 +1202,13 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         """Execute SQL in the session, bypassing the DataFusion parser."""
         if not sql.strip():
             self.server.record_error()
-            callback(("ERROR", "42601", "mdtpdb_query: SQL is empty"), is_error=True)
+            callback(("ERROR", "42601", "mdp_query: SQL is empty"), is_error=True)
             return
 
         try:
             reader = self._reader(sql)
         except Exception as exc:
-            log.info("pg: mdtpdb_query failed: %s", exc)
+            log.info("pg: mdp_query failed: %s", exc)
             self.server.record_error()
             code, message = _split_sqlstate(_first_line(exc))
             callback(("ERROR", code, message), is_error=True)

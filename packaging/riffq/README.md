@@ -56,8 +56,8 @@ method is present and the variable is set.
 Verified on a separate test container:
 
 - `SELECT 1; -- tail` works;
-- `SELECT mdtpdb_uptime_seconds(); -- 14.035` works;
-- `ASOF JOIN` with DuckDB `ON` syntax works without `mdtpdb_query`;
+- `SELECT mdp_uptime_seconds(); -- 14.035` works;
+- `ASOF JOIN` with DuckDB `ON` syntax works without `mdp_query`;
 - CTE and joins on temporary tables work;
 - `pg_catalog` / `information_schema` queries still go through DataFusion;
 - `current_database()`, `current_user`, `session_user`, `current_setting()`
