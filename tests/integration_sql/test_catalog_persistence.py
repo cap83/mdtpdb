@@ -102,7 +102,7 @@ flight_port: {self.flight_port}
         self.log.write_text("", encoding="utf-8")
         output = self.log.open("a", encoding="utf-8")
         self.process = subprocess.Popen(
-            [sys.executable, str(ROOT / "src" / "server.py"), "--config", str(self.config)],
+            [sys.executable, "-m", "mdtpdb.server", "--config", str(self.config)],
             cwd=ROOT,
             env=env,
             stdout=output,

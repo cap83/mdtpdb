@@ -96,7 +96,7 @@ as with 4 connections, while latency grows by 2.2–2.9 times.
 
 ```powershell
 # server
-.\\.venv\\Scripts\\python.exe src\\server.py --config .runtime\\server.yaml
+.\\.venv\\Scripts\\python.exe -m mdtpdb.server --config .runtime\\server.yaml
 
 # measurement: loading + queries, 4 readers
 .\\.venv\\Scripts\\python.exe tools\\benchmark.py --pg-port 55447 --flight-port 58830

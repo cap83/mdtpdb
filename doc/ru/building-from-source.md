@@ -76,12 +76,12 @@ DataFusion означает, что патченный wheel не установ
 Запуск сервера из исходников:
 
 ```bash
-.venv/Scripts/python.exe src/server.py --config config/server.yaml
-# .venv/bin/python src/server.py --config config/server.yaml
+.venv/Scripts/python.exe -m mdtpdb.server --config config/server.yaml
+# .venv/bin/python -m mdtpdb.server --config config/server.yaml
 ```
 
 `multiprocessing` использует `spawn`; сервер нужно запускать именно файлом
-`src/server.py`, а не через `python -c`. На Linux разделяемая память сессий
+`python -m mdtpdb.server`, а не через `python -c`. На Linux разделяемая память сессий
 живёт в `/dev/shm`; Docker требует `--shm-size=1g` для более чем одной
 одновременной сессии.
 

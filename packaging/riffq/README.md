@@ -45,7 +45,7 @@ pip wheel . --no-deps -w wheels
 The fork support is opt-in and harmless with the official wheel:
 
 ```bash
-MDTPDB_RIFFQ_PASSTHROUGH=1 python src/server.py --config config/server.yaml
+MDTPDB_RIFFQ_PASSTHROUGH=1 python -m mdtpdb.server --config config/server.yaml
 ```
 
 `MdtpPostgresServer` logs `pg: riffq query passthrough enabled` when the

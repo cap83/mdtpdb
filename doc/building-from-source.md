@@ -77,11 +77,11 @@ python -c "import riffq; print(riffq.__file__)"
 Start the server from the source tree:
 
 ```bash
-.venv/Scripts/python.exe src/server.py --config config/server.yaml
-# .venv/bin/python src/server.py --config config/server.yaml
+.venv/Scripts/python.exe -m mdtpdb.server --config config/server.yaml
+# .venv/bin/python -m mdtpdb.server --config config/server.yaml
 ```
 
-`multiprocessing` uses `spawn`; start the server as the `src/server.py` file,
+`multiprocessing` uses `spawn`; start the server with `python -m mdtpdb.server`,
 not via `python -c`. On Linux, session shared memory lives in `/dev/shm`;
 Docker requires `--shm-size=1g` for more than one concurrent session.
 

@@ -66,4 +66,4 @@ USER mdtpdb
 
 EXPOSE 5432 8815 9090
 
-CMD ["python", "src/server.py", "--config", "config/server.yaml"]
+CMD ["python", "-m", "mdtpdb.server", "--config", "config/server.yaml"]

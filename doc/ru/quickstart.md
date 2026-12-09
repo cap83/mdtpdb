@@ -9,7 +9,7 @@ Windows, проектное окружение:
 ```powershell
 $env:MDTPDB_USER = "admin"
 $env:MDTPDB_PASSWORD = "secret"
-.\.venv\Scripts\python.exe src\server.py
+.\.venv\Scripts\python.exe -m mdtpdb.server
 ```
 
 Linux, из исходников (Compose собирает локальный образ):

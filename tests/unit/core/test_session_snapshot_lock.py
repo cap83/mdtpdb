@@ -2,7 +2,7 @@ import threading
 from datetime import datetime
 from types import SimpleNamespace
 
-from server import MdtpServer
+from mdtpdb.server import MdtpServer
 
 
 def _status(session_id, user):

@@ -118,7 +118,7 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой *
 
 | Файл | Роль |
 |---|---|
-| `src/server.py` | точка входа: каталог, bootstrap, оба листенера, `run`/`stop` |
+| `src/mdtpdb/server.py` | точка входа: каталог, bootstrap, оба листенера, `run`/`stop` |
 | `src/mdtpdb/core/config.py` | `ServerConfig`: `host`, `pg_port`, `flight_port`, `metadata_db` |
 | `src/mdtpdb/core/paths.py` | `ensure_writable_dir` — понятные `StartupError` |
 | `src/mdtpdb/core/errors.py` | `StartupError` |

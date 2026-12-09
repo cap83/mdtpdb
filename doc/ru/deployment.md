@@ -55,6 +55,10 @@ docker run ... \
 Переменные bootstrap: `MDTPDB_USER`, `MDTPDB_PASSWORD`, `MDTPDB_SUPERUSER`,
 `MDTPDB_DB_NAME`, `MDTPDB_DB_PATH`.
 
+Для неинтерактивных контейнеров задайте
+`MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0`, чтобы пропустить смену первого
+пароля для пользователя из env. Безопасное значение по умолчанию — `1`.
+
 ### Docker Compose с опубликованным образом
 
 `docker-compose.yml` в репозитории — помощник для сборки из исходников

@@ -189,7 +189,7 @@ opened in Windows Firewall. The per-user installer uses the config default
 Windows project virtual environment:
 
 ```powershell
-.\.venv\Scripts\python.exe src\server.py
+.\.venv\Scripts\python.exe -m mdtpdb.server
 ```
 
 ## Documentation

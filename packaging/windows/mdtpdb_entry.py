@@ -3,7 +3,7 @@
 import multiprocessing
 import sys
 
-from server import main
+from mdtpdb.server import main
 
 
 if __name__ == "__main__":

@@ -23,7 +23,7 @@ Two ports:
 
 ```powershell
 cd C:\code\mdtpdb
-.\.venv\Scripts\python.exe src\server.py
+.\.venv\Scripts\python.exe -m mdtpdb.server
 ```
 
 On the first start the server:

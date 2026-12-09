@@ -9,7 +9,7 @@ Windows, project virtual environment:
 ```powershell
 $env:MDTPDB_USER = "admin"
 $env:MDTPDB_PASSWORD = "secret"
-.\.venv\Scripts\python.exe src\server.py
+.\.venv\Scripts\python.exe -m mdtpdb.server
 ```
 
 Linux, from a source checkout (Compose builds the local image):

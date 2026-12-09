@@ -1129,6 +1129,18 @@ class MdtpServer:
         if raw_superuser is not None:
             superuser = raw_superuser.strip().lower() in ("1", "true", "yes", "on")
 
+        # Non-interactive containers (CI, compose) cannot complete the
+        # first-login password change. Keep the secure default, but let an
+        # operator explicitly disable it for an env-provisioned account.
+        raw_must_change = os.environ.get(
+            "MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE"
+        )
+        must_change_password = True
+        if raw_must_change is not None:
+            must_change_password = raw_must_change.strip().lower() not in (
+                "0", "false", "no", "off"
+            )
+
         if bool(env_name) != bool(env_path):
             log.warning(
                 "MDTPDB_DB_NAME and MDTPDB_DB_PATH must be set together; "
@@ -1175,13 +1187,18 @@ class MdtpServer:
                         name=user_name,
                         password_hash=hash_password(password),
                         is_superuser=bool(superuser),
-                        must_change_password=True,
+                        must_change_password=must_change_password,
                     )
                     log.info("catalog: bootstrapped user '%s'", user_name)
                     changed = True
             else:
                 if password:
                     user.password_hash = hash_password(password)
+                    # An explicit bootstrap flag can also clear the first-login
+                    # requirement on an existing non-interactive admin. Do not
+                    # re-arm it on ordinary restarts when the env var is absent.
+                    if raw_must_change is not None:
+                        user.must_change_password = must_change_password
                     log.info("catalog: updated password for user '%s'", user_name)
                     changed = True
 

@@ -12,6 +12,7 @@ services:
     environment:
       MDTPDB_USER: admin
       MDTPDB_PASSWORD: secret
+      MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE: "0"
       MDTPDB_METRICS_HOST: 0.0.0.0
     volumes:
       - mdtpdb-data:/app/data

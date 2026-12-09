@@ -97,7 +97,7 @@ parquet-файлов; остальные шли уже по прогретому
 
 ```powershell
 # сервер
-.\\.venv\\Scripts\\python.exe src\\server.py --config .runtime\\server.yaml
+.\\.venv\\Scripts\\python.exe -m mdtpdb.server --config .runtime\\server.yaml
 
 # замер: загрузка + запросы, 4 читателя
 .\\.venv\\Scripts\\python.exe tools\\benchmark.py --pg-port 55447 --flight-port 58830

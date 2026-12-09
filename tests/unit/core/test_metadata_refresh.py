@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 import threading
 
-from server import MdtpServer
+from mdtpdb.server import MdtpServer
 
 
 class _Metadata:

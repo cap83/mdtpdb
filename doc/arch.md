@@ -118,7 +118,7 @@ queues, shared memory and the metadata service (ZMQ REQ/REP).
 
 | File | Role |
 |---|---|
-| `src/server.py` | entry point: catalog, bootstrap, both listeners, `run`/`stop` |
+| `src/mdtpdb/server.py` | entry point: catalog, bootstrap, both listeners, `run`/`stop` |
 | `src/mdtpdb/core/config.py` | `ServerConfig`: `host`, `pg_port`, `flight_port`, `metadata_db` |
 | `src/mdtpdb/core/paths.py` | `ensure_writable_dir` — clear `StartupError`s |
 | `src/mdtpdb/core/errors.py` | `StartupError` |

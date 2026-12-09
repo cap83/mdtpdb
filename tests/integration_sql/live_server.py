@@ -1,7 +1,7 @@
 """Small self-started MDTPDB server used by end-to-end topic tests.
 
 Set ``MDTPDB_TEST_SERVER_EXE`` to run the same suite against a built artifact
-(for example ``dist/mdtpdb/mdtpdb.exe``) instead of ``src/server.py``.
+(for example ``dist/mdtpdb/mdtpdb.exe``) instead of ``python -m mdtpdb.server``.
 """
 
 from __future__ import annotations
@@ -94,7 +94,8 @@ flight_port: {self.flight_port}
             return [exe, "--config", str(self.config)]
         return [
             sys.executable,
-            str(ROOT / "src" / "server.py"),
+            "-m",
+            "mdtpdb.server",
             "--config",
             str(self.config),
         ]

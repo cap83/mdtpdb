@@ -56,6 +56,10 @@ docker run ... \
 Bootstrap variables: `MDTPDB_USER`, `MDTPDB_PASSWORD`, `MDTPDB_SUPERUSER`,
 `MDTPDB_DB_NAME`, `MDTPDB_DB_PATH`.
 
+For non-interactive containers, set
+`MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0` to skip the first-login password
+change for the env-provisioned user. The secure default is `1`.
+
 ### Docker Compose with the published image
 
 The repository `docker-compose.yml` is a source-build helper (`build: .`,
