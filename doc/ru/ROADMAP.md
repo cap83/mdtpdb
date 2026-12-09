@@ -1,0 +1,374 @@
+# Roadmap проекта
+
+**Имя проекта:** TBD — нужно придумать  
+**Статус:** предложение, 2026-12-09, после `0.2.0`  
+**Цель:** production-usable аналитическая СУБД для одного узла с PostgreSQL
+frontend, parquet-хранилищем и выполнением в DuckDB.
+
+Это продуктовый и инженерный roadmap, а не обещание дат. Порядок важнее
+номеров версий.
+
+## Целевой продукт
+
+Проект нужен командам, которым нужны:
+
+- PostgreSQL/BI-клиенты поверх аналитических данных;
+- parquet как формат хранения;
+- DuckDB как движок выполнения;
+- каталог, права и Arrow Flight ingestion вокруг этого.
+
+Это **не** замена PostgreSQL OLTP и **не** multi-node warehouse в рамках 1.0.
+
+## Политика стабильности до 1.0
+
+- До `1.0` совместимость и стабильность **не гарантируются**.
+- Ломающие изменения SQL, схемы каталога, on-disk формата, упаковки и
+  конфигурации допускаются между pre-1.0 релизами.
+- Отдельный migration guide `0.1.x → 0.2.0` **не требуется**; следующие версии
+  тоже могут меняться.
+- `1.0` — точка, где фиксируются поддержанный SQL surface, схема каталога и
+  metadata API и начинается deprecation policy.
+
+## База после 0.2.0
+
+Уже работает:
+
+- PostgreSQL wire, Arrow Flight и таблицы на parquet;
+- каталог БД/схем/таблиц/view, гранты, роли и default privileges;
+- отдельные DuckDB-процессы на сессию, idle suspension, отмена запросов и
+  запросы ресурсов;
+- metadata service через ZeroMQ, dirty-сохранение каталога и диагностика локов;
+- `pg_catalog`/`information_schema` для psql/DBeaver/JDBC;
+- `pg_get_viewdef()`, колонки view, EXPLAIN и prepared statements;
+- metadata-only backup, compaction, метрики, Windows/Docker-сборки;
+- патченный riffq для основных несовместимостей типов DuckDB → PostgreSQL.
+
+Что мешает production:
+
+1. Нет persistent SQL DML: постоянные таблицы — цель запросов/CTAS/import, но не
+   обычных `INSERT`/`UPDATE`/`DELETE`.
+2. `BEGIN`/`COMMIT`/`ROLLBACK` принимаются, но не дают семантики транзакций
+   PostgreSQL.
+3. Неполная совместимость типов: JSON/JSONB OID, ENUM/dictionary, `NULL` в
+   `LIST`, `BIT`, `TIMESTAMP_NS`, offset `TIMETZ`.
+4. Backup покрывает метаданные, но полный backup/restore данных и restore
+   drills не завершены.
+5. Нет гарантий совместимости с upstream riffq/DataFusion для catalog-
+   поведения.
+6. Release engineering неполный: Windows-инсталляторы без подписи, нет
+   reproducible/SBOM/signing policy, нет автоматического upgrade-теста.
+7. Эксплуатация одного узла ручная: нет Helm/Linux-пакетов, tracing/audit,
+   формального SLO.
+
+## Принципы
+
+1. **Никаких тихих потерь данных и тихих неверных ответов.** Неподдержанная
+   конверсия должна явно падать или давать документированное lossy-представление.
+2. **Совместимость с PostgreSQL — продуктовая поверхность.** psql, DBeaver,
+   JDBC и BI — first-class клиенты; тестируем их реальные сценарии.
+3. **Parquet + DuckDB — архитектура.** Не строим PostgreSQL storage engine или
+   полноценный OLTP.
+4. **Сначала один узел.** Распределённость — решение после 1.0, если не появится
+   конкретное требование.
+5. **У каждой data-функции есть backup, restore и crash-тесты.**
+6. **Явно неподдержанное лучше имитации.** Никаких no-op транзакций и тихого
+   усечения значений.
+
+## Фаза 0.3 — Совместимость, корректность и идентичность
+
+**Ориентир:** 4–6 недель после 0.2.0  
+**Тема:** сделать текущий набор функций доверенным и выбрать публичное имя.
+
+### Объём
+
+**Контракт типов**
+
+- Закрыть матрицу DuckDB → PostgreSQL.
+- JSON/JSONB: сохранить тип через Arrow metadata и вернуть JSON OID.
+- ENUM/dictionary: нормализовать в документированное представление.
+- `LIST` с `NULL`: кодировать NULL или возвращать JSON text.
+- `BIT`, `TIMESTAMP_NS`, `TIMETZ`: определить и протестировать точное поведение.
+- Добавить сгенерированную матрицу совместимости в docs и CI.
+
+**Контракт транзакций**
+
+- Заменить тихие `BEGIN`/`COMMIT`/`ROLLBACK` на одно из:
+  - явно документированную read-only snapshot-транзакцию; или
+  - явный `0A000`/feature-not-supported.
+- Документировать ожидания пользователей DBeaver/JDBC auto-commit.
+- Не сообщать об успешном commit, который ничего не сохранил.
+
+**Совместимость с PostgreSQL-клиентами**
+
+- Автоматическая матрица: psql, psycopg, pgJDBC/DBeaver, SQLAlchemy smoke test.
+- `pg_catalog`/`information_schema` и `EXPLAIN` для view и joins.
+- Регрессия колонок view и `pg_get_viewdef()`.
+- Исправить high-impact проблемы DBeaver DDL/data-editing.
+
+**Идентичность и бренд (имя ещё не выбрано)**
+
+- Публичное имя проекта **пока не выбрано**. Текущий акроним `MDTPDB` —
+  технический, а не пользовательский бренд.
+- Это решение 0.3 с явным owner и сроком; техническую работу на нём не
+  блокируем.
+- Критерии: короткое, произносимое, легко ищется, не путается с DuckDB/Parquet,
+  проверены домен/пакет/trademark, удобно для CLI/Docker/docs.
+- Список кандидатов нужно исследовать; в roadmap имя не фиксируется.
+- Пока оставить технический Python-пакет `mdtpdb`, env `MDTPDB_*` и образ
+  `cap83/mdtpdb` до отдельного решения о rename. Не делать половину
+  переименования.
+- Не переименовывать массово README/docs/скриншоты до выбора имени; добавить
+  только placeholder.
+
+**Release engineering**
+
+- CI: live integration на Linux и тесты собранного артефакта на Windows.
+- Решить вопрос подписи Windows-инсталляторов; если сертификата нет —
+  документировать SmartScreen и публиковать checksums.
+- Делать SBOM и отчёт по зависимостям/лицензиям.
+- Добавить vulnerability/secret scan в CI.
+
+### Критерии выхода
+
+- У каждого поддержанного типа есть документированный OID и round-trip тест.
+- Нет тихих `NULL`/усечений для поддержанных типов.
+- DBeaver/psql/JDBC smoke-сценарии проходят на собранном артефакте.
+- Поведение транзакций явно и документировано.
+- Решение о публичном имени записано или явно отложено с owner.
+- CI зелёный на Linux и Windows.
+
+## Фаза 0.4 — Секционирование и layout данных
+
+**Ориентир:** 6–10 недель после 0.3  
+**Тема:** сделать большие аналитические таблицы предсказуемыми для хранения и
+сканирования.
+
+### Видение секционирования
+
+Проект должен использовать **явное секционирование на уровне каталога**, а не
+только соглашение о каталогах.
+
+- **Спецификация партиций**
+  - `PARTITION BY RANGE`, `LIST` и `HASH` (в первой итерации минимум range +
+    list).
+  - `PARTITION BY` по одной или нескольким колонкам; основные цели — дата/время
+    и низкокардинальные измерения.
+  - Метаданные партиции в каталоге: колонка, transform, bounds/list, manifest и
+    статистика.
+- **Layout хранения**
+  - Внутренний layout: отдельный каталог на партицию, один или несколько
+    parquet-файлов, manifest на партицию.
+  - Внешние Hive-layout остаются поддержанными; таблицу можно
+    зарегистрировать поверх существующего partitioned dataset.
+  - Значения партиций видны в `mdp.table_partitions` и используются rewriter’ом.
+- **Pruning**
+  - Статический pruning по предикатам и bounds партиций.
+  - Динамический pruning для joins, где ограничен partition key.
+  - `EXPLAIN` и profiling показывают, какие партиции выбраны и сколько файлов
+    пропущено.
+  - В `read_parquet` передаются только выбранные пути.
+- **Write path**
+  - Маршрутизация входящих строк в целевую партицию.
+  - Атомарное продвижение manifest для новых файлов и compaction.
+  - Compaction по партициям; не допускать tiny files и неограниченного роста
+    числа партиций.
+  - Backfill и repartition с online/offline режимами.
+- **Lifecycle**
+  - Семантика `ALTER TABLE ... ADD/DROP/DETACH PARTITION` на уровне каталога.
+  - Retention по возрасту или значению партиции.
+  - Безопасный `DROP PARTITION` без затрагивания чужих manifest.
+- **Ограничения и guardrails**
+  - Документировать рекомендуемое число партиций (ориентир: 10³–10⁴ активных).
+  - Предупреждать о high-cardinality ключах и слишком маленьких target-файлах.
+  - Секционирование не заменяет compaction и clustering.
+
+### Также в 0.4
+
+- Persistent `INSERT` и `COPY` append (нужно для загрузки в партиции).
+- Атомарный manifest/promotion и crash recovery.
+- Полный backup/restore каталога + parquet + manifests; restore drill.
+- Compaction после write/delete; очистка orphan-файлов.
+- Performance baseline для ingestion, partitioned scans и concurrent sessions.
+
+### Критерии выхода
+
+- Range/list partitioning работает end-to-end через SQL и Flight ingestion.
+- Планы запросов демонстрируют чтение только подходящих партиций.
+- Полный backup, восстановленный на чистом хосте, даёт те же результаты.
+- Нет неограниченных orphan-файлов после повторных write/compaction/drop
+  partition.
+
+## Фаза 0.5 — Коннекторы, профайлинг и query log
+
+**Ориентир:** 8–12 недель после 0.4  
+**Тема:** упростить загрузку данных и сделать СУБД наблюдаемой.
+
+### Инструменты загрузки и коннекторы
+
+Приоритетные пути:
+
+1. **Python**
+   - клиент `mdtpdb` с загрузкой `pandas.DataFrame`, Polars `DataFrame` и
+     `pyarrow.Table` через Arrow Flight;
+   - примеры для pandas, Polars, PyArrow и обычных Python-итераторов.
+2. **CLI**
+   - `mdtpdb load` / `mdtpdb query` / `mdtpdb status` для локального
+     использования и CI.
+3. **Airbyte**
+   - destination connector: батчи в Arrow и `do_put`.
+4. **Kafka Connect**
+   - sink connector со schema handling, batching и at-least-once delivery.
+5. **dbt**
+   - adapter или документированный dbt-postgres profile; materializations
+     ограничены view/table до стабилизации write semantics.
+6. **JDBC/ODBC и BI**
+   - полировка JDBC metadata; решение по ODBC после стабилизации JDBC.
+7. **Arrow Flight ecosystem**
+   - документированные `do_put` schema, batching, compression и error contract
+     для собственных producers.
+
+Критерии:
+
+- end-to-end примеры для pandas/Polars/PyArrow, Airbyte и Kafka;
+- тесты retry и partial-batch failure;
+- никакого тихого coercion при ingestion; отклонённые строки репортятся.
+
+### Профайлинг и query log
+
+Добавить query log и лёгкий profiling, полезные до того, как они станут
+дорогими.
+
+- **Query log** (`mdp.query_log`; SQL-имя фиксируется namespace `mdp_*`):
+  - query id, session id, user, database, schema, application/client;
+  - start/end, duration, status, SQLSTATE, error class;
+  - rows returned, bytes read, bytes written, peak memory;
+  - отправленный SQL с **редакцией литералов**; полный SQL — только по
+    superuser-настройке;
+  - plan summary и выбранные партиции/файлы;
+  - retention, max rows/bytes, sampling и slow-query threshold.
+- **Профайлинг**
+  - разбивка по фазам: parse, rewrite, metadata lookup, execute, fetch;
+  - DuckDB `EXPLAIN ANALYZE` / profiling по запросу;
+  - статистика таблиц и колонок для UI и optimizer hints;
+  - top queries по времени, bytes, errors и concurrency;
+  - опционально OpenTelemetry spans вместе с SQL log.
+- **Безопасность**
+  - query log с access control; без паролей и секретов;
+  - тесты редакции литералов, connection strings и токенов;
+  - overhead profiling ограничен и отключается.
+
+### Также в 0.5
+
+- S3/object-store и retention для partitioned tables.
+- Автоматизация compaction и orphan cleanup.
+- Базовый audit trail для DDL/grants/backups.
+
+### Критерии выхода
+
+- Пользователь грузит из pandas/Polars/PyArrow и хотя бы одного внешнего
+  инструмента.
+- Query log переживает рестарт и не блокирует выполнение запросов.
+- Slow-query и top-query view работают без полного сканирования лога.
+- Редакция литералов/секретов протестирована.
+- Profiling включается для запроса/сессии без глобального overhead.
+
+## Фаза 0.6 — Совместимость с data-инструментами и эксплуатация
+
+**Ориентир:** 8–12 недель после 0.5  
+**Тема:** встроить проект в существующие data workflows и сделать
+эксплуатируемым.
+
+### Data tools
+
+- Сертификация dbt adapter: `view`, `table`, tests и incremental strategy, где
+  это поддержано.
+- SQLAlchemy dialect: reflection, transactions и bulk inserts.
+- JDBC metadata и DBeaver/DataGrip: схемы, view, колонки, procedures, DDL.
+- BI: Metabase, Superset, Grafana SQL datasource, Tableau/Power BI guides.
+- Airbyte/Kafka connectors из experimental в supported.
+
+### Эксплуатация и безопасность
+
+- Helm chart и Linux-пакеты; rolling restart и rollback.
+- Graceful drain; health/readiness; supervision сессий.
+- OpenTelemetry traces для PG, Flight и session.
+- OIDC/LDAP authentication; TLS rotation; решение по RLS.
+- Подписанные релизные артефакты, публикация SBOM и upgrade checks.
+
+### Критерии выхода
+
+- dbt и SQLAlchemy integration tests проходят в CI.
+- DBeaver/DataGrip DDL и data-editing smoke проходят.
+- Документированный Helm deployment переживает rolling restart.
+- OIDC/LDAP протестирован с реальным провайдером.
+- Релизные артефакты подписаны или явно документированы как unsigned.
+
+## Фаза 1.0 — Стабильный контракт
+
+**Ориентир:** когда выполнены критерии 0.6, без привязки к дате.
+
+- Заморозить SQL surface, catalog schema и metadata APIs.
+- SemVer/deprecation policy: старые имена и поведения живут
+  документированный срок.
+- Гарантии совместимости psql/DBeaver/JDBC и поддержанной матрицы типов.
+- Production installation, backup/restore и upgrade runbooks.
+- Security review и подписанные релизные артефакты.
+- Публичные performance/SLO targets для одного узла.
+- Явная граница поддержки: что намеренно не является PostgreSQL.
+
+### Явные non-goals для 1.0
+
+- Полноценный PostgreSQL OLTP, MVCC или PL/pgSQL.
+- Multi-node distributed transactions или shared-nothing clustering.
+
+## Сквозные направления
+
+| Направление | 0.3 | 0.4 | 0.5 | 0.6 | 1.0 |
+|---|---|---|---|---|---|
+| Типы/SQL correctness | закрыть матрицу | partitioned scans | — | contract tests | контракт |
+| BI/client compatibility | DBeaver/psql/JDBC | — | JDBC metadata | dbt/SQLAlchemy/BI | гарантия |
+| Partitioning | — | range/list + pruning | S3/compaction | lifecycle polish | контракт |
+| Data loading | — | append path | pandas/Polars/Airbyte/Kafka | certification | гарантия |
+| Profiling/logging | — | plan stats | query log + profiling | tracing/audit | SLO |
+| Durability | metadata smoke | полный backup/restore | retention | rolling restart | runbooks |
+| Security | scans/signing decision | partition isolation | audit | OIDC/LDAP/RLS | audit |
+| Naming | решение по имени (TBD) | — | — | — | stable brand |
+
+## Открытые решения
+
+1. **Имя:** публичное имя проекта TBD; определить shortlist, критерии и owner.
+2. **Техническое переименование:** когда переименовывать пакет/образ/env, если
+   вообще? Не делать половину переименования.
+3. **Секционирование:** range/list только или сразу hash?
+4. **Целевая нагрузка:** BI/analytics или ещё умеренные OLTP-записи?
+5. **Persistent DML:** сначала append-only или copy-on-write update/delete?
+6. **Контракт транзакций:** read-only snapshots или явный unsupported?
+7. **Распределённость:** подтверждаем single-node как границу 1.0?
+8. **Совместимость PostgreSQL:** какие клиенты/инструменты контрактные?
+   psql, DBeaver, pgJDBC, SQLAlchemy, dbt?
+9. **Security/compliance:** OIDC/LDAP и RLS обязательны для 1.0 или после?
+10. **Стратегия riffq:** fork или upstream type/viewdef fixes и pinning?
+
+## Ближайшие две недели
+
+1. Утвердить или отредактировать roadmap; назначить owners.
+2. Выбрать имя или явно отложить; записать naming brief с проверкой
+   trademark/domain/package.
+3. Создать матрицу типов и failing-тесты для оставшихся типов.
+4. Принять и реализовать контракт транзакций.
+5. Добавить live CI для Windows-артефактов и Linux integration.
+6. Написать design note по секционированию: metadata model, pruning, write
+   routing, compaction, DDL.
+7. Набросать схему query log и правила редакции до добавления profiling.
+
+## Метрики успеха
+
+- ноль недокументированных тихих конверсий типов;
+- DBeaver/psql/JDBC compatibility suite зелёный на Linux и Windows;
+- partition pruning виден в EXPLAIN и IO counters;
+- query log покрывает 100% пользовательских запросов с bounded overhead;
+- restore из backup укладывается в документированный RTO;
+- нет потери данных в crash/restart-тестах;
+- ingestion и query performance отслеживаются от релиза к релизу;
+- подписанные или checksummed артефакты с SBOM;
+- upgrade с предыдущего релиза тестируется автоматически.
