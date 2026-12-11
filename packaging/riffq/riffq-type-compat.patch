@@ -117,7 +117,17 @@ diff --git a/src/lib.rs b/src/lib.rs
  use sqlparser::ast::Statement;
  use sqlparser::parser::Parser;
  
-@@ -473,7 +474,7 @@
+@@ -139,6 +140,9 @@
+             .ok()
+             .and_then(|v| param_to_py(py, v)),
+         &Type::BOOL => bool::from_sql(ty, buf)
++            .ok()
++            .and_then(|v| param_to_py(py, v)),
++        &Type::OID => u32::from_sql(ty, buf)
+             .ok()
+             .and_then(|v| param_to_py(py, v)),
+         &Type::TIMESTAMP => chrono::NaiveDateTime::from_sql(ty, buf)
+@@ -473,7 +477,7 @@
                      f.name().clone(),
                      None,
                      None,
@@ -126,7 +136,7 @@ diff --git a/src/lib.rs b/src/lib.rs
                      format,
                  )
              })
-@@ -871,6 +872,12 @@
+@@ -871,6 +875,12 @@
          DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => {
              encode_string_field(encoder, array, row)
          }
@@ -139,7 +149,7 @@ diff --git a/src/lib.rs b/src/lib.rs
          DataType::Date32 | DataType::Date64 | DataType::Timestamp(_, _) => {
              encode_date_or_timestamp_field(encoder, array, row)
          }
-@@ -997,18 +1004,13 @@
+@@ -997,18 +1007,13 @@
                  .as_primitive::<arrow::array::types::UInt32Type>()
                  .value(row),
          ))),
@@ -161,7 +171,7 @@ diff --git a/src/lib.rs b/src/lib.rs
          )),
          DataType::Float32 => encoder.encode_field(&Some(
              array
-@@ -1051,6 +1053,132 @@
+@@ -1051,6 +1056,132 @@
  /// epoch) and Timestamp in all four Arrow time units. A date or instant chrono
  /// cannot represent is written as NULL, which costs one value rather than the
  /// whole row. Any other type is written as NULL too.
@@ -294,7 +304,7 @@ diff --git a/src/lib.rs b/src/lib.rs
  fn encode_date_or_timestamp_field(
      encoder: &mut DataRowEncoder,
      array: &dyn Array,
-@@ -1887,6 +2015,12 @@
+@@ -1887,6 +2018,20 @@
      if q.is_empty() {
          return false;
      }
@@ -304,10 +314,32 @@ diff --git a/src/lib.rs b/src/lib.rs
 +    if q.contains("pg_get_viewdef") {
 +        return true;
 +    }
++    // pgJDBC TypeInfoCache asks for a pg_type row by OID. DataFusion's parser
++    // rejects the current_schemas() form; the host answers it from its type map.
++    if q.contains("pg_catalog.pg_type")
++        && q.contains("current_schemas")
++        && q.contains("t.oid")
++    {
++        return true;
++    }
      if q.contains("pg_catalog") || q.contains("information_schema") {
          return false;
      }
-@@ -3117,7 +3251,7 @@
+@@ -1959,9 +2104,12 @@
+         // even when the statement has no placeholders. If the SQL contains no
+         // `$` at all, the values cannot be referenced, so routing it to the
+         // host is safe and avoids DataFusion's multi-statement parser.
++        let pg_type_info = query.contains("pg_catalog.pg_type")
++            && query.contains("current_schemas")
++            && query.contains("t.oid");
+         if self.passthrough
+             && should_passthrough(&query)
+-            && !query.contains('$')
++            && (!query.contains('$') || pg_type_info)
+         {
+             return Ok(
+                 self.py_worker
+@@ -3117,7 +3265,7 @@
                      f.name().clone(),
                      None,
                      None,
@@ -316,7 +348,7 @@ diff --git a/src/lib.rs b/src/lib.rs
                      FieldFormat::Text,
                  )
              })
-@@ -3174,7 +3308,7 @@
+@@ -3174,7 +3322,7 @@
                      f.name().clone(),
                      None,
                      None,

@@ -25,6 +25,9 @@ the Arrow-to-PG cases that are unambiguously wrong:
   `i64::MAX`;
 - `JSON` — fields carrying the `arrow.json` extension marker advertise
   PostgreSQL JSON OID `114`.
+- `pgJDBC` `TypeInfoCache` — OID parameters are decoded and the
+  `pg_type/current_schemas` lookup is routed to the host, so DBeaver can
+  inspect `INTERVAL` columns.
 
 `TIMETZ` still loses its original offset because Arrow has no timezone on
 `Time64`; `TIMESTAMP_NS` remains microsecond-limited by PostgreSQL.
