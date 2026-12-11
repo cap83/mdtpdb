@@ -119,14 +119,36 @@ The portable bundle is the `dist\mdtpdb` directory. Installer layout, service
 behavior and signing notes are in
 [`packaging/windows/README.md`](../packaging/windows/README.md).
 
-## 4. CI
+## 4. Release CI and local tests
 
-GitHub Actions (`.github/workflows/ci.yml`):
+GitHub Actions (`.github/workflows/ci.yml`) is a **release gate**, not a
+per-push CI. It runs only:
+
+- manually via **Actions → CI → Run workflow** before creating a release; or
+- automatically when a `v*` release tag is pushed.
+
+Branch pushes and pull requests are tested locally. The normal local sequence:
+
+```bash
+# fast unit suite
+python -m pytest tests -q
+
+# SQL/Flight integration against a disposable container
+tests/integration_sql/run_sql_tests.sh
+# or on Windows:
+powershell -ExecutionPolicy Bypass -File tests\integration_sql\run_sql_tests.ps1
+
+# build the Windows artifact when changing packaging
+powershell -ExecutionPolicy Bypass -File packaging\windows\build_installer.ps1
+```
+
+The release workflow runs:
 
 - **tests** — Python 3.12, `pip install .`, unit pytest;
 - **docker** — image build with the patched riffq stage, non-root check, unit
   tests inside the image, server startup and smoke test;
-- **SQL regression** — fresh container and `tests/integration_sql`.
+- **SQL regression** — fresh container and `tests/integration_sql`, including
+  the self-started suite inside the patched image.
 
 The SQL regression suite is documented in
 [`tests/integration_sql/README.md`](../tests/integration_sql/README.md) and

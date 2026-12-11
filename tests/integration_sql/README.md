@@ -4,6 +4,10 @@ These are end-to-end SQL tests against a real MDTPDB server. They are separate
 from the fast unit suite (`tests/unit`) and are **skipped by default** unless
 `MDTPDB_TEST_RUN=1`.
 
+GitHub Actions runs this suite only for a release (`v*` tag or manual
+`workflow_dispatch`). For ordinary development, run the local scripts below;
+branch pushes do not start CI.
+
 ## What is covered
 
 - database/schema/table creation and `CREATE TABLE ... AS SELECT`;

@@ -725,7 +725,7 @@ sessions:
   sqlglot 30.12.0, pytest 9.1.1, riffq 0.4.1, PyYAML 6.0.4.
 - `riffq 0.4.1` имеет cp312-wheel только под Windows; под Linux cp312 wheel
   нет, поэтому Dockerfile собирает его из sdist в отдельной Rust-стадии,
-  а CI ставит Rust перед `pip install .`.
+  а release CI ставит Rust перед `pip install .`.
 - Для ручной проверки PG поставлен `psycopg 3.3.9` (в зависимости проекта не
   входит).
 - Песочница DSH:

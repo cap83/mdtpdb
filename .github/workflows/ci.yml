@@ -1,9 +1,11 @@
 name: CI
 
+# Branch pushes and pull requests are expected to be tested locally. This
+# workflow is the release gate: run it manually before tagging, and it also
+# runs automatically for release tags.
 on:
   push:
-    branches: ["**"]
-  pull_request:
+    tags: ["v*"]
   workflow_dispatch:
 
 env:
