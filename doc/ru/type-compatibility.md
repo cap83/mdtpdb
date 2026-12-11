@@ -35,7 +35,7 @@ PostgreSQL wire. Ð¢Ð°Ð±Ð»Ð¸Ñ†Ð° Ð¾Ð¿Ð¸ÑÑ‹Ð²Ð°Ðµ
 | `BLOB` | `binary` | 17 | `bytes` | exact |
 | `DATE` | `date32` | 1082 | `date` | exact |
 | `TIME` | `time64[us]` | 1083 | `time` | exact Ñ Ð¿Ð°Ñ‚Ñ‡ÐµÐ¼ riffq |
-| `TIMETZ` | приведение к text в worker | 1266 для выражений/view; parquet-таблицы могут быть UTC | `timetz` | exact для выражений/view; parquet roundtrip нормализует в UTC; возможно замедление |
+| `TIMETZ` | приведение к text в worker | 1266 для выражений/view/новых CTAS; старые parquet могут быть UTC | `timetz` | exact для выражений/view/новых CTAS; старые данные могут быть UTC; возможно замедление |
 | `TIMESTAMP_S` | `timestamp[s]` | 1114 | `datetime` | exact |
 | `TIMESTAMP_MS` | `timestamp[ms]` | 1114 | `datetime` | exact |
 | `TIMESTAMP` | `timestamp[us]` | 1114 | `datetime` | exact |
@@ -56,20 +56,17 @@ PostgreSQL wire. Ð¢Ð°Ð±Ð»Ð¸Ñ†Ð° Ð¾Ð¿Ð¸ÑÑ‹Ð²Ð°Ðµ
 - Ð¡Ñ‚Ñ€Ð¾ÐºÐ¸ `TIME`/`INTERVAL`/`UBIGINT` Ñ‚Ñ€ÐµÐ±ÑƒÑŽÑ‚ Ð¿Ñ€Ð¾Ð¿Ð°Ñ‚Ñ‡ÐµÐ½Ð½Ð¾Ð³Ð¾ riffq Ð¸Ð·
   `packaging/riffq/riffq-type-compat.patch`. ÐžÑ„Ð¸Ñ†Ð¸Ð°Ð»ÑŒÐ½Ñ‹Ð¹ `riffq 0.4.1`
   Ð²Ð¾Ð·Ð²Ñ€Ð°Ñ‰Ð°ÐµÑ‚ NULL Ð´Ð»Ñ time/interval Ð¸ Ð¿ÐµÑ€ÐµÐ¿Ð¾Ð»Ð½ÑÐµÑ‚ `UBIGINT`.
-- `TIMETZ` теперь использует PostgreSQL `timetz` OID `1266` через marker `mdtpdb.timetz`.
-  Worker повторно выполняет read-only результат с приведением `TIMETZ` к тексту,
-  поэтому запросы с этим типом могут работать медленнее. Managed parquet-таблицы
-  старые parquet-таблицы могут содержать UTC; новые CTAS сохраняют offset. См. [вариант B](timetz-offset.md).
+- `TIMETZ` использует `timetz` OID 1266; worker повторно выполняет read-only результат,
+  поэтому запросы могут быть медленнее. Новые CTAS сохраняют offset; старые parquet-таблицы
+  могут содержать UTC. См. [вариант B](timetz-offset.md).
 - `TIMESTAMP_NS` по умолчанию отдаётся текстом с полными наносекундами;
   `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` включает lossy `timestamp` OID 1114.
 - `TIMESTAMPTZ` ÑÐ¾Ñ…Ñ€Ð°Ð½ÑÐµÑ‚ Ð¼Ð¾Ð¼ÐµÐ½Ñ‚ Ð²Ñ€ÐµÐ¼ÐµÐ½Ð¸, Ð½Ð¾ Ð¾Ñ‚Ð´Ð°Ñ‘Ñ‚ ÐµÐ³Ð¾ Ð² UTC; Ð¸ÑÑ…Ð¾Ð´Ð½Ñ‹Ð¹ offset
   ÑÐµÑÑÐ¸Ð¸ Ð½Ðµ Ñ…Ñ€Ð°Ð½Ð¸Ñ‚ÑÑ Ð½Ð° wire.
 - Ð—Ð½Ð°Ñ‡ÐµÐ½Ð¸Ñ `ENUM` Ð¼Ð°Ñ‚ÐµÑ€Ð¸Ð°Ð»Ð¸Ð·ÑƒÑŽÑ‚ÑÑ Ð¸Ð· Arrow dictionary Ð² session worker.
   ÐÐ°Ñ‚Ð¸Ð²Ð½Ñ‹Ð¹ enum-Ñ‚Ð¸Ð¿ Ð² PostgreSQL Ð½Ðµ Ð²Ñ‹ÑÑ‚Ð°Ð²Ð»ÑÐµÑ‚ÑÑ â€” Ð¿Ñ€Ð¸Ñ…Ð¾Ð´Ð¸Ñ‚ ÑÑ‚Ñ€Ð¾ÐºÐ°.
-- NULL Ð²Ð½ÑƒÑ‚Ñ€Ð¸ `LIST` â€” Ð¸Ð·Ð²ÐµÑÑ‚Ð½Ð¾Ðµ Ð¾Ð³Ñ€Ð°Ð½Ð¸Ñ‡ÐµÐ½Ð¸Ðµ riffq-array. Ð•ÑÐ»Ð¸ Ð½ÑƒÐ¶ÐµÐ½
-  PostgreSQL-Ð¼Ð°ÑÑÐ¸Ð², Ð¸ÑÐ¿Ð¾Ð»ÑŒÐ·ÑƒÐ¹Ñ‚Ðµ `to_json` Ð¸Ð»Ð¸ Ð½Ðµ Ð´Ð¾Ð¿ÑƒÑÐºÐ°Ð¹Ñ‚Ðµ NULL Ð² ÑÐ»ÐµÐ¼ÐµÐ½Ñ‚Ð°Ñ….
+- NULL внутри `LIST` сохраняется; тип массива остаётся `text[]`, native `int4[]` пока не отдаётся.
 - `BIT` Ð¾Ñ‚Ð´Ð°Ñ‘Ñ‚ÑÑ Ð±Ð°Ð¹Ñ‚Ð°Ð¼Ð¸. Ð”Ð»Ñ Ñ‚ÐµÐºÑÑ‚Ð¾Ð²Ð¾Ð³Ð¾ Ð¿Ñ€ÐµÐ´ÑÑ‚Ð°Ð²Ð»ÐµÐ½Ð¸Ñ Ð¸ÑÐ¿Ð¾Ð»ÑŒÐ·ÑƒÐ¹Ñ‚Ðµ
-  `bit_string`/`to_base` Ð² DuckDB.
 - `JSON` теперь использует PostgreSQL JSON OID 114 через стандартный Arrow
   extension marker; `UUID` использует OID 2950, `BIT` — 1562.
 - См. [влияние JSON OID на performance](type-json-oid-performance.md).

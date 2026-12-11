@@ -516,6 +516,9 @@ DuckDB 1.5.4 с ограничениями ([документация функц
 использует PostgreSQL `timetz` и сохраняет offset для выражений, view и managed CTAS-таблиц.
 Старые parquet-таблицы до roundtrip-фикса могут содержать UTC; конвертация может замедлять запросы,
 см. [вариант B](timetz-offset.md).
+| `UUID` | UUID OID **2950** | `string` |
+| `BIT` | `varbit` OID **1562** | `binary` |
+| `TIMESTAMP_NS` | текст с наносекундами по умолчанию; `timestamp` (lossy) при `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` | `timestamp[ns]` |
 | `STRUCT` | JSON-текст (`text`, 25) | нативный `struct` |
 | `MAP` | JSON-объект текстом (`text`, 25) | нативный `map` |
 | `JSON` | JSON OID **114**; psycopg декодирует в `dict` | `string` + extension metadata |

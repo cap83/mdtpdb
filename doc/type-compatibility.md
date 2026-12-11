@@ -59,8 +59,8 @@ Legend:
 - `TIMETZ` now uses PostgreSQL `timetz` OID `1266` through a private
   `mdtpdb.timetz` marker. The worker re-executes read-only results with the
   `TIMETZ` columns cast to text, so queries returning this type may be slower.
-  Managed parquet tables normalize `TIMETZ` to UTC before the worker sees it;
-  see [Option B](timetz-offset.md).
+  New managed CTAS tables preserve it; older parquet tables may already contain
+  UTC-normalized values; see [Option B](timetz-offset.md).
 - `TIMESTAMP_NS` is returned as text with full nanoseconds by default. Set
   `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` to return PostgreSQL `timestamp` OID 1114,
   which truncates to microseconds for compatibility.
