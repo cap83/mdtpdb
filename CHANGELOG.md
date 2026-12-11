@@ -3,6 +3,21 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.2.4] — 2026-12-11
+
+### Fixed
+
+- pgJDBC/DBeaver no longer receives DuckDB's synthetic `INSERT`/`UPDATE`/
+  `DELETE` row-count as a result set. DML without `RETURNING` now executes
+  without exposing tuples, eliminating `Received resultset tuples, but no
+  field structure for them`. `RETURNING` still returns rows.
+
+### Tests
+
+- Added a JDBC DML regression and limited-user catalog coverage for
+  `pg_catalog`, `information_schema`, `pg_settings` and unknown-relation
+  fallback.
+
 ## [0.2.3] — 2026-12-11
 
 ### Fixed
