@@ -40,12 +40,15 @@ def worker(metadata_service, workdir):
 
 def test_worker_zmq_command_reply(worker, workdir):
     final_path = workdir / "reply.parquet"
-    rows = worker.export_parquet(
+    rows, columns = worker.export_parquet(
         "select 1 as value",
         str(workdir / "reply.tmp.parquet"),
         str(final_path),
     )
     assert rows == 1
+    assert columns == [
+        {"name": "value", "data_type": "INTEGER", "nullable": True}
+    ]
     assert pq.read_table(final_path).to_pylist() == [{"value": 1}]
     assert worker.status()["state"] == "idle"
 
@@ -64,18 +67,19 @@ def test_worker_zmq_error_keeps_session_alive(worker):
         worker.get_schema_and_generator()
 
     final_path = worker.session_dir / "after_error.parquet"
-    assert worker.export_parquet(
+    rows, _columns = worker.export_parquet(
         "select 2 as value",
         str(worker.session_dir / "after_error.tmp.parquet"),
         str(final_path),
-    ) == 1
+    )
+    assert rows == 1
     assert pq.read_table(final_path).to_pylist() == [{"value": 2}]
 
 
 def test_worker_export_writes_parquet(worker, workdir):
     temp_path = workdir / "result.tmp.parquet"
     final_path = workdir / "result.parquet"
-    rows = worker.export_parquet(
+    rows, _columns = worker.export_parquet(
         "select 1 as value",
         str(temp_path),
         str(final_path),
@@ -92,11 +96,12 @@ def test_worker_suspend_and_resume(worker):
 
     worker.ensure_started()
     final_path = worker.session_dir / "resumed.parquet"
-    assert worker.export_parquet(
+    rows, _columns = worker.export_parquet(
         "select 3 as value",
         str(worker.session_dir / "resumed.tmp.parquet"),
         str(final_path),
-    ) == 1
+    )
+    assert rows == 1
     assert pq.read_table(final_path).to_pylist() == [{"value": 3}]
 
 
@@ -119,9 +124,10 @@ def test_worker_restarts_after_child_crash(worker):
     assert not worker.is_started()
 
     final_path = worker.session_dir / "after_crash.parquet"
-    assert worker.export_parquet(
+    rows, _columns = worker.export_parquet(
         "select 5 as value",
         str(worker.session_dir / "after_crash.tmp.parquet"),
         str(final_path),
-    ) == 1
+    )
+    assert rows == 1
     assert pq.read_table(final_path).to_pylist() == [{"value": 5}]

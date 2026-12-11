@@ -22,10 +22,22 @@ the Arrow-to-PG cases that are unambiguously wrong:
 - `TIME32/TIME64` — encoded as PostgreSQL `time` instead of NULL;
 - `INTERVAL/DURATION` — encoded as PostgreSQL `interval` instead of NULL;
 - `UINT64` — advertised/encoded as `numeric`, preserving values above
-  `i64::MAX`.
+  `i64::MAX`;
+- `JSON` — fields carrying the `arrow.json` extension marker advertise
+  PostgreSQL JSON OID `114`.
+- `pgJDBC` `TypeInfoCache` — OID parameters are decoded and the
+  `pg_type/current_schemas` lookup is routed to the host, so DBeaver can
+  inspect `INTERVAL` columns.
+- `UUID` — `mdtpdb.uuid` marker -> PostgreSQL UUID OID `2950`;
+- `BIT` — `mdtpdb.bit` marker -> PostgreSQL `varbit` OID `1562`;
+- `LIST` — NULL elements are now encoded as PostgreSQL array NULLs;
+- `TIMETZ` — `mdtpdb.timetz` marker -> PostgreSQL `timetz` OID `1266`; the
+  worker supplies the value as text with its offset. Queries with this type
+  may be slower because the worker wraps the result to cast `TIMETZ` to text.
 
-`TIMETZ` still loses its original offset because Arrow has no timezone on
-`Time64`; `TIMESTAMP_NS` remains microsecond-limited by PostgreSQL.
+`TIMETZ` preserves the offset when DuckDB still has it; old parquet tables can
+already contain UTC-normalized values. `TIMESTAMP_NS` is text by default; set
+`MDTPDB_TIMESTAMP_NS_AS_TEXT=0` for the lossy `timestamp` type.
 
 ## Apply
 

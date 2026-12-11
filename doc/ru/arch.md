@@ -10,7 +10,7 @@ Metadata-Driven Tabular Platform, DuckDB Backend.
 - Версия: `0.1.11`
 - Стадия: **ранняя разработка**, не для production
 - Окружение: `.venv`, Python 3.12.10, Windows
-- Тесты: `278 passed, 53 skipped`
+- Тесты: `279 passed, 60 skipped`
 
 ---
 
@@ -108,7 +108,7 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой *
 | Аутентификация на Flight-порту | **работает**, если в каталоге есть пользователи |
 | Отмена выполняющегося запроса | **работает** (`mdp_cancel`, Flight action `cancel`) |
 | Приостановка простаивающих сессий | **работает** (DuckDB-файл сессии) |
-| Сложные типы (`LIST`, `STRUCT`, `MAP`, `JSON`) | **работает**: Flight — нативно; PG — `text[]`/JSON-текст |
+| Сложные типы (`LIST`, `STRUCT`, `MAP`, `JSON`) | **работает**: Flight — нативно; PG — `text[]`, JSON-текст для STRUCT/MAP, JSON OID 114 для JSON |
 | Prepared statements (pgJDBC/DBeaver) | **работает**; describe-фаза без side effects |
 | TTL сессий | **нет** (приостановка по простою есть) |
 
@@ -755,7 +755,7 @@ sessions:
 
 ## 12. Тесты
 
-`278 passed, 53 skipped`:
+`279 passed, 60 skipped`:
 
 - `tests/unit/catalog/test_metadata.py` — типы из дерева классов, roundtrip
   каталога (JSON-списки, grants, location), регрессия «save после load»,
@@ -821,7 +821,7 @@ privileges, комментарии, prepared statements и DuckDB-специфи
 заблокированных имён, 1 190 простых scalar/aggregate сигнатур с `LIMIT 0` и
 матрица операторов. Подробнее — `tests/integration_sql/README.md`.
 
-Быстрый unit-набор остаётся отдельным: `278 passed, 53 skipped`; 53
+Быстрый unit-набор остаётся отдельным: `279 passed, 60 skipped`; 54
 пропущенных — это интеграционный набор.
 
 ---

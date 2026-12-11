@@ -50,8 +50,9 @@ Known gaps that block production use:
    normal `INSERT`/`UPDATE`/`DELETE` targets.
 2. `BEGIN`/`COMMIT`/`ROLLBACK` are accepted but do not provide PostgreSQL
    transaction semantics.
-3. Type compatibility is incomplete: JSON/JSONB OID, ENUM/dictionary,
-   `NULL` inside `LIST`, `BIT`, `TIMESTAMP_NS`, `TIMETZ` offset.
+3. Type compatibility still has ENUM native types, STRUCT/MAP representation,
+   typed PostgreSQL arrays, and JSONB semantics open; JSON, UUID, `NULL` in
+   `LIST`, BIT, TIMESTAMP_NS and TIMETZ are implemented.
 4. Backup covers metadata, but full data backup/restore and restore drills are
    not complete.
 5. No upstream compatibility guarantee for riffq/DataFusion-driven catalog
@@ -85,10 +86,13 @@ Known gaps that block production use:
 **Type contract**
 
 - Complete the DuckDB → PostgreSQL type matrix.
-- JSON/JSONB: preserve type via Arrow metadata and return JSON OID.
-- ENUM/dictionary: normalize to a documented representation.
-- `LIST` with `NULL` elements: encode NULLs or return JSON text.
-- `BIT`, `TIMESTAMP_NS`, `TIMETZ`: define and test exact behaviour.
+- ENUM/dictionary: decide whether to expose a native PostgreSQL enum type.
+- `LIST`: optionally emit typed PostgreSQL arrays instead of `text[]`.
+- STRUCT/MAP: decide between JSON OID and composite/array representation.
+- JSONB: DuckDB has no JSONB type; define client-side conversion semantics.
+- `TIMETZ`: Option B is implemented for expressions/views (`timetz` OID `1266`);
+  document and address the parquet UTC-normalization limitation and benchmark
+  the double-execution cost before relying on it.
 - Add a generated compatibility matrix to documentation and CI.
 
 **Transaction contract**

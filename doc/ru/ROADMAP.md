@@ -49,8 +49,8 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
    обычных `INSERT`/`UPDATE`/`DELETE`.
 2. `BEGIN`/`COMMIT`/`ROLLBACK` принимаются, но не дают семантики транзакций
    PostgreSQL.
-3. Неполная совместимость типов: JSON/JSONB OID, ENUM/dictionary, `NULL` в
-   `LIST`, `BIT`, `TIMESTAMP_NS`, offset `TIMETZ`.
+3. Остаются ENUM native types, STRUCT/MAP, типизированные PostgreSQL-массивы и семантика JSONB;
+   JSON, UUID, NULL в LIST, BIT, TIMESTAMP_NS и TIMETZ уже реализованы.
 4. Backup покрывает метаданные, но полный backup/restore данных и restore
    drills не завершены.
 5. Нет гарантий совместимости с upstream riffq/DataFusion для catalog-
@@ -84,10 +84,16 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
 **Контракт типов**
 
 - Закрыть матрицу DuckDB → PostgreSQL.
-- JSON/JSONB: сохранить тип через Arrow metadata и вернуть JSON OID.
-- ENUM/dictionary: нормализовать в документированное представление.
-- `LIST` с `NULL`: кодировать NULL или возвращать JSON text.
-- `BIT`, `TIMESTAMP_NS`, `TIMETZ`: определить и протестировать точное поведение.
+- JSONB: в DuckDB нет JSONB; определить семантику клиентской конвертации.
+- ENUM/dictionary: решить, отдавать ли native PostgreSQL enum.
+- `LIST`: при желании отдавать типизированные PostgreSQL-массивы вместо `text[]`.
+- STRUCT/MAP: выбрать JSON OID или composite/array-представление.
+- JSONB: в DuckDB нет JSONB; определить семантику клиентской конвертации.
+- `LIST`: при желании отдавать типизированные PostgreSQL-массивы вместо `text[]`.
+- `BIT`, `TIMESTAMP_NS`: поведение реализовано; документировать/бенчмаркать.
+- `TIMETZ`: вариант B реализован для выражений/view (`timetz` OID `1266`);
+  документировать и решить ограничение parquet (нормализация в UTC), измерить
+  стоимость двойного выполнения перед широким использованием.
 - Добавить сгенерированную матрицу совместимости в docs и CI.
 
 **Контракт транзакций**

@@ -316,6 +316,7 @@ class CatalogService:
         database_hint: str | None,
         files: list[str] | None = None,
         user: str | None = None,
+        columns: list[dict] | None = None,
     ) -> None:
         db, schema, table_name = self._table_scope(command.parts, database_hint)
         self._authorize(user, ("CREATE",), db, schema)
@@ -325,10 +326,11 @@ class CatalogService:
                 f"table '{schema.name}.{table_name}' is already registered"
             )
 
-        try:
-            columns = describe_parquet(self._duck, command.location)
-        except ParquetFolderError as exc:
-            raise CatalogError(str(exc)) from exc
+        if columns is None:
+            try:
+                columns = describe_parquet(self._duck, command.location)
+            except ParquetFolderError as exc:
+                raise CatalogError(str(exc)) from exc
 
         table = TableMetadata(
             schema_id=schema.id,
@@ -1315,10 +1317,23 @@ class CatalogService:
                     state["database"],
                     files=[state["file"]],
                     user=state.get("user"),
+                    columns=state.get("columns"),
                 )
                 created = True
             elif state["replace"]:
                 existing.files = [state["file"]]
+                if state.get("columns") is not None:
+                    existing.columns = []
+                    for index, column in enumerate(state["columns"]):
+                        existing.add_column(
+                            ColumnMetadata(
+                                table_id=existing.id,
+                                name=column["name"],
+                                data_type=column["data_type"],
+                                nullable=column["nullable"],
+                                ordinal=index,
+                            )
+                        )
                 self._persist()
                 created = False
             else:

@@ -133,3 +133,19 @@ def test_materialize_dictionary_batch():
     assert result.schema.field("mood").type == pa.string()
     assert result.schema.field("id").type == pa.int32()
     assert result.column("mood").to_pylist() == ["happy", "sad", None]
+
+
+def test_json_extension_metadata_survives_normalization():
+    field = pa.field(
+        "doc",
+        pa.string(),
+        metadata={b"ARROW:extension:name": b"arrow.json"},
+    )
+    table = pa.Table.from_arrays(
+        [pa.array(['{"a": 1}'])],
+        schema=pa.schema([field]),
+    )
+
+    result = normalize_for_pg(table)
+
+    assert result.schema.field("doc").metadata == field.metadata

@@ -10,7 +10,7 @@ Metadata-Driven Tabular Platform, DuckDB Backend.
 - Version: `0.2.0`
 - Stage: **early development**, not for production
 - Environment: `.venv`, Python 3.12.10, Windows
-- Tests: `278 passed, 53 skipped`
+- Tests: `279 passed, 60 skipped`
 
 ---
 
@@ -108,7 +108,7 @@ queues, shared memory and the metadata service (ZMQ REQ/REP).
 | Authentication on the Flight port | **works** if the catalog has users |
 | Cancelling a running query | **works** (`mdp_cancel`, Flight action `cancel`) |
 | Suspending idle sessions | **works** (session DuckDB file) |
-| Complex types (`LIST`, `STRUCT`, `MAP`, `JSON`) | **works**: Flight — natively; PG — `text[]`/JSON text |
+| Complex types (`LIST`, `STRUCT`, `MAP`, `JSON`) | **works**: Flight — natively; PG — `text[]`, JSON text for STRUCT/MAP, JSON OID 114 for JSON |
 | Prepared statements (pgJDBC/DBeaver) | **works**; describe phase without side effects |
 | Session TTL | **none** (idle suspension exists) |
 
@@ -755,7 +755,7 @@ in `data/main`, brought up both ports; via psycopg passed `CREATE DATABASE`,
 
 ## 12. Tests
 
-`278 passed, 53 skipped`:
+`279 passed, 60 skipped`:
 
 - `tests/unit/catalog/test_metadata.py` — types from the class tree, catalog
   roundtrip (JSON lists, grants, location), the “save after load” regression,
@@ -822,7 +822,7 @@ function overloads (945 names), checks 35 blocked names and executes 1,190
 simple scalar/aggregate signatures with `LIMIT 0` plus an operator matrix.
 Details: [`tests/integration_sql/README.md`](../tests/integration_sql/README.md).
 
-The fast unit suite remains separate: `278 passed, 53 skipped`; the 53 skipped
+The fast unit suite remains separate: `279 passed, 60 skipped`; the 60 skipped
 tests are the integration suite.
 
 ---

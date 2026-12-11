@@ -215,3 +215,36 @@ def test_dbeaver_view_definition_and_columns(live_server):
             ") ORDER BY attnum"
         ).fetchall()
         assert [row[0] for row in attributes] == ["id", "name"]
+
+
+def test_dbeaver_interval_type_info(live_server):
+    admin = _admin(live_server)
+    admin.close()
+
+    query = (
+        "SELECT n.nspname = ANY(current_schemas(true)), "
+        "n.nspname, t.typname "
+        "FROM pg_catalog.pg_type t "
+        "JOIN pg_catalog.pg_namespace n ON t.typnamespace = n.oid "
+        "WHERE t.oid = %s"
+    )
+    with live_server.connect() as conn:
+        assert conn.execute(query, (1186,)).fetchall() == [
+            (True, "pg_catalog", "interval")
+        ]
+        assert conn.execute(
+            "SELECT n.nspname = ANY(current_schemas(true)), "
+            "n.nspname, t.typname "
+            "FROM pg_catalog.pg_type t "
+            "JOIN pg_catalog.pg_namespace n ON t.typnamespace = n.oid "
+            "WHERE t.oid = 1186"
+        ).fetchall() == [(True, "pg_catalog", "interval")]
+        assert conn.execute(query, (1266,)).fetchall() == [
+            (True, "pg_catalog", "timetz")
+        ]
+        assert conn.execute(query, (2950,)).fetchall() == [
+            (True, "pg_catalog", "uuid")
+        ]
+        assert conn.execute(query, (1562,)).fetchall() == [
+            (True, "pg_catalog", "varbit")
+        ]

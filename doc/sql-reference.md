@@ -159,11 +159,11 @@ Notes when using DuckDB SQL through MDTPDB:
 - catalog tables are virtual and are rewritten to parquet reads;
 - one statement per request;
 - `STRUCT`/`MAP` values are returned as JSON text and `LIST` values as
-  PostgreSQL arrays;
+  PostgreSQL arrays; native DuckDB `JSON` columns use PostgreSQL JSON OID 114;
 - `TIME`/`TIME WITH TIME ZONE` and `INTERVAL` are encoded as PostgreSQL
   `time`/`interval` by the patched riffq wheel; `TIMETZ` loses its original
   offset because Arrow has no timezone on `Time64`. `UINT64` is returned as
-  `numeric`; `TIMESTAMP_NS` is limited by PostgreSQL microsecond precision;
+  `numeric`; `TIMESTAMP_NS` is returned as text with full nanoseconds by default (`MDTPDB_TIMESTAMP_NS_AS_TEXT=0` switches to lossy `timestamp`);
 - the full type matrix is in [Type compatibility](type-compatibility.md);
 - file-reading functions are not part of the supported dialect, even though
   they exist in DuckDB.

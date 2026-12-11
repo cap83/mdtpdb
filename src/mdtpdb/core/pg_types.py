@@ -124,10 +124,118 @@ def materialize_dictionaries(batch: pa.RecordBatch) -> pa.RecordBatch:
     return pa.RecordBatch.from_arrays(arrays, schema=pa.schema(fields))
 
 
+JSON_EXTENSION_NAME = b"arrow.json"
+
+
+def _json_field(field: pa.Field) -> pa.Field:
+    metadata = dict(field.metadata or {})
+    metadata[b"ARROW:extension:name"] = JSON_EXTENSION_NAME
+    return field.with_metadata(metadata)
+
+
+def annotate_json_schema(
+    schema: pa.Schema, indices: set[int]
+) -> pa.Schema:
+    """Mark DuckDB JSON columns with Arrow's standard JSON extension."""
+    if not indices:
+        return schema
+    fields = [
+        _json_field(field) if index in indices else field
+        for index, field in enumerate(schema)
+    ]
+    return pa.schema(fields)
+
+
+def annotate_json_batch(
+    batch: pa.RecordBatch, indices: set[int]
+) -> pa.RecordBatch:
+    if not indices:
+        return batch
+    return pa.RecordBatch.from_arrays(
+        batch.columns,
+        schema=annotate_json_schema(batch.schema, indices),
+    )
+
+
+TIMETZ_EXTENSION_NAME = b"mdtpdb.timetz"
+
+
+def annotate_timetz_schema(schema: pa.Schema, indices: set[int]) -> pa.Schema:
+    """Mark materialized TIMETZ columns for the PG timetz OID mapping."""
+    if not indices:
+        return schema
+    fields = []
+    for index, field in enumerate(schema):
+        if index in indices:
+            metadata = dict(field.metadata or {})
+            metadata[b"ARROW:extension:name"] = TIMETZ_EXTENSION_NAME
+            field = field.with_metadata(metadata)
+        fields.append(field)
+    return pa.schema(fields)
+
+
+def annotate_timetz_batch(
+    batch: pa.RecordBatch, indices: set[int]
+) -> pa.RecordBatch:
+    if not indices:
+        return batch
+    return pa.RecordBatch.from_arrays(
+        batch.columns,
+        schema=annotate_timetz_schema(batch.schema, indices),
+    )
+
+
+UUID_EXTENSION_NAME = b"mdtpdb.uuid"
+BIT_EXTENSION_NAME = b"mdtpdb.bit"
+
+
+def _mark_extension(
+    schema: pa.Schema, indices: set[int], marker: bytes
+) -> pa.Schema:
+    if not indices:
+        return schema
+    fields = []
+    for index, field in enumerate(schema):
+        if index in indices:
+            metadata = dict(field.metadata or {})
+            metadata[b"ARROW:extension:name"] = marker
+            field = field.with_metadata(metadata)
+        fields.append(field)
+    return pa.schema(fields)
+
+
+def annotate_uuid_schema(schema: pa.Schema, indices: set[int]) -> pa.Schema:
+    return _mark_extension(schema, indices, UUID_EXTENSION_NAME)
+
+
+def annotate_uuid_batch(
+    batch: pa.RecordBatch, indices: set[int]
+) -> pa.RecordBatch:
+    if not indices:
+        return batch
+    return pa.RecordBatch.from_arrays(
+        batch.columns, schema=annotate_uuid_schema(batch.schema, indices)
+    )
+
+
+def annotate_bit_schema(schema: pa.Schema, indices: set[int]) -> pa.Schema:
+    return _mark_extension(schema, indices, BIT_EXTENSION_NAME)
+
+
+def annotate_bit_batch(
+    batch: pa.RecordBatch, indices: set[int]
+) -> pa.RecordBatch:
+    if not indices:
+        return batch
+    return pa.RecordBatch.from_arrays(
+        batch.columns, schema=annotate_bit_schema(batch.schema, indices)
+    )
+
+
 def normalize_for_pg(table: pa.Table) -> pa.Table:
     """Replace nested columns with JSON strings that riffq can serialize."""
     arrays = []
-    names = []
+    fields = []
     changed = False
 
     for field, column in zip(table.schema, table.columns):
@@ -141,12 +249,14 @@ def normalize_for_pg(table: pa.Table) -> pa.Table:
                 for value in column.to_pylist()
             ]
             arrays.append(pa.array(values, pa.string()))
+            fields.append(field.with_type(pa.string()))
             changed = True
         elif _needs_json(field.type):
             values = [
                 _json_value(value, field.type) for value in column.to_pylist()
             ]
             arrays.append(pa.array(values, pa.string()))
+            fields.append(field.with_type(pa.string()))
             changed = True
         elif _needs_text_array(field.type):
             element_type = field.type.value_type
@@ -159,13 +269,13 @@ def normalize_for_pg(table: pa.Table) -> pa.Table:
                 for value in column.to_pylist()
             ]
             arrays.append(pa.array(values, pa.list_(pa.string())))
+            fields.append(field.with_type(pa.list_(pa.string())))
             changed = True
         else:
             arrays.append(column.combine_chunks())
-
-        names.append(field.name)
+            fields.append(field)
 
     if not changed:
         return table
 
-    return pa.table(arrays, names=names)
+    return pa.table(arrays, schema=pa.schema(fields))

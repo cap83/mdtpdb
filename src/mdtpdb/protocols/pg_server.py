@@ -597,6 +597,11 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self._handle_viewdef(viewdef, callback)
             return
 
+        type_oid = _type_info_oid(sql, kwargs.get("query_args"))
+        if type_oid is not None:
+            self._handle_type_info(type_oid, callback)
+            return
+
         user_command = _user_command(sql)
         if user_command is not None:
             if kwargs.get("do_describe"):
@@ -1109,13 +1114,14 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                 return
 
             self._login()
-            rows = self.server.export_session_parquet(
+            rows, columns = self.server.export_session_parquet(
                 self._session_id,
                 command.select_sql,
                 state["temp_path"],
                 state["file_path"],
             )
             state["rows"] = rows
+            state["columns"] = columns
             self.server.catalog.finish_promotion(state)
 
         except CatalogError as exc:
@@ -1459,6 +1465,36 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             callback,
         )
 
+    def _handle_type_info(self, oid: int, callback) -> None:
+        """Answer pgJDBC's pg_type lookup without sending it to DataFusion."""
+        name = _PG_TYPE_NAMES.get(oid)
+        if name is None:
+            self.send_reader(
+                self._arrow_reader(
+                    pa.table(
+                        {
+                            "in_schema": pa.array([], type=pa.bool_()),
+                            "nspname": pa.array([], type=pa.string()),
+                            "typname": pa.array([], type=pa.string()),
+                        }
+                    )
+                ),
+                callback,
+            )
+            return
+        self.send_reader(
+            self._arrow_reader(
+                pa.table(
+                    {
+                        "in_schema": [True],
+                        "nspname": ["pg_catalog"],
+                        "typname": [name],
+                    }
+                )
+            ),
+            callback,
+        )
+
     def _handle_cancel(self, session_id: str, callback) -> None:
         try:
             result = self.server.cancel_query(session_id, self.user)
@@ -1581,6 +1617,7 @@ _PG_TYPE_OIDS = {
     "INTERVAL": 1186,
     "UUID": 2950,
     "JSON": 114,
+    "BIT": 1562,
 }
 
 
@@ -1592,6 +1629,53 @@ def _pg_type_oid(data_type: str) -> int:
             name = name[: -len(suffix)]
 
     return _PG_TYPE_OIDS.get(name, 25)
+
+
+_PG_TYPE_NAMES = {
+    16: "bool",
+    20: "int8",
+    21: "int2",
+    23: "int4",
+    25: "text",
+    114: "json",
+    700: "float4",
+    701: "float8",
+    1015: "_varchar",
+    1082: "date",
+    1083: "time",
+    1114: "timestamp",
+    1184: "timestamptz",
+    1186: "interval",
+    1266: "timetz",
+    1562: "varbit",
+    1700: "numeric",
+    2950: "uuid",
+}
+
+
+def _type_info_oid(sql: str, query_args=None) -> int | None:
+    """Recognize pgJDBC's pg_type TypeInfoCache query and return its OID."""
+    lower = sql.lower()
+    if "pg_catalog.pg_type" not in lower or "current_schemas" not in lower:
+        return None
+    if "t.oid" not in lower:
+        return None
+    match = re.search(r"t\.oid\s*=\s*(?:\$(\d+)|(\d+))", sql, re.IGNORECASE)
+    if match is None:
+        return None
+    if match.group(2) is not None:
+        return int(match.group(2))
+    index = int(match.group(1)) - 1
+    if not query_args or index >= len(query_args):
+        return None
+    value = query_args[index]
+    if isinstance(value, int):
+        return value
+    if isinstance(value, bytes) and len(value) == 4:
+        return int.from_bytes(value, "big")
+    if isinstance(value, str) and value.isdigit():
+        return int(value)
+    return None
 
 
 def _find(mapping: dict, name: str):

@@ -561,17 +561,23 @@ DuckDB 1.5.4 function with its restrictions
 
 In short: DuckDB types and functions are available, but permanent tables are
 read-only, file functions are blocked. With the patched riffq wheel,
-`TIME`/`INTERVAL` are returned as proper PostgreSQL types; `TIMETZ` keeps the
-local time but loses the original offset.
+`TIME`/`INTERVAL` are returned as proper PostgreSQL types; `TIMETZ` uses
+PostgreSQL `timetz` and keeps the offset for expressions, views, and managed
+CTAS tables. Older parquet tables written before the roundtrip fix may still
+contain UTC-normalized values. The conversion may slow `TIMETZ` queries; see
+[Option B](timetz-offset.md).
 
 ### Complex types
 
 | DuckDB type | PG port | Flight |
 |---|---|---|
-| `LIST` / `T[]` | `text[]` (1015): elements as strings; nested as JSON strings | native `list` |
+| `LIST` / `T[]` | `text[]` (1015): elements as strings, NULLs preserved; nested as JSON strings | native `list` |
+| `UUID` | UUID OID **2950** | `string` |
+| `BIT` | `varbit` OID **1562** | `binary` |
+| `TIMESTAMP_NS` | text with nanoseconds by default; `timestamp` (lossy) when `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` | `timestamp[ns]` |
 | `STRUCT` | JSON text (`text`, 25) | native `struct` |
 | `MAP` | JSON object as text (`text`, 25) | native `map` |
-| `JSON` | `text` (25); `json_extract`/`json_type` work | `string` |
+| `JSON` | JSON OID **114**; psycopg decodes to `dict` | `string` + extension metadata |
 
 ```sql
 SELECT [1, 2, 3] AS arr,

@@ -156,11 +156,11 @@ JOIN, CTE, оконные функции, агрегаты, scalar-функци�
 
 - таблицы каталога виртуальные и переписываются в чтение parquet;
 - один оператор на запрос;
-- `STRUCT`/`MAP` возвращаются JSON-текстом, `LIST` — PostgreSQL-массивом;
+- `STRUCT`/`MAP` возвращаются JSON-текстом, `LIST` — PostgreSQL-массивом; нативный DuckDB `JSON` использует PostgreSQL JSON OID 114;
 - `TIME`/`TIME WITH TIME ZONE` и `INTERVAL` кодируются как PostgreSQL
-  `time`/`interval` пропатченным riffq; `TIMETZ` теряет исходный offset,
+  `time`/`interval` пропатченным riffq; `TIMETZ` сохраняет offset для выражений, view и managed CTAS-таблиц; старые parquet-таблицы могут содержать UTC.
   потому что в Arrow у `Time64` нет timezone. `UINT64` возвращается как
-  `numeric`; `TIMESTAMP_NS` ограничен микросекундной точностью PostgreSQL;
+  `numeric`; `TIMESTAMP_NS` по умолчанию отдаётся текстом с полными наносекундами (`MDTPDB_TIMESTAMP_NS_AS_TEXT=0` включает lossy `timestamp`);
 - полная матрица типов — в [Совместимость типов](type-compatibility.md);
 - файловые функции не входят в поддерживаемый диалект, хотя существуют в
   DuckDB.

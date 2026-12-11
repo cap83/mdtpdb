@@ -35,29 +35,33 @@ PostgreSQL wire. Ð¢Ð°Ð±Ð»Ð¸Ñ†Ð° Ð¾Ð¿Ð¸ÑÑ‹Ð²Ð°Ðµ
 | `BLOB` | `binary` | 17 | `bytes` | exact |
 | `DATE` | `date32` | 1082 | `date` | exact |
 | `TIME` | `time64[us]` | 1083 | `time` | exact Ñ Ð¿Ð°Ñ‚Ñ‡ÐµÐ¼ riffq |
-| `TIMETZ` | `time64[us]` | 1083 | `time` | lossy: offset Ñ‚ÐµÑ€ÑÐµÑ‚ÑÑ |
+| `TIMETZ` | приведение к text в worker | 1266 для выражений/view; parquet-таблицы могут быть UTC | `timetz` | exact для выражений/view; parquet roundtrip нормализует в UTC; возможно замедление |
 | `TIMESTAMP_S` | `timestamp[s]` | 1114 | `datetime` | exact |
 | `TIMESTAMP_MS` | `timestamp[ms]` | 1114 | `datetime` | exact |
 | `TIMESTAMP` | `timestamp[us]` | 1114 | `datetime` | exact |
-| `TIMESTAMP_NS` | `timestamp[ns]` | 1114 | `datetime` | lossy: Ð¼Ð¸ÐºÑ€Ð¾ÑÐµÐºÑƒÐ½Ð´Ñ‹ |
+| `TIMESTAMP_NS` | приведение к text по умолчанию | 25 | `str` | точные наносекунды; `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` → OID 1114 с потерей микросекунд |
 | `TIMESTAMPTZ` | `timestamp[us, tz]` | 1184 | aware `datetime` | exact instant, Ð½Ð¾Ñ€Ð¼Ð°Ð»Ð¸Ð·ÑƒÐµÑ‚ÑÑ Ð² UTC |
 | `INTERVAL` | `month_day_nano_interval` | 1186 | `timedelta` | exact Ñ Ð¿Ð°Ñ‚Ñ‡ÐµÐ¼ riffq |
-| `UUID` | `string` | 25 | `str` | Ð·Ð½Ð°Ñ‡ÐµÐ½Ð¸Ðµ Ñ‚Ð¾Ñ‡Ð½Ð¾Ðµ, Ñ‚Ð¸Ð¿ text |
-| `JSON` | `string` | 25 | `str` | Ð·Ð½Ð°Ñ‡ÐµÐ½Ð¸Ðµ Ñ‚Ð¾Ñ‡Ð½Ð¾Ðµ, Ñ‚Ð¸Ð¿ text |
+| `UUID` | `string` + extension `mdtpdb.uuid` | 2950 | `uuid.UUID` | exact |
+| `JSON` | `string` + extension `arrow.json` | 114 | `dict` / JSON | точный тип и значение |
 | `ENUM` | dictionary â†’ string | 25 | `str` | Ð·Ð½Ð°Ñ‡ÐµÐ½Ð¸Ðµ Ñ‚Ð¾Ñ‡Ð½Ð¾Ðµ, Ð½Ð°Ñ‚Ð¸Ð²Ð½Ñ‹Ð¹ enum Ñ‚ÐµÑ€ÑÐµÑ‚ÑÑ |
-| `LIST` / array | `list` | 1015 | `list[str]` | exact Ð´Ð»Ñ Ð½Ðµ-NULL Ð¿Ñ€Ð¸Ð¼Ð¸Ñ‚Ð¸Ð²Ð¾Ð² |
-| `LIST` Ñ NULL | `list` | 1015 | `list[str]` | lossy: NULL ÑÑ‚Ð°Ð½Ð¾Ð²Ð¸Ñ‚ÑÑ `""` |
+| `LIST` / array | `list` | 1015 | `list[str]` | значение точное; тип элемента `text[]`, не нативный PostgreSQL array |
+| `LIST` с NULL | `list` | 1015 | `list[str/None]` | значение точное; NULL сохраняется; тип элемента `text[]` |
 | `STRUCT` | `struct` | 25 | JSON `str` | lossy: JSON-Ñ‚ÐµÐºÑÑ‚ |
 | `MAP` | `map` | 25 | JSON `str` | lossy: JSON-Ñ‚ÐµÐºÑÑ‚ |
-| `BIT` | `binary` | 17 | `bytes` | lossy: Ð±Ð°Ð¹Ñ‚Ñ‹, Ð½Ðµ PG bit text |
+| `BIT` | приведение к text + extension `mdtpdb.bit` | 1562 | `str` | exact как PostgreSQL `varbit` |
 
 ## ÐŸÑ€Ð¸Ð¼ÐµÑ‡Ð°Ð½Ð¸Ñ
 
 - Ð¡Ñ‚Ñ€Ð¾ÐºÐ¸ `TIME`/`INTERVAL`/`UBIGINT` Ñ‚Ñ€ÐµÐ±ÑƒÑŽÑ‚ Ð¿Ñ€Ð¾Ð¿Ð°Ñ‚Ñ‡ÐµÐ½Ð½Ð¾Ð³Ð¾ riffq Ð¸Ð·
   `packaging/riffq/riffq-type-compat.patch`. ÐžÑ„Ð¸Ñ†Ð¸Ð°Ð»ÑŒÐ½Ñ‹Ð¹ `riffq 0.4.1`
   Ð²Ð¾Ð·Ð²Ñ€Ð°Ñ‰Ð°ÐµÑ‚ NULL Ð´Ð»Ñ time/interval Ð¸ Ð¿ÐµÑ€ÐµÐ¿Ð¾Ð»Ð½ÑÐµÑ‚ `UBIGINT`.
-- `TIMETZ` Ð½Ðµ ÑÐ¾Ñ…Ñ€Ð°Ð½ÑÐµÑ‚ Ð¸ÑÑ…Ð¾Ð´Ð½Ñ‹Ð¹ offset: Ð² Arrow `time64` Ð½ÐµÑ‚ timezone.
-- `TIMESTAMP_NS` ÑƒÑÐµÐºÐ°ÐµÑ‚ÑÑ Ð´Ð¾ Ð¼Ð¸ÐºÑ€Ð¾ÑÐµÐºÑƒÐ½Ð´ PostgreSQL.
+- `TIMETZ` теперь использует PostgreSQL `timetz` OID `1266` через marker `mdtpdb.timetz`.
+  Worker повторно выполняет read-only результат с приведением `TIMETZ` к тексту,
+  поэтому запросы с этим типом могут работать медленнее. Managed parquet-таблицы
+  старые parquet-таблицы могут содержать UTC; новые CTAS сохраняют offset. См. [вариант B](timetz-offset.md).
+- `TIMESTAMP_NS` по умолчанию отдаётся текстом с полными наносекундами;
+  `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` включает lossy `timestamp` OID 1114.
 - `TIMESTAMPTZ` ÑÐ¾Ñ…Ñ€Ð°Ð½ÑÐµÑ‚ Ð¼Ð¾Ð¼ÐµÐ½Ñ‚ Ð²Ñ€ÐµÐ¼ÐµÐ½Ð¸, Ð½Ð¾ Ð¾Ñ‚Ð´Ð°Ñ‘Ñ‚ ÐµÐ³Ð¾ Ð² UTC; Ð¸ÑÑ…Ð¾Ð´Ð½Ñ‹Ð¹ offset
   ÑÐµÑÑÐ¸Ð¸ Ð½Ðµ Ñ…Ñ€Ð°Ð½Ð¸Ñ‚ÑÑ Ð½Ð° wire.
 - Ð—Ð½Ð°Ñ‡ÐµÐ½Ð¸Ñ `ENUM` Ð¼Ð°Ñ‚ÐµÑ€Ð¸Ð°Ð»Ð¸Ð·ÑƒÑŽÑ‚ÑÑ Ð¸Ð· Arrow dictionary Ð² session worker.
@@ -66,8 +70,9 @@ PostgreSQL wire. Ð¢Ð°Ð±Ð»Ð¸Ñ†Ð° Ð¾Ð¿Ð¸ÑÑ‹Ð²Ð°Ðµ
   PostgreSQL-Ð¼Ð°ÑÑÐ¸Ð², Ð¸ÑÐ¿Ð¾Ð»ÑŒÐ·ÑƒÐ¹Ñ‚Ðµ `to_json` Ð¸Ð»Ð¸ Ð½Ðµ Ð´Ð¾Ð¿ÑƒÑÐºÐ°Ð¹Ñ‚Ðµ NULL Ð² ÑÐ»ÐµÐ¼ÐµÐ½Ñ‚Ð°Ñ….
 - `BIT` Ð¾Ñ‚Ð´Ð°Ñ‘Ñ‚ÑÑ Ð±Ð°Ð¹Ñ‚Ð°Ð¼Ð¸. Ð”Ð»Ñ Ñ‚ÐµÐºÑÑ‚Ð¾Ð²Ð¾Ð³Ð¾ Ð¿Ñ€ÐµÐ´ÑÑ‚Ð°Ð²Ð»ÐµÐ½Ð¸Ñ Ð¸ÑÐ¿Ð¾Ð»ÑŒÐ·ÑƒÐ¹Ñ‚Ðµ
   `bit_string`/`to_base` Ð² DuckDB.
-- `JSON` Ð¸ `UUID` Ñ‚Ð¾Ñ‡Ð½Ñ‹ Ð¿Ð¾ Ð·Ð½Ð°Ñ‡ÐµÐ½Ð¸ÑŽ, Ð½Ð¾ Ð¸Ð¼ÐµÑŽÑ‚ PostgreSQL OID 25 (`text`), Ð° Ð½Ðµ
-  JSON/JSONB Ð¸Ð»Ð¸ UUID OID.
+- `JSON` теперь использует PostgreSQL JSON OID 114 через стандартный Arrow
+  extension marker; `UUID` использует OID 2950, `BIT` — 1562.
+- См. [влияние JSON OID на performance](type-json-oid-performance.md).
 - `STRUCT`/`MAP` Ð½Ð°Ð¼ÐµÑ€ÐµÐ½Ð½Ð¾ Ð¾Ñ‚Ð´Ð°ÑŽÑ‚ÑÑ JSON-Ñ‚ÐµÐºÑÑ‚Ð¾Ð¼; Flight Ð²Ð¾Ð·Ð²Ñ€Ð°Ñ‰Ð°ÐµÑ‚ Ð½Ð°Ñ‚Ð¸Ð²Ð½Ñ‹Ð¹
   Arrow-Ñ‚Ð¸Ð¿.
 - ÐœÐ°Ñ‚Ñ€Ð¸Ñ†Ð° Ð½Ð°Ð¼ÐµÑ€ÐµÐ½Ð½Ð¾ ÑÐ²Ð½Ð°Ñ: Ð¸Ð·Ð¼ÐµÐ½ÐµÐ½Ð¸Ðµ Ð¿Ð¾Ð²ÐµÐ´ÐµÐ½Ð¸Ñ Ñ‚Ñ€ÐµÐ±ÑƒÐµÑ‚ Ð¾Ð´Ð½Ð¾Ð²Ñ€ÐµÐ¼ÐµÐ½Ð½Ð¾Ð³Ð¾
