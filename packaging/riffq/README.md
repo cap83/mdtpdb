@@ -22,7 +22,9 @@ the Arrow-to-PG cases that are unambiguously wrong:
 - `TIME32/TIME64` — encoded as PostgreSQL `time` instead of NULL;
 - `INTERVAL/DURATION` — encoded as PostgreSQL `interval` instead of NULL;
 - `UINT64` — advertised/encoded as `numeric`, preserving values above
-  `i64::MAX`.
+  `i64::MAX`;
+- `JSON` — fields carrying the `arrow.json` extension marker advertise
+  PostgreSQL JSON OID `114`.
 
 `TIMETZ` still loses its original offset because Arrow has no timezone on
 `Time64`; `TIMESTAMP_NS` remains microsecond-limited by PostgreSQL.
