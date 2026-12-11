@@ -50,6 +50,28 @@ the configured defaults `main` / `data/main` are used. If only one is set,
 the server logs a warning and falls back to the configured defaults for the
 missing part.
 
+
+### Existing Docker volume
+
+If the volume already contains `data/system.db`, startup **does not reset or
+rename** the catalog. All databases created previously remain visible; a
+`postgres` database in DBeaver may therefore be a leftover from an older run,
+not something the current image creates automatically.
+
+With a non-empty catalog and no `MDTPDB_DB_NAME`/`MDTPDB_DB_PATH`, the server
+does not create a new database. Setting those variables on an existing volume
+only creates the named database if it is missing; it never renames or deletes
+existing databases.
+
+Inspect what is really present:
+
+```bash
+psql "postgresql://admin:secret@127.0.0.1:55432/main"   -c "SELECT datname FROM pg_database ORDER BY datname"
+```
+
+Then use the required name in DBeaver. To start from the documented clean
+state, use a fresh volume (and keep the old one until its data is backed up).
+
 ### Custom ports and data directory
 
 ```bash
@@ -97,6 +119,11 @@ ALTER USER current_user WITH PASSWORD 'new-secret';
 
 After this succeeds, all normal queries work on the same connection; a
 reconnect is optional.
+
+On an existing volume, setting `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0` only
+clears the flag when `MDTPDB_USER` and a password are also provided at
+startup. Otherwise, change the password once with `ALTER USER`, or restart
+with the explicit bootstrap credentials.
 
 ### Docker Compose with the published image
 
