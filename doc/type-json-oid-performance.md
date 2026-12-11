@@ -16,7 +16,7 @@ uses one connection. Timings include psycopg fetching and decoding the result.
 | Small JSON, 300 iterations | 16.83 ms | 17.05 ms | **+1.3%** |
 | Scalar `SELECT 42`, 300 iterations | 15.02 ms | 15.55 ms | **+3.5%** |
 | 10 JSON columns, 200 iterations | 28.67 ms | 29.76 ms | **+3.8%** |
-| JSON × 1000 rows, 20 iterations | 20.85 ms | 25.43 ms | **+22.0%** |
+| JSON, 1000 rows, 20 iterations | 20.85 ms | 25.43 ms | **+22.0%** |
 
 The scalar case has no JSON annotation to do; its difference is mostly run-to-
 run noise and shows the measurement floor. The wide and small JSON cases show
