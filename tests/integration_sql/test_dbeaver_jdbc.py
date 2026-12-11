@@ -10,7 +10,7 @@ import pytest
 
 psycopg = pytest.importorskip("psycopg")
 
-from live_server import ADMIN_PASSWORD, LiveServer
+from live_server import ADMIN_PASSWORD, INITIAL_PASSWORD, LiveServer
 
 pytestmark = pytest.mark.integration
 
@@ -248,3 +248,33 @@ def test_dbeaver_interval_type_info(live_server):
         assert conn.execute(query, (1562,)).fetchall() == [
             (True, "pg_catalog", "varbit")
         ]
+
+
+def test_bootstrap_password_change_allows_dbeaver_editor(monkeypatch):
+    monkeypatch.setenv("MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE", "1")
+    server = LiveServer(max_sessions=2)
+    try:
+        server.start()
+        with server.connect(password=INITIAL_PASSWORD) as conn:
+            # DBeaver connection handshake and metadata reads must work.
+            assert conn.execute("SELECT 1").fetchone()[0] == 1
+            assert conn.execute("SELECT current_schema()").fetchone()[0] == "public"
+            assert conn.execute("SELECT current_user").fetchone()[0] == "admin"
+            assert conn.execute(
+                "SELECT nspname FROM pg_catalog.pg_namespace LIMIT 1"
+            ).fetchall()
+            conn.execute("SET application_name = 'DBeaver'")
+            conn.execute("BEGIN")
+            conn.execute("COMMIT")
+
+            # User data stays locked until the password is changed.
+            with pytest.raises(psycopg.Error) as exc:
+                conn.execute("SELECT * FROM public.secret")
+            assert exc.value.sqlstate == "28000"
+
+            conn.execute(
+                "ALTER USER current_user WITH PASSWORD 'changed-password'"
+            )
+            assert conn.execute("SELECT 1").fetchone()[0] == 1
+    finally:
+        server.close()

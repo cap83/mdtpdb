@@ -10,6 +10,8 @@ services:
       - "58815:8815"
       - "127.0.0.1:9090:9090"
     environment:
+      # Fresh volume: database main at /app/data/main; no postgres database.
+      # To customize, set both MDTPDB_DB_NAME and MDTPDB_DB_PATH before first start.
       MDTPDB_USER: admin
       MDTPDB_PASSWORD: secret
       MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE: "0"

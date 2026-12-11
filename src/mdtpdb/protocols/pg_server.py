@@ -36,6 +36,7 @@ from mdtpdb.catalog.commands import (
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.catalog.service import CatalogError
 from mdtpdb.core.arrow_align import aligned_reader
+from mdtpdb.core.password_policy import before_password_change_allowed
 from mdtpdb.core.pg_types import normalize_for_pg
 from mdtpdb.core.resources import ResourceLimitError, parse_resource_setting
 from mdtpdb.catalog.lock import metadata_actor
@@ -142,6 +143,12 @@ def _strip_sql_comments(sql: str) -> str:
 def _is_comment_only(sql: str) -> bool:
     """True for a statement that contains nothing but SQL comments."""
     return not _strip_sql_comments(sql).strip()
+
+
+# Before the first password change, DBeaver must be able to finish its
+# handshake and open a SQL editor. These are the only statements allowed:
+# session setup, identity/version probes and PostgreSQL/catalog metadata.
+# User data queries stay blocked until ALTER USER succeeds.
 
 
 def _info_call(sql: str):
@@ -610,7 +617,10 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self._handle_user_command(user_command, callback)
             return
 
-        if self.server.user_must_change_password(self.user):
+        if (
+            self.server.user_must_change_password(self.user)
+            and not before_password_change_allowed(sql)
+        ):
             self.server.record_error()
             callback(
                 (

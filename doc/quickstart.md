@@ -26,6 +26,7 @@ docker run -d --name mdtpdb \
   -p 127.0.0.1:9090:9090 \
   --shm-size=1g \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -e MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0 \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
   cap83/mdtpdb:latest
@@ -51,7 +52,9 @@ psql "host=127.0.0.1 port=55432 user=admin dbname=main"
 
 In DBeaver use the PostgreSQL driver with the same host, port, database `main`,
 user `admin`, password `secret`, SSL disabled. Any database used in a connection
-must already exist in the catalog.
+must already exist in the catalog; `postgres` is not created automatically.
+If first-login password change is enabled, open a SQL editor and run
+`ALTER USER current_user WITH PASSWORD 'new-secret'` before querying tables.
 
 ## 3. Insert rows and select
 

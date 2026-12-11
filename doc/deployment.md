@@ -16,6 +16,7 @@ docker run -d --name mdtpdb \
   --shm-size=1g \
   -p 5432:5432 -p 8815:8815 -p 127.0.0.1:9090:9090 \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -e MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0 \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
   cap83/mdtpdb:latest
@@ -29,6 +30,25 @@ Ports:
 
 The catalog (`data/system.db`) and parquet data live in the `/app/data`
 volume.
+
+
+### Default database
+
+On a fresh data volume MDTPDB creates exactly one database:
+
+- name: `main`
+- schema: `public`
+- path: `/app/data/main`
+
+There is **no** database named `postgres`. PostgreSQL clients (including
+DBeaver) often put `postgres` in the database field by default; change it to
+`main` unless you deliberately created a different database.
+
+To use a different name or location, set **both** `MDTPDB_DB_NAME` and
+`MDTPDB_DB_PATH` before the first start (recommended). If both are omitted,
+the configured defaults `main` / `data/main` are used. If only one is set,
+the server logs a warning and falls back to the configured defaults for the
+missing part.
 
 ### Custom ports and data directory
 
@@ -54,11 +74,29 @@ docker run ... \
 ```
 
 Bootstrap variables: `MDTPDB_USER`, `MDTPDB_PASSWORD`, `MDTPDB_SUPERUSER`,
-`MDTPDB_DB_NAME`, `MDTPDB_DB_PATH`.
+`MDTPDB_DB_NAME`, `MDTPDB_DB_PATH`, `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE`.
 
-For non-interactive containers, set
-`MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0` to skip the first-login password
-change for the env-provisioned user. The secure default is `1`.
+### Password change option
+
+`MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` controls the first-login password
+change for the env-provisioned user:
+
+- `0` / `false` — no forced change. This is recommended for Docker,
+  Compose, CI and other non-interactive deployments.
+- `1` / `true` — default; the bootstrap user must change the password.
+
+If the change is enabled, a client can still connect and open a SQL editor.
+Before the password is changed, only session setup and PostgreSQL/catalog
+metadata queries are allowed (`SET`, `SHOW`, `SELECT current_schema()`,
+`SELECT 1`, `pg_catalog`, `information_schema`, etc.). User-table queries
+return SQLSTATE `28000` with the password-change hint. Run in DBeaver:
+
+```sql
+ALTER USER current_user WITH PASSWORD 'new-secret';
+```
+
+After this succeeds, all normal queries work on the same connection; a
+reconnect is optional.
 
 ### Docker Compose with the published image
 
@@ -78,6 +116,7 @@ services:
     environment:
       MDTPDB_USER: admin
       MDTPDB_PASSWORD: secret
+      MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE: "0"
     volumes:
       - mdtpdb-data:/app/data
 volumes:

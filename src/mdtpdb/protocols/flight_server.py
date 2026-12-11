@@ -9,6 +9,7 @@ from pyarrow import flight
 
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
 from mdtpdb.core.session.sql_session import SQLSession
+from mdtpdb.core.password_policy import before_password_change_allowed
 from mdtpdb.core.session.sql_session_worker import SQLSessionWorker
 from mdtpdb.core.logger import log
 
@@ -402,7 +403,10 @@ class MdtpFlightServer(flight.FlightServerBase):
         worker = self._session_worker(context)
         sql = descriptor.command.decode()
 
-        if self.server.user_must_change_password(worker.session.user):
+        if (
+            self.server.user_must_change_password(worker.session.user)
+            and not before_password_change_allowed(sql)
+        ):
             raise flight.FlightServerError(
                 "password change required: use ALTER USER current_user WITH PASSWORD"
             )

@@ -26,6 +26,7 @@ docker run -d --name mdtpdb \
   -p 127.0.0.1:9090:9090 \
   --shm-size=1g \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -e MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0 \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
   cap83/mdtpdb:latest
@@ -51,7 +52,7 @@ psql "host=127.0.0.1 port=55432 user=admin dbname=main"
 
 В DBeaver — драйвер PostgreSQL, тот же host/port, база `main`, пользователь
 `admin`, пароль `secret`, SSL выключен. База в подключении должна существовать
-в каталоге.
+в каталоге; база `postgres` не создаётся автоматически. Если включена смена первого пароля, выполните `ALTER USER current_user WITH PASSWORD 'new-secret'` в SQL editor до запросов к таблицам.
 
 ## 3. Вставить записи и выбрать
 

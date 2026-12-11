@@ -16,6 +16,7 @@ docker run -d --name mdtpdb \
   --shm-size=1g \
   -p 5432:5432 -p 8815:8815 -p 127.0.0.1:9090:9090 \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -e MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0 \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
   cap83/mdtpdb:latest
@@ -29,6 +30,18 @@ docker run -d --name mdtpdb \
 
 Каталог (`data/system.db`) и parquet-данные находятся в томе `/app/data`.
 
+### База данных по умолчанию
+
+На чистом томе MDTPDB создаёт ровно одну базу:
+
+- имя: `main`;
+- схема: `public`;
+- путь: `/app/data/main`.
+
+База `postgres` **не создаётся**. DBeaver часто подставляет `postgres`
+в поле database — укажите `main`. Для другого имени/пути задайте
+`MDTPDB_DB_NAME` и `MDTPDB_DB_PATH` до первого запуска.
+
 ### Другие порты и каталог данных
 
 ```bash
@@ -36,6 +49,7 @@ docker run -d --name mdtpdb \
   --shm-size=1g \
   -p 55432:5432 -p 58815:8815 -p 127.0.0.1:9091:9090 \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -e MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0 \
   -e MDTPDB_DB_NAME=main \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v /srv/mdtpdb/data:/app/data \
@@ -55,9 +69,23 @@ docker run ... \
 Переменные bootstrap: `MDTPDB_USER`, `MDTPDB_PASSWORD`, `MDTPDB_SUPERUSER`,
 `MDTPDB_DB_NAME`, `MDTPDB_DB_PATH`.
 
-Для неинтерактивных контейнеров задайте
-`MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0`, чтобы пропустить смену первого
-пароля для пользователя из env. Безопасное значение по умолчанию — `1`.
+### Опция смены пароля
+
+`MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE`:
+
+- `0` / `false` — смена не требуется; рекомендуется для Docker/CI;
+- `1` / `true` — значение по умолчанию, смена обязательна.
+
+Если смена включена, DBeaver всё равно может подключиться и открыть SQL editor:
+до смены разрешены только session setup и запросы к `pg_catalog`/`information_schema`.
+Запросы к пользовательским таблицам возвращают SQLSTATE `28000`. Выполните:
+
+```sql
+ALTER USER current_user WITH PASSWORD 'new-secret';
+```
+
+После успешной смены запросы работают на том же соединении.
+
 
 ### Docker Compose с опубликованным образом
 

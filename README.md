@@ -150,6 +150,7 @@ docker run -d --name mdtpdb \
   -p 127.0.0.1:9090:9090 \
   --shm-size=1g \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -e MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0 \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
   cap83/mdtpdb:latest
@@ -160,6 +161,13 @@ Connect:
 ```bash
 psql "postgresql://admin:secret@127.0.0.1:55432/main"
 ```
+
+The default database is `main`; there is no automatically created `postgres`
+database. In DBeaver, set the connection database to `main`. If
+`MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` is left enabled, the bootstrap user
+can still open a SQL editor and run
+`ALTER USER current_user WITH PASSWORD '...'`; data queries are blocked until
+that succeeds.
 
 ```sql
 SELECT 42 AS answer;

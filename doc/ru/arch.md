@@ -10,7 +10,7 @@ Metadata-Driven Tabular Platform, DuckDB Backend.
 - Версия: `0.1.11`
 - Стадия: **ранняя разработка**, не для production
 - Окружение: `.venv`, Python 3.12.10, Windows
-- Тесты: `279 passed, 60 skipped`
+- Тесты: `281 passed, 62 skipped`
 
 ---
 
@@ -755,7 +755,7 @@ sessions:
 
 ## 12. Тесты
 
-`279 passed, 60 skipped`:
+`281 passed, 62 skipped`:
 
 - `tests/unit/catalog/test_metadata.py` — типы из дерева классов, roundtrip
   каталога (JSON-списки, grants, location), регрессия «save после load»,
@@ -821,7 +821,7 @@ privileges, комментарии, prepared statements и DuckDB-специфи
 заблокированных имён, 1 190 простых scalar/aggregate сигнатур с `LIMIT 0` и
 матрица операторов. Подробнее — `tests/integration_sql/README.md`.
 
-Быстрый unit-набор остаётся отдельным: `279 passed, 60 skipped`; 54
+Быстрый unit-набор остаётся отдельным: `281 passed, 62 skipped`; 54
 пропущенных — это интеграционный набор.
 
 ---
