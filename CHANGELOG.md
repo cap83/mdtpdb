@@ -3,6 +3,21 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.2.5] — 2026-12-11
+
+### Fixed
+
+- `Describe` now ignores leading SQL comments when classifying a statement.
+  DBeaver keeps the `-- comment` prefix when it splits a `Ctrl+A` script, so
+  a comment-prefixed `SELECT` was described with an empty schema and then
+  returned tuples without field structure. The same desynchronized response
+  also made later queries appear to return the previous result.
+
+### Tests
+
+- Added a regression for comment-prefixed statements executed through the
+  extended protocol.
+
 ## [0.2.4] — 2026-12-11
 
 ### Fixed
