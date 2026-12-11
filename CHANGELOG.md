@@ -3,6 +3,21 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.2.8] — 2026-12-12
+
+### Fixed
+
+- Catalog views are now scoped to the connected user. `pg_catalog.pg_class`,
+  `pg_attribute` and `information_schema.tables/columns` no longer expose tables
+  or columns the user cannot access, matching the grants used by SELECT.
+- riffq catalog contexts are cached per `(database, user)` and the lazy catalog
+  source is user-scoped. Superusers still see all objects.
+
+### Tests
+
+- Limited-user catalog regressions cover hidden tables and columns, separate
+  grants for two users, and admin visibility.
+
 ## [0.2.7] — 2026-12-12
 
 ### Fixed

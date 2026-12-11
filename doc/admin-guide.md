@@ -1,7 +1,7 @@
 # Administrator guide
 
 This guide is for the person who runs the MDTPDB process, its storage and its
-network exposure. It describes the current **0.2.7** behaviour; the project is
+network exposure. It describes the current **0.2.8** behaviour; the project is
 still early-stage, so keep the deployment small and keep backups.
 
 Related documents:
@@ -71,8 +71,8 @@ Checklist:
 
 ### Windows
 
-Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.2.7.exe` for a
-service, `MDTPDB-Setup-0.2.7.exe` for the current user). The server data and
+Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.2.8.exe` for a
+service, `MDTPDB-Setup-0.2.8.exe` for the current user). The server data and
 config live under the installation's data/config directories; the all-users
 installer creates the `MDTPDB` Windows service. Keep the data directory out of
 temporary folders and back it up as a directory.
