@@ -3,6 +3,28 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.2.6] — 2026-12-11
+
+### Changed
+
+- The environment-provisioned bootstrap user (`MDTPDB_USER` /
+  `MDTPDB_PASSWORD`) is always a superuser. Regular users created with
+  `CREATE USER` remain unprivileged until granted explicitly.
+- Removed the `MDTPDB_SUPERUSER` option and updated Docker/Compose quick starts
+  and documentation. Existing bootstrap users are promoted on restart.
+
+### Fixed
+
+- Created databases, schemas and tables now record their owner, and
+  `PermissionChecker` honors ownership. A user with `GRANT CREATE ON SCHEMA`
+  can read the table they created without a separate `GRANT SELECT`.
+- Quick-start commands now create an administrator that can run
+  `CREATE TABLE ... AS SELECT` as documented.
+
+### Tests
+
+- Added CTAS/table grant regressions and ownership unit tests.
+
 ## [0.2.5] — 2026-12-11
 
 ### Fixed
