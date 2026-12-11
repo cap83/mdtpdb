@@ -103,9 +103,10 @@ Bootstrap variables: `MDTPDB_USER`, `MDTPDB_PASSWORD`, `MDTPDB_SUPERUSER`,
 `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` controls the first-login password
 change for the env-provisioned user:
 
-- `0` / `false` — no forced change. This is recommended for Docker,
+- `0` / `false` — default; no forced change. This is recommended for Docker,
   Compose, CI and other non-interactive deployments.
-- `1` / `true` — default; the bootstrap user must change the password.
+- `1` / `true` — opt-in; the bootstrap user must change the password. It is
+  intended to become the default closer to 1.0.
 
 If the change is enabled, a client can still connect and open a SQL editor.
 Before the password is changed, only session setup and PostgreSQL/catalog

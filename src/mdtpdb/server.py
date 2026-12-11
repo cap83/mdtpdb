@@ -1129,13 +1129,13 @@ class MdtpServer:
         if raw_superuser is not None:
             superuser = raw_superuser.strip().lower() in ("1", "true", "yes", "on")
 
-        # Non-interactive containers (CI, compose) cannot complete the
-        # first-login password change. Keep the secure default, but let an
-        # operator explicitly disable it for an env-provisioned account.
+        # Non-interactive containers (CI, compose) cannot complete a
+        # first-login password change. Keep the forced change opt-in for
+        # 0.2.x; it will become the default closer to 1.0.
         raw_must_change = os.environ.get(
             "MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE"
         )
-        must_change_password = True
+        must_change_password = False
         if raw_must_change is not None:
             must_change_password = raw_must_change.strip().lower() not in (
                 "0", "false", "no", "off"

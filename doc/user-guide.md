@@ -69,7 +69,7 @@ Environment variables (one-shot bootstrap, not ongoing configuration):
 | `MDTPDB_USER` / `MDTPDB_PASSWORD` | create or update a catalog user |
 | `MDTPDB_SUPERUSER` | `1`/`true` — make that user a superuser |
 | `MDTPDB_DB_NAME` / `MDTPDB_DB_PATH` | create a database with this name/path |
-| `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` | `1` forces first-login change; `0` disables it |
+| `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` | `0` by default; `1` forces first-login change |
 
 Authentication: while the catalog has no users, everyone can connect (a warning
 is logged). Once a user exists, a password is required on both the PostgreSQL
