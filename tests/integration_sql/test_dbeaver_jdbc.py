@@ -155,6 +155,17 @@ def test_dbeaver_catalog_metadata_queries(live_server):
         ).fetchall() == []
 
 
+def test_session_recovers_after_normal_error(live_server):
+    admin = _admin(live_server)
+    db = _new_database(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        with pytest.raises(psycopg.Error):
+            conn.execute("SELECT * FROM public.no_such_table")
+        assert conn.execute("SELECT 42 AS after_error").fetchone() == (42,)
+
+
 def test_dbeaver_leading_comments_are_ignored_by_describe(live_server):
     admin = _admin(live_server)
     db = _new_database(admin)

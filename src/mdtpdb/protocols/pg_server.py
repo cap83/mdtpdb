@@ -1116,6 +1116,15 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             callback(("ERROR", code, message), is_error=True)
             return
 
+        if first in ("select", "with", "values") and not table.schema:
+            # A SELECT with no RowDescription fields followed by rows is a
+            # protocol violation: pgJDBC reports "resultset tuples, but no
+            # field structure" and the unread stream desynchronizes the
+            # connection. Fail explicitly instead of sending that frame.
+            self.server.record_error()
+            callback(("ERROR", "XX000", "query returned no field structure"), is_error=True)
+            return
+
         self.send_reader(self._arrow_reader(table), callback)
 
     def _handle_catalog(
