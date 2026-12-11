@@ -9,7 +9,11 @@ version = "0.2.0"
 description = "Metadata-Driven Tabular Platform, DuckDB Backend (PostgreSQL wire + Arrow Flight + parquet)"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-requires-python = ">=3.10"
+requires-python = ">=3.12"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+]
 
 dependencies = [
     "duckdb==1.5.4",
