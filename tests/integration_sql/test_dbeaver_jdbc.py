@@ -131,6 +131,25 @@ def test_dbeaver_catalog_metadata_queries(live_server):
         assert reset == [("public",)]
 
         # Unknown catalog relations must not leak a host-level error.
+        for sql in (
+            "SELECT * FROM pg_catalog.pg_type LIMIT 1",
+            "SELECT * FROM pg_catalog.pg_index LIMIT 1",
+            "SELECT * FROM pg_catalog.pg_constraint LIMIT 1",
+            "SELECT * FROM pg_catalog.pg_proc LIMIT 1",
+            "SELECT * FROM pg_catalog.pg_description LIMIT 1",
+            "SELECT * FROM pg_catalog.pg_enum LIMIT 1",
+            "SELECT * FROM pg_catalog.pg_roles LIMIT 1",
+            "SELECT * FROM information_schema.columns LIMIT 1",
+            "SELECT * FROM information_schema.views LIMIT 1",
+            "SELECT * FROM information_schema.schemata LIMIT 1",
+            "SELECT * FROM information_schema.routines LIMIT 1",
+            "SELECT * FROM information_schema.parameters LIMIT 1",
+        ):
+            assert conn.execute(sql).fetchall() is not None
+        assert conn.execute(
+            "SELECT setting FROM pg_catalog.pg_settings "
+            "WHERE name = 'search_path'"
+        ).fetchone() is not None
         assert conn.execute(
             "SELECT oid, relname FROM pg_catalog.pg_does_not_exist"
         ).fetchall() == []
