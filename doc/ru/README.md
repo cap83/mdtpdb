@@ -7,6 +7,7 @@
 - [Руководство администратора](admin-guide.md)
 - [Архитектура](arch.md)
 - [SQL reference](sql-reference.md)
+- [Совместимость типов](type-compatibility.md)
 - [Бенчмарк](benchmark.md)
 - [Развёртывание](deployment.md)
 - [Сборка из источников](building-from-source.md)

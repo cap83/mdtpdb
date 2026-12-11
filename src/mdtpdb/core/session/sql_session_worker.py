@@ -18,6 +18,7 @@ import pyarrow.flight as flight
 import zmq
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
 from mdtpdb.metadata_service import MetadataServiceClient, MetadataServiceError
+from mdtpdb.core.pg_types import materialize_dictionaries
 from mdtpdb.core.proc_io import process_io
 from mdtpdb.core.proc_stats import process_stats
 from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
@@ -836,6 +837,7 @@ class SQLSessionWorker:
 
     def serialize_batch(self, batch):
 
+        batch = materialize_dictionaries(batch)
         sink = pa.BufferOutputStream()
 
         with pa.ipc.new_stream(sink, batch.schema) as writer:

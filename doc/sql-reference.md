@@ -164,6 +164,7 @@ Notes when using DuckDB SQL through MDTPDB:
   `time`/`interval` by the patched riffq wheel; `TIMETZ` loses its original
   offset because Arrow has no timezone on `Time64`. `UINT64` is returned as
   `numeric`; `TIMESTAMP_NS` is limited by PostgreSQL microsecond precision;
+- the full type matrix is in [Type compatibility](type-compatibility.md);
 - file-reading functions are not part of the supported dialect, even though
   they exist in DuckDB.
 

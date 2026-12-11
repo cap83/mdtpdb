@@ -96,6 +96,34 @@ def _json_value(value, data_type):
     )
 
 
+def materialize_dictionaries(batch: pa.RecordBatch) -> pa.RecordBatch:
+    """Replace top-level Arrow dictionary columns with plain strings.
+
+    The shared-memory IPC stream used by session workers does not carry the
+    dictionary batches that a dictionary-column schema advertises, so DuckDB
+    ENUM results fail before they reach the PG encoder. Materializing them in
+    the worker also gives Flight clients a usable value instead of an IPC
+    error.
+    """
+    if not any(pa.types.is_dictionary(field.type) for field in batch.schema):
+        return batch
+
+    fields = []
+    arrays = []
+    for field, column in zip(batch.schema, batch.columns):
+        if pa.types.is_dictionary(field.type):
+            fields.append(field.with_type(pa.string()))
+            values = [
+                None if value is None else str(value)
+                for value in column.to_pylist()
+            ]
+            arrays.append(pa.array(values, pa.string()))
+        else:
+            fields.append(field)
+            arrays.append(column)
+    return pa.RecordBatch.from_arrays(arrays, schema=pa.schema(fields))
+
+
 def normalize_for_pg(table: pa.Table) -> pa.Table:
     """Replace nested columns with JSON strings that riffq can serialize."""
     arrays = []
@@ -103,7 +131,18 @@ def normalize_for_pg(table: pa.Table) -> pa.Table:
     changed = False
 
     for field, column in zip(table.schema, table.columns):
-        if _needs_json(field.type):
+        if pa.types.is_dictionary(field.type):
+            # DuckDB ENUM arrives as an Arrow dictionary. riffq's IPC stream
+            # does not carry the dictionary batch expected by the PG encoder;
+            # materialize the values as plain strings instead of failing the
+            # whole query.
+            values = [
+                None if value is None else str(value)
+                for value in column.to_pylist()
+            ]
+            arrays.append(pa.array(values, pa.string()))
+            changed = True
+        elif _needs_json(field.type):
             values = [
                 _json_value(value, field.type) for value in column.to_pylist()
             ]

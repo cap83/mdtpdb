@@ -7,6 +7,7 @@
 - [Administrator guide](admin-guide.md)
 - [Architecture](arch.md)
 - [SQL reference](sql-reference.md)
+- [Type compatibility](type-compatibility.md)
 - [Benchmark](benchmark.md)
 - [Deployment](deployment.md)
 - [Building from source](building-from-source.md)

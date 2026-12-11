@@ -1,6 +1,6 @@
 import pyarrow as pa
 
-from mdtpdb.core.pg_types import normalize_for_pg
+from mdtpdb.core.pg_types import materialize_dictionaries, normalize_for_pg
 
 
 def test_struct_becomes_json():
@@ -99,3 +99,37 @@ def test_integer_list_becomes_text_array():
 
     assert result.schema.field("nums").type == pa.list_(pa.string())
     assert result["nums"][0].as_py() == ["1", "2"]
+
+
+def test_dictionary_enum_becomes_string():
+    table = pa.table(
+        {
+            "mood": pa.array(
+                ["happy", "sad", None],
+                type=pa.dictionary(pa.int8(), pa.string()),
+            )
+        }
+    )
+
+    result = normalize_for_pg(table)
+
+    assert result.schema.field("mood").type == pa.string()
+    assert result["mood"].to_pylist() == ["happy", "sad", None]
+
+
+def test_materialize_dictionary_batch():
+    batch = pa.record_batch(
+        {
+            "mood": pa.array(
+                ["happy", "sad", None],
+                type=pa.dictionary(pa.int8(), pa.string()),
+            ),
+            "id": pa.array([1, 2, 3], type=pa.int32()),
+        }
+    )
+
+    result = materialize_dictionaries(batch)
+
+    assert result.schema.field("mood").type == pa.string()
+    assert result.schema.field("id").type == pa.int32()
+    assert result.column("mood").to_pylist() == ["happy", "sad", None]

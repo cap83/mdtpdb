@@ -1,0 +1,137 @@
+"""Live DuckDB → PostgreSQL type matrix.
+
+The cases here are the executable source of truth for
+`doc/type-compatibility.md`. They run against a real PG-wire server with the
+patched riffq wheel; unsupported or lossy cases are asserted explicitly so a
+future change cannot silently redefine them.
+
+Run with:
+
+    MDTPDB_TEST_RUN=1 MDTPDB_TEST_RIFFQ_TYPE_PATCH=1 \
+        python -m pytest tests/integration_sql/test_type_matrix.py -q
+"""
+
+from __future__ import annotations
+
+import datetime
+import json
+import os
+from decimal import Decimal
+
+import pytest
+
+psycopg = pytest.importorskip("psycopg")
+
+from live_server import ADMIN_PASSWORD, LiveServer
+
+pytestmark = [
+    pytest.mark.integration,
+    pytest.mark.skipif(
+        os.environ.get("MDTPDB_TEST_RIFFQ_TYPE_PATCH") != "1",
+        reason="requires the patched riffq wheel for the type matrix",
+    ),
+]
+
+
+@pytest.fixture
+def live_server():
+    if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
+        pytest.skip("self-started live server disabled for external-only CI")
+    server = LiveServer(max_sessions=2)
+    try:
+        server.start()
+        yield server
+    finally:
+        server.close()
+
+
+def _query(server, expression: str):
+    inner = f"SELECT {expression} AS v"
+    outer = "SELECT mdp_query('" + inner.replace("'", "''") + "')"
+    return server.connect().execute(outer)
+
+
+def _oid_and_value(server, expression: str):
+    cursor = _query(server, expression)
+    row = cursor.fetchone()
+    return cursor.description[0].type_code, row[0]
+
+
+EXACT_CASES = [
+    ("boolean", "true::BOOLEAN", 16, True),
+    ("tinyint", "1::TINYINT", 21, 1),
+    ("smallint", "1::SMALLINT", 21, 1),
+    ("integer", "1::INTEGER", 23, 1),
+    ("bigint", "1::BIGINT", 20, 1),
+    ("hugeint", "1::HUGEINT", 1700, Decimal("1")),
+    ("utinyint", "1::UTINYINT", 21, 1),
+    ("usmallint", "1::USMALLINT", 23, 1),
+    ("uinteger", "1::UINTEGER", 20, 1),
+    ("varchar", "'value'::VARCHAR", 25, "value"),
+    ("blob", "'x'::BLOB", 17, b"x"),
+    ("date", "DATE '2026-01-02'", 1082, datetime.date(2026, 1, 2)),
+    ("time", "TIME '12:34:56.123456'", 1083, datetime.time(12, 34, 56, 123456)),
+    ("timestamp_s", "TIMESTAMP_S '2026-01-02 12:34:56'", 1114,
+     datetime.datetime(2026, 1, 2, 12, 34, 56)),
+    ("timestamp_ms", "TIMESTAMP_MS '2026-01-02 12:34:56.123'", 1114,
+     datetime.datetime(2026, 1, 2, 12, 34, 56, 123000)),
+    ("timestamp", "TIMESTAMP '2026-01-02 12:34:56.123456'", 1114,
+     datetime.datetime(2026, 1, 2, 12, 34, 56, 123456)),
+    ("timestamp_ns", "TIMESTAMP_NS '2026-01-02 12:34:56.123456789'", 1114,
+     datetime.datetime(2026, 1, 2, 12, 34, 56, 123456)),
+    ("timestamptz", "TIMESTAMPTZ '2026-01-02 12:34:56+03'", 1184,
+     "2026-01-02T09:34:56+00:00"),
+    ("interval", "CAST('1 day 02:03:04.123456' AS INTERVAL)", 1186,
+     datetime.timedelta(days=1, seconds=7384, microseconds=123456)),
+    ("ubigint", "18446744073709551615::UBIGINT", 1700,
+     Decimal("18446744073709551615")),
+    ("uuid", "UUID '00000000-0000-0000-0000-000000000001'", 25,
+     "00000000-0000-0000-0000-000000000001"),
+    ("enum", "CAST('happy' AS ENUM('happy', 'sad'))", 25, "happy"),
+    ("json", """'{"a": 1}'::JSON""", 25, '{"a": 1}'),
+    ("struct", "CAST({'a': 1} AS STRUCT(a INTEGER))", 25, '{"a": 1}'),
+    ("map", "MAP {'k': 1}", 25, '{"k": 1}'),
+    ("list", "[1, 2, 3]::INTEGER[]", 1015, ["1", "2", "3"]),
+]
+
+
+@pytest.mark.parametrize(
+    "name,expression,expected_oid,expected",
+    EXACT_CASES,
+    ids=[case[0] for case in EXACT_CASES],
+)
+def test_exact_type_matrix(live_server, name, expression, expected_oid, expected):
+    admin = live_server.connect_admin()
+    admin.close()
+
+    oid, value = _oid_and_value(live_server, expression)
+
+    assert oid == expected_oid, f"{name}: OID {oid}, expected {expected_oid}"
+    if name == "timestamptz":
+        assert value.isoformat() == expected
+    elif name in ("struct", "map"):
+        assert json.loads(value) == json.loads(expected)
+    else:
+        assert value == expected
+
+
+def test_documented_lossy_cases(live_server):
+    admin = live_server.connect_admin()
+    admin.close()
+
+    # TIMETZ has no timezone in Arrow Time64: local time survives, offset does
+    # not.
+    oid, value = _oid_and_value(live_server, "TIMETZ '12:34:56.123456+03'")
+    assert oid == 1083
+    assert value == datetime.time(12, 34, 56, 123456)
+
+    # BIT is binary in Arrow; it is returned as bytes, not PG bit text.
+    oid, value = _oid_and_value(live_server, "'1010'::BIT")
+    assert oid == 17
+    assert value == b"\x04\xfa"
+
+    # NULL list elements are not representable by riffq's string-array
+    # encoder; they currently become empty strings.
+    oid, value = _oid_and_value(live_server, "[1, NULL, 3]::INTEGER[]")
+    assert oid == 1015
+    assert value == ["1", "", "3"]

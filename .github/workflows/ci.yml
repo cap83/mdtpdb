@@ -100,7 +100,7 @@ jobs:
             -e MDTPDB_TEST_RUN=1 \
             -e MDTPDB_TEST_RIFFQ_TYPE_PATCH=1 \
             mdtpdb:ci \
-            python -m pytest tests/integration_sql/test_catalog_persistence.py tests/integration_sql/test_live_topics.py tests/integration_sql/test_dbeaver_jdbc.py -q
+            python -m pytest tests/integration_sql/test_catalog_persistence.py tests/integration_sql/test_live_topics.py tests/integration_sql/test_dbeaver_jdbc.py tests/integration_sql/test_type_matrix.py -q
 
       - name: Server logs and cleanup
         if: always()
