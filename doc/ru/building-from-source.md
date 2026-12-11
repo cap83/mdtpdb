@@ -119,14 +119,29 @@ Portable bundle — каталог `dist\mdtpdb`. Структура устан�
 и подпись описаны в
 `packaging/windows/README.md`.
 
-## 4. CI
+## 4. Release CI и локальные тесты
 
-GitHub Actions (`.github/workflows/ci.yml`):
+GitHub Actions (`.github/workflows/ci.yml`) — это **release gate**, а не CI на
+каждый push. Workflow запускается только:
 
-- **tests** — Python 3.12, `pip install .`, unit pytest;
-- **docker** — сборка с патченной Rust-стадией riffq, проверка non-root,
-  unit-тесты внутри образа, запуск сервера и smoke-тест;
-- **SQL regression** — свежий контейнер и `tests/integration_sql`.
+- вручную: **Actions → CI → Run workflow** перед созданием релиза;
+- автоматически при push тега `v*`.
+
+Push в обычные ветки и pull request тестируются локально:
+
+```bash
+python -m pytest tests -q
+
+tests/integration_sql/run_sql_tests.sh
+# Windows:
+powershell -ExecutionPolicy Bypass -File tests\integration_sql\run_sql_tests.ps1
+
+powershell -ExecutionPolicy Bypass -File packaging\windows\build_installer.ps1
+```
+
+Release workflow прогоняет unit tests, Docker image, smoke и SQL regression,
+включая self-started suite внутри patched image. SQL-регрессия описана в
+`tests/integration_sql/README.md`.
 
 SQL-регрессия описана в
 `tests/integration_sql/README.md` и в
