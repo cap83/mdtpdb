@@ -88,7 +88,9 @@ Known gaps that block production use:
 - JSON/JSONB: preserve type via Arrow metadata and return JSON OID.
 - ENUM/dictionary: normalize to a documented representation.
 - `LIST` with `NULL` elements: encode NULLs or return JSON text.
-- `BIT`, `TIMESTAMP_NS`, `TIMETZ`: define and test exact behaviour.
+- `BIT`, `TIMESTAMP_NS`: define and test exact behaviour.
+- `TIMETZ`: implement Option B (`timetz` OID `1266`) with the documented
+  row-materialization slowdown; benchmark before enabling by default.
 - Add a generated compatibility matrix to documentation and CI.
 
 **Transaction contract**

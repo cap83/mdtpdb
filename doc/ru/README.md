@@ -8,6 +8,7 @@
 - [Архитектура](arch.md)
 - [SQL reference](sql-reference.md)
 - [Совместимость типов](type-compatibility.md)
+- [Сохранение offset у TIMETZ (вариант B)](timetz-offset.md)
 - [Влияние JSON OID на performance](type-json-oid-performance.md)
 - [Бенчмарк](benchmark.md)
 - [Развёртывание](deployment.md)

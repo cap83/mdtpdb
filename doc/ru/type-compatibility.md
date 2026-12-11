@@ -35,7 +35,7 @@ PostgreSQL wire. Ð¢Ð°Ð±Ð»Ð¸Ñ†Ð° Ð¾Ð¿Ð¸ÑÑ‹Ð²Ð°Ðµ
 | `BLOB` | `binary` | 17 | `bytes` | exact |
 | `DATE` | `date32` | 1082 | `date` | exact |
 | `TIME` | `time64[us]` | 1083 | `time` | exact Ñ Ð¿Ð°Ñ‚Ñ‡ÐµÐ¼ riffq |
-| `TIMETZ` | `time64[us]` | 1083 | `time` | lossy: offset Ñ‚ÐµÑ€ÑÐµÑ‚ÑÑ |
+| `TIMETZ` | `time64[us]` | 1083 сейчас; 1266 план | `time` сейчас; `timetz` план | lossy сейчас; вариант B сохранит offset, возможно замедление |
 | `TIMESTAMP_S` | `timestamp[s]` | 1114 | `datetime` | exact |
 | `TIMESTAMP_MS` | `timestamp[ms]` | 1114 | `datetime` | exact |
 | `TIMESTAMP` | `timestamp[us]` | 1114 | `datetime` | exact |
@@ -56,7 +56,9 @@ PostgreSQL wire. Ð¢Ð°Ð±Ð»Ð¸Ñ†Ð° Ð¾Ð¿Ð¸ÑÑ‹Ð²Ð°Ðµ
 - Ð¡Ñ‚Ñ€Ð¾ÐºÐ¸ `TIME`/`INTERVAL`/`UBIGINT` Ñ‚Ñ€ÐµÐ±ÑƒÑŽÑ‚ Ð¿Ñ€Ð¾Ð¿Ð°Ñ‚Ñ‡ÐµÐ½Ð½Ð¾Ð³Ð¾ riffq Ð¸Ð·
   `packaging/riffq/riffq-type-compat.patch`. ÐžÑ„Ð¸Ñ†Ð¸Ð°Ð»ÑŒÐ½Ñ‹Ð¹ `riffq 0.4.1`
   Ð²Ð¾Ð·Ð²Ñ€Ð°Ñ‰Ð°ÐµÑ‚ NULL Ð´Ð»Ñ time/interval Ð¸ Ð¿ÐµÑ€ÐµÐ¿Ð¾Ð»Ð½ÑÐµÑ‚ `UBIGINT`.
-- `TIMETZ` Ð½Ðµ ÑÐ¾Ñ…Ñ€Ð°Ð½ÑÐµÑ‚ Ð¸ÑÑ…Ð¾Ð´Ð½Ñ‹Ð¹ offset: Ð² Arrow `time64` Ð½ÐµÑ‚ timezone.
+- `TIMETZ` сейчас теряет offset: в Arrow `time64` нет timezone. [Вариант B](timetz-offset.md)
+  будет использовать PostgreSQL `timetz` OID `1266` и marker `mdtpdb.timetz`; для этого нужна
+  материализация значений, поэтому запросы с `TIMETZ` могут работать медленнее.
 - `TIMESTAMP_NS` ÑƒÑÐµÐºÐ°ÐµÑ‚ÑÑ Ð´Ð¾ Ð¼Ð¸ÐºÑ€Ð¾ÑÐµÐºÑƒÐ½Ð´ PostgreSQL.
 - `TIMESTAMPTZ` ÑÐ¾Ñ…Ñ€Ð°Ð½ÑÐµÑ‚ Ð¼Ð¾Ð¼ÐµÐ½Ñ‚ Ð²Ñ€ÐµÐ¼ÐµÐ½Ð¸, Ð½Ð¾ Ð¾Ñ‚Ð´Ð°Ñ‘Ñ‚ ÐµÐ³Ð¾ Ð² UTC; Ð¸ÑÑ…Ð¾Ð´Ð½Ñ‹Ð¹ offset
   ÑÐµÑÑÐ¸Ð¸ Ð½Ðµ Ñ…Ñ€Ð°Ð½Ð¸Ñ‚ÑÑ Ð½Ð° wire.
