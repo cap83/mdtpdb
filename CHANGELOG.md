@@ -3,6 +3,20 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.2.2] — 2026-12-11
+
+### Fixed
+
+- DBeaver's unqualified `SELECT reset_val FROM pg_settings WHERE name = 'search_path'`
+  lookup is now answered by the PostgreSQL frontend instead of being forwarded
+  as `public.pg_settings`. The previous path returned `42P01` and surfaced in
+  DBeaver as `SQL Error: Internal jdbc driver error`.
+- Added a regression test for the DBeaver `pg_settings` lookup.
+
+### Compatibility
+
+- No SQL or catalog compatibility changes.
+
 ## [0.2.1] — 2026-12-11
 
 ### Added

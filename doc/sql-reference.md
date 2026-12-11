@@ -1,6 +1,6 @@
 # MDTPDB SQL reference
 
-**Current version: 0.2.1 · DuckDB 1.5.4.**
+**Current version: 0.2.2 · DuckDB 1.5.4.**
 
 MDTPDB has no SQL engine or SQL dialect of its own. Queries are executed by
 DuckDB 1.5.4 inside the session process. The MDTPDB layer adds catalog
@@ -127,7 +127,7 @@ These functions are served by MDTPDB, not by DuckDB:
 | `mdp_cancel('<session_id>')` | cancel a running query |
 | `mdp_kill('<session_id>')` | terminate a session and its DuckDB child |
 
-> **0.2.1:** the old `mdtpdb_*` SQL names and `mdtpdb.*` schema were removed; the Python package and `MDTPDB_*` environment variables are unchanged.
+> **0.2.2:** the old `mdtpdb_*` SQL names and `mdtpdb.*` schema were removed; the Python package and `MDTPDB_*` environment variables are unchanged.
 
 System views (selected with `SELECT * FROM mdp.<name>`):
 
