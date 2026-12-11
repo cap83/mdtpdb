@@ -21,6 +21,8 @@ from mdtpdb.metadata_service import MetadataServiceClient, MetadataServiceError
 from mdtpdb.core.pg_types import (
     annotate_json_batch,
     annotate_json_schema,
+    annotate_timetz_batch,
+    annotate_timetz_schema,
     materialize_dictionaries,
 )
 
@@ -28,6 +30,29 @@ from mdtpdb.core.pg_types import (
 _JSON_OID_ENABLED = os.environ.get(
     "MDTPDB_JSON_OID", "1"
 ).strip().lower() not in ("0", "false", "no", "off")
+
+
+def _timetz_wrapped_sql(sql: str, names: list[str]) -> str:
+    """Re-select a read-only result with TIMETZ columns cast to text."""
+    base = sql.strip()
+    if base.endswith(";"):
+        base = base[:-1].rstrip()
+    replacements = ", ".join(
+        f'CAST("{name.replace(chr(34), chr(34) * 2)}" AS VARCHAR) '
+        f'AS "{name.replace(chr(34), chr(34) * 2)}"'
+        for name in names
+    )
+    return (
+        f"SELECT * REPLACE ({replacements}) "
+        f"FROM ({base}) AS __mdtpdb_timetz"
+    )
+
+
+def _is_timetz(data_type) -> bool:
+    return str(data_type).strip().upper() in (
+        "TIMETZ",
+        "TIME WITH TIME ZONE",
+    )
 from mdtpdb.core.proc_io import process_io
 from mdtpdb.core.proc_stats import process_stats
 from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
@@ -786,27 +811,56 @@ class SQLSessionWorker:
                 self.query_running.value = 1
                 try:
                     relation = conn.execute(sql)
+                    description = relation.description
                     json_indices = set()
                     if _JSON_OID_ENABLED:
                         json_indices = {
                             index
                             for index, (_, data_type, *_rest) in enumerate(
-                                relation.description
+                                description
                             )
                             if str(data_type).strip().upper() == "JSON"
                         }
+                    timetz_indices = {
+                        index
+                        for index, (_, data_type, *_rest) in enumerate(
+                            description
+                        )
+                        if _is_timetz(data_type)
+                    }
+                    if timetz_indices and sql.lstrip().lower().startswith(
+                        ("select", "with")
+                    ):
+                        # Arrow time64 has no offset. Re-select the read-only
+                        # result with only TIMETZ columns cast to DuckDB text;
+                        # this preserves the offset and keeps the normal Arrow
+                        # path for every other column.
+                        names = [
+                            description[index][0] for index in timetz_indices
+                        ]
+                        try:
+                            relation = conn.execute(
+                                _timetz_wrapped_sql(sql, names)
+                            )
+                        except Exception:
+                            # If a query cannot be wrapped, fall back to the
+                            # original lossy representation instead of failing.
+                            relation = conn.execute(sql)
+                            timetz_indices = set()
                     reader = relation.to_arrow_reader(5000)
                     empty_schema = annotate_json_schema(
                         reader.schema, json_indices
+                    )
+                    empty_schema = annotate_timetz_schema(
+                        empty_schema, timetz_indices
                     )
 
                     for batch in reader:
                         produced = True
                         slot = empty_queue.get()
-                        self.write_slot(
-                            slot,
-                            annotate_json_batch(batch, json_indices),
-                        )
+                        batch = annotate_json_batch(batch, json_indices)
+                        batch = annotate_timetz_batch(batch, timetz_indices)
+                        self.write_slot(slot, batch)
                         ready_queue.put(slot)
                 finally:
                     self.query_running.value = 0

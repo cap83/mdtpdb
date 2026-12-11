@@ -89,8 +89,9 @@ Known gaps that block production use:
 - ENUM/dictionary: normalize to a documented representation.
 - `LIST` with `NULL` elements: encode NULLs or return JSON text.
 - `BIT`, `TIMESTAMP_NS`: define and test exact behaviour.
-- `TIMETZ`: implement Option B (`timetz` OID `1266`) with the documented
-  row-materialization slowdown; benchmark before enabling by default.
+- `TIMETZ`: Option B is implemented for expressions/views (`timetz` OID `1266`);
+  document and address the parquet UTC-normalization limitation and benchmark
+  the double-execution cost before relying on it.
 - Add a generated compatibility matrix to documentation and CI.
 
 **Transaction contract**

@@ -239,3 +239,6 @@ def test_dbeaver_interval_type_info(live_server):
             "JOIN pg_catalog.pg_namespace n ON t.typnamespace = n.oid "
             "WHERE t.oid = 1186"
         ).fetchall() == [(True, "pg_catalog", "interval")]
+        assert conn.execute(query, (1266,)).fetchall() == [
+            (True, "pg_catalog", "timetz")
+        ]

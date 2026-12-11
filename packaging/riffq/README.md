@@ -28,6 +28,10 @@ the Arrow-to-PG cases that are unambiguously wrong:
 - `pgJDBC` `TypeInfoCache` — OID parameters are decoded and the
   `pg_type/current_schemas` lookup is routed to the host, so DBeaver can
   inspect `INTERVAL` columns.
+- `TIMETZ` — fields carrying the `mdtpdb.timetz` extension marker advertise
+  PostgreSQL `timetz` OID `1266`; the worker supplies the value as text with
+  its offset. Queries with this type may be slower because the worker wraps
+  the result to cast `TIMETZ` to text.
 
 `TIMETZ` still loses its original offset because Arrow has no timezone on
 `Time64`; `TIMESTAMP_NS` remains microsecond-limited by PostgreSQL.

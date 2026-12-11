@@ -71,6 +71,9 @@ EXACT_CASES = [
     ("blob", "'x'::BLOB", 17, b"x"),
     ("date", "DATE '2026-01-02'", 1082, datetime.date(2026, 1, 2)),
     ("time", "TIME '12:34:56.123456'", 1083, datetime.time(12, 34, 56, 123456)),
+    ("timetz", "TIMETZ '12:34:56.123456+03'", 1266,
+     datetime.time(12, 34, 56, 123456,
+                   tzinfo=datetime.timezone(datetime.timedelta(hours=3)))),
     ("timestamp_s", "TIMESTAMP_S '2026-01-02 12:34:56'", 1114,
      datetime.datetime(2026, 1, 2, 12, 34, 56)),
     ("timestamp_ms", "TIMESTAMP_MS '2026-01-02 12:34:56.123'", 1114,
@@ -109,6 +112,9 @@ def test_exact_type_matrix(live_server, name, expression, expected_oid, expected
     assert oid == expected_oid, f"{name}: OID {oid}, expected {expected_oid}"
     if name == "timestamptz":
         assert value.isoformat() == expected
+    elif name == "timetz":
+        assert value == expected
+        assert value.utcoffset() == datetime.timedelta(hours=3)
     elif name in ("struct", "map"):
         assert json.loads(value) == json.loads(expected)
     elif name == "json":
@@ -120,12 +126,6 @@ def test_exact_type_matrix(live_server, name, expression, expected_oid, expected
 def test_documented_lossy_cases(live_server):
     admin = live_server.connect_admin()
     admin.close()
-
-    # TIMETZ has no timezone in Arrow Time64: local time survives, offset does
-    # not.
-    oid, value = _oid_and_value(live_server, "TIMETZ '12:34:56.123456+03'")
-    assert oid == 1083
-    assert value == datetime.time(12, 34, 56, 123456)
 
     # BIT is binary in Arrow; it is returned as bytes, not PG bit text.
     oid, value = _oid_and_value(live_server, "'1010'::BIT")
@@ -147,3 +147,14 @@ def test_json_oid_on_direct_query(live_server):
         cursor = conn.execute("SELECT \'{\"a\": 1}\'::JSON AS v")
         assert cursor.description[0].type_code == 114
         assert cursor.fetchone()[0] == {"a": 1}
+
+
+def test_timetz_negative_offset(live_server):
+    admin = live_server.connect_admin()
+    admin.close()
+
+    with live_server.connect() as conn:
+        cursor = conn.execute("SELECT TIMETZ '12:34:56.123456-05:30' AS tz")
+        assert cursor.description[0].type_code == 1266
+        value = cursor.fetchone()[0]
+        assert value.utcoffset() == -datetime.timedelta(hours=5, minutes=30)

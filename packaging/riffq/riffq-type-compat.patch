@@ -21,7 +21,7 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
  use pgwire::api::Type;
  // use arrow_schema::extension::CanonicalExtensionType;
  
-@@ -17,6 +17,16 @@
+@@ -17,6 +17,21 @@
  //         arrow_type_to_pgwire(field.data_type())
  //     }
  // }
@@ -30,15 +30,20 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
 +/// JSON extension marker set by the MDTPDB session worker.
 +#[must_use]
 +pub fn field_to_pgwire(field: &Field) -> Type {
-+    if field.metadata().get("ARROW:extension:name").map(String::as_str) == Some("arrow.json") {
-+        return Type::JSON;
++    if let Some(marker) = field.metadata().get("ARROW:extension:name") {
++        if marker == "arrow.json" {
++            return Type::JSON;
++        }
++        if marker == "mdtpdb.timetz" {
++            return Type::TIMETZ;
++        }
 +    }
 +    arrow_type_to_pgwire(field.data_type())
 +}
  
  /// Translate an Arrow `DataType` into a pgwire `Type` (`PostgreSQL` OID).
  ///
-@@ -30,7 +40,7 @@
+@@ -30,7 +45,7 @@
  /// `PostgreSQL` integer (`UInt32` -> INT8, for example) because
  /// `PostgreSQL` has no unsigned integer types and the narrower signed type
  /// would overflow on the upper half of the Arrow range. `UInt64` has no
@@ -47,7 +52,7 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
  ///
  /// If you later add support for `PostgreSQL` domains or custom OIDs,
  /// extend this function - **never** add ad-hoc matches elsewhere.
-@@ -48,7 +58,9 @@
+@@ -48,7 +63,9 @@
          // SMALLINT
          Int8 | UInt8 | Int16 => Type::INT2,
          UInt16 | Int32 => Type::INT4,
@@ -58,7 +63,7 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
  
          /* -- floats & decimals ------------------- */
          Float16 | Float32 => Type::FLOAT4,
-@@ -119,7 +131,7 @@
+@@ -119,7 +136,7 @@
  #[cfg(test)]
  mod tests {
      use super::*;
@@ -67,7 +72,7 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
  
      /// Signed Arrow integers keep their width and unsigned ones widen to the
      /// next signed `PostgreSQL` integer, so no Arrow value can overflow the
-@@ -133,7 +145,7 @@
+@@ -133,7 +150,7 @@
          assert_eq!(arrow_type_to_pgwire(&DataType::UInt8), Type::INT2);
          assert_eq!(arrow_type_to_pgwire(&DataType::UInt16), Type::INT4);
          assert_eq!(arrow_type_to_pgwire(&DataType::UInt32), Type::INT8);
@@ -76,7 +81,7 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
      }
  
      /// Half and single precision floats both map to FLOAT4 because
-@@ -184,4 +196,16 @@
+@@ -184,4 +201,28 @@
              Type::TIMESTAMP
          );
      }
@@ -90,6 +95,18 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
 +            )]),
 +        );
 +        assert_eq!(field_to_pgwire(&field), Type::JSON);
++    }
++
++
++    #[test]
++    fn test_timetz_field_extension_maps_to_timetz() {
++        let field = Field::new("clock", DataType::Utf8, true).with_metadata(
++            std::collections::HashMap::from([(
++                "ARROW:extension:name".to_string(),
++                "mdtpdb.timetz".to_string(),
++            )]),
++        );
++        assert_eq!(field_to_pgwire(&field), Type::TIMETZ);
 +    }
 +
  }

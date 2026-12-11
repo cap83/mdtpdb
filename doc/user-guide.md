@@ -561,9 +561,10 @@ DuckDB 1.5.4 function with its restrictions
 
 In short: DuckDB types and functions are available, but permanent tables are
 read-only, file functions are blocked. With the patched riffq wheel,
-`TIME`/`INTERVAL` are returned as proper PostgreSQL types; `TIMETZ` keeps the
-local time but currently loses the original offset. [Option B](timetz-offset.md)
-plans to preserve it as PostgreSQL `timetz`; that path may slow `TIMETZ` queries.
+`TIME`/`INTERVAL` are returned as proper PostgreSQL types; `TIMETZ` uses
+PostgreSQL `timetz` and keeps the offset for expressions and views. Managed
+parquet tables normalize `TIMETZ` to UTC, and the conversion may slow `TIMETZ`
+queries; see [Option B](timetz-offset.md).
 
 ### Complex types
 

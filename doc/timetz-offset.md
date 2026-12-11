@@ -1,8 +1,10 @@
 # TIMETZ offset preservation — Option B
 
-**Status:** design note, not implemented yet.  
-**Current behaviour:** `TIMETZ` is advertised as PostgreSQL `time` (OID `1083`)
-and the original offset is lost.
+**Status:** Option B is implemented for DuckDB expressions and views.  
+**Current behaviour:** `TIMETZ` results use PostgreSQL `timetz` (OID `1266`) and
+keep the offset when DuckDB still has it. Managed parquet tables are the
+important caveat: DuckDB normalizes `TIMETZ` to UTC when writing parquet, so
+the offset in a stored table is already lost before the worker sees it.
 
 ## Why the current path cannot keep the offset
 
@@ -59,29 +61,49 @@ DuckDB TIMETZ
 
 Only columns of logical type `TIMETZ` need this path.
 
+## Parquet limitation
+
+A managed MDTPDB table stores data as parquet. DuckDB's parquet roundtrip for
+`TIMETZ` normalizes the value to UTC:
+
+```text
+source:   12:34:56.123456+03
+parquet:  12:34:56.123456+00
+```
+
+Therefore Option B can preserve the offset for:
+
+- direct expressions (`SELECT TIMETZ '...+03'`);
+- views that construct values with `TIMETZ`;
+- any DuckDB result that still carries the offset.
+
+It **cannot recover** an offset that parquet has already normalized in a stored
+table. Preserving table data requires storing the offset as text (or changing
+the parquet representation); that is a separate storage decision.
+
 ## Performance impact
 
 **This is the main tradeoff: TIMETZ queries can become slower.**
 
-- The normal path streams Arrow batches directly. Option B needs row-level
-  access or a per-row string conversion for each `TIMETZ` column.
-- Materializing the full result in the worker can increase latency and memory
-  use for large result sets.
-- The impact is limited to queries that actually return a `TIMETZ` column;
-  ordinary queries and other types stay on the existing Arrow path.
-- Wide results with several `TIMETZ` columns and/or many rows are the worst
-  case.
+- The normal path streams Arrow batches directly. For a result containing
+  `TIMETZ`, the worker first executes the query to inspect its description and
+  then re-executes a wrapped query that casts only the `TIMETZ` columns to
+  DuckDB text. This **double execution** can increase latency and resource
+  usage for expensive queries.
+- The wrapper keeps Arrow streaming for all other columns; there is no global
+  row materialization in the worker.
+- The impact is limited to read-only `SELECT`/`WITH` queries that actually
+  return a `TIMETZ` column. Queries without `TIMETZ` stay on the existing Arrow
+  path.
+- Wide results with several `TIMETZ` columns and/or expensive scans are the
+  worst case.
 - The conversion must be benchmarked at approximately 1, 1,000 and 100,000
-  rows before enabling it by default.
+  rows before enabling it by default. The current implementation is always
+  enabled for `TIMETZ` results.
 
-A possible rollout control is an opt-in setting such as:
-
-```bash
-MDTPDB_TIMETZ_OFFSET=1
-```
-
-This switch is **not implemented yet**; it is listed as a proposed safety
-valve for the implementation.
+There is currently no `MDTPDB_TIMETZ_OFFSET` switch; all `TIMETZ` results use
+Option B. If the double execution is unacceptable, an opt-in switch should be
+added before wide deployment.
 
 ## Compatibility notes
 
@@ -98,7 +120,8 @@ valve for the implementation.
 
 - `TIMETZ '12:34:56.123456+03'` returns OID `1266` and a value with `+03:00`.
 - Negative and half-hour offsets, e.g. `-05:30`, survive unchanged.
-- A table column and a direct expression both preserve the offset.
+- A direct expression and a view preserve the offset.
+- A managed parquet table is explicitly documented as UTC-normalized.
 - `DBeaver`/pgJDBC can inspect a `TIMETZ` column without a `pg_type` parser
   error.
 - The TIMETZ benchmark records latency and memory for 1 / 1,000 / 100,000

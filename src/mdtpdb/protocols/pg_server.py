@@ -1644,6 +1644,7 @@ _PG_TYPE_NAMES = {
     1114: "timestamp",
     1184: "timestamptz",
     1186: "interval",
+    1266: "timetz",
     1700: "numeric",
     2950: "uuid",
 }

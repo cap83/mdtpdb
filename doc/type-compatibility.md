@@ -35,7 +35,7 @@ Legend:
 | `BLOB` | `binary` | 17 | `bytes` | exact |
 | `DATE` | `date32` | 1082 | `date` | exact |
 | `TIME` | `time64[us]` | 1083 | `time` | exact with patched riffq |
-| `TIMETZ` | `time64[us]` | 1083 today; 1266 planned | `time` today; `timetz` planned | lossy today; Option B will preserve offset, with possible slowdown |
+| `TIMETZ` | cast to text in worker | 1266 for expressions/views; parquet tables may be UTC | `timetz` | exact for expressions/views; parquet roundtrip normalizes to UTC; possible slowdown |
 | `TIMESTAMP_S` | `timestamp[s]` | 1114 | `datetime` | exact |
 | `TIMESTAMP_MS` | `timestamp[ms]` | 1114 | `datetime` | exact |
 | `TIMESTAMP` | `timestamp[us]` | 1114 | `datetime` | exact |
@@ -56,10 +56,11 @@ Legend:
 - The `TIME`/`INTERVAL`/`UBIGINT` rows require the patched riffq wheel built
   from `packaging/riffq/riffq-type-compat.patch`. The official `riffq 0.4.1`
   wheel returns NULL for time/interval and wraps `UBIGINT`.
-- `TIMETZ` currently loses its offset because Arrow `time64` has no timezone.
-  [Option B](timetz-offset.md) will use PostgreSQL `timetz` OID `1266` and a
-  private `mdtpdb.timetz` marker. This requires materializing `TIMETZ` values,
-  so queries returning this type may be slower; benchmark before relying on it.
+- `TIMETZ` now uses PostgreSQL `timetz` OID `1266` through a private
+  `mdtpdb.timetz` marker. The worker re-executes read-only results with the
+  `TIMETZ` columns cast to text, so queries returning this type may be slower.
+  Managed parquet tables normalize `TIMETZ` to UTC before the worker sees it;
+  see [Option B](timetz-offset.md).
 - `TIMESTAMP_NS` is truncated to PostgreSQL microseconds.
 - `TIMESTAMPTZ` preserves the instant but renders it in UTC; the original
   session offset is not stored on the wire.
