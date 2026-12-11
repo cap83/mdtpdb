@@ -60,7 +60,7 @@ Legend:
   `mdtpdb.timetz` marker. The worker re-executes read-only results with the
   `TIMETZ` columns cast to text, so queries returning this type may be slower.
   New managed CTAS tables preserve it; older parquet tables may already contain
-  UTC-normalized values; see [Option B](timetz-offset.md).
+  UTC-normalized values; see [TIMETZ offset preservation](#timetz-offset-preservation).
 - `TIMESTAMP_NS` is returned as text with full nanoseconds by default. Set
   `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` to return PostgreSQL `timestamp` OID 1114,
   which truncates to microseconds for compatibility.
@@ -78,11 +78,46 @@ Legend:
   normalized by parquet.
 - `JSON` now uses PostgreSQL JSON OID 114 through the standard Arrow JSON
   extension marker. UUID uses its own OID 2950.
-- See [JSON OID performance impact](type-json-oid-performance.md).
+- See [JSON OID performance](#json-oid-performance).
 - `STRUCT` and `MAP` are JSON text by design; Flight returns the native Arrow
   value.
 - The test matrix is deliberately explicit: changing one of these behaviours
   must update both the test and this document.
+
+## TIMETZ offset preservation
+
+`TIMETZ` is returned as PostgreSQL `timetz` (OID `1266`). The worker detects the
+DuckDB logical type, materializes a string such as `12:34:56.123456+03:00`, and
+attaches the private marker `mdtpdb.timetz`; patched riffq maps it to OID 1266.
+Mapping to `timestamptz` is not an option: it normalizes the instant to UTC and
+loses the original offset.
+
+Managed CTAS tables store `TIMETZ` as text and cast it back on read, so newly
+created tables preserve the offset. Parquet normalized old tables to UTC before
+this fix; an offset already lost there cannot be recovered.
+
+Queries returning `TIMETZ` can be slower: the worker first inspects the result
+description and then re-executes a wrapped query that casts only the `TIMETZ`
+columns to text. Queries without `TIMETZ` keep the normal Arrow streaming path.
+There is no `MDTPDB_TIMETZ_OFFSET` switch; the behaviour is always enabled.
+
+## JSON OID performance
+
+Measured on 2026-12-11 with the same server and patched riffq, changing only
+`MDTPDB_JSON_OID`:
+
+| Case | Text OID, mean | JSON OID, mean | Delta |
+|---|---:|---:|---:|
+| Small JSON, 300 iterations | 16.83 ms | 17.05 ms | +1.3% |
+| Scalar `SELECT 42`, 300 iterations | 15.02 ms | 15.55 ms | +3.5% |
+| 10 JSON columns, 200 iterations | 28.67 ms | 29.76 ms | +3.8% |
+| JSON, 1000 rows, 20 iterations | 20.85 ms | 25.43 ms | +22.0% |
+
+Server-side metadata work is in the low single digits. The 1000-row difference
+is mostly client-side decoding: psycopg turns JSON OID values into Python
+`dict`, while text OID returns `str`. JSON OID remains enabled by default;
+`MDTPDB_JSON_OID=0` returns OID 25 and avoids that decoding. For large raw-JSON
+results, cast to `VARCHAR` or disable the flag.
 
 ## Running
 

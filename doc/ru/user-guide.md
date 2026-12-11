@@ -515,7 +515,7 @@ DuckDB 1.5.4 с ограничениями ([документация функц
 `TIME`/`INTERVAL` возвращаются как нормальные PostgreSQL-типы; `TIMETZ`
 использует PostgreSQL `timetz` и сохраняет offset для выражений, view и managed CTAS-таблиц.
 Старые parquet-таблицы до roundtrip-фикса могут содержать UTC; конвертация может замедлять запросы,
-см. [вариант B](timetz-offset.md).
+см. [совместимость типов](type-compatibility.md#сохранение-offset-у-timetz).
 | `UUID` | UUID OID **2950** | `string` |
 | `BIT` | `varbit` OID **1562** | `binary` |
 | `TIMESTAMP_NS` | текст с наносекундами по умолчанию; `timestamp` (lossy) при `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` | `timestamp[ns]` |

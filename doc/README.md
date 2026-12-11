@@ -8,8 +8,6 @@
 - [Architecture](arch.md)
 - [SQL reference](sql-reference.md)
 - [Type compatibility](type-compatibility.md)
-- [TIMETZ offset (Option B)](timetz-offset.md)
-- [JSON OID performance](type-json-oid-performance.md)
 - [Benchmark](benchmark.md)
 - [Deployment](deployment.md)
 - [Building from source](building-from-source.md)

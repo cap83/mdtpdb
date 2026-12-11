@@ -565,7 +565,7 @@ read-only, file functions are blocked. With the patched riffq wheel,
 PostgreSQL `timetz` and keeps the offset for expressions, views, and managed
 CTAS tables. Older parquet tables written before the roundtrip fix may still
 contain UTC-normalized values. The conversion may slow `TIMETZ` queries; see
-[Option B](timetz-offset.md).
+[type compatibility](type-compatibility.md#timetz-offset-preservation).
 
 ### Complex types
 
