@@ -520,7 +520,7 @@ DuckDB 1.5.4 с ограничениями ([документация функц
 | `LIST` / `T[]` | `text[]` (1015): элементы-строки; вложенные — JSON-строки | нативный `list` |
 | `STRUCT` | JSON-текст (`text`, 25) | нативный `struct` |
 | `MAP` | JSON-объект текстом (`text`, 25) | нативный `map` |
-| `JSON` | `text` (25), функции `json_extract`/`json_type` работают | `string` |
+| `JSON` | JSON OID **114**; psycopg декодирует в `dict` | `string` + extension metadata |
 
 ```sql
 SELECT [1, 2, 3] AS arr,

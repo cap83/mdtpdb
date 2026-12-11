@@ -108,7 +108,7 @@ queues, shared memory and the metadata service (ZMQ REQ/REP).
 | Authentication on the Flight port | **works** if the catalog has users |
 | Cancelling a running query | **works** (`mdp_cancel`, Flight action `cancel`) |
 | Suspending idle sessions | **works** (session DuckDB file) |
-| Complex types (`LIST`, `STRUCT`, `MAP`, `JSON`) | **works**: Flight — natively; PG — `text[]`/JSON text |
+| Complex types (`LIST`, `STRUCT`, `MAP`, `JSON`) | **works**: Flight — natively; PG — `text[]`, JSON text for STRUCT/MAP, JSON OID 114 for JSON |
 | Prepared statements (pgJDBC/DBeaver) | **works**; describe phase without side effects |
 | Session TTL | **none** (idle suspension exists) |
 

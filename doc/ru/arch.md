@@ -108,7 +108,7 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой *
 | Аутентификация на Flight-порту | **работает**, если в каталоге есть пользователи |
 | Отмена выполняющегося запроса | **работает** (`mdp_cancel`, Flight action `cancel`) |
 | Приостановка простаивающих сессий | **работает** (DuckDB-файл сессии) |
-| Сложные типы (`LIST`, `STRUCT`, `MAP`, `JSON`) | **работает**: Flight — нативно; PG — `text[]`/JSON-текст |
+| Сложные типы (`LIST`, `STRUCT`, `MAP`, `JSON`) | **работает**: Flight — нативно; PG — `text[]`, JSON-текст для STRUCT/MAP, JSON OID 114 для JSON |
 | Prepared statements (pgJDBC/DBeaver) | **работает**; describe-фаза без side effects |
 | TTL сессий | **нет** (приостановка по простою есть) |
 

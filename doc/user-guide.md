@@ -571,7 +571,7 @@ local time but loses the original offset.
 | `LIST` / `T[]` | `text[]` (1015): elements as strings; nested as JSON strings | native `list` |
 | `STRUCT` | JSON text (`text`, 25) | native `struct` |
 | `MAP` | JSON object as text (`text`, 25) | native `map` |
-| `JSON` | `text` (25); `json_extract`/`json_type` work | `string` |
+| `JSON` | JSON OID **114**; psycopg decodes to `dict` | `string` + extension metadata |
 
 ```sql
 SELECT [1, 2, 3] AS arr,
