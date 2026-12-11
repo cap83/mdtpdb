@@ -3,6 +3,24 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.2.7] — 2026-12-12
+
+### Fixed
+
+- `CREATE USER` and `ALTER USER` no longer return a synthetic result set.
+  `Describe` had no fields while Execute returned rows, which made pgJDBC
+  raise `Received resultset tuples, but no field structure for them` and
+  desynchronized the session. Both commands now return no result set, as in
+  PostgreSQL.
+
+### Documentation
+
+- Added an end-to-end administrator walkthrough (tables, users, table grants,
+  role membership and access checks) covered by an integration test.
+- Corrected password examples to use at least 8 characters.
+- Moved the TIMETZ offset and JSON OID performance material into type
+  compatibility and removed the separate table-of-contents entries.
+
 ## [0.2.6] — 2026-12-11
 
 ### Changed
