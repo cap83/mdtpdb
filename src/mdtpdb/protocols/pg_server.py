@@ -1043,7 +1043,9 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self.send_reader(_empty_reader(), callback)
             return
 
-        text = sql.strip().rstrip(";").strip()
+        # Leading comments are common in DBeaver scripts. Classify the
+        # statement by its first real keyword, not by "--" / "/*".
+        text = _strip_sql_comments(sql).strip().rstrip(";").strip()
         lowered = text.lower()
         first = lowered.split(None, 1)[0] if lowered else ""
 

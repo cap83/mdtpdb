@@ -155,6 +155,30 @@ def test_dbeaver_catalog_metadata_queries(live_server):
         ).fetchall() == []
 
 
+def test_dbeaver_leading_comments_are_ignored_by_describe(live_server):
+    admin = _admin(live_server)
+    db = _new_database(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        # DBeaver splits Ctrl+A scripts into statements but keeps leading
+        # comments; Describe must classify the real leading keyword.
+        assert conn.execute(
+            "-- smoke test\nSELECT 42 AS answer"
+        ).fetchone() == (42,)
+        conn.execute(
+            "-- temporary table\nCREATE TEMP TABLE commented_demo "
+            "(id INTEGER, name VARCHAR)"
+        )
+        inserted = conn.execute(
+            "-- insert rows\nINSERT INTO commented_demo VALUES (1, 'a')"
+        )
+        assert inserted.fetchall() == []
+        assert conn.execute(
+            "-- select rows\nSELECT id, name FROM commented_demo"
+        ).fetchall() == [(1, "a")]
+
+
 def test_dbeaver_plain_dml_has_no_result_set(live_server):
     admin = _admin(live_server)
     db = _new_database(admin)
