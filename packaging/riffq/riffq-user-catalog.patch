@@ -1,0 +1,134 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -2237,6 +2237,9 @@
+ struct CatalogSource {
+     /// The source every context is built over, shared by all databases.
+     source: Arc<dyn LazyCatalogSource>,
++    /// Optional live Python source, used to create a user-scoped source for
++    /// each per-user catalog context.
++    python_source: Option<Arc<PyLazyCatalogSource>>,
+ }
+ 
+ impl CatalogSource {
+@@ -2266,12 +2269,17 @@
+     /// The default schema is "public", matching `PostgreSQL`'s own default: the
+     /// router substitutes it for "$user" when probing whether a name is a user
+     /// table, and reports an unresolvable name under it.
+-    async fn build_context(&self, database: &str) -> DFResult<SessionContext> {
++    async fn build_context(&self, database: &str, user: &str) -> DFResult<SessionContext> {
++        let source: Arc<dyn LazyCatalogSource> = if let Some(python_source) = &self.python_source {
++            python_source.scoped(user)?.unwrap_or_else(|| self.source.clone())
++        } else {
++            self.source.clone()
++        };
+         let (ctx, _log) = get_base_session_context_with_lazy_catalog(
+             None,
+             database.to_string(),
+             "public".to_string(),
+-            self.source.clone(),
++            source,
+             LazyCatalogOptions::all(),
+             database.to_string(),
+         )
+@@ -2291,7 +2299,7 @@
+     catalog_source: CatalogSource,
+     /// One cell per database. The `Mutex` guards which databases have a cell;
+     /// the cell itself guards the build.
+-    contexts: Mutex<HashMap<String, Arc<OnceCell<Arc<SessionContext>>>>>,
++    contexts: Mutex<HashMap<(String, String), Arc<OnceCell<Arc<SessionContext>>>>>,
+ }
+ 
+ impl CatalogContexts {
+@@ -2312,15 +2320,18 @@
+     /// instead of each building their own copy. A build that fails leaves the
+     /// cell empty, so the next connection retries rather than inheriting a
+     /// failure that may have been transient in the host's callback.
+-    async fn base_context(&self, database: &str) -> DFResult<Arc<SessionContext>> {
++    async fn base_context(&self, database: &str, user: &str) -> DFResult<Arc<SessionContext>> {
+         let cell = {
+             let mut contexts = self.contexts.lock().unwrap();
+-            contexts.entry(database.to_string()).or_default().clone()
++            contexts
++                .entry((database.to_string(), user.to_string()))
++                .or_default()
++                .clone()
+         };
+ 
+         cell.get_or_try_init(|| async {
+             let started = std::time::Instant::now();
+-            let ctx = self.catalog_source.build_context(database).await?;
++            let ctx = self.catalog_source.build_context(database, user).await?;
+             info!(
+                 "built catalog context for database {} in {:?}",
+                 database,
+@@ -2422,7 +2433,7 @@
+         }
+ 
+         let base = catalog
+-            .base_context(&database)
++            .base_context(&database, user.as_deref().unwrap_or(""))
+             .await
+             .map_err(|e| PgWireError::ApiError(Box::new(e)))?;
+ 
+@@ -3694,6 +3705,25 @@
+     }
+ }
+ 
++impl PyLazyCatalogSource {
++    /// Ask the Python source for a user-scoped copy (`for_user`)
++    /// when it exposes that hook. Sources without it keep the global source.
++    fn scoped(&self, user: &str) -> DFResult<Option<Arc<dyn LazyCatalogSource>>> {
++        Python::attach(|py| -> DFResult<Option<Arc<dyn LazyCatalogSource>>> {
++            let obj = self.obj.bind(py);
++            if !obj.hasattr("for_user").map_err(py_to_df)? {
++                return Ok(None);
++            }
++            let scoped = obj
++                .call_method1("for_user", (user,))
++                .map_err(py_to_df)?;
++            Ok(Some(Arc::new(PyLazyCatalogSource {
++                obj: scoped.unbind(),
++            })))
++        })
++    }
++}
++
+ impl LazyCatalogSource for PyLazyCatalogSource {
+     /// The databases the Python source reports, feeding `pg_database`.
+     fn databases(&self, callback: &mut dyn FnMut(Vec<DatabaseDef>)) -> DFResult<()> {
+@@ -4308,16 +4338,27 @@
+                 registry.as_ref(),
+             )?))
+         };
+-        let source: Arc<dyn LazyCatalogSource> = match lazy_source {
+-            Some(obj) if declared_anything => Arc::new(CombinedCatalogSource::new(vec![
+-                declared()?,
+-                Arc::new(PyLazyCatalogSource { obj }),
+-            ])),
+-            Some(obj) => Arc::new(PyLazyCatalogSource { obj }),
+-            None => declared()?,
+-        };
++        let (source, python_source): (Arc<dyn LazyCatalogSource>, Option<Arc<PyLazyCatalogSource>>) =
++            match lazy_source {
++                Some(obj) if declared_anything => {
++                    let python = Arc::new(PyLazyCatalogSource { obj });
++                    (
++                        Arc::new(CombinedCatalogSource::new(vec![
++                            declared()?,
++                            python.clone(),
++                        ])),
++                        Some(python),
++                    )
++                }
++                Some(obj) => {
++                    let python = Arc::new(PyLazyCatalogSource { obj });
++                    (python.clone(), Some(python))
++                }
++                None => (declared()?, None),
++            };
+         Ok(Some(Arc::new(CatalogContexts::new(CatalogSource {
+             source,
++            python_source,
+         }))))
+     }
+ }

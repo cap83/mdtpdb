@@ -42,7 +42,7 @@ from mdtpdb.core.pg_settings import settings_query
 from mdtpdb.core.resources import ResourceLimitError, parse_resource_setting
 from mdtpdb.catalog.lock import metadata_actor
 from mdtpdb.core.sessions_view import is_system_query
-from mdtpdb.sql.rewrite import RewriteError
+from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
 from mdtpdb.core.logger import log
 from mdtpdb.protocols.flight_client import MdtpFlightClient
 from mdtpdb.protocols.pg_tls import PgTlsProxy
@@ -1983,10 +1983,32 @@ def _view_column_rows(
 
 
 class _PgCatalogSource:
-    """Live metadata source for the riffq pg_catalog/information_schema."""
+    """Live metadata source for the riffq pg_catalog/information_schema.
 
-    def __init__(self, server) -> None:
+    One instance is created per user by riffq's per-connection catalog context.
+    Without a user the source remains the bootstrap/open variant.
+    """
+
+    def __init__(self, server, user: str | None = None) -> None:
         self.server = server
+        self.user = user
+
+    def for_user(self, user: str) -> "_PgCatalogSource":
+        return _PgCatalogSource(self.server, user)
+
+    def _allowed(self, metadata, database, schema, relation) -> bool:
+        if not self.user:
+            return True
+        try:
+            PermissionChecker(metadata, self.user).check(
+                ("SELECT", "INSERT", "CREATE", "DELETE", "ALL"),
+                database,
+                schema,
+                relation,
+            )
+        except RewriteError:
+            return False
+        return True
 
     def databases(self, callback) -> None:
         metadata = self.server.snapshot()
@@ -2012,6 +2034,21 @@ class _PgCatalogSource:
         db = _find(metadata.databases, database) if metadata else None
         schema_obj = _find(db.schemas, schema) if db else None
 
+        tables = [
+            table
+            for table in (schema_obj.tables.values() if schema_obj else [])
+            if db is not None
+            and schema_obj is not None
+            and self._allowed(metadata, db, schema_obj, table)
+        ]
+        views = [
+            view
+            for view in (schema_obj.views.values() if schema_obj else [])
+            if db is not None
+            and schema_obj is not None
+            and self._allowed(metadata, db, schema_obj, view)
+        ]
+
         rows = [
             {
                 "oid": table.oid,
@@ -2020,7 +2057,7 @@ class _PgCatalogSource:
                 "kind": "table",
                 "has_index": False,
             }
-            for table in (schema_obj.tables.values() if schema_obj else [])
+            for table in tables
         ]
 
         rows.extend(
@@ -2031,7 +2068,7 @@ class _PgCatalogSource:
                 "kind": "view",
                 "has_index": False,
             }
-            for view in (schema_obj.views.values() if schema_obj else [])
+            for view in views
         )
 
         callback(rows)
@@ -2042,6 +2079,15 @@ class _PgCatalogSource:
         schema_obj = _find(db.schemas, schema) if db else None
         table = _find(schema_obj.tables, relation) if schema_obj else None
         view = _find(schema_obj.views, relation) if schema_obj else None
+
+        if table is not None and not self._allowed(
+            metadata, db, schema_obj, table
+        ):
+            table = None
+        if view is not None and not self._allowed(
+            metadata, db, schema_obj, view
+        ):
+            view = None
 
         if table is not None:
             columns = [

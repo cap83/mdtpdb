@@ -193,7 +193,8 @@ df -h /var/lib/docker/volumes/mdtpdb-data/_data
 
 Privileges: `SELECT`, `INSERT`, `CREATE`, `DELETE`, `CONNECT`, `ALL`.
 Objects: table, schema, database. A grant on a database/schema covers nested
-objects.
+objects. The same checks filter the catalog views: DBeaver/psql see only the
+tables and columns the connected user is allowed to access.
 
 ```sql
 GRANT SELECT ON TABLE demo.public.sales TO alice;

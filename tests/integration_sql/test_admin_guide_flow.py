@@ -102,6 +102,11 @@ def test_admin_guide_walkthrough(live_server):
     with _connect_user(
         live_server, database, alice, initial, alice_password
     ) as conn:
+        visible = conn.execute(
+            "SELECT relname FROM pg_catalog.pg_class "
+            "WHERE relname IN ('orders', 'customers', 'reports') ORDER BY 1"
+        ).fetchall()
+        assert visible == [("orders",), ("reports",)]
         assert conn.execute("SELECT id FROM public.orders ORDER BY id").fetchall() == [
             (1,),
             (2,),
@@ -115,6 +120,11 @@ def test_admin_guide_walkthrough(live_server):
     with _connect_user(
         live_server, database, bob, initial, bob_password
     ) as conn:
+        visible = conn.execute(
+            "SELECT relname FROM pg_catalog.pg_class "
+            "WHERE relname IN ('orders', 'customers', 'reports') ORDER BY 1"
+        ).fetchall()
+        assert visible == [("customers",), ("reports",)]
         assert conn.execute("SELECT id FROM public.customers ORDER BY id").fetchall() == [
             (1,),
             (2,),

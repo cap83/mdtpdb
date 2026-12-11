@@ -18,11 +18,13 @@ ENV PATH="/root/.cargo/bin:${PATH}"
 # provides an equivalent hook.
 COPY packaging/riffq/riffq-passthrough.patch /tmp/riffq-passthrough.patch
 COPY packaging/riffq/riffq-type-compat.patch /tmp/riffq-type-compat.patch
+COPY packaging/riffq/riffq-user-catalog.patch /tmp/riffq-user-catalog.patch
 RUN pip download riffq==0.4.1 --no-deps --no-binary=:all: -d /src \
  && tar -xzf /src/riffq-0.4.1.tar.gz -C /src \
  && cd /src/riffq-0.4.1 \
  && patch -p1 < /tmp/riffq-passthrough.patch \
  && patch -p1 < /tmp/riffq-type-compat.patch \
+ && patch -p1 < /tmp/riffq-user-catalog.patch \
  && pip wheel . --no-deps -w /wheels
 
 

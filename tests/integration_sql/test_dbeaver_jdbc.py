@@ -216,6 +216,9 @@ def test_dbeaver_catalog_as_limited_user(live_server):
             "CREATE TABLE public.limited_visible AS SELECT 1 AS id"
         )
         db_admin.execute(
+            "CREATE TABLE public.limited_hidden AS SELECT 1 AS secret"
+        )
+        db_admin.execute(
             f"GRANT SELECT ON public.limited_visible TO {username}"
         )
 
@@ -242,6 +245,25 @@ def test_dbeaver_catalog_as_limited_user(live_server):
             "SELECT count(*) FROM pg_catalog.pg_class "
             "WHERE relname = 'limited_visible'"
         ).fetchone()[0] == 1
+        assert conn.execute(
+            "SELECT count(*) FROM pg_catalog.pg_class "
+            "WHERE relname = 'limited_hidden'"
+        ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_name = 'limited_hidden'"
+        ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT count(*) FROM pg_catalog.pg_attribute "
+            "WHERE attrelid = ("
+            "SELECT oid FROM pg_catalog.pg_class "
+            "WHERE relname = 'limited_hidden'"
+            ")"
+        ).fetchone()[0] == 0
+        assert conn.execute(
+            "SELECT count(*) FROM information_schema.columns "
+            "WHERE table_name = 'limited_hidden'"
+        ).fetchone()[0] == 0
         assert conn.execute(
             "SELECT oid, relname FROM pg_catalog.pg_does_not_exist"
         ).fetchall() == []
