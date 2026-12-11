@@ -130,6 +130,11 @@ def test_dbeaver_catalog_metadata_queries(live_server):
         ).fetchall()
         assert reset == [("public",)]
 
+        # Unknown catalog relations must not leak a host-level error.
+        assert conn.execute(
+            "SELECT oid, relname FROM pg_catalog.pg_does_not_exist"
+        ).fetchall() == []
+
 
 def test_dbeaver_extended_protocol_and_column_metadata(live_server):
     admin = _admin(live_server)

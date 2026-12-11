@@ -3,6 +3,22 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.2.3] — 2026-12-11
+
+### Fixed
+
+- Catalog-only queries now fall back to a typed empty result when a relation
+  is unknown or a catalog provider cannot answer, instead of surfacing an
+  opaque JDBC error.
+- `pg_settings` queries are executed against a real in-memory settings table,
+  so filters, projections and aggregates work beyond the single
+  `search_path` regex.
+
+### Tests
+
+- Added a contract test covering all 58 `pg_catalog` and 15
+  `information_schema` relations used by DBeaver/psql/JDBC metadata code.
+
 ## [0.2.2] — 2026-12-11
 
 ### Fixed

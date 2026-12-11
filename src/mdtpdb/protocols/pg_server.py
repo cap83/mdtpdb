@@ -38,6 +38,7 @@ from mdtpdb.catalog.service import CatalogError
 from mdtpdb.core.arrow_align import aligned_reader
 from mdtpdb.core.password_policy import before_password_change_allowed
 from mdtpdb.core.pg_types import normalize_for_pg
+from mdtpdb.core.pg_settings import settings_query
 from mdtpdb.core.resources import ResourceLimitError, parse_resource_setting
 from mdtpdb.catalog.lock import metadata_actor
 from mdtpdb.core.sessions_view import is_system_query
@@ -143,6 +144,110 @@ def _strip_sql_comments(sql: str) -> str:
 def _is_comment_only(sql: str) -> bool:
     """True for a statement that contains nothing but SQL comments."""
     return not _strip_sql_comments(sql).strip()
+
+
+_CATALOG_SCHEMAS = frozenset({"pg_catalog", "information_schema"})
+# Relations exposed by DataFusion/MDTPDB. Unknown catalog names get an empty
+# typed stub instead of a host-level "relation does not exist" error.
+_KNOWN_CATALOG_RELATIONS = frozenset(
+    {
+        "pg_aggregate", "pg_am", "pg_amop", "pg_amproc", "pg_attrdef",
+        "pg_attribute", "pg_authid", "pg_auth_members", "pg_cast",
+        "pg_class", "pg_collation", "pg_constraint", "pg_conversion",
+        "pg_database", "pg_default_acl", "pg_depend", "pg_description",
+        "pg_enum", "pg_extension", "pg_foreign_data_wrapper",
+        "pg_foreign_server", "pg_foreign_table", "pg_index", "pg_indexes",
+        "pg_inherits", "pg_init_privs", "pg_language", "pg_locks",
+        "pg_matviews", "pg_namespace", "pg_opclass", "pg_operator",
+        "pg_opfamily", "pg_partitioned_table", "pg_policy", "pg_proc",
+        "pg_publication", "pg_range", "pg_rewrite", "pg_roles", "pg_rules",
+        "pg_sequence", "pg_settings", "pg_shadow", "pg_shdescription",
+        "pg_stat_activity", "pg_stat_all_tables", "pg_stat_database",
+        "pg_tablespace", "pg_transform", "pg_trigger", "pg_ts_config",
+        "pg_ts_dict", "pg_ts_parser", "pg_ts_template", "pg_type",
+        "pg_user", "pg_views", "schemata", "tables", "columns", "views",
+        "routines", "parameters", "sequences", "table_constraints",
+        "key_column_usage", "referential_constraints", "check_constraints",
+        "triggers", "element_types", "domains", "udt_privileges",
+    }
+)
+_CATALOG_INT_COLUMNS = frozenset(
+    {
+        "oid", "relid", "attrelid", "attnum", "relnamespace", "reltype",
+        "relowner", "nspowner", "datdba", "typid", "typrelid", "typnamespace",
+        "typowner", "conrelid", "confrelid", "indrelid", "indexrelid",
+        "objoid", "classoid", "objsubid", "count", "n", "rows", "size",
+        "size_bytes", "number", "position",
+    }
+)
+_CATALOG_BOOL_COLUMNS = frozenset(
+    {
+        "isnull", "notnull", "is_visible", "is_identity", "is_generated",
+        "is_nullable", "is_insertable_into", "is_typed", "is_updatable",
+        "is_foreign", "is_partition", "is_shared", "is_temp", "is_temporary",
+    }
+)
+
+
+def _catalog_only_expression(sql: str):
+    """Parse a SELECT that references only pg_catalog/information_schema."""
+    try:
+        expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
+    except Exception:
+        return None
+    if not isinstance(expression, exp.Select):
+        return None
+    tables = list(expression.find_all(exp.Table))
+    if not tables:
+        return None
+    for table in tables:
+        database = table.args.get("db")
+        database = (database.name if database is not None else "").lower()
+        if database not in _CATALOG_SCHEMAS:
+            return None
+    return expression
+
+
+def catalog_fallback_table(sql: str) -> pa.Table | None:
+    """Return an empty, typed result for an unsupported catalog query.
+
+    This is the last line of defence for DBeaver/JDBC metadata queries: a
+    missing or unsupported catalog relation should not surface as an opaque
+    driver error. The projection names are kept so prepared statements still
+    receive a valid row description.
+    """
+    expression = _catalog_only_expression(sql)
+    if expression is None:
+        return None
+    fields = []
+    for projection in expression.expressions:
+        if isinstance(projection, exp.Star):
+            return None
+        name = projection.alias_or_name
+        if not name:
+            return None
+        lowered = name.lower()
+        if lowered in _CATALOG_INT_COLUMNS:
+            fields.append((name, pa.int64()))
+        elif lowered in _CATALOG_BOOL_COLUMNS:
+            fields.append((name, pa.bool_()))
+        else:
+            fields.append((name, pa.string()))
+    if not fields:
+        return None
+    arrays = [pa.array([], type=typ) for _, typ in fields]
+    return pa.table(arrays, names=[name for name, _ in fields])
+
+
+def unknown_catalog_relation(sql: str) -> bool:
+    """True when a catalog-only query references a relation we do not expose."""
+    expression = _catalog_only_expression(sql)
+    if expression is None:
+        return False
+    for table in expression.find_all(exp.Table):
+        if (table.name or "").lower() not in _KNOWN_CATALOG_RELATIONS:
+            return True
+    return False
 
 
 # Before the first password change, DBeaver must be able to finish its
@@ -438,26 +543,6 @@ def _show_setting(sql: str):
     return _SHOW_VALUES.get(name)
 
 
-_SETTINGS_LOOKUP = re.compile(
-    r"^\s*select\s+(?P<column>reset_val|setting)\s+"
-    r"from\s+(?:pg_catalog\.)?pg_settings\s+"
-    r"where\s+name\s*=\s*'(?P<name>[^']+)'\s*;?\s*$",
-    re.IGNORECASE,
-)
-
-
-def _settings_lookup(sql: str):
-    """DBeaver reads a few values from pg_settings after connecting."""
-    match = _SETTINGS_LOOKUP.match(_strip_sql_comments(sql))
-    if match is None:
-        return None
-    name = " ".join(match.group("name").lower().split())
-    value = _SHOW_VALUES.get(name)
-    if value is None:
-        return None
-    return match.group("column"), value[1]
-
-
 def _is_transaction_control(sql: str) -> bool:
     statement = sql.strip().lower().rstrip(";")
     return any(
@@ -681,6 +766,20 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self.send_reader(_empty_reader(), callback)
             return
 
+        settings = settings_query(sql)
+        if settings is not None:
+            if kwargs.get("do_describe"):
+                settings = settings.slice(0, 0)
+            self.send_reader(self._arrow_reader(settings), callback)
+            return
+
+        if unknown_catalog_relation(sql):
+            stub = catalog_fallback_table(sql)
+            if stub is not None:
+                log.info("pg: unknown catalog relation stub")
+                self.send_reader(self._arrow_reader(stub), callback)
+                return
+
         # Prepared statements call the handler twice: first to describe the
         # result (do_describe=True), then to execute. The describe phase must
         # not run DDL/DML or other side-effecting statements.
@@ -763,15 +862,6 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self.send_reader(self._arrow_reader(table), callback)
             return
 
-        settings_lookup = _settings_lookup(sql)
-        if settings_lookup is not None:
-            column, value = settings_lookup
-            self.send_reader(
-                self._arrow_reader(pa.table({column: [value]})),
-                callback,
-            )
-            return
-
         show_setting = _show_setting(sql)
         if show_setting is not None:
             column, value = show_setting
@@ -846,6 +936,11 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         try:
             reader = self._reader(sql)
         except Exception as exc:
+            fallback = catalog_fallback_table(sql)
+            if fallback is not None:
+                log.info("pg: catalog fallback: %s", exc)
+                self.send_reader(self._arrow_reader(fallback), callback)
+                return
             log.info("pg: query failed: %s", exc)
             self.server.record_error()
             # riffq accepts an error only through the callback with is_error=True;
@@ -990,6 +1085,11 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                 self.send_reader(_empty_reader(), callback)
                 return
         except Exception as exc:
+            fallback = catalog_fallback_table(sql)
+            if fallback is not None:
+                log.info("pg: catalog fallback (describe): %s", exc)
+                self.send_reader(self._arrow_reader(fallback), callback)
+                return
             log.info("pg: describe failed: %s", exc)
             self.server.record_error()
             code, message = _split_sqlstate(_first_line(exc))
