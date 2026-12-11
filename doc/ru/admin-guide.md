@@ -149,7 +149,7 @@ SELECT * FROM mdp.default_privileges WHERE grantee_type = 'role';
 ### Пример: аналитики только для чтения
 
 ```sql
-CREATE USER alice WITH PASSWORD 'initial';
+CREATE USER alice WITH PASSWORD 'initial1';
 -- при первом входе alice меняет пароль:
 -- ALTER USER current_user WITH PASSWORD 'new-password';
 
@@ -161,6 +161,65 @@ GRANT SELECT ON TABLE demo.public.sales TO analysts;
 ```
 
 Готовый SQL-пример: [`examples/roles.sql`](../../examples/roles.sql).
+
+### Сквозной пример
+
+Это кратчайший полный сценарий администратора; он покрыт тестом
+[`tests/integration_sql/test_admin_guide_flow.py`](../../tests/integration_sql/test_admin_guide_flow.py).
+Пароль должен содержать не менее 8 символов.
+
+```sql
+-- Под bootstrap-администратором.
+CREATE DATABASE demo;
+```
+
+Подключитесь к `demo`, затем:
+
+```sql
+-- Две обычные таблицы и одна общая.
+CREATE TABLE public.orders AS
+SELECT * FROM (VALUES (1, 10.50), (2, 20.00)) AS t(id, amount);
+
+CREATE TABLE public.customers AS
+SELECT * FROM (VALUES (1, 'Alice'), (2, 'Bob')) AS t(id, name);
+
+CREATE TABLE public.reports AS
+SELECT * FROM (VALUES (1, 30.50)) AS t(id, total);
+
+-- Обычные пользователи; прав пока нет.
+CREATE USER alice WITH PASSWORD 'initial1';
+CREATE USER bob WITH PASSWORD 'initial1';
+
+-- Личные SELECT-гранты.
+GRANT SELECT ON TABLE public.orders TO alice;
+GRANT SELECT ON TABLE public.customers TO bob;
+
+-- Non-login роль с общим грантом.
+CREATE ROLE analysts;
+GRANT analysts TO alice;
+GRANT analysts TO bob;
+GRANT SELECT ON TABLE public.reports TO analysts;
+```
+
+Каждый новый пользователь меняет свой пароль при первом входе:
+
+```sql
+ALTER USER current_user WITH PASSWORD 'AlicePass2!';
+```
+
+Ожидаемый доступ:
+
+- `alice`: `orders` и `reports`; `customers` возвращает `42501`;
+- `bob`: `customers` и `reports`; `orders` возвращает `42501`.
+
+Чтобы забрать общий доступ у Alice:
+
+```sql
+REVOKE analysts FROM alice;
+```
+
+После этого новая сессия Alice не сможет читать `reports`.
+
 
 ## Ресурсы и сессии
 
@@ -321,7 +380,7 @@ psql "postgresql://admin:secret@127.0.0.1:55432/demo?sslmode=disable" \
 ## Ограничения
 
 - один сервер и один каталог, без горизонтального масштабирования;
-- пользователи только через bootstrap/env;
+- роли non-login; вложенное членство ролей и `SET ROLE` не поддерживаются;
 - S3 — только read-only external tables;
 - на Windows нет disk/network метрик;
 - нет statement timeout;

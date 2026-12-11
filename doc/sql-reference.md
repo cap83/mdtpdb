@@ -24,7 +24,7 @@ below.
 | `DROP TABLE [IF EXISTS] <name>` | `DROP TABLE sales.copy;` | Requires `DELETE` on the table |
 | `DROP VIEW [IF EXISTS] <name>` | `DROP VIEW sales.big;` | Requires `DELETE` on the view |
 | `SHOW DATABASES` / `SHOW SCHEMAS` / `SHOW TABLES` | `SHOW TABLES;` | Catalog listing |
-| `CREATE USER <name> WITH PASSWORD '<password>' [SUPERUSER]` | `CREATE USER alice WITH PASSWORD 'initial';` | Superuser; new users change the password on first login |
+| `CREATE USER <name> WITH PASSWORD '<password>' [SUPERUSER]` | `CREATE USER alice WITH PASSWORD 'initial1';` | Superuser; new users change the password on first login |
 | `ALTER USER current_user WITH PASSWORD '<password>'` | `ALTER USER current_user WITH PASSWORD 'new';` | Self-service password change; a superuser may target another user |
 
 `CREATE DATABASE` creates the catalog entry and the data folder. `CREATE

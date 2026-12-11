@@ -1536,23 +1536,16 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                         "permission denied: CREATE USER requires a superuser",
                         "42501",
                     )
-                result = self.server.create_user(
+                self.server.create_user(
                     command["name"],
                     command["password"],
                     is_superuser=command["superuser"],
-                )
-                table = pa.table(
-                    {
-                        "user": [result["user"]],
-                        "created": [result["created"]],
-                        "must_change_password": [result["must_change_password"]],
-                    }
                 )
             else:
                 target = command["name"]
                 if target.lower() in ("current_user", "self"):
                     target = self.user or ""
-                result = self.server.change_password(
+                self.server.change_password(
                     target,
                     command["password"],
                     self.user,
@@ -1561,12 +1554,6 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                     # The connection may not have opened a Flight session yet
                     # (first-login password change); use the new password next.
                     self.password = command["password"]
-                table = pa.table(
-                    {
-                        "user": [result["user"]],
-                        "password_changed": [result["password_changed"]],
-                    }
-                )
         except LookupError as exc:
             self.server.record_error()
             callback(("ERROR", "42704", str(exc)), is_error=True)
@@ -1585,7 +1572,10 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             callback(("ERROR", "XX000", str(exc)), is_error=True)
             return
 
-        self.send_reader(self._arrow_reader(table), callback)
+        # CREATE USER / ALTER USER have no result set in PostgreSQL. Never
+        # send a synthetic row table after an empty Describe: pgJDBC would
+        # fail with "resultset tuples, but no field structure".
+        self.send_reader(_empty_reader(), callback)
 
     def _handle_viewdef(self, call, callback) -> None:
         """Answer pg_get_viewdef(oid|name[, pretty]) from the live catalog."""

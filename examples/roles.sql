@@ -4,7 +4,7 @@
 CREATE ROLE analysts;
 CREATE ROLE auditors;
 
-CREATE USER alice WITH PASSWORD 'initial';
+CREATE USER alice WITH PASSWORD 'initial1';
 -- alice must change the password on first login:
 -- ALTER USER current_user WITH PASSWORD 'new-password';
 

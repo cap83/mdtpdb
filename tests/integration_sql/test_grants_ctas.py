@@ -63,6 +63,26 @@ def test_ctas_requires_create_on_schema(live_server):
         conn.execute("DROP TABLE public.ctas_allowed")
 
 
+def test_create_user_has_no_result_set(live_server):
+    admin = live_server.connect_admin()
+    user = "created_user_" + uuid.uuid4().hex[:8]
+    result = admin.execute(
+        f"CREATE USER {user} WITH PASSWORD 'initial1'"
+    )
+    assert result.description in (None, [])
+    assert result.fetchall() == []
+    admin.close()
+
+
+def test_create_user_rejects_short_password(live_server):
+    admin = live_server.connect_admin()
+    user = "short_user_" + uuid.uuid4().hex[:8]
+    with pytest.raises(psycopg.Error) as exc:
+        admin.execute(f"CREATE USER {user} WITH PASSWORD 'initial'")
+    assert exc.value.sqlstate == "22023"
+    admin.close()
+
+
 def test_table_select_requires_table_grant(live_server):
     admin = live_server.connect_admin()
     db = _new_database(admin)

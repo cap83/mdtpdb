@@ -277,7 +277,7 @@ SELECT * FROM mdp.default_privileges WHERE grantee_type = 'role';
 #### Example: read-only analysts
 
 ```sql
-CREATE USER alice WITH PASSWORD 'initial';
+CREATE USER alice WITH PASSWORD 'initial1';
 -- alice changes her password on first login:
 -- ALTER USER current_user WITH PASSWORD 'new-password';
 
@@ -290,6 +290,65 @@ GRANT SELECT ON TABLE demo.public.sales TO analysts;
 
 The runnable SQL example is in
 [`examples/roles.sql`](../examples/roles.sql).
+
+#### End-to-end walkthrough
+
+The following is the shortest complete administrator flow and is covered by
+[`tests/integration_sql/test_admin_guide_flow.py`](../tests/integration_sql/test_admin_guide_flow.py).
+Passwords must contain at least 8 characters.
+
+```sql
+-- As the bootstrap administrator.
+CREATE DATABASE demo;
+```
+
+Connect to `demo`, then:
+
+```sql
+-- Two ordinary tables and one shared table.
+CREATE TABLE public.orders AS
+SELECT * FROM (VALUES (1, 10.50), (2, 20.00)) AS t(id, amount);
+
+CREATE TABLE public.customers AS
+SELECT * FROM (VALUES (1, 'Alice'), (2, 'Bob')) AS t(id, name);
+
+CREATE TABLE public.reports AS
+SELECT * FROM (VALUES (1, 30.50)) AS t(id, total);
+
+-- Ordinary users; they have no grants yet.
+CREATE USER alice WITH PASSWORD 'initial1';
+CREATE USER bob WITH PASSWORD 'initial1';
+
+-- Per-user SELECT grants.
+GRANT SELECT ON TABLE public.orders TO alice;
+GRANT SELECT ON TABLE public.customers TO bob;
+
+-- A non-login role with a shared grant.
+CREATE ROLE analysts;
+GRANT analysts TO alice;
+GRANT analysts TO bob;
+GRANT SELECT ON TABLE public.reports TO analysts;
+```
+
+Each new user changes their own password on first login:
+
+```sql
+ALTER USER current_user WITH PASSWORD 'AlicePass2!';
+```
+
+Expected access:
+
+- `alice`: `orders` and `reports`; `customers` returns `42501`;
+- `bob`: `customers` and `reports`; `orders` returns `42501`.
+
+To remove the shared access from Alice:
+
+```sql
+REVOKE analysts FROM alice;
+```
+
+Then a new Alice session can no longer read `reports`.
+
 
 Default privileges for future objects:
 
@@ -596,7 +655,7 @@ psql "postgresql://admin:secret@127.0.0.1:55432/demo?sslmode=disable" \
 ## 13. Current limitations
 
 - one server process, one catalog file — no horizontal scale-out;
-- users: only bootstrap/env, no SQL `CREATE USER`/`CREATE ROLE` yet;
+- roles are non-login only; nested role membership and `SET ROLE` are not supported;
 - managed S3 ingest is not implemented; S3 is read-only external tables;
 - Windows host metrics do not include disk/network rates;
 - no per-query statement timeout;
