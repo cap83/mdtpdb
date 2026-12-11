@@ -413,6 +413,7 @@ _SHOW_SETTING = re.compile(
 
 _SHOW_VALUES = {
     "standard_conforming_strings": ("standard_conforming_strings", "on"),
+    "search_path": ("search_path", "public"),
     "server_version": ("server_version", "15.0"),
     "server_version_num": ("server_version_num", "150000"),
     "client_encoding": ("client_encoding", "UTF8"),
@@ -435,6 +436,26 @@ def _show_setting(sql: str):
         return None
     name = " ".join(match.group("name").lower().split())
     return _SHOW_VALUES.get(name)
+
+
+_SETTINGS_LOOKUP = re.compile(
+    r"^\s*select\s+(?P<column>reset_val|setting)\s+"
+    r"from\s+(?:pg_catalog\.)?pg_settings\s+"
+    r"where\s+name\s*=\s*'(?P<name>[^']+)'\s*;?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _settings_lookup(sql: str):
+    """DBeaver reads a few values from pg_settings after connecting."""
+    match = _SETTINGS_LOOKUP.match(_strip_sql_comments(sql))
+    if match is None:
+        return None
+    name = " ".join(match.group("name").lower().split())
+    value = _SHOW_VALUES.get(name)
+    if value is None:
+        return None
+    return match.group("column"), value[1]
 
 
 def _is_transaction_control(sql: str) -> bool:
@@ -740,6 +761,15 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         if _CURRENT_SCHEMA.match(sql):
             table = pa.table({"current_schema": ["public"]})
             self.send_reader(self._arrow_reader(table), callback)
+            return
+
+        settings_lookup = _settings_lookup(sql)
+        if settings_lookup is not None:
+            column, value = settings_lookup
+            self.send_reader(
+                self._arrow_reader(pa.table({column: [value]})),
+                callback,
+            )
             return
 
         show_setting = _show_setting(sql)

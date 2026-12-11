@@ -123,6 +123,13 @@ def test_dbeaver_catalog_metadata_queries(live_server):
         ).fetchall()
         assert settings
 
+        # DBeaver issues this unqualified lookup during connect. It must not
+        # fall through to the host as public.pg_settings.
+        reset = conn.execute(
+            "SELECT reset_val FROM pg_settings WHERE name = 'search_path'"
+        ).fetchall()
+        assert reset == [("public",)]
+
 
 def test_dbeaver_extended_protocol_and_column_metadata(live_server):
     admin = _admin(live_server)
