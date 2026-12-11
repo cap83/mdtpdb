@@ -1,0 +1,92 @@
+"""Grant coverage for catalog CTAS and table reads.
+
+The bootstrap admin is a superuser only when MDTPDB_SUPERUSER=1. A named
+non-superuser is deny-by-default, even for the public schema.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+
+psycopg = pytest.importorskip("psycopg")
+
+from live_server import LiveServer
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(scope="module")
+def live_server():
+    server = LiveServer(max_sessions=4)
+    try:
+        server.start()
+        server.connect_admin().close()
+        yield server
+    finally:
+        server.close()
+
+
+def _new_database(admin) -> str:
+    name = "grants_" + uuid.uuid4().hex[:10]
+    admin.execute(f"CREATE DATABASE {name}")
+    return name
+
+
+def test_ctas_requires_create_on_schema(live_server):
+    admin = live_server.connect_admin()
+    db = _new_database(admin)
+    user = "ctas_user_" + uuid.uuid4().hex[:8]
+    password = "Testpass2!"
+    admin.execute(f"CREATE USER {user} WITH PASSWORD '{password}'")
+    admin.close()
+
+    with live_server.connect(database=db, user=user, password=password) as conn:
+        # Registering the first-login password is allowed before data access.
+        conn.execute(f"ALTER USER current_user WITH PASSWORD '{password}'")
+        with pytest.raises(psycopg.Error) as exc:
+            conn.execute("CREATE TABLE public.ctas_denied AS SELECT 1 AS id")
+        assert exc.value.sqlstate == "42501"
+
+    with live_server.connect(database=db) as db_admin:
+        db_admin.execute(
+            f"GRANT CREATE ON SCHEMA public TO {user}"
+        )
+
+    with live_server.connect(database=db, user=user, password=password) as conn:
+        conn.execute("CREATE TABLE public.ctas_allowed AS SELECT 1 AS id")
+        assert conn.execute(
+            "SELECT id FROM public.ctas_allowed"
+        ).fetchall() == [(1,)]
+        conn.execute("DROP TABLE public.ctas_allowed")
+
+
+def test_table_select_requires_table_grant(live_server):
+    admin = live_server.connect_admin()
+    db = _new_database(admin)
+    user = "select_user_" + uuid.uuid4().hex[:8]
+    password = "Testpass2!"
+    admin.execute(f"CREATE USER {user} WITH PASSWORD '{password}'")
+    admin.close()
+
+    with live_server.connect(database=db) as db_admin:
+        db_admin.execute(
+            "CREATE TABLE public.select_granted AS SELECT 7 AS id"
+        )
+
+    with live_server.connect(database=db, user=user, password=password) as conn:
+        conn.execute(f"ALTER USER current_user WITH PASSWORD '{password}'")
+        with pytest.raises(psycopg.Error) as exc:
+            conn.execute("SELECT * FROM public.select_granted")
+        assert exc.value.sqlstate == "42501"
+
+    with live_server.connect(database=db) as db_admin:
+        db_admin.execute(
+            f"GRANT SELECT ON public.select_granted TO {user}"
+        )
+
+    with live_server.connect(database=db, user=user, password=password) as conn:
+        assert conn.execute(
+            "SELECT id FROM public.select_granted"
+        ).fetchall() == [(7,)]

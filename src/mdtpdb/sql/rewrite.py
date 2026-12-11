@@ -187,6 +187,7 @@ class PermissionChecker:
         self.superuser = False
         self.grants: list[GrantMetadata] = []
         self.user = None
+        self.owner_oids: set[int] = set()
 
         if not user:
             return
@@ -204,6 +205,8 @@ class PermissionChecker:
         if self.user is None:
             return
 
+        self.owner_oids = {self.user.oid}
+
         if self.user.is_superuser:
             self.superuser = True
             return
@@ -218,6 +221,7 @@ class PermissionChecker:
             if member.user_id == self.user.id
         }
         role_oids = {role.oid for role in roles if role.id in role_ids}
+        self.owner_oids |= role_oids
         subjects = {self.user.oid} | role_oids
 
         self.grants = [
@@ -240,6 +244,13 @@ class PermissionChecker:
             objects.add(schema.oid)
         if table is not None:
             objects.add(getattr(table, "oid", -1))
+
+        # PostgreSQL owners have all privileges on their objects. The owner
+        # must be checked explicitly: a non-superuser who was granted CREATE
+        # on a schema owns the table they create and can read it back.
+        for obj in (database, schema, table):
+            if obj is not None and getattr(obj, "owner_oid", 0) in self.owner_oids:
+                return
 
         for grant in self.grants:
             if (

@@ -279,8 +279,13 @@ class CatalogService:
         if not location.is_dir():
             raise CatalogError(f"not a directory: {location}")
 
+        owner = self._user(user)
         db = md.add_database(
-            DatabaseMetadata(name=command.name, location=str(location))
+            DatabaseMetadata(
+                name=command.name,
+                location=str(location),
+                owner_oid=owner.oid if owner is not None else 0,
+            )
         )
         db.add_schema(SchemaMetadata(database_id=0, name=self.default_schema))
 
@@ -303,7 +308,12 @@ class CatalogService:
                 f"schema '{command.name}' already exists in database '{db.name}'"
             )
 
-        schema = SchemaMetadata(database_id=db.id, name=command.name)
+        owner = self._user(user)
+        schema = SchemaMetadata(
+            database_id=db.id,
+            name=command.name,
+            owner_oid=owner.oid if owner is not None else 0,
+        )
         db.add_schema(schema)
         self._apply_default_privileges(db, schema, schema, "schema", user)
 
@@ -332,12 +342,14 @@ class CatalogService:
             except ParquetFolderError as exc:
                 raise CatalogError(str(exc)) from exc
 
+        owner = self._user(user)
         table = TableMetadata(
             schema_id=schema.id,
             name=table_name,
             location=command.location,
             tags=list(command.tags),
             files=list(files or []),
+            owner_oid=owner.oid if owner is not None else 0,
         )
         for index, column in enumerate(columns):
             table.add_column(

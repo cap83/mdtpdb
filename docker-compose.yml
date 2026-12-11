@@ -14,6 +14,9 @@ services:
       # To customize, set both MDTPDB_DB_NAME and MDTPDB_DB_PATH before first start.
       MDTPDB_USER: admin
       MDTPDB_PASSWORD: secret
+      # The quick-start admin needs superuser for CREATE DATABASE/GRANT/CTAS.
+      # Set to "0" for least-privilege deployments and grant explicitly instead.
+      MDTPDB_SUPERUSER: "1"
       MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE: "0"
       MDTPDB_METRICS_HOST: 0.0.0.0
     volumes:

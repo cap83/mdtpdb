@@ -13,6 +13,7 @@ from mdtpdb.catalog.metadata import (
     ViewMetadata,
 )
 from mdtpdb.sql.rewrite import (
+    PermissionChecker,
     RewriteError,
     SessionContext,
     rewrite_sql,
@@ -485,3 +486,24 @@ def test_role_grant_is_inherited_by_member():
         context=SessionContext(user="alice", database="db"),
     )
     assert "read_parquet('c:/data/orders')" in sql.lower()
+
+
+def test_table_owner_can_read_without_explicit_grant():
+    md, db, schema, orders, _ = build_metadata()
+    alice = UserMetadata(name="alice")
+    orders.owner_oid = alice.oid
+
+    sql = rewritten(
+        "select * from orders",
+        md,
+        context=SessionContext(user="alice", database="db"),
+    )
+    assert "read_parquet('c:/data/orders')" in sql.lower()
+
+
+def test_schema_owner_can_create_objects():
+    md, db, schema, _, _ = build_metadata()
+    alice = UserMetadata(name="alice")
+    schema.owner_oid = alice.oid
+
+    PermissionChecker(md, "alice").check(("CREATE",), db, schema)
