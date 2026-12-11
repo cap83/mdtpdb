@@ -31,3 +31,13 @@ def test_dbeaver_show_settings():
     )
     assert _show_setting("SHOW search_path") == ("search_path", "public")
     assert _show_setting("SHOW unknown_setting") is None
+
+
+def test_plain_dml_detection():
+    from mdtpdb.protocols.pg_server import _is_plain_dml
+
+    assert _is_plain_dml("INSERT INTO t VALUES (1)")
+    assert _is_plain_dml("UPDATE t SET x = 1")
+    assert _is_plain_dml("DELETE FROM t")
+    assert not _is_plain_dml("INSERT INTO t VALUES (1) RETURNING id")
+    assert not _is_plain_dml("SELECT * FROM t")

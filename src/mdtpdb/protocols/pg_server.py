@@ -543,6 +543,24 @@ def _show_setting(sql: str):
     return _SHOW_VALUES.get(name)
 
 
+_PLAIN_DML = re.compile(
+    r"^\s*(?:insert|update|delete|merge)\b",
+    re.IGNORECASE,
+)
+_RETURNING = re.compile(r"\breturning\b", re.IGNORECASE)
+
+
+def _is_plain_dml(sql: str) -> bool:
+    """DML without RETURNING has no result set in PostgreSQL.
+
+    DuckDB exposes an ``INSERT ...`` row count as a one-column Arrow result.
+    Sending that through the extended protocol after a Describe with no
+    fields makes pgJDBC raise "resultset tuples, but no field structure".
+    """
+    text = _strip_sql_comments(sql)
+    return bool(_PLAIN_DML.match(text)) and not _RETURNING.search(text)
+
+
 def _is_transaction_control(sql: str) -> bool:
     statement = sql.strip().lower().rstrip(";")
     return any(
@@ -1187,7 +1205,12 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         if _is_transaction_control(sql):
             return _empty_reader()
 
-        return self._arrow_reader(self._execute(sql))
+        table = self._execute(sql)
+        if _is_plain_dml(sql):
+            # Execute for the side effect, but do not expose DuckDB's
+            # synthetic row-count result set.
+            return _empty_reader()
+        return self._arrow_reader(table)
 
     def _arrow_reader(self, table: pa.Table):
         """Table -> Arrow stream with aligned buffers (see arrow_align)."""

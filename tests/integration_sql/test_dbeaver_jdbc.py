@@ -136,6 +136,63 @@ def test_dbeaver_catalog_metadata_queries(live_server):
         ).fetchall() == []
 
 
+def test_dbeaver_plain_dml_has_no_result_set(live_server):
+    admin = _admin(live_server)
+    db = _new_database(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        conn.execute("CREATE TEMP TABLE dml_demo (id INTEGER, name VARCHAR)")
+        inserted = conn.execute(
+            "INSERT INTO dml_demo VALUES (1, 'a'), (2, 'b')"
+        )
+        assert inserted.description in (None, [])
+        assert inserted.fetchall() == []
+        assert conn.execute("SELECT count(*) FROM dml_demo").fetchone()[0] == 2
+
+
+def test_dbeaver_catalog_as_limited_user(live_server):
+    admin = _admin(live_server)
+    db = _new_database(admin)
+    username = "dbeaver_limited_" + uuid.uuid4().hex[:8]
+    admin.execute(f"CREATE USER {username} WITH PASSWORD 'Testpass2!'")
+    admin.close()
+    with live_server.connect(database=db) as db_admin:
+        db_admin.execute(
+            "CREATE TABLE public.limited_visible AS SELECT 1 AS id"
+        )
+        db_admin.execute(
+            f"GRANT SELECT ON public.limited_visible TO {username}"
+        )
+
+    with live_server.connect(
+        database=db, user=username, password="Testpass2!"
+    ) as conn:
+        assert conn.execute("SELECT current_user").fetchone()[0] == username
+        assert conn.execute(
+            "SELECT reset_val FROM pg_settings WHERE name = 'search_path'"
+        ).fetchone() == ("public",)
+        assert conn.execute(
+            "SELECT count(*) FROM pg_catalog.pg_class"
+        ).fetchone()[0] > 0
+        assert conn.execute(
+            "SELECT count(*) FROM pg_catalog.pg_namespace"
+        ).fetchone()[0] > 0
+        assert conn.execute(
+            "SELECT count(*) FROM information_schema.tables"
+        ).fetchone()[0] > 0
+        assert conn.execute(
+            "SELECT count(*) FROM pg_catalog.pg_attribute"
+        ).fetchone()[0] > 0
+        assert conn.execute(
+            "SELECT count(*) FROM pg_catalog.pg_class "
+            "WHERE relname = 'limited_visible'"
+        ).fetchone()[0] == 1
+        assert conn.execute(
+            "SELECT oid, relname FROM pg_catalog.pg_does_not_exist"
+        ).fetchall() == []
+
+
 def test_dbeaver_extended_protocol_and_column_metadata(live_server):
     admin = _admin(live_server)
     db = _new_database(admin)
