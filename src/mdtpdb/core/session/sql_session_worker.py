@@ -18,7 +18,16 @@ import pyarrow.flight as flight
 import zmq
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
 from mdtpdb.metadata_service import MetadataServiceClient, MetadataServiceError
-from mdtpdb.core.pg_types import materialize_dictionaries
+from mdtpdb.core.pg_types import (
+    annotate_json_batch,
+    annotate_json_schema,
+    materialize_dictionaries,
+)
+
+# Kill switch for rollout/benchmarking: when disabled, JSON remains text OID 25.
+_JSON_OID_ENABLED = os.environ.get(
+    "MDTPDB_JSON_OID", "1"
+).strip().lower() not in ("0", "false", "no", "off")
 from mdtpdb.core.proc_io import process_io
 from mdtpdb.core.proc_stats import process_stats
 from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
@@ -776,13 +785,28 @@ class SQLSessionWorker:
                 )
                 self.query_running.value = 1
                 try:
-                    reader = conn.execute(sql).to_arrow_reader(5000)
-                    empty_schema = reader.schema
+                    relation = conn.execute(sql)
+                    json_indices = set()
+                    if _JSON_OID_ENABLED:
+                        json_indices = {
+                            index
+                            for index, (_, data_type, *_rest) in enumerate(
+                                relation.description
+                            )
+                            if str(data_type).strip().upper() == "JSON"
+                        }
+                    reader = relation.to_arrow_reader(5000)
+                    empty_schema = annotate_json_schema(
+                        reader.schema, json_indices
+                    )
 
                     for batch in reader:
                         produced = True
                         slot = empty_queue.get()
-                        self.write_slot(slot, batch)
+                        self.write_slot(
+                            slot,
+                            annotate_json_batch(batch, json_indices),
+                        )
                         ready_queue.put(slot)
                 finally:
                     self.query_running.value = 0

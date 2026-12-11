@@ -88,7 +88,7 @@ EXACT_CASES = [
     ("uuid", "UUID '00000000-0000-0000-0000-000000000001'", 25,
      "00000000-0000-0000-0000-000000000001"),
     ("enum", "CAST('happy' AS ENUM('happy', 'sad'))", 25, "happy"),
-    ("json", """'{"a": 1}'::JSON""", 25, '{"a": 1}'),
+    ("json", """'{"a": 1}'::JSON""", 114, '{"a": 1}'),
     ("struct", "CAST({'a': 1} AS STRUCT(a INTEGER))", 25, '{"a": 1}'),
     ("map", "MAP {'k': 1}", 25, '{"k": 1}'),
     ("list", "[1, 2, 3]::INTEGER[]", 1015, ["1", "2", "3"]),
@@ -111,6 +111,8 @@ def test_exact_type_matrix(live_server, name, expression, expected_oid, expected
         assert value.isoformat() == expected
     elif name in ("struct", "map"):
         assert json.loads(value) == json.loads(expected)
+    elif name == "json":
+        assert value == json.loads(expected)
     else:
         assert value == expected
 
@@ -135,3 +137,13 @@ def test_documented_lossy_cases(live_server):
     oid, value = _oid_and_value(live_server, "[1, NULL, 3]::INTEGER[]")
     assert oid == 1015
     assert value == ["1", "", "3"]
+
+
+def test_json_oid_on_direct_query(live_server):
+    admin = live_server.connect_admin()
+    admin.close()
+
+    with live_server.connect() as conn:
+        cursor = conn.execute("SELECT \'{\"a\": 1}\'::JSON AS v")
+        assert cursor.description[0].type_code == 114
+        assert cursor.fetchone()[0] == {"a": 1}

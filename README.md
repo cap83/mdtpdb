@@ -202,6 +202,7 @@ Windows project virtual environment:
 - [Architecture](doc/arch.md)
 - [SQL reference](doc/sql-reference.md)
 - [Type compatibility](doc/type-compatibility.md)
+- [JSON OID performance](doc/type-json-oid-performance.md)
 - [Benchmark](doc/benchmark.md)
 - [Deployment](doc/deployment.md)
 - [Building from source](doc/building-from-source.md)

@@ -43,7 +43,7 @@ Legend:
 | `TIMESTAMPTZ` | `timestamp[us, tz]` | 1184 | aware `datetime` | exact instant, normalized to UTC |
 | `INTERVAL` | `month_day_nano_interval` | 1186 | `timedelta` | exact with patched riffq |
 | `UUID` | `string` | 25 | `str` | value exact, type text |
-| `JSON` | `string` | 25 | `str` | value exact, type text |
+| `JSON` | `string` + `arrow.json` extension | 114 | `dict` / JSON | exact type and value |
 | `ENUM` | dictionary, materialized to string | 25 | `str` | value exact, native enum type lost |
 | `LIST` / array | `list` | 1015 | `list[str]` | value exact for non-NULL primitives |
 | `LIST` with NULL element | `list` | 1015 | `list[str]` | lossy: NULL becomes `""` |
@@ -66,8 +66,9 @@ Legend:
   (`to_json`) or avoid NULL elements when a PostgreSQL array is required.
 - `BIT` is returned as bytes. Use `bit_string`/`to_base` in DuckDB if a textual
   bit representation is needed.
-- `JSON` and `UUID` are value-exact but use PostgreSQL `text` OID 25; they do
-  not claim JSON/JSONB or UUID OIDs.
+- `JSON` now uses PostgreSQL JSON OID 114 through the standard Arrow JSON
+  extension marker; `UUID` remains text OID 25.
+- See [JSON OID performance impact](type-json-oid-performance.md).
 - `STRUCT` and `MAP` are JSON text by design; Flight returns the native Arrow
   value.
 - The test matrix is deliberately explicit: changing one of these behaviours

@@ -12,7 +12,33 @@ diff --git a/Cargo.toml b/Cargo.toml
 diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
 --- a/src/pg/arrow_map.rs
 +++ b/src/pg/arrow_map.rs
-@@ -30,7 +30,7 @@
+@@ -4,7 +4,7 @@
+ //! and any future planner code all agree on column OIDs.
+ use log::debug;
+ 
+-use arrow::datatypes::DataType;
++use arrow::datatypes::{DataType, Field};
+ use pgwire::api::Type;
+ // use arrow_schema::extension::CanonicalExtensionType;
+ 
+@@ -17,6 +17,16 @@
+ //         arrow_type_to_pgwire(field.data_type())
+ //     }
+ // }
++
++/// Map a result field to a `PostgreSQL` OID, honoring the standard Arrow
++/// JSON extension marker set by the MDTPDB session worker.
++#[must_use]
++pub fn field_to_pgwire(field: &Field) -> Type {
++    if field.metadata().get("ARROW:extension:name").map(String::as_str) == Some("arrow.json") {
++        return Type::JSON;
++    }
++    arrow_type_to_pgwire(field.data_type())
++}
+ 
+ /// Translate an Arrow `DataType` into a pgwire `Type` (`PostgreSQL` OID).
+ ///
+@@ -30,7 +40,7 @@
  /// `PostgreSQL` integer (`UInt32` -> INT8, for example) because
  /// `PostgreSQL` has no unsigned integer types and the narrower signed type
  /// would overflow on the upper half of the Arrow range. `UInt64` has no
@@ -21,7 +47,7 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
  ///
  /// If you later add support for `PostgreSQL` domains or custom OIDs,
  /// extend this function - **never** add ad-hoc matches elsewhere.
-@@ -48,7 +48,9 @@
+@@ -48,7 +58,9 @@
          // SMALLINT
          Int8 | UInt8 | Int16 => Type::INT2,
          UInt16 | Int32 => Type::INT4,
@@ -32,7 +58,16 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
  
          /* -- floats & decimals ------------------- */
          Float16 | Float32 => Type::FLOAT4,
-@@ -133,7 +135,7 @@
+@@ -119,7 +131,7 @@
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+-    use arrow::datatypes::TimeUnit;
++    use arrow::datatypes::{Field, TimeUnit};
+ 
+     /// Signed Arrow integers keep their width and unsigned ones widen to the
+     /// next signed `PostgreSQL` integer, so no Arrow value can overflow the
+@@ -133,7 +145,7 @@
          assert_eq!(arrow_type_to_pgwire(&DataType::UInt8), Type::INT2);
          assert_eq!(arrow_type_to_pgwire(&DataType::UInt16), Type::INT4);
          assert_eq!(arrow_type_to_pgwire(&DataType::UInt32), Type::INT8);
@@ -41,6 +76,23 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
      }
  
      /// Half and single precision floats both map to FLOAT4 because
+@@ -184,4 +196,16 @@
+             Type::TIMESTAMP
+         );
+     }
++
++    #[test]
++    fn test_json_field_extension_maps_to_json() {
++        let field = Field::new("doc", DataType::Utf8, true).with_metadata(
++            std::collections::HashMap::from([(
++                "ARROW:extension:name".to_string(),
++                "arrow.json".to_string(),
++            )]),
++        );
++        assert_eq!(field_to_pgwire(&field), Type::JSON);
++    }
++
+ }
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
@@ -56,6 +108,24 @@ diff --git a/src/lib.rs b/src/lib.rs
  
  use pgwire::api::PgWireConnectionState;
  use pgwire::api::auth::{DefaultServerParameterProvider, StartupHandler, finish_authentication};
+@@ -98,7 +99,7 @@
+ /// on its own and offers no transaction machinery to isolate anything from.
+ const TRANSACTION_ISOLATION_LEVEL: &str = "read committed";
+ use helpers::_debug_parameters;
+-use pg::arrow_type_to_pgwire;
++use pg::arrow_map::field_to_pgwire;
+ use sqlparser::ast::Statement;
+ use sqlparser::parser::Parser;
+ 
+@@ -473,7 +474,7 @@
+                     f.name().clone(),
+                     None,
+                     None,
+-                    arrow_type_to_pgwire(f.data_type()),
++                    field_to_pgwire(f),
+                     format,
+                 )
+             })
 @@ -871,6 +872,12 @@
          DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => {
              encode_string_field(encoder, array, row)
@@ -237,3 +307,21 @@ diff --git a/src/lib.rs b/src/lib.rs
      if q.contains("pg_catalog") || q.contains("information_schema") {
          return false;
      }
+@@ -3117,7 +3251,7 @@
+                     f.name().clone(),
+                     None,
+                     None,
+-                    arrow_type_to_pgwire(f.data_type()),
++                    field_to_pgwire(f),
+                     FieldFormat::Text,
+                 )
+             })
+@@ -3174,7 +3308,7 @@
+                     f.name().clone(),
+                     None,
+                     None,
+-                    arrow_type_to_pgwire(f.data_type()),
++                    field_to_pgwire(f),
+                     format,
+                 )
+             })
