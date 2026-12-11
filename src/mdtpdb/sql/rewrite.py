@@ -261,6 +261,24 @@ class PermissionChecker:
         self.check(("SELECT",), database, schema, table)
 
 
+# These DuckDB logical types lose fidelity in a parquet roundtrip. Managed
+# CTAS exports store them as VARCHAR; the catalog keeps the logical type and
+# read_parquet is wrapped with a cast back to it.
+STORAGE_TEXT_TYPES = {
+    "TIME WITH TIME ZONE",
+    "TIMETZ",
+    "INTERVAL",
+    "BIT",
+    "UUID",
+    "TIMESTAMP_NS",
+}
+
+
+def _storage_text_type(data_type: str) -> str | None:
+    name = (data_type or "").strip().upper()
+    return name if name in STORAGE_TEXT_TYPES else None
+
+
 class TableResolver:
     """Turns a catalog table name into `read_parquet(...)`."""
 
@@ -374,8 +392,32 @@ class TableResolver:
             expressions=[source],
         )
 
+        safe_columns = [
+            (column.name, _storage_text_type(column.data_type))
+            for column in table_meta.columns
+            if _storage_text_type(column.data_type) is not None
+        ]
         alias = table.args.get("alias")
-        return exp.Table(this=function, alias=alias.copy() if alias else None)
+        if not safe_columns:
+            return exp.Table(
+                this=function, alias=alias.copy() if alias else None
+            )
+
+        # A managed CTAS export stores these columns as text in parquet so the
+        # original value survives (TIMETZ offset, INTERVAL microseconds, BIT
+        # text). Cast them back before the query sees the table.
+        replacements = ", ".join(
+            f'CAST("{name}" AS {data_type}) AS "{name}"'
+            for name, data_type in safe_columns
+        )
+        wrapped = sqlglot.parse_one(
+            f"SELECT * REPLACE ({replacements}) FROM "
+            f"{function.sql(dialect=MdtpDuckDB)}",
+            read=MdtpDuckDB,
+        )
+        if alias is None:
+            alias = exp.TableAlias(this=exp.to_identifier(table_meta.name))
+        return exp.Subquery(this=wrapped, alias=alias.copy())
 
     def _view_expression(self, view, database, schema, table):
         """Catalog view -> subquery with rewritten tables."""

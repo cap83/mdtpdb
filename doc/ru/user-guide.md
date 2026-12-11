@@ -69,6 +69,8 @@ cd C:\code\mdtpdb
 | `MDTPDB_USER` / `MDTPDB_PASSWORD` | создать или обновить пользователя |
 | `MDTPDB_SUPERUSER` | `1`/`true` — сделать этого пользователя суперпользователем |
 | `MDTPDB_DB_NAME` / `MDTPDB_DB_PATH` | создать базу с заданным именем и путём |
+| `MDTPDB_TIMESTAMP_NS_AS_TEXT` | `1` (text, точные ns) или `0` (lossy timestamp) |
+| `MDTPDB_JSON_OID` | `1` — JSON OID 114; `0` — text OID 25 |
 
 Аутентификация: пока в каталоге нет пользователей, вход открыт (в лог пишется
 предупреждение). Как только пользователь создан, пароль требуется и на
@@ -511,12 +513,9 @@ DuckDB 1.5.4 с ограничениями ([документация функц
 Коротко: доступны типы и функции DuckDB, но постоянные таблицы только
 читаются, файловые функции заблокированы. С пропатченным riffq
 `TIME`/`INTERVAL` возвращаются как нормальные PostgreSQL-типы; `TIMETZ`
-использует PostgreSQL `timetz` и сохраняет offset для выражений и view. Managed
-parquet-таблицы нормализуют `TIMETZ` в UTC; конвертация может замедлять запросы,
+использует PostgreSQL `timetz` и сохраняет offset для выражений, view и managed CTAS-таблиц.
+Старые parquet-таблицы до roundtrip-фикса могут содержать UTC; конвертация может замедлять запросы,
 см. [вариант B](timetz-offset.md).
-| Тип DuckDB | PG-порт | Flight |
-|---|---|---|
-| `LIST` / `T[]` | `text[]` (1015): элементы-строки; вложенные — JSON-строки | нативный `list` |
 | `STRUCT` | JSON-текст (`text`, 25) | нативный `struct` |
 | `MAP` | JSON-объект текстом (`text`, 25) | нативный `map` |
 | `JSON` | JSON OID **114**; psycopg декодирует в `dict` | `string` + extension metadata |

@@ -19,10 +19,14 @@ import zmq
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
 from mdtpdb.metadata_service import MetadataServiceClient, MetadataServiceError
 from mdtpdb.core.pg_types import (
+    annotate_bit_batch,
+    annotate_bit_schema,
     annotate_json_batch,
     annotate_json_schema,
     annotate_timetz_batch,
     annotate_timetz_schema,
+    annotate_uuid_batch,
+    annotate_uuid_schema,
     materialize_dictionaries,
 )
 
@@ -30,10 +34,13 @@ from mdtpdb.core.pg_types import (
 _JSON_OID_ENABLED = os.environ.get(
     "MDTPDB_JSON_OID", "1"
 ).strip().lower() not in ("0", "false", "no", "off")
+_TIMESTAMP_NS_AS_TEXT = os.environ.get(
+    "MDTPDB_TIMESTAMP_NS_AS_TEXT", "1"
+).strip().lower() not in ("0", "false", "no", "off")
 
 
-def _timetz_wrapped_sql(sql: str, names: list[str]) -> str:
-    """Re-select a read-only result with TIMETZ columns cast to text."""
+def _text_wrapped_sql(sql: str, names: list[str]) -> str:
+    """Re-select a read-only result with selected columns cast to text."""
     base = sql.strip()
     if base.endswith(";"):
         base = base[:-1].rstrip()
@@ -44,7 +51,7 @@ def _timetz_wrapped_sql(sql: str, names: list[str]) -> str:
     )
     return (
         f"SELECT * REPLACE ({replacements}) "
-        f"FROM ({base}) AS __mdtpdb_timetz"
+        f"FROM ({base}) AS __mdtpdb_text"
     )
 
 
@@ -52,6 +59,40 @@ def _is_timetz(data_type) -> bool:
     return str(data_type).strip().upper() in (
         "TIMETZ",
         "TIME WITH TIME ZONE",
+    )
+
+
+_STORAGE_TEXT_TYPES = {
+    "TIME WITH TIME ZONE",
+    "TIMETZ",
+    "INTERVAL",
+    "BIT",
+    "UUID",
+    "TIMESTAMP_NS",
+}
+
+
+def _storage_export_sql(sql: str, columns: list[dict]) -> str:
+    """Cast parquet-lossy logical types to text for a managed CTAS export."""
+    names = [
+        column["name"]
+        for column in columns
+        if str(column.get("data_type", "")).strip().upper()
+        in _STORAGE_TEXT_TYPES
+    ]
+    if not names:
+        return sql
+    replacements = ", ".join(
+        f'CAST("{name.replace(chr(34), chr(34) * 2)}" AS VARCHAR) '
+        f'AS "{name.replace(chr(34), chr(34) * 2)}"'
+        for name in names
+    )
+    base = sql.strip()
+    if base.endswith(";"):
+        base = base[:-1].rstrip()
+    return (
+        f"SELECT * REPLACE ({replacements}) "
+        f"FROM ({base}) AS __mdtpdb_safe_export"
     )
 from mdtpdb.core.proc_io import process_io
 from mdtpdb.core.proc_stats import process_stats
@@ -351,7 +392,7 @@ class SQLSessionWorker:
         select_sql: str,
         temp_path: str,
         final_path: str,
-    ) -> int:
+    ) -> tuple[int, list[dict]]:
         """
         Run `COPY (select) TO parquet` inside the session process.
 
@@ -370,7 +411,7 @@ class SQLSessionWorker:
             response = self._recv_reply()
 
             if isinstance(response, tuple) and response[0] == "exported":
-                return int(response[1])
+                return int(response[1]), list(response[2])
             if isinstance(response, tuple) and response[0] == "error":
                 raise RuntimeError(response[1])
 
@@ -734,17 +775,31 @@ class SQLSessionWorker:
                     )
                     target = temp_path.replace("\\", "/").replace("'", "''")
 
+                    # DESCRIBE plans without materializing the result. Keep the
+                    # logical DuckDB types for the catalog; parquet stores a
+                    # text representation for types it cannot roundtrip.
+                    described = conn.execute(f"DESCRIBE {sql}").fetchall()
+                    columns = [
+                        {
+                            "name": row[0],
+                            "data_type": str(row[1]),
+                            "nullable": str(row[2] or "").upper() == "YES",
+                        }
+                        for row in described
+                    ]
+                    export_sql = _storage_export_sql(sql, columns)
+
                     self.query_running.value = 1
                     try:
                         copied = conn.execute(
-                            f"COPY ({sql}) TO '{target}' (FORMAT PARQUET)"
+                            f"COPY ({export_sql}) TO '{target}' (FORMAT PARQUET)"
                         ).fetchone()
                         rows = int(copied[0]) if copied else 0
                         os.replace(temp_path, final_path)
                     finally:
                         self.query_running.value = 0
 
-                    ready_queue.put(("exported", rows))
+                    ready_queue.put(("exported", rows, columns))
 
                 except RewriteError as e:
                     ready_queue.put(("error", f"{e.code}: {e}"))
@@ -821,6 +876,13 @@ class SQLSessionWorker:
                             )
                             if str(data_type).strip().upper() == "JSON"
                         }
+                    uuid_indices = {
+                        index
+                        for index, (_, data_type, *_rest) in enumerate(
+                            description
+                        )
+                        if str(data_type).strip().upper() == "UUID"
+                    }
                     timetz_indices = {
                         index
                         for index, (_, data_type, *_rest) in enumerate(
@@ -828,25 +890,48 @@ class SQLSessionWorker:
                         )
                         if _is_timetz(data_type)
                     }
-                    if timetz_indices and sql.lstrip().lower().startswith(
+                    bit_indices = {
+                        index
+                        for index, (_, data_type, *_rest) in enumerate(
+                            description
+                        )
+                        if str(data_type).strip().upper() == "BIT"
+                    }
+                    ts_ns_indices = set()
+                    if _TIMESTAMP_NS_AS_TEXT:
+                        ts_ns_indices = {
+                            index
+                            for index, (_, data_type, *_rest) in enumerate(
+                                description
+                            )
+                            if str(data_type).strip().upper()
+                            == "TIMESTAMP_NS"
+                        }
+                    text_indices = (
+                        timetz_indices | bit_indices | ts_ns_indices
+                    )
+                    if text_indices and sql.lstrip().lower().startswith(
                         ("select", "with")
                     ):
-                        # Arrow time64 has no offset. Re-select the read-only
-                        # result with only TIMETZ columns cast to DuckDB text;
-                        # this preserves the offset and keeps the normal Arrow
-                        # path for every other column.
+                        # Arrow has no offset for TIMETZ and no exact text for
+                        # BIT; PostgreSQL cannot keep nanoseconds. Re-select
+                        # the read-only result with only those columns cast to
+                        # DuckDB text, so the value survives.
                         names = [
-                            description[index][0] for index in timetz_indices
+                            description[index][0] for index in text_indices
                         ]
                         try:
                             relation = conn.execute(
-                                _timetz_wrapped_sql(sql, names)
+                                _text_wrapped_sql(sql, names)
                             )
                         except Exception:
                             # If a query cannot be wrapped, fall back to the
                             # original lossy representation instead of failing.
                             relation = conn.execute(sql)
                             timetz_indices = set()
+                            bit_indices = set()
+                            ts_ns_indices = set()
+                            text_indices = set()
                     reader = relation.to_arrow_reader(5000)
                     empty_schema = annotate_json_schema(
                         reader.schema, json_indices
@@ -854,12 +939,20 @@ class SQLSessionWorker:
                     empty_schema = annotate_timetz_schema(
                         empty_schema, timetz_indices
                     )
+                    empty_schema = annotate_uuid_schema(
+                        empty_schema, uuid_indices
+                    )
+                    empty_schema = annotate_bit_schema(
+                        empty_schema, bit_indices
+                    )
 
                     for batch in reader:
                         produced = True
                         slot = empty_queue.get()
                         batch = annotate_json_batch(batch, json_indices)
                         batch = annotate_timetz_batch(batch, timetz_indices)
+                        batch = annotate_uuid_batch(batch, uuid_indices)
+                        batch = annotate_bit_batch(batch, bit_indices)
                         self.write_slot(slot, batch)
                         ready_queue.put(slot)
                 finally:

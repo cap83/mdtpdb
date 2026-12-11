@@ -21,7 +21,7 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
  use pgwire::api::Type;
  // use arrow_schema::extension::CanonicalExtensionType;
  
-@@ -17,6 +17,21 @@
+@@ -17,6 +17,27 @@
  //         arrow_type_to_pgwire(field.data_type())
  //     }
  // }
@@ -37,13 +37,19 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
 +        if marker == "mdtpdb.timetz" {
 +            return Type::TIMETZ;
 +        }
++        if marker == "mdtpdb.uuid" {
++            return Type::UUID;
++        }
++        if marker == "mdtpdb.bit" {
++            return Type::VARBIT;
++        }
 +    }
 +    arrow_type_to_pgwire(field.data_type())
 +}
  
  /// Translate an Arrow `DataType` into a pgwire `Type` (`PostgreSQL` OID).
  ///
-@@ -30,7 +45,7 @@
+@@ -30,7 +51,7 @@
  /// `PostgreSQL` integer (`UInt32` -> INT8, for example) because
  /// `PostgreSQL` has no unsigned integer types and the narrower signed type
  /// would overflow on the upper half of the Arrow range. `UInt64` has no
@@ -52,7 +58,7 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
  ///
  /// If you later add support for `PostgreSQL` domains or custom OIDs,
  /// extend this function - **never** add ad-hoc matches elsewhere.
-@@ -48,7 +63,9 @@
+@@ -48,7 +69,9 @@
          // SMALLINT
          Int8 | UInt8 | Int16 => Type::INT2,
          UInt16 | Int32 => Type::INT4,
@@ -63,7 +69,7 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
  
          /* -- floats & decimals ------------------- */
          Float16 | Float32 => Type::FLOAT4,
-@@ -119,7 +136,7 @@
+@@ -119,7 +142,7 @@
  #[cfg(test)]
  mod tests {
      use super::*;
@@ -72,7 +78,7 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
  
      /// Signed Arrow integers keep their width and unsigned ones widen to the
      /// next signed `PostgreSQL` integer, so no Arrow value can overflow the
-@@ -133,7 +150,7 @@
+@@ -133,7 +156,7 @@
          assert_eq!(arrow_type_to_pgwire(&DataType::UInt8), Type::INT2);
          assert_eq!(arrow_type_to_pgwire(&DataType::UInt16), Type::INT4);
          assert_eq!(arrow_type_to_pgwire(&DataType::UInt32), Type::INT8);
@@ -81,7 +87,7 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
      }
  
      /// Half and single precision floats both map to FLOAT4 because
-@@ -184,4 +201,28 @@
+@@ -184,4 +207,50 @@
              Type::TIMESTAMP
          );
      }
@@ -97,6 +103,28 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
 +        assert_eq!(field_to_pgwire(&field), Type::JSON);
 +    }
 +
++
++    #[test]
++    fn test_uuid_field_extension_maps_to_uuid() {
++        let field = Field::new("id", DataType::Utf8, true).with_metadata(
++            std::collections::HashMap::from([(
++                "ARROW:extension:name".to_string(),
++                "mdtpdb.uuid".to_string(),
++            )]),
++        );
++        assert_eq!(field_to_pgwire(&field), Type::UUID);
++    }
++
++    #[test]
++    fn test_bit_field_extension_maps_to_varbit() {
++        let field = Field::new("flags", DataType::Utf8, true).with_metadata(
++            std::collections::HashMap::from([(
++                "ARROW:extension:name".to_string(),
++                "mdtpdb.bit".to_string(),
++            )]),
++        );
++        assert_eq!(field_to_pgwire(&field), Type::VARBIT);
++    }
 +
 +    #[test]
 +    fn test_timetz_field_extension_maps_to_timetz() {
@@ -153,20 +181,75 @@ diff --git a/src/lib.rs b/src/lib.rs
                      format,
                  )
              })
-@@ -871,6 +875,12 @@
+@@ -778,9 +782,25 @@
+ fn render_list_as_braced_text(array: &dyn Array, row: usize) -> Option<String> {
+     let values = list_cell_values(array, row)?;
+     let parts: Vec<String> = (0..values.len())
+-        .map(|i| arrow_value_to_string(values.as_ref(), i).unwrap_or_else(|| "NULL".to_string()))
++        .map(|i| {
++            if values.is_null(i) {
++                return "NULL".to_string();
++            }
++            let text = arrow_value_to_string(values.as_ref(), i).unwrap_or_default();
++            match values.data_type() {
++                DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => {
++                    format!(r#""{}""#, escape_array_text(&text))
++                }
++                _ => text,
++            }
++        })
+         .collect();
+     Some(format!("{{{}}}", parts.join(",")))
++}
++
++/// Escape one element for a PostgreSQL array text literal.
++fn escape_array_text(text: &str) -> String {
++    text.replace('\\', "\\\\").replace('"', "\\\"")
+ }
+ 
+ /// The array holding the elements of one Arrow list cell.
+@@ -815,18 +835,19 @@
+     }
+ }
+ 
+-/// Render one Arrow list cell as the vector of element texts pgwire encodes
+-/// into a `PostgreSQL` array.
+-///
+-/// A NULL element becomes an empty string, because the encoder takes a plain
+-/// `Vec<String>` with no way to say "this element is NULL". A non-list array
+-/// yields an empty vector.
+-fn arrow_list_to_vec(array: &dyn Array, row: usize) -> Vec<String> {
++/// Convert one Arrow list cell into element texts, preserving NULLs.
++fn arrow_list_to_vec(array: &dyn Array, row: usize) -> Vec<Option<String>> {
+     let Some(values) = list_cell_values(array, row) else {
+         return vec![];
+     };
+     (0..values.len())
+-        .map(|i| arrow_value_to_string(values.as_ref(), i).unwrap_or_default())
++        .map(|i| {
++            if values.is_null(i) {
++                None
++            } else {
++                Some(arrow_value_to_string(values.as_ref(), i).unwrap_or_default())
++            }
++        })
+         .collect()
+ }
+ 
+@@ -870,6 +891,12 @@
+         DataType::Boolean => encoder.encode_field(&Some(array.as_boolean().value(row))),
          DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => {
              encode_string_field(encoder, array, row)
-         }
++        }
 +        DataType::Time32(_) | DataType::Time64(_) => {
 +            encode_time_field(encoder, array, row)
 +        }
 +        DataType::Interval(_) | DataType::Duration(_) => {
 +            encode_interval_field(encoder, array, row)
-+        }
+         }
          DataType::Date32 | DataType::Date64 | DataType::Timestamp(_, _) => {
              encode_date_or_timestamp_field(encoder, array, row)
-         }
-@@ -997,18 +1007,13 @@
+@@ -997,18 +1024,13 @@
                  .as_primitive::<arrow::array::types::UInt32Type>()
                  .value(row),
          ))),
@@ -188,7 +271,7 @@ diff --git a/src/lib.rs b/src/lib.rs
          )),
          DataType::Float32 => encoder.encode_field(&Some(
              array
-@@ -1051,6 +1056,132 @@
+@@ -1051,6 +1073,132 @@
  /// epoch) and Timestamp in all four Arrow time units. A date or instant chrono
  /// cannot represent is written as NULL, which costs one value rather than the
  /// whole row. Any other type is written as NULL too.
@@ -321,7 +404,7 @@ diff --git a/src/lib.rs b/src/lib.rs
  fn encode_date_or_timestamp_field(
      encoder: &mut DataRowEncoder,
      array: &dyn Array,
-@@ -1887,6 +2018,20 @@
+@@ -1887,6 +2035,20 @@
      if q.is_empty() {
          return false;
      }
@@ -342,7 +425,7 @@ diff --git a/src/lib.rs b/src/lib.rs
      if q.contains("pg_catalog") || q.contains("information_schema") {
          return false;
      }
-@@ -1959,9 +2104,12 @@
+@@ -1959,9 +2121,12 @@
          // even when the statement has no placeholders. If the SQL contains no
          // `$` at all, the values cannot be referenced, so routing it to the
          // host is safe and avoids DataFusion's multi-statement parser.
@@ -356,7 +439,7 @@ diff --git a/src/lib.rs b/src/lib.rs
          {
              return Ok(
                  self.py_worker
-@@ -3117,7 +3265,7 @@
+@@ -3117,7 +3282,7 @@
                      f.name().clone(),
                      None,
                      None,
@@ -365,7 +448,7 @@ diff --git a/src/lib.rs b/src/lib.rs
                      FieldFormat::Text,
                  )
              })
-@@ -3174,7 +3322,7 @@
+@@ -3174,7 +3339,7 @@
                      f.name().clone(),
                      None,
                      None,

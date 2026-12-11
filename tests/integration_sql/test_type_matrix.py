@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import uuid
 from decimal import Decimal
 
 import pytest
@@ -74,21 +75,22 @@ EXACT_CASES = [
     ("timetz", "TIMETZ '12:34:56.123456+03'", 1266,
      datetime.time(12, 34, 56, 123456,
                    tzinfo=datetime.timezone(datetime.timedelta(hours=3)))),
+    ("bit", "'1010'::BIT", 1562, "1010"),
     ("timestamp_s", "TIMESTAMP_S '2026-01-02 12:34:56'", 1114,
      datetime.datetime(2026, 1, 2, 12, 34, 56)),
     ("timestamp_ms", "TIMESTAMP_MS '2026-01-02 12:34:56.123'", 1114,
      datetime.datetime(2026, 1, 2, 12, 34, 56, 123000)),
     ("timestamp", "TIMESTAMP '2026-01-02 12:34:56.123456'", 1114,
      datetime.datetime(2026, 1, 2, 12, 34, 56, 123456)),
-    ("timestamp_ns", "TIMESTAMP_NS '2026-01-02 12:34:56.123456789'", 1114,
-     datetime.datetime(2026, 1, 2, 12, 34, 56, 123456)),
+    ("timestamp_ns", "TIMESTAMP_NS '2026-01-02 12:34:56.123456789'", 25,
+     "2026-01-02 12:34:56.123456789"),
     ("timestamptz", "TIMESTAMPTZ '2026-01-02 12:34:56+03'", 1184,
      "2026-01-02T09:34:56+00:00"),
     ("interval", "CAST('1 day 02:03:04.123456' AS INTERVAL)", 1186,
      datetime.timedelta(days=1, seconds=7384, microseconds=123456)),
     ("ubigint", "18446744073709551615::UBIGINT", 1700,
      Decimal("18446744073709551615")),
-    ("uuid", "UUID '00000000-0000-0000-0000-000000000001'", 25,
+    ("uuid", "UUID '00000000-0000-0000-0000-000000000001'", 2950,
      "00000000-0000-0000-0000-000000000001"),
     ("enum", "CAST('happy' AS ENUM('happy', 'sad'))", 25, "happy"),
     ("json", """'{"a": 1}'::JSON""", 114, '{"a": 1}'),
@@ -115,6 +117,10 @@ def test_exact_type_matrix(live_server, name, expression, expected_oid, expected
     elif name == "timetz":
         assert value == expected
         assert value.utcoffset() == datetime.timedelta(hours=3)
+    elif name == "uuid":
+        assert str(value) == expected
+    elif name == "bit":
+        assert str(value) == expected
     elif name in ("struct", "map"):
         assert json.loads(value) == json.loads(expected)
     elif name == "json":
@@ -127,16 +133,8 @@ def test_documented_lossy_cases(live_server):
     admin = live_server.connect_admin()
     admin.close()
 
-    # BIT is binary in Arrow; it is returned as bytes, not PG bit text.
-    oid, value = _oid_and_value(live_server, "'1010'::BIT")
-    assert oid == 17
-    assert value == b"\x04\xfa"
-
-    # NULL list elements are not representable by riffq's string-array
-    # encoder; they currently become empty strings.
-    oid, value = _oid_and_value(live_server, "[1, NULL, 3]::INTEGER[]")
-    assert oid == 1015
-    assert value == ["1", "", "3"]
+    # No lossy cases remain in this helper; BIT and NULL-list elements are
+    # covered by test_array_null and the EXACT_CASES matrix.
 
 
 def test_json_oid_on_direct_query(live_server):
@@ -158,3 +156,82 @@ def test_timetz_negative_offset(live_server):
         assert cursor.description[0].type_code == 1266
         value = cursor.fetchone()[0]
         assert value.utcoffset() == -datetime.timedelta(hours=5, minutes=30)
+
+
+def test_array_null_and_quoting(live_server):
+    admin = live_server.connect_admin()
+    admin.close()
+
+    with live_server.connect() as conn:
+        cursor = conn.execute("SELECT [1, NULL, 3]::INTEGER[] AS nums")
+        assert cursor.description[0].type_code == 1015
+        assert cursor.fetchone()[0] == ["1", None, "3"]
+
+        cursor = conn.execute(
+            "SELECT ['a,b', NULL, 'x\"y']::VARCHAR[] AS vals"
+        )
+        assert cursor.fetchone()[0] == ['a,b', None, 'x"y']
+
+
+def test_managed_ctas_roundtrip(live_server):
+    admin = live_server.connect_admin()
+    admin.close()
+    table = f"roundtrip_{uuid.uuid4().hex[:10]}"
+    qualified = f"public.{table}"
+
+    with live_server.connect() as conn:
+        try:
+            conn.execute(
+                f"""
+                CREATE TABLE {qualified} AS
+                SELECT TIMETZ '12:34:56.123456+03' AS tz,
+                       CAST('1 day 02:03:04.123456' AS INTERVAL) AS span,
+                       '1010'::BIT AS bits,
+                       UUID '00000000-0000-0000-0000-000000000001' AS id,
+                       TIMESTAMP_NS '2026-01-02 12:34:56.123456789' AS ns,
+                       [1, NULL, 3]::INTEGER[] AS nums
+                """
+            )
+            cursor = conn.execute(f"SELECT * FROM {qualified}")
+            assert [column.type_code for column in cursor.description] == [
+                1266, 1186, 1562, 2950, 25, 1015
+            ]
+            row = cursor.fetchone()
+            assert row[0].utcoffset() == datetime.timedelta(hours=3)
+            assert row[1] == datetime.timedelta(
+                days=1, seconds=7384, microseconds=123456
+            )
+            assert row[2] == "1010"
+            assert str(row[3]) == "00000000-0000-0000-0000-000000000001"
+            assert row[4] == "2026-01-02 12:34:56.123456789"
+            assert row[5] == ["1", None, "3"]
+        finally:
+            try:
+                conn.execute(f"DROP TABLE {qualified}")
+            except Exception:
+                pass
+
+
+def test_ctas_replace_replaces_columns(live_server):
+    admin = live_server.connect_admin()
+    admin.close()
+    table = f"replace_{uuid.uuid4().hex[:10]}"
+    qualified = f"public.{table}"
+
+    with live_server.connect() as conn:
+        try:
+            conn.execute(f"CREATE TABLE {qualified} AS SELECT 'x'::VARCHAR AS id")
+            conn.execute(
+                f"CREATE OR REPLACE TABLE {qualified} AS "
+                "SELECT UUID '00000000-0000-0000-0000-000000000001' AS id"
+            )
+            cursor = conn.execute(f"SELECT id FROM {qualified}")
+            assert cursor.description[0].type_code == 2950
+            assert str(cursor.fetchone()[0]) == (
+                "00000000-0000-0000-0000-000000000001"
+            )
+        finally:
+            try:
+                conn.execute(f"DROP TABLE {qualified}")
+            except Exception:
+                pass

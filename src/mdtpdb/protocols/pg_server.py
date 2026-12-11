@@ -1114,13 +1114,14 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                 return
 
             self._login()
-            rows = self.server.export_session_parquet(
+            rows, columns = self.server.export_session_parquet(
                 self._session_id,
                 command.select_sql,
                 state["temp_path"],
                 state["file_path"],
             )
             state["rows"] = rows
+            state["columns"] = columns
             self.server.catalog.finish_promotion(state)
 
         except CatalogError as exc:
@@ -1616,6 +1617,7 @@ _PG_TYPE_OIDS = {
     "INTERVAL": 1186,
     "UUID": 2950,
     "JSON": 114,
+    "BIT": 1562,
 }
 
 
@@ -1645,6 +1647,7 @@ _PG_TYPE_NAMES = {
     1184: "timestamptz",
     1186: "interval",
     1266: "timetz",
+    1562: "varbit",
     1700: "numeric",
     2950: "uuid",
 }

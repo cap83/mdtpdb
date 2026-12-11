@@ -242,3 +242,9 @@ def test_dbeaver_interval_type_info(live_server):
         assert conn.execute(query, (1266,)).fetchall() == [
             (True, "pg_catalog", "timetz")
         ]
+        assert conn.execute(query, (2950,)).fetchall() == [
+            (True, "pg_catalog", "uuid")
+        ]
+        assert conn.execute(query, (1562,)).fetchall() == [
+            (True, "pg_catalog", "varbit")
+        ]

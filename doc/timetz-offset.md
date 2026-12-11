@@ -2,9 +2,9 @@
 
 **Status:** Option B is implemented for DuckDB expressions and views.  
 **Current behaviour:** `TIMETZ` results use PostgreSQL `timetz` (OID `1266`) and
-keep the offset when DuckDB still has it. Managed parquet tables are the
-important caveat: DuckDB normalizes `TIMETZ` to UTC when writing parquet, so
-the offset in a stored table is already lost before the worker sees it.
+keep the offset when DuckDB still has it. New managed CTAS tables store a text
+representation and preserve it; tables written before this roundtrip fix may
+already contain UTC-normalized values.
 
 ## Why the current path cannot keep the offset
 
@@ -77,9 +77,9 @@ Therefore Option B can preserve the offset for:
 - views that construct values with `TIMETZ`;
 - any DuckDB result that still carries the offset.
 
-It **cannot recover** an offset that parquet has already normalized in a stored
-table. Preserving table data requires storing the offset as text (or changing
-the parquet representation); that is a separate storage decision.
+New managed CTAS exports now cast `TIMETZ` to text before writing parquet, so
+they preserve the offset and cast it back on read. It **cannot recover** an
+offset that an older parquet table already normalized to UTC before the fix.
 
 ## Performance impact
 

@@ -185,6 +185,53 @@ def annotate_timetz_batch(
     )
 
 
+UUID_EXTENSION_NAME = b"mdtpdb.uuid"
+BIT_EXTENSION_NAME = b"mdtpdb.bit"
+
+
+def _mark_extension(
+    schema: pa.Schema, indices: set[int], marker: bytes
+) -> pa.Schema:
+    if not indices:
+        return schema
+    fields = []
+    for index, field in enumerate(schema):
+        if index in indices:
+            metadata = dict(field.metadata or {})
+            metadata[b"ARROW:extension:name"] = marker
+            field = field.with_metadata(metadata)
+        fields.append(field)
+    return pa.schema(fields)
+
+
+def annotate_uuid_schema(schema: pa.Schema, indices: set[int]) -> pa.Schema:
+    return _mark_extension(schema, indices, UUID_EXTENSION_NAME)
+
+
+def annotate_uuid_batch(
+    batch: pa.RecordBatch, indices: set[int]
+) -> pa.RecordBatch:
+    if not indices:
+        return batch
+    return pa.RecordBatch.from_arrays(
+        batch.columns, schema=annotate_uuid_schema(batch.schema, indices)
+    )
+
+
+def annotate_bit_schema(schema: pa.Schema, indices: set[int]) -> pa.Schema:
+    return _mark_extension(schema, indices, BIT_EXTENSION_NAME)
+
+
+def annotate_bit_batch(
+    batch: pa.RecordBatch, indices: set[int]
+) -> pa.RecordBatch:
+    if not indices:
+        return batch
+    return pa.RecordBatch.from_arrays(
+        batch.columns, schema=annotate_bit_schema(batch.schema, indices)
+    )
+
+
 def normalize_for_pg(table: pa.Table) -> pa.Table:
     """Replace nested columns with JSON strings that riffq can serialize."""
     arrays = []

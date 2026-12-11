@@ -802,7 +802,7 @@ class MdtpServer:
         select_sql: str,
         temp_path: str,
         final_path: str,
-    ) -> int:
+    ) -> tuple[int, list[dict]]:
         """Run COPY ... TO parquet inside a session process."""
         flight_server = getattr(self, "flight_server", None)
         worker = None
