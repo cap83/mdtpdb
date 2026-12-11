@@ -1115,19 +1115,14 @@ class MdtpServer:
             Create a catalog user, or update the existing one,
             storing the password hash.
 
-        MDTPDB_SUPERUSER
-            If set (1/true/yes/on), the user from MDTPDB_USER becomes a
-            superuser. Needed for manual compaction when the catalog has users.
+        The user provisioned by MDTPDB_USER is always a superuser. Create
+        regular users afterwards with CREATE USER and grant them only the
+        privileges they need.
         """
         env_path = os.environ.get("MDTPDB_DB_PATH")
         env_name = os.environ.get("MDTPDB_DB_NAME")
         user_name = os.environ.get("MDTPDB_USER")
         password = os.environ.get("MDTPDB_PASSWORD")
-
-        raw_superuser = os.environ.get("MDTPDB_SUPERUSER")
-        superuser = None
-        if raw_superuser is not None:
-            superuser = raw_superuser.strip().lower() in ("1", "true", "yes", "on")
 
         # Non-interactive containers (CI, compose) cannot complete a
         # first-login password change. Keep the forced change opt-in for
@@ -1186,7 +1181,7 @@ class MdtpServer:
                     UserMetadata(
                         name=user_name,
                         password_hash=hash_password(password),
-                        is_superuser=bool(superuser),
+                        is_superuser=True,
                         must_change_password=must_change_password,
                     )
                     log.info("catalog: bootstrapped user '%s'", user_name)
@@ -1202,13 +1197,12 @@ class MdtpServer:
                     log.info("catalog: updated password for user '%s'", user_name)
                     changed = True
 
-                if superuser is not None and user.is_superuser != superuser:
-                    user.is_superuser = superuser
-                    log.info(
-                        "catalog: superuser=%s for user '%s'",
-                        superuser,
-                        user_name,
-                    )
+                if not user.is_superuser:
+                    # The environment-provisioned bootstrap account is the
+                    # administrator. Promote an existing account on restart so
+                    # volumes created before this rule also behave correctly.
+                    user.is_superuser = True
+                    log.info("catalog: promoted bootstrap user '%s' to superuser", user_name)
                     changed = True
 
         if changed:

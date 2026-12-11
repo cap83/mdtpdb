@@ -150,7 +150,6 @@ docker run -d --name mdtpdb \
   -p 127.0.0.1:9090:9090 \
   --shm-size=1g \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
-  -e MDTPDB_SUPERUSER=1 \
   -e MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0 \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
@@ -163,10 +162,9 @@ Connect:
 psql "postgresql://admin:secret@127.0.0.1:55432/main"
 ```
 
-The bootstrap user is a superuser only when `MDTPDB_SUPERUSER=1`; the quick
-start sets it because the examples create tables. On an existing volume,
-restart with the same variable to promote the existing user, or grant the
-required schema/table privileges explicitly.
+The bootstrap user provisioned by `MDTPDB_USER` is always a superuser. Create
+additional, unprivileged users with `CREATE USER` and grant them only the
+privileges they need.
 
 The default database is `main`; there is no automatically created `postgres`
 database. In DBeaver, set the connection database to `main`. If

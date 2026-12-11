@@ -16,7 +16,6 @@ docker run -d --name mdtpdb \
   --shm-size=1g \
   -p 5432:5432 -p 8815:8815 -p 127.0.0.1:9090:9090 \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
-  -e MDTPDB_SUPERUSER=1 \
   -e MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0 \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
@@ -96,8 +95,9 @@ docker run ... \
   cap83/mdtpdb:latest
 ```
 
-Bootstrap variables: `MDTPDB_USER`, `MDTPDB_PASSWORD`, `MDTPDB_SUPERUSER`,
-`MDTPDB_DB_NAME`, `MDTPDB_DB_PATH`, `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE`.
+Bootstrap variables: `MDTPDB_USER`, `MDTPDB_PASSWORD`, `MDTPDB_DB_NAME`,
+`MDTPDB_DB_PATH`, `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE`. The bootstrap
+user is always a superuser.
 
 ### Password change option
 
@@ -145,7 +145,6 @@ services:
     environment:
       MDTPDB_USER: admin
       MDTPDB_PASSWORD: secret
-      MDTPDB_SUPERUSER: "1"
       MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE: "0"
     volumes:
       - mdtpdb-data:/app/data

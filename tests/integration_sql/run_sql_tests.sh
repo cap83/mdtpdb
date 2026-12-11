@@ -51,7 +51,6 @@ docker run -d --name "$CONTAINER" \
   -p "${METRICS_PORT}:9090" \
   -e MDTPDB_USER=admin \
   -e MDTPDB_PASSWORD="$ADMIN_INITIAL" \
-  -e MDTPDB_SUPERUSER=1 \
   "$IMAGE" >/dev/null
 
 echo "==> Waiting for the server"

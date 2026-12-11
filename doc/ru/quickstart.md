@@ -9,7 +9,6 @@ Windows, проектное окружение:
 ```powershell
 $env:MDTPDB_USER = "admin"
 $env:MDTPDB_PASSWORD = "secret"
-$env:MDTPDB_SUPERUSER = "1"
 .\.venv\Scripts\python.exe -m mdtpdb.server
 ```
 
@@ -27,7 +26,6 @@ docker run -d --name mdtpdb \
   -p 127.0.0.1:9090:9090 \
   --shm-size=1g \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
-  -e MDTPDB_SUPERUSER=1 \
   -e MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0 \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
@@ -51,6 +49,8 @@ Docker Compose:
 ```bash
 psql "host=127.0.0.1 port=55432 user=admin dbname=main"
 ```
+
+Bootstrap-пользователь всегда суперпользователь. Обычных пользователей создавайте через `CREATE USER`.
 
 В DBeaver — драйвер PostgreSQL, тот же host/port, база `main`, пользователь
 `admin`, пароль `secret`, SSL выключен. База в подключении должна существовать

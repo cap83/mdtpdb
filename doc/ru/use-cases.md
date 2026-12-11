@@ -26,10 +26,9 @@ CREATE DATABASE analytics;
 GRANT CONNECT ON DATABASE analytics TO analyst;
 ```
 
-Пользователи сейчас создаются через окружение, а не `CREATE USER`:
-запустите/перезапустите сервер с `MDTPDB_USER=analyst`,
-`MDTPDB_PASSWORD=change-me` (и при необходимости `MDTPDB_SUPERUSER=0`), затем
-выдайте права. Bootstrap-пользователь создаётся в каталоге, если его ещё нет.
+Bootstrap-пользователь всегда суперпользователь. Обычных пользователей
+создавайте через `CREATE USER analyst WITH PASSWORD 'change-me'` и выдавайте
+им нужные права.
 
 Аналитики подключаются через psql или DBeaver:
 

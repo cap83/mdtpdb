@@ -38,7 +38,6 @@ try {
         -p "${MetricsPort}:9090" `
         -e MDTPDB_USER=admin `
         -e MDTPDB_PASSWORD="$AdminInitial" `
-        -e MDTPDB_SUPERUSER=1 `
         $Image | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "docker run failed" }
 

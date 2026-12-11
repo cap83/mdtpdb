@@ -106,7 +106,6 @@ flight_port: {self.flight_port}
             {
                 "MDTPDB_USER": "admin",
                 "MDTPDB_PASSWORD": INITIAL_PASSWORD,
-                "MDTPDB_SUPERUSER": "1",
             }
         )
         self.log.write_text("", encoding="utf-8")

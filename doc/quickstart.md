@@ -9,7 +9,6 @@ Windows, project virtual environment:
 ```powershell
 $env:MDTPDB_USER = "admin"
 $env:MDTPDB_PASSWORD = "secret"
-$env:MDTPDB_SUPERUSER = "1"
 .\.venv\Scripts\python.exe -m mdtpdb.server
 ```
 
@@ -27,7 +26,6 @@ docker run -d --name mdtpdb \
   -p 127.0.0.1:9090:9090 \
   --shm-size=1g \
   -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
-  -e MDTPDB_SUPERUSER=1 \
   -e MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0 \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -v mdtpdb-data:/app/data \
@@ -51,6 +49,8 @@ Docker Compose:
 ```bash
 psql "host=127.0.0.1 port=55432 user=admin dbname=main"
 ```
+
+The bootstrap user is always a superuser. Create regular users with `CREATE USER`.
 
 In DBeaver use the PostgreSQL driver with the same host, port, database `main`,
 user `admin`, password `secret`, SSL disabled. Any database used in a connection

@@ -52,7 +52,6 @@ docker run -d --name mdtpdb \
   -p 55432:5432 -p 58815:8815 -p 127.0.0.1:9090:9090 \
   -e MDTPDB_USER=admin \
   -e MDTPDB_PASSWORD='change-me' \
-  -e MDTPDB_SUPERUSER=1 \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -e MDTPDB_METRICS_TOKEN='change-me-too' \
   -v mdtpdb-data:/app/data \
@@ -113,9 +112,10 @@ metrics:
 
 ## 3. First start and the administrator account
 
-On an empty catalog, `MDTPDB_USER` / `MDTPDB_PASSWORD` create the first user.
-`MDTPDB_SUPERUSER=1` makes it a superuser. The same variables update the
-password of an existing user on restart.
+On an empty catalog, `MDTPDB_USER` / `MDTPDB_PASSWORD` create the first user,
+which is always a superuser. The same variables update the password of an
+existing user on restart. Create regular users with `CREATE USER`; they have no
+privileges until granted explicitly.
 
 PostgreSQL-compatible user management is available over the PG port:
 

@@ -1,6 +1,6 @@
 """Grant coverage for catalog CTAS and table reads.
 
-The bootstrap admin is a superuser only when MDTPDB_SUPERUSER=1. A named
+The environment-provisioned bootstrap user is always a superuser. A named
 non-superuser is deny-by-default, even for the public schema.
 """
 
@@ -45,6 +45,7 @@ def test_ctas_requires_create_on_schema(live_server):
     with live_server.connect(database=db, user=user, password=password) as conn:
         # Registering the first-login password is allowed before data access.
         conn.execute(f"ALTER USER current_user WITH PASSWORD '{password}'")
+        assert conn.execute("SELECT mdp_is_superuser()").fetchone() == (False,)
         with pytest.raises(psycopg.Error) as exc:
             conn.execute("CREATE TABLE public.ctas_denied AS SELECT 1 AS id")
         assert exc.value.sqlstate == "42501"

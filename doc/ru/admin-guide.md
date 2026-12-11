@@ -22,7 +22,6 @@ docker run -d --name mdtpdb \
   -p 55432:5432 -p 58815:8815 -p 127.0.0.1:9090:9090 \
   -e MDTPDB_USER=admin \
   -e MDTPDB_PASSWORD='change-me' \
-  -e MDTPDB_SUPERUSER=1 \
   -e MDTPDB_METRICS_HOST=0.0.0.0 \
   -e MDTPDB_METRICS_TOKEN='change-me-too' \
   -v mdtpdb-data:/app/data \
@@ -40,8 +39,9 @@ docker run -d --name mdtpdb \
 ## Первый запуск
 
 `MDTPDB_USER` и `MDTPDB_PASSWORD` создают первого пользователя на пустом
-каталоге. `MDTPDB_SUPERUSER=1` делает его суперпользователем. При рестарте
-пароль существующего пользователя обновляется.
+каталоге; он всегда суперпользователь. При рестарте пароль существующего
+пользователя обновляется. Обычных пользователей создавайте через `CREATE USER`;
+по умолчанию у них нет прав.
 
 SQL-команды управления пользователями:
 

@@ -64,7 +64,6 @@ jobs:
             --shm-size=1g \
             -p 15432:5432 -p 18815:8815 \
             -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
-            -e MDTPDB_SUPERUSER=1 \
             -e MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0 \
             mdtpdb:ci
 

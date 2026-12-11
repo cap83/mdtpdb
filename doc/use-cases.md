@@ -26,11 +26,9 @@ CREATE DATABASE analytics;
 GRANT CONNECT ON DATABASE analytics TO analyst;
 ```
 
-Users are currently provisioned through the environment, not `CREATE USER`:
-start/restart the server with `MDTPDB_USER=analyst`,
-`MDTPDB_PASSWORD=change-me` (and optionally `MDTPDB_SUPERUSER=0`), then grant
-the privileges. The bootstrap user is created in the catalog if it does not
-exist yet.
+The bootstrap user is always a superuser. Create unprivileged users with
+`CREATE USER analyst WITH PASSWORD 'change-me'` and grant the required
+privileges to them.
 
 Analysts connect with psql or DBeaver:
 
