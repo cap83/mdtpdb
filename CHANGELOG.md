@@ -3,6 +3,42 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.2.1] — 2026-12-11
+
+### Added
+
+- PostgreSQL JSON type OID 114 for DuckDB `JSON` columns via the standard
+  Arrow JSON extension marker, with `MDTPDB_JSON_OID=0` as a text fallback.
+- Native UUID OID 2950, `TIMETZ` OID 1266, and `varbit` OID 1562 handling.
+- NULL-preserving PostgreSQL arrays for DuckDB `LIST` results.
+- `MDTPDB_TIMESTAMP_NS_AS_TEXT` (default `1`) returns full nanosecond text;
+  set it to `0` for the lossy PostgreSQL `timestamp` representation.
+- Managed CTAS roundtrip preservation for `TIMETZ`, `INTERVAL`, `BIT`, `UUID`
+  and `TIMESTAMP_NS`.
+- DBeaver type metadata for `INTERVAL`, `TIMETZ`, UUID and `varbit`.
+
+### Changed
+
+- `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` now defaults to `0` in 0.2.x.
+  Forced first-login password change is opt-in with `1` and is planned to
+  become the default closer to 1.0.
+- Documentation now states that a fresh volume contains only `main`, while an
+  existing volume preserves all previously created databases (including a
+  possible `postgres`).
+- Project development now requires Python 3.12.
+- GitHub CI runs only for release tags/manual dispatch; branch and pull-request
+  testing is local.
+
+### Fixed
+
+- Managed tables created with `CREATE TABLE ... AS SELECT` no longer lose
+  `TIMETZ` offsets, interval microseconds, bit strings, UUID types or timestamp
+  nanoseconds through the parquet roundtrip.
+- DBeaver can open a SQL editor before the first password change and execute
+  `ALTER USER current_user WITH PASSWORD ...` while user-table queries remain
+  blocked until the change succeeds.
+- `CREATE OR REPLACE TABLE` refreshes catalog column types.
+
 ## [0.2.0] — 2026-12-09
 
 ### Breaking changes
