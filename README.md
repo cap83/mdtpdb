@@ -189,16 +189,15 @@ A complete INSERT/SELECT example is in the
 
 ### Windows — GitHub Release
 
-> **0.3.0 Windows installers are built** (unsigned). The links below still
-> point to the latest published 0.2.9 assets until the 0.3.0 release assets are
-> uploaded.
+> **0.3.0 Windows installers are unsigned.** Verify the published SHA-256
+> checksums before running.
 
 Download the installers from
-[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.2.9):
+[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.3.0):
 
-- [MDTPDB-Setup-0.2.9.exe](https://github.com/cap83/mdtpdb/releases/download/v0.2.9/MDTPDB-Setup-0.2.9.exe)
+- [MDTPDB-Setup-0.3.0.exe](https://github.com/cap83/mdtpdb/releases/download/v0.3.0/MDTPDB-Setup-0.3.0.exe)
   — per-user installation, no administrator rights;
-- [MDTPDB-AllUsers-Setup-0.2.9.exe](https://github.com/cap83/mdtpdb/releases/download/v0.2.9/MDTPDB-AllUsers-Setup-0.2.9.exe)
+- [MDTPDB-AllUsers-Setup-0.3.0.exe](https://github.com/cap83/mdtpdb/releases/download/v0.3.0/MDTPDB-AllUsers-Setup-0.3.0.exe)
   — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
 
 After installation the server listens on PostgreSQL `5432`, Flight `8815` and

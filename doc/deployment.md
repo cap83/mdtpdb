@@ -171,15 +171,14 @@ The smoke test performs `health`, `login`, `select 42` and `logout`.
 
 ## 2. Windows installer
 
-> **0.3.0 Windows installers are built** (unsigned). The links below still
-> point to the latest published 0.2.9 assets until the 0.3.0 release assets are
-> uploaded.
+> **0.3.0 Windows installers are unsigned.** Verify the published SHA-256
+> checksums before running.
 
 Installers are attached to the GitHub release:
 
-- [`MDTPDB-Setup-0.2.9.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.2.9/MDTPDB-Setup-0.2.9.exe)
+- [`MDTPDB-Setup-0.3.0.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.3.0/MDTPDB-Setup-0.3.0.exe)
   — per-user installation, no administrator rights;
-- [`MDTPDB-AllUsers-Setup-0.2.9.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.2.9/MDTPDB-AllUsers-Setup-0.2.9.exe)
+- [`MDTPDB-AllUsers-Setup-0.3.0.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.3.0/MDTPDB-AllUsers-Setup-0.3.0.exe)
   — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
 
 The installers are unsigned; Windows SmartScreen may show a warning.
@@ -219,7 +218,7 @@ The all-users installer requires administrator rights and:
 Unattended installation example:
 
 ```powershell
-MDTPDB-AllUsers-Setup-0.2.9.exe /VERYSILENT /SUPPRESSMSGBOXES `
+MDTPDB-AllUsers-Setup-0.3.0.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /PGPORT=55432 /FLIGHTPORT=58815 /METRICSPORT=9090
 ```
 

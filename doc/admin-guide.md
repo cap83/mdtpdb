@@ -71,11 +71,11 @@ Checklist:
 
 ### Windows
 
-> 0.3.0 Windows installers are built (unsigned); the links below still point
-> to the latest published 0.2.9 assets until the 0.3.0 release assets are uploaded.
+> 0.3.0 Windows installers are unsigned. Verify the published SHA-256 checksums
+> before running.
 
-Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.2.9.exe` for a
-service, `MDTPDB-Setup-0.2.9.exe` for the current user). The server data and
+Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.3.0.exe` for a
+service, `MDTPDB-Setup-0.3.0.exe` for the current user). The server data and
 config live under the installation's data/config directories; the all-users
 installer creates the `MDTPDB` Windows service. Keep the data directory out of
 temporary folders and back it up as a directory.

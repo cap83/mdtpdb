@@ -158,14 +158,14 @@ Smoke-тест выполняет `health`, `login`, `select 42` и `logout`.
 
 ## 2. Установщик Windows
 
-> **Установщики Windows 0.3.0 собраны** (без подписи). Ссылки ниже пока
-> указывают на последние опубликованные 0.2.9, пока assets 0.3.0 не загружены.
+> **Установщики Windows 0.3.0 не подписаны.** Перед запуском проверьте
+> опубликованные SHA-256 checksums.
 
 Установщики приложены к GitHub release:
 
-- [`MDTPDB-Setup-0.2.9.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.2.9/MDTPDB-Setup-0.2.9.exe)
+- [`MDTPDB-Setup-0.3.0.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.3.0/MDTPDB-Setup-0.3.0.exe)
   — установка для пользователя, без прав администратора;
-- [`MDTPDB-AllUsers-Setup-0.2.9.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.2.9/MDTPDB-AllUsers-Setup-0.2.9.exe)
+- [`MDTPDB-AllUsers-Setup-0.3.0.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.3.0/MDTPDB-AllUsers-Setup-0.3.0.exe)
   — Program Files, ProgramData и служба `MDTPDB`; требуются права UAC.
 
 Установщики не подписаны; Windows SmartScreen может показать предупреждение.
@@ -204,7 +204,7 @@ loopback, поэтому правило firewall для них не добавл
 Тихая установка:
 
 ```powershell
-MDTPDB-AllUsers-Setup-0.2.9.exe /VERYSILENT /SUPPRESSMSGBOXES `
+MDTPDB-AllUsers-Setup-0.3.0.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /PGPORT=55432 /FLIGHTPORT=58815 /METRICSPORT=9090
 ```
 
