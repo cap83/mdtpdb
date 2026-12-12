@@ -1538,6 +1538,7 @@ class CatalogService:
         database_hint: str | None = None,
         user: str | None = None,
         mode: str = "append",
+        operation_id: str | None = None,
     ) -> dict:
         """
         Write an Arrow table into the table's parquet folder.
@@ -1582,9 +1583,13 @@ class CatalogService:
                     f"cannot create table folder '{folder}': {exc}"
                 ) from exc
 
-        token = uuid4().hex[:12]
-        file_path = folder / f"part-{token}.parquet"
-        temp_path = folder / f".part-{token}.parquet.tmp"
+        token = operation_id or uuid4().hex[:12]
+        file_path = (
+            folder / f"dml-{token}.parquet"
+            if operation_id
+            else folder / f"part-{token}.parquet"
+        )
+        temp_path = file_path.with_suffix(file_path.suffix + ".tmp")
 
         # Write to a temporary file and rename: readers and registration
         # never see a partially written parquet file.
@@ -1651,6 +1656,7 @@ class CatalogService:
         database_hint: str | None = None,
         user: str | None = None,
         privilege: str = "UPDATE",
+        operation_id: str | None = None,
     ) -> dict:
         """Atomically replace a managed table with a new parquet file.
 
@@ -1672,6 +1678,20 @@ class CatalogService:
                     "permanent DML requires a managed table with a file manifest"
                 )
             self._authorize(user, (privilege,), database, schema, table)
+            file_name = (
+                f"dml-{operation_id}.parquet"
+                if operation_id
+                else f"dml-{uuid4().hex}.parquet"
+            )
+            if operation_id and list(table.files) == [file_name]:
+                return {
+                    "database": database.name,
+                    "schema": schema.name,
+                    "table": table_name,
+                    "file": file_name,
+                    "rows": data.num_rows,
+                    "already_applied": True,
+                }
             if list(table.files) != list(expected_files):
                 raise CatalogError(
                     "table changed while the DML job was running; retry"
@@ -1685,7 +1705,6 @@ class CatalogService:
             except OSError as exc:
                 raise CatalogError(f"cannot create table folder '{folder}': {exc}") from exc
 
-            file_name = f"dml-{uuid4().hex}.parquet"
             temp_path = folder / (file_name + ".tmp")
             final_path = folder / file_name
             try:

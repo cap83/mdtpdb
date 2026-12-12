@@ -58,8 +58,9 @@ accepted as no-ops; they do not provide isolation or rollback.
 
 ### Asynchronous permanent DML
 
-Permanent `INSERT`/`UPDATE`/`DELETE` are accepted into an in-memory parent-side
-queue and executed by one writer in FIFO order. The client receives immediately:
+Permanent `INSERT`/`UPDATE`/`DELETE` are validated, written to a durable WAL,
+then accepted into a bounded parent-side queue and executed by one writer in
+FIFO order. The client receives immediately:
 
 ```text
 status        operation_id       kind      message
@@ -83,11 +84,17 @@ without a queue hop. Permanent DML:
 - requires `INSERT`, `UPDATE` or `DELETE` on the target table;
 - accepts only managed tables with a file manifest; external/S3 tables are
   read-only;
-- uses an in-memory queue: a crash can lose accepted-but-not-executed jobs;
+- writes accepted jobs to `data/dml.wal` (fsync) before returning `queued`;
+  accepted jobs survive a process crash and are replayed at startup;
 - exposes queued, failed and completed jobs through `mdp.dml_queue`;
 - does not provide transactions or rollback. `UPDATE`/`DELETE` currently
   rewrite the table via copy-on-write and are intended for low-volume changes;
 - `WAIT` waits for the job's queue turn, not for unrelated later jobs.
+- the in-memory dispatcher is bounded by `MDTPDB_DML_QUEUE_SIZE` (default 100);
+  when full, new submissions wait instead of losing the job;
+- WAL replay is at-least-once for the narrow crash window after a manifest
+  update; INSERT/UPDATE/DELETE file names include the operation id to avoid
+  duplicate files on replay.
 
 ## 3. Privileges
 

@@ -11,6 +11,10 @@ Notable changes in each released version. The same notes are published on the
   validated and queued, then executed by one parent-side writer in FIFO order.
 - `WAIT [seconds]` for queued DML; it uses the same queue and returns the
   completed job, its `operation_id`, row count or error.
+- Durable DML ingress WAL (`data/dml.wal`) with fsync before acknowledging a
+  queued job; pending jobs are replayed at startup.
+- Bounded queue (`MDTPDB_DML_QUEUE_SIZE`, default 100); full submissions block
+  instead of dropping work.
 - `mdp.dml_queue` system view for queued/running/completed jobs and errors.
 - `UPDATE` privilege for permanent-table updates.
 

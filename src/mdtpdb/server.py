@@ -34,7 +34,7 @@ from mdtpdb.catalog.metadata import (
     UserMetadata,
 )
 from mdtpdb.catalog.service import CatalogService
-from mdtpdb.core.dml_queue import DmlJob, DmlQueue, parse_dml
+from mdtpdb.core.dml_queue import DmlJob, DmlQueue, DmlWal, parse_dml
 from mdtpdb.core.session.reaper import SessionReaper, cleanup_session_storage
 from mdtpdb.core.resources import (
     MIN_SESSION_MEMORY,
@@ -203,8 +203,22 @@ class MdtpServer:
             self.snapshot,
             config.compaction,
         )
-        self.dml_queue = DmlQueue(self._execute_dml_job)
+        raw_queue_limit = os.environ.get("MDTPDB_DML_QUEUE_SIZE", "100")
+        try:
+            queue_limit = max(1, int(raw_queue_limit))
+        except ValueError:
+            queue_limit = 100
+        wal_path = Path(self.config.metadata_db).parent / "dml.wal"
+        self.dml_wal = DmlWal(wal_path)
+        self.dml_queue = DmlQueue(
+            self._execute_dml_job,
+            wal=self.dml_wal,
+            maxsize=queue_limit,
+        )
         self.dml_queue.start()
+        recovered = self.dml_queue.recover(self._recover_dml_spec)
+        if recovered:
+            log.info("dml: recovered %d queued job(s) from WAL", recovered)
 
         self.sessions_dir = Path(config.sessions.storage_dir)
         ensure_writable_dir(self.sessions_dir, "sessions directory")
@@ -1080,6 +1094,17 @@ class MdtpServer:
             dml_queue_rows=dml_queue_data,
         )
 
+    def _recover_dml_spec(self, record: dict):
+        spec = parse_dml(
+            record["sql"],
+            self.metadata,
+            record.get("user"),
+            record.get("database"),
+        )
+        if spec is None:
+            raise RuntimeError("recovered DML target is no longer available")
+        return spec
+
     def submit_dml(
         self,
         sql: str,
@@ -1200,6 +1225,7 @@ class MdtpServer:
                     database_hint=spec.database,
                     user=job.user,
                     mode="append",
+                    operation_id=job.operation_id,
                 )
                 return int(rows.num_rows)
 
@@ -1246,6 +1272,7 @@ class MdtpServer:
                 database_hint=spec.database,
                 user=job.user,
                 privilege=spec.kind.upper(),
+                operation_id=job.operation_id,
             )
             return rows_affected
         finally:

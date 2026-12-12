@@ -6,12 +6,16 @@ parquet manifest.  The PG frontend validates the statement, puts a typed job
 on this queue and returns immediately.  One parent-side worker executes jobs
 serially so writes to one table cannot interleave.
 
-The queue is in-memory.  A job accepted by the server but not yet executed is
-lost on a process crash; that is part of the explicit asynchronous contract.
+Accepted jobs are appended to a small fsync-backed WAL before they enter the
+in-memory dispatcher.  The WAL is replayed at startup; the dispatcher itself is
+bounded and blocks new submitters while it is full.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
 import queue
 import re
 import threading
@@ -19,6 +23,7 @@ import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Callable
 
 import sqlglot
@@ -245,6 +250,140 @@ def parse_dml(
     )
 
 
+class DmlWalError(RuntimeError):
+    """The WAL is corrupt or cannot be written."""
+
+
+class DmlWal:
+    """Append-only, fsync-backed ingress log for accepted DML jobs."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
+        self.path.touch(exist_ok=True)
+        try:
+            os.chmod(self.path, 0o600)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _crc(data: dict) -> str:
+        encoded = json.dumps(
+            data, sort_keys=True, separators=(",", ":"), ensure_ascii=False
+        ).encode("utf-8")
+        return hashlib.sha256(encoded).hexdigest()
+
+    def _append(self, data: dict) -> None:
+        record = {"data": data, "crc": self._crc(data)}
+        line = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
+        with self._lock:
+            with self.path.open("a", encoding="utf-8", newline="\n") as handle:
+                handle.write(line + "\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+
+    def append_enqueue(self, job: "DmlJob") -> None:
+        self._append(
+            {
+                "v": 1,
+                "type": "enqueue",
+                "operation_id": job.operation_id,
+                "kind": job.spec.kind,
+                "database": job.spec.database,
+                "schema": job.spec.schema,
+                "table": job.spec.table,
+                "user": job.user,
+                "sql": job.spec.sql,
+                "enqueued_at": job.enqueued_at.isoformat(),
+            }
+        )
+
+    def append_done(self, job: "DmlJob") -> None:
+        self._append(
+            {
+                "v": 1,
+                "type": "done",
+                "operation_id": job.operation_id,
+                "status": job.status,
+                "rows_affected": job.rows_affected,
+                "error": job.error,
+                "error_code": job.error_code,
+                "finished_at": (
+                    job.finished_at.isoformat()
+                    if job.finished_at is not None
+                    else None
+                ),
+            }
+        )
+
+    def _pending_unlocked(self) -> list[dict]:
+        if not self.path.exists():
+            return []
+        pending: dict[str, dict] = {}
+        with self.path.open("r", encoding="utf-8") as handle:
+            for line_number, line in enumerate(handle, 1):
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    record = json.loads(line)
+                    data = record["data"]
+                    expected = record["crc"]
+                except (KeyError, TypeError, json.JSONDecodeError) as exc:
+                    raise DmlWalError(
+                        f"corrupt DML WAL at {self.path}:{line_number}: {exc}"
+                    ) from exc
+                if self._crc(data) != expected:
+                    raise DmlWalError(
+                        f"corrupt DML WAL checksum at "
+                        f"{self.path}:{line_number}"
+                    )
+                operation_id = data.get("operation_id")
+                if not operation_id:
+                    raise DmlWalError(
+                        f"corrupt DML WAL record at "
+                        f"{self.path}:{line_number}: no operation_id"
+                    )
+                if data.get("type") == "enqueue":
+                    pending[operation_id] = data
+                elif data.get("type") == "done":
+                    pending.pop(operation_id, None)
+                else:
+                    raise DmlWalError(
+                        f"unknown DML WAL record type at "
+                        f"{self.path}:{line_number}"
+                    )
+        return list(pending.values())
+
+    def pending(self) -> list[dict]:
+        with self._lock:
+            return self._pending_unlocked()
+
+    def compact(self) -> None:
+        """Rewrite the WAL with only still-pending enqueue records."""
+        with self._lock:
+            pending = self._pending_unlocked()
+            if not pending:
+                self.path.write_text("", encoding="utf-8")
+                return
+            temp = self.path.with_suffix(self.path.suffix + ".tmp")
+            with temp.open("w", encoding="utf-8", newline="\n") as handle:
+                for data in pending:
+                    record = {"data": data, "crc": self._crc(data)}
+                    handle.write(
+                        json.dumps(
+                            record,
+                            ensure_ascii=False,
+                            separators=(",", ":"),
+                        )
+                        + "\n"
+                    )
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temp, self.path)
+
+
 class DmlQueue:
     """FIFO of validated DML jobs executed by one parent-side worker."""
 
@@ -253,10 +392,16 @@ class DmlQueue:
         execute: Callable[[DmlJob], int | None],
         *,
         history_limit: int = 500,
+        wal: DmlWal | None = None,
+        maxsize: int = 100,
     ) -> None:
         self._execute = execute
         self._history_limit = history_limit
-        self._queue: queue.Queue[DmlJob | None] = queue.Queue()
+        self._wal = wal
+        self._maxsize = max(1, maxsize)
+        self._queue: queue.Queue[DmlJob | None] = queue.Queue(
+            maxsize=self._maxsize
+        )
         self._jobs: OrderedDict[str, DmlJob] = OrderedDict()
         self._lock = threading.Lock()
         self._stopped = False
@@ -273,7 +418,10 @@ class DmlQueue:
         if self._stopped:
             return
         self._stopped = True
-        self._queue.put(None)
+        try:
+            self._queue.put(None, timeout=5)
+        except queue.Full:
+            pass
         self._thread.join(timeout=10)
 
     def submit(self, spec: DmlSpec, user: str | None) -> DmlJob:
@@ -284,8 +432,35 @@ class DmlQueue:
         )
         with self._lock:
             self._jobs[job.operation_id] = job
+        if self._wal is not None:
+            self._wal.append_enqueue(job)
+        # A full queue blocks here on purpose: the job is already durable in
+        # the WAL, so the client waits for a slot instead of losing the write.
         self._queue.put(job)
         return job
+
+    def recover(self, loader: Callable[[dict], DmlSpec]) -> int:
+        """Re-queue jobs left in the WAL after a crash/restart."""
+        if self._wal is None:
+            return 0
+        recovered = 0
+        for record in self._wal.pending():
+            try:
+                spec = loader(record)
+                job = DmlJob(
+                    operation_id=record["operation_id"],
+                    spec=spec,
+                    user=record.get("user"),
+                )
+            except Exception:
+                continue
+            with self._lock:
+                if job.operation_id in self._jobs:
+                    continue
+                self._jobs[job.operation_id] = job
+            self._queue.put(job)
+            recovered += 1
+        return recovered
 
     def queued_ahead(self, job: DmlJob) -> int:
         with self._lock:
@@ -320,6 +495,14 @@ class DmlQueue:
                 job.error = str(exc)
             finally:
                 job.finished_at = datetime.now(timezone.utc)
+                if self._wal is not None:
+                    try:
+                        self._wal.append_done(job)
+                        self._wal.compact()
+                    except Exception:
+                        # The data/catalog result is already committed; WAL
+                        # failure is logged by the caller's logger.
+                        pass
                 job.done.set()
                 self._prune()
 

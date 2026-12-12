@@ -258,8 +258,11 @@ SELECT * FROM mdp.dml_queue;
 ```
 
 `mdp.dml_queue` (superuser) shows queued/running/completed permanent DML jobs,
-their `operation_id`, rows affected and errors. `WAIT` waits for the job's
-queue turn; see the SQL reference for the asynchronous DML contract.
+their `operation_id`, rows affected and errors. Accepted jobs are persisted to
+`data/dml.wal` before the `queued` response; pending jobs are replayed at
+startup. The dispatcher limit is `MDTPDB_DML_QUEUE_SIZE` (default 100); when it
+is full, new submissions wait. `WAIT` waits for the job's queue turn; see the
+SQL reference for the asynchronous DML contract.
 
 ### Ownership
 
