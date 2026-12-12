@@ -22,8 +22,8 @@ Notable changes in each released version. The same notes are published on the
 
 - Permanent DML is an ingestion-compatibility path; bulk loads should use
   Arrow Flight. `RETURNING` and `ON CONFLICT` return `0A000`.
-- `UPDATE`/`DELETE` use copy-on-write in this first version and are intended
-  for low-volume changes.
+- `UPDATE`/`DELETE` rewrite only affected parquet files through a staging
+  directory and atomically swap the manifest; unaffected files are reused.
 
 ## [0.2.9] — 2026-12-12
 

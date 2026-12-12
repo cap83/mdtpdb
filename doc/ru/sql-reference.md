@@ -44,8 +44,8 @@ PostgreSQL-порту.
 | `CREATE TEMP TABLE <name> (<columns>)` | `CREATE TEMP TABLE top (id INT, amount DOUBLE)` | Локально для сессии |
 | `CREATE [OR REPLACE] TABLE ... AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Пишет parquet и регистрирует таблицу; нужен `CREATE` на схеме |
 | `INSERT` | `INSERT INTO sales.orders VALUES (...)` | Постоянные таблицы — через очередь; временные выполняются нативно |
-| `UPDATE` | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Постоянные таблицы — через очередь (в v1 copy-on-write) |
-| `DELETE` | `DELETE FROM sales.orders WHERE id = 1` | Постоянные таблицы — через очередь (в v1 copy-on-write) |
+| `UPDATE` | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Постоянные таблицы — через очередь; переписываются только затронутые файлы |
+| `DELETE` | `DELETE FROM sales.orders WHERE id = 1` | Постоянные таблицы — через очередь; переписываются только затронутые файлы |
 | `... WAIT [seconds]` | `DELETE FROM sales.orders WHERE id = 1 WAIT 30` | Ставит ту же задачу и ждёт её завершения |
 | `DESCRIBE` | `DESCRIBE sales;` | Переписывается как запрос |
 | `SET` | `SET threads = 2;` / `SET mdp_memory_limit = '2GB';` | Настройка сессии; `mdp_*` обрабатывает сервер |
@@ -85,14 +85,17 @@ DELETE FROM sales.orders WHERE id = 1 WAIT 30;
 - принятые задачи пишутся в `data/dml.wal` с `fsync` до ответа `queued`;
   после падения процесса они восстанавливаются при старте;
 - статусы и ошибки видны в `mdp.dml_queue`;
-- не даёт транзакций и отката. `UPDATE`/`DELETE` в v1 переписывают таблицу
-  (copy-on-write) и рассчитаны на небольшие изменения;
+- не даёт транзакций и отката. `UPDATE`/`DELETE` переписывают только те
+  parquet-файлы, где есть совпадения, затем один раз меняют manifest; старые
+  файлы остаются для читателей и compaction;
 - `WAIT` ждёт очередь до своей задачи, а не все последующие задачи;
 - in-memory dispatcher ограничен `MDTPDB_DML_QUEUE_SIZE` (по умолчанию 100);
   при переполнении новые задачи ждут, а не теряются;
 - replay WAL — at-least-once в узком окне после обновления manifest; имена
   файлов INSERT/UPDATE/DELETE содержат `operation_id`, чтобы не создавать
-  дубликаты при повторе.
+  дубликаты при повторе;
+- per-file rewrite пишет через `.dml-staging/<operation_id>/`, затем под
+  catalog lock переносит все файлы и атомарно меняет manifest.
 
 ## 3. Права
 

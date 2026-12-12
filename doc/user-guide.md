@@ -302,8 +302,9 @@ DELETE FROM public.events WHERE id = 1 WAIT 30;
 ```
 
 Only basic `INSERT VALUES/SELECT`, `UPDATE` and `DELETE` are supported.
-`RETURNING` and `ON CONFLICT` return `0A000`. `UPDATE`/`DELETE` use copy-on-write
-in v1 and rewrite the table, so they are intended for low-volume changes. The
+`RETURNING` and `ON CONFLICT` return `0A000`. `UPDATE`/`DELETE` rewrite only
+affected parquet files in `.dml-staging/<operation_id>/` and swap the manifest
+once; they are still queue operations, not transactions. The
 queue writes accepted jobs to `data/dml.wal` with fsync before returning
 `queued`; pending jobs are replayed after a crash. The dispatcher is bounded by
 `MDTPDB_DML_QUEUE_SIZE` (default 100); when full, submitters wait. `WAIT` waits

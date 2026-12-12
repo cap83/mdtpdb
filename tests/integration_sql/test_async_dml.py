@@ -108,6 +108,29 @@ def test_async_insert_update_delete_and_queue_view(live_server):
         ).fetchall() == [(2, "TWO")]
 
 
+def test_per_file_delete_all_and_reinsert(live_server):
+    admin = live_server.connect_admin()
+    db = _db(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        conn.execute("CREATE TABLE public.empty_after AS SELECT 1 AS id")
+        result = conn.execute(
+            "DELETE FROM public.empty_after WHERE id = 1 WAIT 10"
+        ).fetchone()
+        assert result[0] == "succeeded"
+        assert conn.execute(
+            "SELECT count(*) FROM public.empty_after"
+        ).fetchone()[0] == 0
+        result = conn.execute(
+            "INSERT INTO public.empty_after VALUES (2) WAIT 10"
+        ).fetchone()
+        assert result[0] == "succeeded"
+        assert conn.execute(
+            "SELECT id FROM public.empty_after"
+        ).fetchall() == [(2,)]
+
+
 def test_insert_select_and_column_lists(live_server):
     admin = live_server.connect_admin()
     db = _db(admin)

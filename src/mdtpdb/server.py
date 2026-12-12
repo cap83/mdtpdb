@@ -14,6 +14,7 @@ DuckDB; the parent process only accepts connections and hands out sessions.
 
 import argparse
 import os
+import shutil
 import sys
 import threading
 from contextlib import contextmanager
@@ -21,6 +22,7 @@ import time
 from pathlib import Path
 
 import duckdb
+import pyarrow.parquet as pq
 
 from mdtpdb import __version__
 from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
@@ -1239,42 +1241,91 @@ class MdtpServer:
             if not folder:
                 database = self.metadata.databases[spec.database]
                 folder = str(Path(database.location) / spec.schema / spec.table)
-            paths = [
-                exp.Literal.string(f"{folder.rstrip('/\\')}/{name}")
-                for name in table.files
-            ]
-            source_expr = exp.Array(expressions=paths)
-            connection.execute(
-                "CREATE TABLE __dmp_target AS "
-                f"SELECT * FROM read_parquet({source_expr.sql(dialect=MdtpDuckDB)})"
-            )
+            folder_path = Path(folder)
+            prefix = f"dml-{job.operation_id}-"
+            if any(name.startswith(prefix) for name in table.files):
+                return 0
 
             modified = spec.expression.copy()
             target = modified.this
             if isinstance(target, exp.Schema):
                 target = target.this
-            target.set("this", exp.Identifier(this="__dmp_target"))
+            target.set("this", exp.Identifier(this="__dmp_file"))
             target.set("db", None)
             target.set("catalog", None)
             dml_sql = modified.sql(dialect=MdtpDuckDB)
-            affected = connection.execute(
-                dml_sql + " RETURNING 1"
-            ).fetchall()
-            rows_affected = len(affected)
 
-            data = connection.execute(
-                "SELECT * FROM __dmp_target"
-            ).fetch_arrow_table()
-            self.catalog.replace_table_data(
-                spec.parts,
-                data,
-                list(table.files),
-                database_hint=spec.database,
-                user=job.user,
-                privilege=spec.kind.upper(),
-                operation_id=job.operation_id,
-            )
-            return rows_affected
+            staging = folder_path / ".dml-staging" / job.operation_id
+            shutil.rmtree(staging, ignore_errors=True)
+            staging.mkdir(parents=True, exist_ok=True)
+
+            new_files: list[str] = []
+            staged: dict[str, Path] = {}
+            rows_affected = 0
+            try:
+                for index, name in enumerate(table.files):
+                    source_path = folder_path / name
+                    connection.execute(
+                        "CREATE OR REPLACE TABLE __dmp_file AS "
+                        f"SELECT * FROM read_parquet({exp.Literal.string(str(source_path)).sql(dialect=MdtpDuckDB)})"
+                    )
+                    affected = connection.execute(
+                        dml_sql + " RETURNING 1"
+                    ).fetchall()
+                    if not affected:
+                        new_files.append(name)
+                        continue
+                    rows_affected += len(affected)
+
+                    if spec.kind == "delete":
+                        remaining = connection.execute(
+                            "SELECT count(*) FROM __dmp_file"
+                        ).fetchone()[0]
+                        if remaining == 0:
+                            continue
+
+                    data = connection.execute(
+                        "SELECT * FROM __dmp_file"
+                    ).fetch_arrow_table()
+                    new_name = f"{prefix}{index:06d}.parquet"
+                    temp = staging / (new_name + ".tmp")
+                    staged_path = staging / new_name
+                    pq.write_table(data, temp)
+                    os.replace(temp, staged_path)
+                    staged[new_name] = staged_path
+                    new_files.append(new_name)
+
+                if not new_files:
+                    definitions = ", ".join(
+                        f"{self._q(column.name)} {column.data_type}"
+                        for column in table.columns
+                    )
+                    connection.execute(
+                        f"CREATE OR REPLACE TABLE __dmp_file ({definitions})"
+                    )
+                    data = connection.execute(
+                        "SELECT * FROM __dmp_file"
+                    ).fetch_arrow_table()
+                    new_name = f"{prefix}empty.parquet"
+                    temp = staging / (new_name + ".tmp")
+                    staged_path = staging / new_name
+                    pq.write_table(data, temp)
+                    os.replace(temp, staged_path)
+                    staged[new_name] = staged_path
+                    new_files.append(new_name)
+
+                self.catalog.replace_table_files(
+                    spec.parts,
+                    list(table.files),
+                    new_files,
+                    staged,
+                    database_hint=spec.database,
+                    user=job.user,
+                    privilege=spec.kind.upper(),
+                )
+                return rows_affected
+            finally:
+                shutil.rmtree(staging, ignore_errors=True)
         finally:
             connection.close()
 

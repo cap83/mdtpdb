@@ -46,8 +46,8 @@ available on the PostgreSQL port.
 | `CREATE TEMP TABLE <name> (<columns>)` | `CREATE TEMP TABLE top (id INT, amount DOUBLE)` | Session-local |
 | `CREATE [OR REPLACE] TABLE ... AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Writes parquet and registers a catalog table; requires `CREATE` on the schema |
 | `INSERT` | `INSERT INTO sales.orders VALUES (...)` | Permanent tables are queued; temporary tables remain native |
-| `UPDATE` | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Permanent tables are queued (copy-on-write in v1) |
-| `DELETE` | `DELETE FROM sales.orders WHERE id = 1` | Permanent tables are queued (copy-on-write in v1) |
+| `UPDATE` | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Permanent tables are queued; only affected files are rewritten |
+| `DELETE` | `DELETE FROM sales.orders WHERE id = 1` | Permanent tables are queued; only affected files are rewritten |
 | `... WAIT [seconds]` | `DELETE FROM sales.orders WHERE id = 1 WAIT 30` | Enqueue the same job and wait for its completion |
 | `DESCRIBE` | `DESCRIBE sales;` | Rewritten like a query |
 | `SET` | `SET threads = 2;` / `SET mdp_memory_limit = '2GB';` | Session setting; `mdp_*` is handled by the server |
@@ -87,14 +87,17 @@ without a queue hop. Permanent DML:
 - writes accepted jobs to `data/dml.wal` (fsync) before returning `queued`;
   accepted jobs survive a process crash and are replayed at startup;
 - exposes queued, failed and completed jobs through `mdp.dml_queue`;
-- does not provide transactions or rollback. `UPDATE`/`DELETE` currently
-  rewrite the table via copy-on-write and are intended for low-volume changes;
+- does not provide transactions or rollback. `UPDATE`/`DELETE` rewrite only
+  the parquet files that contain matching rows, then swap the manifest once;
+  the old files remain for compaction/readers;
 - `WAIT` waits for the job's queue turn, not for unrelated later jobs.
 - the in-memory dispatcher is bounded by `MDTPDB_DML_QUEUE_SIZE` (default 100);
   when full, new submissions wait instead of losing the job;
 - WAL replay is at-least-once for the narrow crash window after a manifest
   update; INSERT/UPDATE/DELETE file names include the operation id to avoid
-  duplicate files on replay.
+  duplicate files on replay;
+- per-file rewrite writes through `.dml-staging/<operation_id>/`, then commits
+  all renames plus the new manifest under the catalog lock.
 
 ## 3. Privileges
 

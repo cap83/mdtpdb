@@ -1733,6 +1733,67 @@ class CatalogService:
             }
 
     @_synchronized
+    def replace_table_files(
+        self,
+        parts: list[str],
+        expected_files: list[str],
+        new_files: list[str],
+        staged_files: dict[str, Path],
+        database_hint: str | None = None,
+        user: str | None = None,
+        privilege: str = "UPDATE",
+    ) -> dict:
+        """Commit a per-file rewrite with one atomic manifest swap.
+
+        ``staged_files`` maps the final file name to a fully written temporary
+        file in the table's staging directory.  All renames happen under the
+        catalog lock; readers only observe the old or the new manifest.
+        """
+        if not new_files:
+            raise CatalogError("a managed table must keep at least one file")
+
+        with self._lock:
+            database, schema, table_name = self._table_scope(parts, database_hint)
+            table = _lookup(schema.tables, table_name)
+            if table is None:
+                raise CatalogError(f"table '{schema.name}.{table_name}' not found")
+            if not table.files:
+                raise CatalogError(
+                    "permanent DML requires a managed table with a file manifest"
+                )
+            self._authorize(user, (privilege,), database, schema, table)
+            if list(table.files) != list(expected_files):
+                raise CatalogError(
+                    "table changed while the DML job was running; retry"
+                )
+
+            folder = Path(table.location or (Path(database.location) / schema.name / table_name))
+            if is_s3_uri(str(folder)):
+                raise CatalogError("external S3 tables are read-only")
+            folder.mkdir(parents=True, exist_ok=True)
+
+            moved: list[Path] = []
+            try:
+                for name, staged in staged_files.items():
+                    final = folder / name
+                    os.replace(staged, final)
+                    moved.append(final)
+                table.files = list(new_files)
+                table.location = str(folder)
+                self._persist()
+            except Exception as exc:
+                # Manifest is not changed on failure. New files are orphans
+                # and are cleaned by compaction/staging cleanup later.
+                raise CatalogError(f"cannot commit staged DML files: {exc}") from exc
+
+            return {
+                "database": database.name,
+                "schema": schema.name,
+                "table": table_name,
+                "files": list(new_files),
+            }
+
+    @_synchronized
     def apply_compaction(
         self,
         database: str,
