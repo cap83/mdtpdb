@@ -584,7 +584,8 @@ def _transaction_tag(sql: str) -> str:
 
 
 _DML_WAL_RESET_CALL = re.compile(
-    r"^\s*select\s+mdp_dml_wal_reset\s*\(\s*'([^']*)'\s*\)\s*;?\s*$",
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_dml_wal_reset\s*"
+    r"\(\s*'([^']*)'\s*\)\s*;?\s*$",
     re.IGNORECASE | re.DOTALL,
 )
 

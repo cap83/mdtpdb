@@ -238,7 +238,7 @@ def test_dml_wal_reset_accepts_new_work(live_server):
         conn.execute("CREATE TABLE public.reset_target AS SELECT 1 AS id")
         conn.execute("INSERT INTO public.reset_target VALUES (2) WAIT 10")
         result = conn.execute(
-            "SELECT mdp_dml_wal_reset('RESET')"
+            "SELECT * FROM mdp_dml_wal_reset('RESET')"
         ).fetchone()
         assert result[0] == "reset"
         after = conn.execute(
