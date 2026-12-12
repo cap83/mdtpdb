@@ -66,7 +66,7 @@ cd C:\code\mdtpdb
 | Переменная | Назначение |
 |---|---|
 | `MDTPDB_CONFIG` | путь к YAML-конфигу |
-| `MDTPDB_USER` / `MDTPDB_PASSWORD` | создать или обновить bootstrap-пользователя; всегда суперпользователь |
+| `MDTPDB_USER` / `MDTPDB_PASSWORD` | создать bootstrap-суперпользователя при первом старте; существующий пароль не сбрасывается |
 | `MDTPDB_DB_NAME` / `MDTPDB_DB_PATH` | создать базу с заданным именем и путём |
 | `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` | `0` по умолчанию; `1` — обязательная смена при первом входе |
 | `MDTPDB_TIMESTAMP_NS_AS_TEXT` | `1` (text, точные ns) или `0` (lossy timestamp) |

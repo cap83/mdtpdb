@@ -122,10 +122,10 @@ ALTER USER current_user WITH PASSWORD 'new-secret';
 After this succeeds, all normal queries work on the same connection; a
 reconnect is optional.
 
-On an existing volume, setting `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0` only
-clears the flag when `MDTPDB_USER` and a password are also provided at
-startup. Otherwise, change the password once with `ALTER USER`, or restart
-with the explicit bootstrap credentials.
+On an existing volume the bootstrap credentials are ignored: they never reset
+the password of an existing user. Change it explicitly with `ALTER USER`.
+`MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` applies only when the bootstrap user is
+created.
 
 ### Docker Compose with the published image
 

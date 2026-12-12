@@ -66,7 +66,7 @@ Environment variables (one-shot bootstrap, not ongoing configuration):
 | Variable | Meaning |
 |---|---|
 | `MDTPDB_CONFIG` | path to the YAML config |
-| `MDTPDB_USER` / `MDTPDB_PASSWORD` | create or update the bootstrap user; always a superuser |
+| `MDTPDB_USER` / `MDTPDB_PASSWORD` | create the bootstrap superuser on first start; existing password is not reset |
 | `MDTPDB_DB_NAME` / `MDTPDB_DB_PATH` | create a database with this name/path |
 | `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` | `0` by default; `1` forces first-login change |
 

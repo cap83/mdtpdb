@@ -113,9 +113,10 @@ metrics:
 ## 3. First start and the administrator account
 
 On an empty catalog, `MDTPDB_USER` / `MDTPDB_PASSWORD` create the first user,
-which is always a superuser. The same variables update the password of an
-existing user on restart. Create regular users with `CREATE USER`; they have no
-privileges until granted explicitly.
+which is always a superuser. They are initialization-only: if the user already
+exists, the bootstrap password is ignored and must be changed explicitly with
+`ALTER USER`. Create regular users with `CREATE USER`; they have no privileges
+until granted explicitly.
 
 PostgreSQL-compatible user management is available over the PG port:
 

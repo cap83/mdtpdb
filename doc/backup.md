@@ -117,9 +117,9 @@ The restored file already contains users and privileges; no extra `GRANT`
 statements are required. Keep the same data paths: catalog `location` values are
 not rewritten when the file is restored to another path.
 
-If `MDTPDB_USER`/`MDTPDB_PASSWORD` is set in the container environment, the
-startup bootstrap can update that user after restore. Unset those variables, or
-use the intended credentials and expect a password-change prompt.
+If `MDTPDB_USER`/`MDTPDB_PASSWORD` is set in the container environment after a
+restore, they are ignored for users already present in the restored catalog.
+Change the password explicitly with `ALTER USER` if needed.
 
 **Consistency note.** A metadata snapshot is only a metadata point-in-time. For
 a full backup, take the metadata snapshot and the parquet file backup at the

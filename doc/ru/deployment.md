@@ -109,10 +109,10 @@ ALTER USER current_user WITH PASSWORD 'new-secret';
 
 После успешной смены запросы работают на том же соединении.
 
-На существующем volume `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0` снимает
-флаг только если при старте также заданы `MDTPDB_USER` и пароль. Иначе
-смените пароль через `ALTER USER` или перезапустите с явными bootstrap-
-учётными данными.
+На существующем volume bootstrap-учётные данные игнорируются: они не
+сбрасывают пароль существующего пользователя. Меняйте его явно через
+`ALTER USER`. `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` действует только при
+создании bootstrap-пользователя.
 
 
 ### Docker Compose с опубликованным образом

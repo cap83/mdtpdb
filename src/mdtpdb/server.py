@@ -1112,8 +1112,9 @@ class MdtpServer:
             from the config (default_db_name / default_db_path).
 
         MDTPDB_USER / MDTPDB_PASSWORD
-            Create a catalog user, or update the existing one,
-            storing the password hash.
+            Create the bootstrap catalog user on first start. If the user
+            already exists, the bootstrap password is ignored; use ALTER USER
+            to change it deliberately.
 
         The user provisioned by MDTPDB_USER is always a superuser. Create
         regular users afterwards with CREATE USER and grant them only the
@@ -1187,20 +1188,19 @@ class MdtpServer:
                     log.info("catalog: bootstrapped user '%s'", user_name)
                     changed = True
             else:
-                if password:
-                    user.password_hash = hash_password(password)
-                    # An explicit bootstrap flag can also clear the first-login
-                    # requirement on an existing non-interactive admin. Do not
-                    # re-arm it on ordinary restarts when the env var is absent.
-                    if raw_must_change is not None:
-                        user.must_change_password = must_change_password
-                    log.info("catalog: updated password for user '%s'", user_name)
-                    changed = True
-
+                # Match the official PostgreSQL/MySQL images: *_PASSWORD is an
+                # initialization variable, not a way to reset a live account.
+                # Ignore it on every restart of an existing catalog.
+                log.warning(
+                    "catalog: user '%s' already exists; bootstrap password "
+                    "ignored (use ALTER USER to change it)",
+                    user_name,
+                )
                 if not user.is_superuser:
                     # The environment-provisioned bootstrap account is the
-                    # administrator. Promote an existing account on restart so
-                    # volumes created before this rule also behave correctly.
+                    # administrator. Promote an existing account so volumes
+                    # created before this rule also behave correctly. This does
+                    # not touch its password.
                     user.is_superuser = True
                     log.info("catalog: promoted bootstrap user '%s' to superuser", user_name)
                     changed = True
