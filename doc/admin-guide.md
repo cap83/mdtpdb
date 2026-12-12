@@ -71,8 +71,8 @@ Checklist:
 
 ### Windows
 
-> The latest available Windows installers are 0.2.9; 0.3.0 is currently a
-> Docker/source release.
+> 0.3.0 Windows installers are built (unsigned); the links below still point
+> to the latest published 0.2.9 assets until the 0.3.0 release assets are uploaded.
 
 Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.2.9.exe` for a
 service, `MDTPDB-Setup-0.2.9.exe` for the current user). The server data and

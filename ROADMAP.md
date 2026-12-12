@@ -53,6 +53,8 @@ boundary.
   DBeaver the only tested UI), WAL recovery and load-test report.
 - Validation: unit/integration tests plus a non-superuser load run (100k
   sequential rows, 80k parallel rows).
+- Windows portable bundle and per-user/all-users installers built (unsigned);
+  code signing and SBOM remain deferred.
 
 ### Carried forward from 0.3
 

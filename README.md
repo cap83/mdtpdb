@@ -189,9 +189,9 @@ A complete INSERT/SELECT example is in the
 
 ### Windows — GitHub Release
 
-> **0.3.0 is published as a Docker/source release.** The Windows installers
-> below are the latest available 0.2.9 builds; 0.3.0 installers have not been
-> rebuilt yet.
+> **0.3.0 Windows installers are built** (unsigned). The links below still
+> point to the latest published 0.2.9 assets until the 0.3.0 release assets are
+> uploaded.
 
 Download the installers from
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.2.9):

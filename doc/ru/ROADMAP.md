@@ -51,6 +51,8 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
   DBeaver — единственный тестируемый UI), восстановление WAL и отчёт по нагрузке.
 - Проверка: unit/integration-тесты и non-superuser нагрузка (100k
   последовательно, 80k параллельно).
+- Windows portable bundle и per-user/all-users installers собраны (без
+  подписи); code signing и SBOM остаются перенесёнными.
 
 ### Что переносится из 0.3
 

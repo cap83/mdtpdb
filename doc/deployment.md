@@ -171,8 +171,9 @@ The smoke test performs `health`, `login`, `select 42` and `logout`.
 
 ## 2. Windows installer
 
-> **0.3.0 is a Docker/source release.** The latest available Windows installers
-> are 0.2.9; 0.3.0 installers have not been rebuilt yet.
+> **0.3.0 Windows installers are built** (unsigned). The links below still
+> point to the latest published 0.2.9 assets until the 0.3.0 release assets are
+> uploaded.
 
 Installers are attached to the GitHub release:
 
