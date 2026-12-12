@@ -327,9 +327,16 @@ def test_type_compat_time_interval_and_ubigint(live_server):
     assert time_cursor.fetchone()[0] == datetime.time(12, 34, 56, 123456)
 
     timetz_cursor = query("TIMETZ '12:34:56.123456+03'")
-    # Arrow Time64 has no timezone; the local time is preserved as TIME.
-    assert timetz_cursor.description[0].type_code == 1083
-    assert timetz_cursor.fetchone()[0] == datetime.time(12, 34, 56, 123456)
+    # The patched riffq preserves TIMETZ as PostgreSQL OID 1266, including
+    # the original UTC offset.
+    assert timetz_cursor.description[0].type_code == 1266
+    assert timetz_cursor.fetchone()[0] == datetime.time(
+        12,
+        34,
+        56,
+        123456,
+        tzinfo=datetime.timezone(datetime.timedelta(hours=3)),
+    )
 
     interval_cursor = query(
         "CAST('1 day 02:03:04.123456' AS INTERVAL)"

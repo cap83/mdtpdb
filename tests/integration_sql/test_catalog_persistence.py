@@ -162,7 +162,7 @@ flight_port: {self.flight_port}
 def live_server():
     if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
         pytest.skip("self-started live server disabled for external-only CI")
-    server = LiveServer()
+    server = LiveServer(max_sessions=12)
     try:
         server.start()
         yield server
