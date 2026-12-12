@@ -218,10 +218,18 @@ class MdtpServer:
             batch_limit = max(1, int(raw_batch_limit))
         except ValueError:
             batch_limit = 32
+        raw_batch_wait = os.environ.get(
+            "MDTPDB_DML_INSERT_BATCH_WAIT_MS", "10"
+        )
+        try:
+            batch_wait_ms = max(0.0, float(raw_batch_wait))
+        except ValueError:
+            batch_wait_ms = 10.0
         self.dml_queue = DmlQueue(
             self._execute_dml_job,
             batch_execute=self._execute_insert_batch,
             insert_batch_max=batch_limit,
+            insert_batch_wait_ms=batch_wait_ms,
             wal=self.dml_wal,
             maxsize=queue_limit,
         )

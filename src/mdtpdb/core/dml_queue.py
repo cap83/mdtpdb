@@ -19,6 +19,7 @@ import os
 import queue
 import re
 import threading
+import time
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -393,6 +394,7 @@ class DmlQueue:
         *,
         batch_execute: Callable[[list[DmlJob]], list[int | None]] | None = None,
         insert_batch_max: int = 32,
+        insert_batch_wait_ms: float = 0,
         history_limit: int = 500,
         wal: DmlWal | None = None,
         maxsize: int = 100,
@@ -400,6 +402,7 @@ class DmlQueue:
         self._execute = execute
         self._batch_execute = batch_execute
         self._insert_batch_max = max(1, insert_batch_max)
+        self._insert_batch_wait = max(0.0, insert_batch_wait_ms / 1000.0)
         self._history_limit = history_limit
         self._wal = wal
         self._maxsize = max(1, maxsize)
@@ -496,9 +499,19 @@ class DmlQueue:
                 self._batch_execute is not None
                 and job.spec.kind == "insert"
             ):
+                batch_deadline = time.monotonic() + self._insert_batch_wait
                 while len(batch) < self._insert_batch_max:
+                    timeout = (
+                        batch_deadline - time.monotonic()
+                        if self._insert_batch_wait > 0
+                        else 0
+                    )
+                    if self._insert_batch_wait > 0 and timeout <= 0:
+                        break
                     try:
-                        candidate = self._queue.get_nowait()
+                        candidate = self._queue.get(
+                            timeout=timeout if self._insert_batch_wait > 0 else 0.000001
+                        )
                     except queue.Empty:
                         break
                     if candidate is None:

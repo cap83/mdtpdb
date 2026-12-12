@@ -71,6 +71,7 @@ Environment variables (one-shot bootstrap, not ongoing configuration):
 | `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` | `0` by default; `1` forces first-login change |
 | `MDTPDB_DML_QUEUE_SIZE` | maximum pending permanent DML jobs (default `100`) |
 | `MDTPDB_DML_INSERT_BATCH_JOBS` | maximum consecutive INSERTs coalesced into one file (default `32`) |
+| `MDTPDB_DML_INSERT_BATCH_WAIT_MS` | short coalescing window for sequential INSERTs (default `10`) |
 
 Authentication: while the catalog has no users, everyone can connect (a warning
 is logged). Once a user exists, a password is required on both the PostgreSQL
@@ -309,7 +310,9 @@ once; they are still queue operations, not transactions. Consecutive INSERT jobs
 queue writes accepted jobs to `data/dml.wal` with fsync before returning
 `queued`; pending jobs are replayed after a crash. The dispatcher is bounded by
 `MDTPDB_DML_QUEUE_SIZE` (default 100), and the INSERT coalescer by
-`MDTPDB_DML_INSERT_BATCH_JOBS` (default 32); when full, submitters wait. `WAIT` waits
+`MDTPDB_DML_INSERT_BATCH_JOBS` (default 32), with a short
+`MDTPDB_DML_INSERT_BATCH_WAIT_MS` coalescing window (default 10 ms); when full,
+submitters wait. `WAIT` waits
 for this job's queue turn, not for later jobs. There is still no transaction
 isolation or rollback.
 

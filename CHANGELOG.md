@@ -16,7 +16,8 @@ Notable changes in each released version. The same notes are published on the
 - Bounded queue (`MDTPDB_DML_QUEUE_SIZE`, default 100); full submissions block
   instead of dropping work.
 - Consecutive permanent INSERT jobs for one table are coalesced into one parquet
-  file (`MDTPDB_DML_INSERT_BATCH_JOBS`, default 32).
+  file (`MDTPDB_DML_INSERT_BATCH_JOBS`, default 32), with a short coalescing
+  window (`MDTPDB_DML_INSERT_BATCH_WAIT_MS`, default 10 ms).
 - Compaction time budgets: `max_run_seconds` stops a run between tables/batches;
   `max_batch_seconds` interrupts one merge with DuckDB's interrupt hook.
   Completed batches are committed and unfinished work is left for the next run.

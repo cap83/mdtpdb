@@ -71,6 +71,7 @@ cd C:\code\mdtpdb
 | `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` | `0` по умолчанию; `1` — обязательная смена при первом входе |
 | `MDTPDB_DML_QUEUE_SIZE` | максимум pending-задач permanent DML (по умолчанию `100`) |
 | `MDTPDB_DML_INSERT_BATCH_JOBS` | максимум подряд идущих INSERT в одном файле (по умолчанию `32`) |
+| `MDTPDB_DML_INSERT_BATCH_WAIT_MS` | короткое окно объединения последовательных INSERT (по умолчанию `10`) |
 | `MDTPDB_TIMESTAMP_NS_AS_TEXT` | `1` (text, точные ns) или `0` (lossy timestamp) |
 | `MDTPDB_JSON_OID` | `1` — JSON OID 114; `0` — text OID 25 |
 
@@ -307,9 +308,10 @@ DELETE FROM public.events WHERE id = 1 WAIT 30;
 пишет принятые задачи в `data/dml.wal` с fsync до ответа `queued`;
 pending-задачи восстанавливаются после падения. Dispatcher ограничен
 `MDTPDB_DML_QUEUE_SIZE` (по умолчанию 100), а batch INSERT —
-`MDTPDB_DML_INSERT_BATCH_JOBS` (по умолчанию 32); при переполнении отправители
-ждут. `WAIT` ждёт очередь до своей задачи, а не последующие. Изоляции и отката
-по-прежнему нет.
+`MDTPDB_DML_INSERT_BATCH_JOBS` (по умолчанию 32) и коротким окном
+`MDTPDB_DML_INSERT_BATCH_WAIT_MS` (по умолчанию 10 мс); при переполнении
+отправители ждут. `WAIT` ждёт очередь до своей задачи, а не последующие.
+Изоляции и отката по-прежнему нет.
 
 Запрещено: `ATTACH`, `COPY`, `INSTALL`, `LOAD`, прямое чтение файлов
 (`read_parquet`, `read_csv`, …) — обход каталога закрыт.
