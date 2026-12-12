@@ -3,7 +3,7 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## [Unreleased]
+## [0.2.9] — 2026-12-12
 
 ### Added
 
@@ -31,6 +31,8 @@ Notable changes in each released version. The same notes are published on the
 - Ownership regressions for owner grants, role ownership, ALTER OWNER,
   REASSIGN OWNED, bootstrap ownership, catalog owner fields and owner DROP.
 - Offline password-reset tool tests.
+- GitHub Actions SQL regression setup now installs `sqlglot`, and the
+  self-started image test set covers ownership and bootstrap recovery.
 
 ## [0.2.8] — 2026-12-12
 

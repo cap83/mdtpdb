@@ -1,6 +1,6 @@
 # DuckDB → PostgreSQL type compatibility
 
-**Status:** current for `0.2.8` (with the patched riffq wheel)  
+**Status:** current for `0.2.9` (with the patched riffq wheel)
 **Executable source of truth:** [`tests/integration_sql/test_type_matrix.py`](../tests/integration_sql/test_type_matrix.py)
 
 MDTPDB receives DuckDB results as Arrow and sends them through riffq to the

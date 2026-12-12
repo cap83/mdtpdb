@@ -6,6 +6,8 @@ non-superuser is deny-by-default, even for the public schema.
 
 from __future__ import annotations
 
+import os
+
 import uuid
 
 import pytest
@@ -19,6 +21,8 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture(scope="module")
 def live_server():
+    if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
+        pytest.skip("self-started live server disabled for external-only CI")
     server = LiveServer(max_sessions=4)
     try:
         server.start()

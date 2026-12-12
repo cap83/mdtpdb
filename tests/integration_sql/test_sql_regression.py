@@ -180,10 +180,8 @@ def test_ddl_grants(base_data, admin):
             "CREATE TABLE sales.ddl_test AS "
             "SELECT order_id FROM sales.orders LIMIT 2"
         )
-        expect_sqlstate(conn, "DROP TABLE sales.ddl_test", "42501")
-    with connect(database=db) as conn:
-        conn.execute(f"GRANT DELETE ON TABLE sales.ddl_test TO {user}")
-    with connect(database=db, user=user, password=USER_PASSWORD) as conn:
+        # The creator owns the table, and PostgreSQL owners may DROP it
+        # without an explicit DELETE grant.
         conn.execute("DROP TABLE sales.ddl_test")
     with connect(database=db) as conn:
         conn.execute(f"REVOKE CREATE ON SCHEMA sales FROM {user}")

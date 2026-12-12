@@ -7,6 +7,8 @@ MDTPDB follows the same rule; an explicit ALTER USER is required instead.
 
 from __future__ import annotations
 
+import os
+
 import pytest
 
 psycopg = pytest.importorskip("psycopg")
@@ -18,6 +20,8 @@ pytestmark = pytest.mark.integration
 
 @pytest.fixture(scope="module")
 def live_server():
+    if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
+        pytest.skip("self-started live server disabled for external-only CI")
     server = LiveServer(max_sessions=2)
     try:
         server.start()
