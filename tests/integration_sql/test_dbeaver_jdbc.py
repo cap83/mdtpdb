@@ -396,6 +396,8 @@ def test_dbeaver_interval_type_info(live_server):
 
 
 def test_bootstrap_password_change_allows_dbeaver_editor(monkeypatch):
+    if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
+        pytest.skip("self-started live server disabled for external-only CI")
     monkeypatch.setenv("MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE", "1")
     server = LiveServer(max_sessions=2)
     try:
