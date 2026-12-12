@@ -205,6 +205,7 @@ class MdtpServer:
             self.catalog,
             self.snapshot,
             config.compaction,
+            dml_pending=lambda: self._dml_queue_pending(),
         )
         dml_config = self.config.dml
         raw_queue_limit = os.environ.get(
@@ -346,6 +347,10 @@ class MdtpServer:
     def users_configured(self) -> bool:
         with self._lock:
             return bool(self.metadata.users) if self.metadata else False
+
+    def _dml_queue_pending(self) -> bool:
+        queue = getattr(self, "dml_queue", None)
+        return bool(queue is not None and queue.has_pending())
 
     def is_superuser(self, user: str | None) -> bool:
         if not user or not self.metadata:

@@ -23,6 +23,7 @@ compaction:
   grace_seconds: 300        # delay before old files are deleted
   max_run_seconds: 120      # soft budget for one compaction run; 0 = unlimited
   max_batch_seconds: 30     # hard budget for one merge; 0 = no interruption
+  defer_if_dml_pending: true # background compaction yields to queued/running DML
 
 # Permanent-table DML queue and INSERT coalescing.
 # Environment variables override these values:

@@ -9,6 +9,10 @@ Notable changes in each released version. The same notes are published on the
 
 - `dml:` YAML block for `queue_size`, `insert_batch_jobs` and
   `insert_batch_wait_ms`; environment variables still override YAML.
+- `compaction.defer_if_dml_pending` (default true): background compaction
+  yields while permanent DML is queued/running; status `deferred`.
+- `mdp.compaction_status` exposes `defer_if_dml_pending`, `deferred_runs` and
+  `last_defer_reason`.
 
 ## [0.3.0] — 2026-12-12
 

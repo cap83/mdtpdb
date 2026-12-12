@@ -379,6 +379,7 @@ compaction:
   grace_seconds: 300
   max_run_seconds: 120
   max_batch_seconds: 30
+  defer_if_dml_pending: true
 
 dml:
   queue_size: 100
@@ -396,7 +397,12 @@ client.compact(database="demo", table="sales", force=True)
 останавливается перед следующей таблицей/батчем после `max_run_seconds`;
 один merge прерывается после `max_batch_seconds`. Завершённые батчи
 коммитятся, незавершённые остаются на следующий запуск. `0` отключает
-соответствующий лимит. Если `compaction_errors` не пуст — смотрите таблицу
+соответствующий лимит. При `defer_if_dml_pending: true` background compaction
+останавливается перед следующей таблицей/батчем, пока permanent DML стоит в
+очереди или выполняется; run получает статус `deferred`. Ручной compact при
+этом всё равно запускается. Непрерывная запись может откладывать compaction
+бесконечно; смотрите `deferred_runs` и `last_defer_reason` в
+`mdp.compaction_status`. Если `compaction_errors` не пуст — смотрите таблицу
 и фазу.
 
 ## Backup

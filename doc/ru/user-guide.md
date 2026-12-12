@@ -481,6 +481,7 @@ compaction:
   grace_seconds: 300        # когда удалять старые файлы
   max_run_seconds: 120      # soft-бюджет на запуск; 0 = без лимита
   max_batch_seconds: 30     # жёсткий лимит на merge; 0 = без прерывания
+  defer_if_dml_pending: true # не запускать background compaction при pending DML
 ```
 
 Ручной запуск:

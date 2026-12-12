@@ -484,6 +484,7 @@ compaction:
   grace_seconds: 300        # when old files may be deleted
   max_run_seconds: 120      # soft budget per run; 0 = unlimited
   max_batch_seconds: 30     # hard budget per merge; 0 = no interrupt
+  defer_if_dml_pending: true # skip background compaction while DML is pending
 ```
 
 Run it manually:

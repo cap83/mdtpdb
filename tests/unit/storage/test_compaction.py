@@ -233,3 +233,24 @@ def test_compaction_stops_at_run_deadline(catalog, workdir, monkeypatch):
 
     assert worker.status_snapshot()["last_status"] == "timeout"
     assert table.files == before
+
+
+def test_background_compaction_defers_while_dml_pending(catalog, workdir):
+    service, _ = catalog
+    load_blocks(service, workdir, blocks=5)
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    before = list(table.files)
+
+    worker = CompactionWorker(
+        service,
+        Metadata.get,
+        small_config(defer_if_dml_pending=True),
+        dml_pending=lambda: True,
+    )
+    worker.run_once()
+
+    status = worker.status_snapshot()
+    assert status["last_status"] == "deferred"
+    assert status["deferred_runs"] == 1
+    assert status["last_defer_reason"] == "permanent DML queue is not empty"
+    assert table.files == before

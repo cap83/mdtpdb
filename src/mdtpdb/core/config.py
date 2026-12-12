@@ -213,6 +213,8 @@ class CompactionConfig:
     max_run_seconds: int = DEFAULT_COMPACTION_MAX_RUN_SECONDS
     # Hard budget for one COPY/merge; 0 disables interruption.
     max_batch_seconds: int = DEFAULT_COMPACTION_MAX_BATCH_SECONDS
+    # Background compaction yields while permanent DML is queued/running.
+    defer_if_dml_pending: bool = True
 
     @property
     def min_file_size_bytes(self) -> int:
@@ -255,6 +257,13 @@ def _compaction_config(data: dict, config_path) -> CompactionConfig:
             f"Config file '{config_path}': 'compaction.enabled' must be a boolean"
         )
 
+    defer_if_dml_pending = raw.get("defer_if_dml_pending", True)
+    if not isinstance(defer_if_dml_pending, bool):
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'compaction.defer_if_dml_pending' must be a boolean"
+        )
+
     return CompactionConfig(
         enabled=enabled,
         interval_seconds=_int(
@@ -276,6 +285,7 @@ def _compaction_config(data: dict, config_path) -> CompactionConfig:
         max_batch_seconds=_int(
             "max_batch_seconds", DEFAULT_COMPACTION_MAX_BATCH_SECONDS, 0
         ),
+        defer_if_dml_pending=defer_if_dml_pending,
     )
 
 

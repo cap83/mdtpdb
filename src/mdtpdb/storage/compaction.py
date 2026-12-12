@@ -51,12 +51,19 @@ def _find(mapping: dict, name: str):
 class CompactionWorker(threading.Thread):
     """Background compaction thread plus manual trigger."""
 
-    def __init__(self, catalog, snapshot, config: CompactionConfig) -> None:
+    def __init__(
+        self,
+        catalog,
+        snapshot,
+        config: CompactionConfig,
+        dml_pending=None,
+    ) -> None:
         super().__init__(name="mdtpdb-compaction", daemon=True)
 
         self.catalog = catalog
         self.snapshot = snapshot
         self.config = config
+        self._dml_pending = dml_pending
 
         self._stop = threading.Event()
         self._run_lock = threading.Lock()
@@ -70,6 +77,8 @@ class CompactionWorker(threading.Thread):
             "bytes_after": 0,
             "last_run": None,
             "last_error": None,
+            "deferred_runs": 0,
+            "last_defer_reason": None,
         }
         self._state = "starting" if config.enabled else "disabled"
         self._current = {}
@@ -116,6 +125,16 @@ class CompactionWorker(threading.Thread):
     def _timed_out(self, deadline: float | None) -> bool:
         return deadline is not None and time.monotonic() >= deadline
 
+    def _dml_deferred(self) -> bool:
+        """Return True when permanent DML should take priority."""
+        if not self.config.defer_if_dml_pending or self._dml_pending is None:
+            return False
+        try:
+            return bool(self._dml_pending())
+        except Exception as exc:
+            log.warning("compaction: DML queue probe failed: %s", exc)
+            return False
+
     def stats_snapshot(self) -> dict:
         with self._stats_lock:
             return dict(self.stats)
@@ -138,6 +157,7 @@ class CompactionWorker(threading.Thread):
                     "grace_seconds": self.config.grace_seconds,
                     "max_run_seconds": self.config.max_run_seconds,
                     "max_batch_seconds": self.config.max_batch_seconds,
+                    "defer_if_dml_pending": self.config.defer_if_dml_pending,
                 },
             }
 
@@ -204,6 +224,7 @@ class CompactionWorker(threading.Thread):
 
         deadline = self._deadline()
         stopped_early = False
+        deferred = False
 
         with self._stats_lock:
             self._state = "running"
@@ -227,6 +248,9 @@ class CompactionWorker(threading.Thread):
                             if self._stop.is_set() or self._timed_out(deadline):
                                 stopped_early = True
                                 break
+                            if self._dml_deferred():
+                                deferred = True
+                                break
                             if not table.files:
                                 continue
                             scanned += 1
@@ -246,9 +270,12 @@ class CompactionWorker(threading.Thread):
                                     table,
                                     connection,
                                     deadline=deadline,
+                                    respect_dml=True,
                                 )
                                 if outcome.get("timeout"):
                                     stopped_early = True
+                                if outcome.get("deferred"):
+                                    deferred = True
                                 if outcome.get("compacted"):
                                     compacted += 1
                                     files_before += outcome.get("merged_from", 0)
@@ -267,17 +294,19 @@ class CompactionWorker(threading.Thread):
                                     "compaction: failed for %s.%s.%s",
                                     database.name, schema.name, table.name,
                                 )
-                            if stopped_early:
+                            if stopped_early or deferred:
                                 break
-                        if stopped_early:
+                        if stopped_early or deferred:
                             break
-                    if stopped_early:
+                    if stopped_early or deferred:
                         break
             finally:
                 connection.close()
 
             finished_at = time.time()
-            if stopped_early:
+            if deferred:
+                status = "deferred"
+            elif stopped_early:
                 status = "timeout"
             else:
                 status = "partial" if errors else "ok"
@@ -293,6 +322,11 @@ class CompactionWorker(threading.Thread):
                 self.stats["bytes_after"] += bytes_after
                 self._last_finished_at = finished_at
                 self._last_status = status
+                if deferred:
+                    self.stats["deferred_runs"] += 1
+                    self.stats["last_defer_reason"] = (
+                        "permanent DML queue is not empty"
+                    )
                 self._current = {}
 
         return self.stats_snapshot()
@@ -453,6 +487,7 @@ class CompactionWorker(threading.Thread):
         connection,
         force: bool = False,
         deadline: float | None = None,
+        respect_dml: bool = False,
     ) -> dict:
         outcome = {
             "database": database.name,
@@ -465,6 +500,7 @@ class CompactionWorker(threading.Thread):
             "bytes_before": 0,
             "bytes_after": 0,
             "timeout": False,
+            "deferred": False,
         }
 
         if is_s3_uri(table.location):
@@ -518,6 +554,9 @@ class CompactionWorker(threading.Thread):
         for batch in batches:
             if len(batch) < 2:
                 continue
+            if respect_dml and self._dml_deferred():
+                outcome["deferred"] = True
+                break
             if self._stop.is_set() or self._timed_out(deadline):
                 outcome["timeout"] = True
                 break
@@ -582,6 +621,9 @@ class CompactionWorker(threading.Thread):
             if self._timed_out(deadline):
                 outcome["timeout"] = True
                 break
+
+        if respect_dml and self._dml_deferred():
+            outcome["deferred"] = True
 
         if not merged_to:
             return outcome
