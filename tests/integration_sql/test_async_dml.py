@@ -214,6 +214,42 @@ def test_update_permission_is_required(live_server):
         assert result[0] == "succeeded"
 
 
+def test_dml_wal_reset_is_superuser_only(live_server):
+    admin = live_server.connect_admin()
+    db = _db(admin)
+    user = "wal_user_" + uuid.uuid4().hex[:6]
+    password = "Testpass2!"
+    admin.execute(f"CREATE USER {user} WITH PASSWORD '{password}'")
+    admin.close()
+
+    with live_server.connect(database=db, user=user, password=password) as conn:
+        conn.execute(f"ALTER USER current_user WITH PASSWORD '{password}'")
+        with pytest.raises(psycopg.Error) as exc:
+            conn.execute("SELECT mdp_dml_wal_reset('RESET')")
+        assert exc.value.sqlstate == "42501"
+
+
+def test_dml_wal_reset_accepts_new_work(live_server):
+    admin = live_server.connect_admin()
+    db = _db(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        conn.execute("CREATE TABLE public.reset_target AS SELECT 1 AS id")
+        conn.execute("INSERT INTO public.reset_target VALUES (2) WAIT 10")
+        result = conn.execute(
+            "SELECT mdp_dml_wal_reset('RESET')"
+        ).fetchone()
+        assert result[0] == "reset"
+        after = conn.execute(
+            "INSERT INTO public.reset_target VALUES (3) WAIT 10"
+        ).fetchone()
+        assert after[0] == "succeeded"
+        assert conn.execute(
+            "SELECT id FROM public.reset_target ORDER BY id"
+        ).fetchall() == [(1,), (2,), (3,)]
+
+
 def test_parameterized_insert_is_bound_before_queue(live_server):
     admin = live_server.connect_admin()
     db = _db(admin)

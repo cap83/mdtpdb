@@ -71,6 +71,16 @@ status        operation_id       kind      message
 queued        dml_ab12cd34       update    UPDATE queued
 ```
 
+### Emergency WAL reset
+
+```sql
+SELECT * FROM mdp_dml_wal_reset('RESET');
+```
+
+Superuser only. Stops accepting DML, waits for the active job, cancels queued
+jobs, archives the old WAL and starts a fresh one. The literal `'RESET'` is
+required; this is not a transactional command.
+
 `WAIT` (optionally with a timeout in seconds) uses the same queue and waits for
 that job to finish:
 

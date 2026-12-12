@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from pathlib import Path
 
 from mdtpdb.core.dml_queue import DmlQueue, DmlSpec, DmlWal
 
@@ -122,3 +123,60 @@ def test_queue_batches_consecutive_inserts():
         assert all(job.spec.kind == "insert" for job in batches[0])
     finally:
         dml.stop()
+
+
+def test_reset_waits_for_active_job_and_cancels_queued(tmp_path):
+    wal = DmlWal(tmp_path / "dml.wal")
+    release = threading.Event()
+    started = threading.Event()
+
+    def execute(job):
+        started.set()
+        assert release.wait(5)
+        return 1
+
+    dml = DmlQueue(execute, wal=wal, maxsize=2)
+    dml.start()
+    try:
+        first = dml.submit(_spec("INSERT INTO public.t VALUES (1)"), "alice")
+        assert started.wait(2)
+        second = dml.submit(_spec("INSERT INTO public.t VALUES (2)"), "alice")
+
+        result = {}
+
+        def reset():
+            result.update(dml.reset_wal(timeout=5))
+
+        thread = threading.Thread(target=reset)
+        thread.start()
+        time.sleep(0.1)
+        assert thread.is_alive(), "reset must wait for the active job"
+        release.set()
+        thread.join(timeout=5)
+        assert not thread.is_alive()
+        assert result["canceled_jobs"] == 1
+        assert first.status == "succeeded"
+        assert second.status == "failed"
+        assert second.error_code == "55000"
+
+        third = dml.submit(_spec("INSERT INTO public.t VALUES (3)"), "alice")
+        assert third.wait(5)
+        assert third.status == "succeeded"
+    finally:
+        release.set()
+        dml.stop()
+
+
+def test_reset_archives_pending_wal(tmp_path):
+    wal = DmlWal(tmp_path / "dml.wal")
+    dml = DmlQueue(lambda job: 1, wal=wal, maxsize=2)
+    job = dml.submit(_spec(), "alice")
+
+    result = dml.reset_wal()
+
+    assert result["canceled_jobs"] == 1
+    assert job.status == "failed"
+    assert job.error_code == "55000"
+    assert result["archived_path"] is not None
+    assert Path(result["archived_path"]).exists()
+    assert wal.pending() == []

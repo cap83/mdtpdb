@@ -25,6 +25,9 @@ Notable changes in each released version. The same notes are published on the
   managed table and parquet file, enabling DBeaver-style create-then-write.
 - Permanent DML binds `$n` parameters before enqueueing, fixing DBeaver/JDBC
   import batches such as `INSERT ... VALUES ($1, $2)`.
+- Superuser-only `SELECT * FROM mdp_dml_wal_reset('RESET')` emergency reset:
+  waits for the active job, cancels queued work, archives the old WAL and
+  starts a fresh one.
 - `mdp.dml_queue` system view for queued/running/completed jobs and errors.
 - `UPDATE` privilege for permanent-table updates.
 

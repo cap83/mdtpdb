@@ -1123,6 +1123,12 @@ class MdtpServer:
             raise RuntimeError("recovered DML target is no longer available")
         return spec
 
+    def reset_dml_wal(self, user: str | None = None) -> dict:
+        """Superuser-only emergency reset of the DML queue/WAL."""
+        if not self.is_superuser(user):
+            raise PermissionError("DML WAL reset requires superuser")
+        return self.dml_queue.reset_wal()
+
     def submit_dml(
         self,
         sql: str,

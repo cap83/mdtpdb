@@ -65,6 +65,7 @@ class DmlJob:
     rows_affected: int | None = None
     error: str | None = None
     error_code: str | None = None
+    generation: int = 0
     done: threading.Event = field(default_factory=threading.Event, init=False)
 
     def wait(self, timeout: float | None = None) -> bool:
@@ -361,6 +362,37 @@ class DmlWal:
         with self._lock:
             return self._pending_unlocked()
 
+    def reset(self) -> Path | None:
+        """Archive the current WAL and start a fresh, empty one.
+
+        The old file is never deleted: it is renamed next to the live WAL so an
+        operator can inspect it after an emergency reset.
+        """
+        with self._lock:
+            archive = None
+            if self.path.exists() and self.path.stat().st_size > 0:
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                archive = self.path.with_name(
+                    f"{self.path.name}.reset-{stamp}-{uuid.uuid4().hex[:6]}"
+                )
+                os.replace(self.path, archive)
+            self.path.touch()
+            try:
+                os.chmod(self.path, 0o600)
+            except OSError:
+                pass
+            try:
+                with self.path.open("r+b") as handle:
+                    os.fsync(handle.fileno())
+                dir_fd = os.open(self.path.parent, os.O_RDONLY)
+                try:
+                    os.fsync(dir_fd)
+                finally:
+                    os.close(dir_fd)
+            except OSError:
+                pass
+            return archive
+
     def compact(self) -> None:
         """Rewrite the WAL with only still-pending enqueue records."""
         with self._lock:
@@ -411,6 +443,12 @@ class DmlQueue:
         )
         self._jobs: OrderedDict[str, DmlJob] = OrderedDict()
         self._lock = threading.Lock()
+        self._reset_lock = threading.RLock()
+        self._accepting = True
+        self._generation = 0
+        self._active: list[DmlJob] = []
+        self._active_event = threading.Event()
+        self._active_event.set()
         self._stopped = False
         self._thread = threading.Thread(
             target=self._run,
@@ -437,14 +475,75 @@ class DmlQueue:
             spec=spec,
             user=user,
         )
-        with self._lock:
-            self._jobs[job.operation_id] = job
-        if self._wal is not None:
-            self._wal.append_enqueue(job)
+        with self._reset_lock:
+            if not self._accepting:
+                raise RewriteError(
+                    "DML queue is being reset; retry the statement", "55000"
+                )
+            job.generation = self._generation
+            with self._lock:
+                self._jobs[job.operation_id] = job
+            if self._wal is not None:
+                self._wal.append_enqueue(job)
         # A full queue blocks here on purpose: the job is already durable in
-        # the WAL, so the client waits for a slot instead of losing the write.
+        # the WAL, so the client waits for a slot instead of losing it.  Do not
+        # hold the reset lock here: the worker needs it to finish an active job.
         self._queue.put(job)
         return job
+
+    def _cancel_queued(self, job: DmlJob, reason: str) -> None:
+        job.status = "failed"
+        job.error_code = "55000"
+        job.error = reason
+        job.finished_at = datetime.now(timezone.utc)
+        job.done.set()
+
+    def reset_wal(self, timeout: float = 30.0) -> dict:
+        """Discard queued DML and archive the WAL after an operator reset.
+
+        A currently executing DML job is allowed to finish first.  The old WAL
+        is archived rather than deleted; queued jobs are failed and will not be
+        replayed.  New submissions are rejected while the reset is in progress.
+        """
+        archived = None
+        canceled = 0
+        with self._reset_lock:
+            if self._stopped:
+                raise RewriteError("DML queue is stopped", "55000")
+            if not self._accepting:
+                raise RewriteError(
+                    "DML WAL reset is already in progress", "55000"
+                )
+            self._accepting = False
+            self._generation += 1
+            while True:
+                try:
+                    item = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                if item is None:
+                    continue
+                self._cancel_queued(item, "canceled by DML WAL reset")
+                canceled += 1
+            active = bool(self._active)
+
+        if active and not self._active_event.wait(timeout):
+            with self._reset_lock:
+                self._accepting = True
+            raise RewriteError(
+                "cannot reset DML WAL: a DML job is still running; retry later",
+                "55000",
+            )
+
+        with self._reset_lock:
+            if self._wal is not None:
+                archived = self._wal.reset()
+            self._accepting = True
+        return {
+            "status": "reset",
+            "archived_path": str(archived) if archived is not None else None,
+            "canceled_jobs": canceled,
+        }
 
     def recover(self, loader: Callable[[dict], DmlSpec]) -> int:
         """Re-queue jobs left in the WAL after a crash/restart."""
@@ -489,10 +588,19 @@ class DmlQueue:
             if deferred is not None:
                 job = deferred
                 deferred = None
+                if job.generation != self._generation:
+                    self._cancel_queued(job, "canceled by DML WAL reset")
+                    continue
             else:
                 job = self._queue.get()
                 if job is None:
                     return
+                with self._reset_lock:
+                    if job.generation != self._generation or not self._accepting:
+                        self._cancel_queued(job, "canceled by DML WAL reset")
+                        continue
+                    self._active = [job]
+                    self._active_event.clear()
 
             batch = [job]
             if (
@@ -517,6 +625,11 @@ class DmlQueue:
                     if candidate is None:
                         saw_sentinel = True
                         break
+                    if candidate.generation != self._generation:
+                        self._cancel_queued(
+                            candidate, "canceled by DML WAL reset"
+                        )
+                        continue
                     if (
                         candidate.spec.kind == "insert"
                         and candidate.spec.parts == job.spec.parts
@@ -525,6 +638,10 @@ class DmlQueue:
                     else:
                         deferred = candidate
                         break
+
+            with self._reset_lock:
+                self._active = list(batch)
+                self._active_event.clear()
 
             for item in batch:
                 item.status = "running"
@@ -567,6 +684,9 @@ class DmlQueue:
                     except Exception:
                         pass
                 self._prune()
+                with self._reset_lock:
+                    self._active = []
+                    self._active_event.set()
 
             if saw_sentinel and deferred is None:
                 return

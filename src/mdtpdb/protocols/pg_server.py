@@ -583,6 +583,17 @@ def _transaction_tag(sql: str) -> str:
     return "BEGIN"
 
 
+_DML_WAL_RESET_CALL = re.compile(
+    r"^\s*select\s+mdp_dml_wal_reset\s*\(\s*'([^']*)'\s*\)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _dml_wal_reset_call(sql: str) -> str | None:
+    match = _DML_WAL_RESET_CALL.match(sql)
+    return match.group(1) if match is not None else None
+
+
 _SQLSTATE_PREFIX = re.compile(r"^([0-9A-Z]{5}):\s*(.*)$", re.DOTALL)
 
 
@@ -941,6 +952,46 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self._handle_describe(sql, callback)
             return
 
+        reset_confirm = _dml_wal_reset_call(sql)
+        if reset_confirm is not None:
+            if reset_confirm != "RESET":
+                self.server.record_error()
+                callback(
+                    (
+                        "ERROR",
+                        "22023",
+                        "mdp_dml_wal_reset requires the literal 'RESET'",
+                    ),
+                    is_error=True,
+                )
+                return
+            if not self.server.is_superuser(self.user):
+                self.server.record_error()
+                callback(
+                    (
+                        "ERROR",
+                        "42501",
+                        "DML WAL reset requires superuser",
+                    ),
+                    is_error=True,
+                )
+                return
+            try:
+                result = self.server.reset_dml_wal(self.user)
+            except RewriteError as exc:
+                self.server.record_error()
+                callback(("ERROR", exc.code, str(exc)), is_error=True)
+                return
+            table = pa.table(
+                {
+                    "status": [result["status"]],
+                    "archived_path": [result["archived_path"]],
+                    "canceled_jobs": [result["canceled_jobs"]],
+                }
+            )
+            self.send_reader(self._arrow_reader(table), callback)
+            return
+
         try:
             command = parse_command(sql)
         except CommandError as exc:
@@ -1159,6 +1210,16 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         # Leading comments are common in DBeaver scripts. Classify the
         # statement by its first real keyword, not by "--" / "/*".
         text = _strip_sql_comments(sql).strip().rstrip(";").strip()
+        if _dml_wal_reset_call(text) is not None:
+            table = pa.table(
+                {
+                    "status": pa.array([], type=pa.string()),
+                    "archived_path": pa.array([], type=pa.string()),
+                    "canceled_jobs": pa.array([], type=pa.int64()),
+                }
+            )
+            self.send_reader(self._arrow_reader(table), callback)
+            return
         try:
             dml_spec = parse_dml(
                 text, self.server.metadata, self.user, self.database

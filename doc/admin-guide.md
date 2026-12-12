@@ -488,6 +488,30 @@ Tuning:
 
 ---
 
+## 6a. Emergency DML WAL reset
+
+If the DML queue is poisoned or the WAL must be abandoned, a superuser can
+reset it explicitly:
+
+```sql
+SELECT * FROM mdp_dml_wal_reset('RESET');
+```
+
+The operation:
+
+- stops accepting new permanent DML while it runs;
+- lets an already running DML job finish;
+- cancels queued jobs with `55000`;
+- archives the old WAL as `data/dml.wal.reset-<timestamp>-<suffix>`;
+- starts a fresh empty WAL.
+
+The literal `'RESET'` is required. The command is not available to normal
+users. The archived WAL is kept for inspection; delete it only deliberately.
+
+If the WAL is so corrupt that the server does not start, stop the container and
+move `data/dml.wal` aside before starting again. Do not do this while the
+server is running.
+
 ## 7. Compaction
 
 Small parquet files are merged by a background worker. The default thresholds
