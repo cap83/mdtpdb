@@ -206,25 +206,32 @@ class MdtpServer:
             self.snapshot,
             config.compaction,
         )
-        raw_queue_limit = os.environ.get("MDTPDB_DML_QUEUE_SIZE", "100")
+        dml_config = self.config.dml
+        raw_queue_limit = os.environ.get(
+            "MDTPDB_DML_QUEUE_SIZE", str(dml_config.queue_size)
+        )
         try:
             queue_limit = max(1, int(raw_queue_limit))
         except ValueError:
-            queue_limit = 100
+            queue_limit = dml_config.queue_size
         wal_path = Path(self.config.metadata_db).parent / "dml.wal"
         self.dml_wal = DmlWal(wal_path)
-        raw_batch_limit = os.environ.get("MDTPDB_DML_INSERT_BATCH_JOBS", "32")
+        raw_batch_limit = os.environ.get(
+            "MDTPDB_DML_INSERT_BATCH_JOBS",
+            str(dml_config.insert_batch_jobs),
+        )
         try:
             batch_limit = max(1, int(raw_batch_limit))
         except ValueError:
-            batch_limit = 32
+            batch_limit = dml_config.insert_batch_jobs
         raw_batch_wait = os.environ.get(
-            "MDTPDB_DML_INSERT_BATCH_WAIT_MS", "10"
+            "MDTPDB_DML_INSERT_BATCH_WAIT_MS",
+            str(dml_config.insert_batch_wait_ms),
         )
         try:
             batch_wait_ms = max(0.0, float(raw_batch_wait))
         except ValueError:
-            batch_wait_ms = 10.0
+            batch_wait_ms = dml_config.insert_batch_wait_ms
         self.dml_queue = DmlQueue(
             self._execute_dml_job,
             batch_execute=self._execute_insert_batch,

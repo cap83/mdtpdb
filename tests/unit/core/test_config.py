@@ -2,6 +2,9 @@ import pytest
 
 from mdtpdb.core.config import (
     DEFAULT_COMPACTION_MIN_FILES,
+    DEFAULT_DML_INSERT_BATCH_JOBS,
+    DEFAULT_DML_INSERT_BATCH_WAIT_MS,
+    DEFAULT_DML_QUEUE_SIZE,
     DEFAULT_FLIGHT_PORT,
     DEFAULT_HOST,
     DEFAULT_METADATA_DB,
@@ -256,3 +259,46 @@ def test_sessions_memory_fraction_range(workdir):
 def test_sessions_must_be_mapping(workdir):
     with pytest.raises(StartupError):
         ServerConfig.load(write_config(workdir, "sessions: 5\n"))
+
+
+def test_dml_defaults(workdir):
+    cfg = ServerConfig.load(str(workdir / "missing.yaml"))
+
+    assert cfg.dml.queue_size == DEFAULT_DML_QUEUE_SIZE
+    assert cfg.dml.insert_batch_jobs == DEFAULT_DML_INSERT_BATCH_JOBS
+    assert cfg.dml.insert_batch_wait_ms == DEFAULT_DML_INSERT_BATCH_WAIT_MS
+
+
+def test_dml_is_parsed(workdir):
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "dml:\n"
+            "  queue_size: 200\n"
+            "  insert_batch_jobs: 128\n"
+            "  insert_batch_wait_ms: 50\n",
+        )
+    )
+
+    assert cfg.dml.queue_size == 200
+    assert cfg.dml.insert_batch_jobs == 128
+    assert cfg.dml.insert_batch_wait_ms == 50.0
+
+
+def test_dml_must_be_mapping(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(write_config(workdir, "dml: 5\n"))
+
+
+def test_dml_batch_jobs_must_be_positive(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(workdir, "dml:\n  insert_batch_jobs: 0\n")
+        )
+
+
+def test_dml_wait_must_not_be_negative(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(workdir, "dml:\n  insert_batch_wait_ms: -1\n")
+        )

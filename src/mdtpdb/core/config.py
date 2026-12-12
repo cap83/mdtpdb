@@ -2,10 +2,10 @@
 Server configuration.
 
 Server-level settings (metadata catalog location, listening ports) are read
-from a YAML file, not from environment variables. Environment variables are
-reserved for one-shot secret/path bootstrap (see
-MdtpServer.bootstrap_from_env), similarly to how the official Postgres image
-splits postgresql.conf and POSTGRES_* / PGDATA.
+from a YAML file. Environment variables are reserved for one-shot secret/path
+bootstrap and explicit runtime overrides such as the `dml.*` settings; the
+same precedence is used by the official Postgres image style: YAML defaults,
+then environment overrides.
 """
 
 import os
@@ -39,6 +39,10 @@ DEFAULT_RESOURCE_SHARES = 5
 DEFAULT_MEMORY_FRACTION = 0.8
 DEFAULT_IDLE_TIMEOUT_SECONDS = 900
 DEFAULT_SESSIONS_DIR = "data/sessions"
+
+DEFAULT_DML_QUEUE_SIZE = 100
+DEFAULT_DML_INSERT_BATCH_JOBS = 32
+DEFAULT_DML_INSERT_BATCH_WAIT_MS = 10
 
 DEFAULT_METRICS_ENABLED = True
 DEFAULT_METRICS_HOST = "127.0.0.1"
@@ -132,6 +136,66 @@ def _sessions_config(data: dict, config_path) -> SessionsConfig:
             "idle_timeout_seconds", DEFAULT_IDLE_TIMEOUT_SECONDS, 0
         ),
         storage_dir=storage_dir,
+    )
+
+
+@dataclass
+class DmlConfig:
+    """Permanent DML queue and INSERT coalescing settings."""
+
+    queue_size: int = DEFAULT_DML_QUEUE_SIZE
+    insert_batch_jobs: int = DEFAULT_DML_INSERT_BATCH_JOBS
+    insert_batch_wait_ms: float = DEFAULT_DML_INSERT_BATCH_WAIT_MS
+
+
+def _dml_config(data: dict, config_path) -> DmlConfig:
+    raw = data.get("dml")
+
+    if raw is None:
+        return DmlConfig()
+
+    if not isinstance(raw, dict):
+        raise StartupError(
+            f"Config file '{config_path}': 'dml' must be a mapping"
+        )
+
+    def _int(key: str, default: int, minimum: int) -> int:
+        try:
+            value = int(raw.get(key, default))
+        except (TypeError, ValueError) as e:
+            raise StartupError(
+                f"Config file '{config_path}': 'dml.{key}' must be an integer"
+            ) from e
+
+        if value < minimum:
+            raise StartupError(
+                f"Config file '{config_path}': 'dml.{key}' must be >= {minimum}"
+            )
+
+        return value
+
+    try:
+        wait_ms = float(
+            raw.get("insert_batch_wait_ms", DEFAULT_DML_INSERT_BATCH_WAIT_MS)
+        )
+    except (TypeError, ValueError) as e:
+        raise StartupError(
+            f"Config file '{config_path}': 'dml.insert_batch_wait_ms' "
+            "must be a number"
+        ) from e
+
+    if wait_ms < 0:
+        raise StartupError(
+            f"Config file '{config_path}': 'dml.insert_batch_wait_ms' "
+            "must be >= 0"
+        )
+
+    return DmlConfig(
+        queue_size=_int("queue_size", DEFAULT_DML_QUEUE_SIZE, 1),
+        insert_batch_jobs=_int(
+            "insert_batch_jobs", DEFAULT_DML_INSERT_BATCH_JOBS, 1
+        ),
+        insert_batch_wait_ms=wait_ms,
     )
 
 
@@ -428,6 +492,7 @@ class ServerConfig:
     pg_port: int = DEFAULT_PG_PORT
     flight_port: int = DEFAULT_FLIGHT_PORT
     compaction: CompactionConfig = field(default_factory=CompactionConfig)
+    dml: DmlConfig = field(default_factory=DmlConfig)
     sessions: SessionsConfig = field(default_factory=SessionsConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     tls: TLSConfig = field(default_factory=TLSConfig)
@@ -514,6 +579,7 @@ class ServerConfig:
             pg_port=_as_port(data, "pg_port", DEFAULT_PG_PORT),
             flight_port=flight_port,
             compaction=_compaction_config(data, config_path),
+            dml=_dml_config(data, config_path),
             sessions=_sessions_config(data, config_path),
             metrics=_metrics_config(data, config_path),
             tls=_tls_config(data),

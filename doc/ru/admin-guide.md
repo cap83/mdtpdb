@@ -379,6 +379,11 @@ compaction:
   grace_seconds: 300
   max_run_seconds: 120
   max_batch_seconds: 30
+
+dml:
+  queue_size: 100
+  insert_batch_jobs: 32
+  insert_batch_wait_ms: 10
 ```
 
 Ручной запуск (superuser, Flight):

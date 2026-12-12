@@ -106,6 +106,11 @@ compaction:
   max_run_seconds: 120
   max_batch_seconds: 30
 
+dml:
+  queue_size: 100
+  insert_batch_jobs: 32
+  insert_batch_wait_ms: 10
+
 metrics:
   enabled: true
   host: 127.0.0.1

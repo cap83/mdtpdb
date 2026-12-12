@@ -53,6 +53,9 @@ cd C:\code\mdtpdb
 | `pg_port` | `5432` | порт PostgreSQL |
 | `flight_port` | `8815` | порт Arrow Flight |
 | `compaction.*` | см. раздел 9 | фоновая компактизация |
+| `dml.queue_size` | `100` | максимум pending-задач permanent DML |
+| `dml.insert_batch_jobs` | `32` | максимум подряд идущих INSERT в одном parquet-файле |
+| `dml.insert_batch_wait_ms` | `10` | окно объединения последовательных INSERT |
 | `sessions.max_sessions` | `8` | одновременных сессий |
 | `sessions.memory_fraction` | `0.8` | доля памяти сервера для сессий |
 | `sessions.resource_shares` | `5` | на сколько долей делятся ресурсы |
@@ -61,7 +64,8 @@ cd C:\code\mdtpdb
 | `sessions.idle_timeout_seconds` | `900` | закрыть процесс сессии после простоя (0 = никогда) |
 | `sessions.storage_dir` | `data/sessions` | каталог DuckDB-файлов сессий |
 
-Переменные окружения (разовый bootstrap, не для постоянной настройки):
+Переменные окружения (bootstrap и runtime-override; DML-переменные
+переопределяют блок `dml` в YAML):
 
 | Переменная | Назначение |
 |---|---|
@@ -369,8 +373,9 @@ DELETE FROM public.events WHERE id = 1 WAIT 30;
 Подряд идущие `INSERT` к одной таблице пишутся одним parquet-файлом. Очередь
 пишет принятые задачи в `data/dml.wal` с fsync до ответа `queued`;
 pending-задачи восстанавливаются после падения. Dispatcher ограничен
-`MDTPDB_DML_QUEUE_SIZE` (по умолчанию 100), а batch INSERT —
-`MDTPDB_DML_INSERT_BATCH_JOBS` (по умолчанию 32) и коротким окном
+`dml.queue_size` / `MDTPDB_DML_QUEUE_SIZE` (по умолчанию 100), а batch INSERT —
+`dml.insert_batch_jobs` / `MDTPDB_DML_INSERT_BATCH_JOBS` (по умолчанию 32) и
+коротким окном `dml.insert_batch_wait_ms` /
 `MDTPDB_DML_INSERT_BATCH_WAIT_MS` (по умолчанию 10 мс); при переполнении
 отправители ждут. `WAIT` ждёт очередь до своей задачи, а не последующие.
 Изоляции и отката по-прежнему нет.

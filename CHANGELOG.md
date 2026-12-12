@@ -3,6 +3,13 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [Unreleased]
+
+### Added
+
+- `dml:` YAML block for `queue_size`, `insert_batch_jobs` and
+  `insert_batch_wait_ms`; environment variables still override YAML.
+
 ## [0.3.0] — 2026-12-12
 
 **Headline:** persistent asynchronous DML for managed tables, DBeaver workflow

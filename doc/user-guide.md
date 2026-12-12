@@ -53,6 +53,9 @@ Default file: `config/server.yaml` (override with `--config <file>` or the
 | `pg_port` | `5432` | PostgreSQL port |
 | `flight_port` | `8815` | Arrow Flight port |
 | `compaction.*` | see section 9 | background compaction |
+| `dml.queue_size` | `100` | maximum pending permanent DML jobs |
+| `dml.insert_batch_jobs` | `32` | maximum consecutive INSERTs coalesced into one parquet file |
+| `dml.insert_batch_wait_ms` | `10` | coalescing window for sequential INSERTs |
 | `sessions.max_sessions` | `8` | concurrent sessions |
 | `sessions.memory_fraction` | `0.8` | share of server RAM for sessions |
 | `sessions.resource_shares` | `5` | how many shares resources are split into |
@@ -61,7 +64,8 @@ Default file: `config/server.yaml` (override with `--config <file>` or the
 | `sessions.idle_timeout_seconds` | `900` | close an idle session process after this time (0 = never) |
 | `sessions.storage_dir` | `data/sessions` | directory for per-session DuckDB files |
 
-Environment variables (one-shot bootstrap, not ongoing configuration):
+Environment overrides (bootstrap and runtime settings; DML variables override
+the `dml` YAML block):
 
 | Variable | Meaning |
 |---|---|
@@ -373,8 +377,9 @@ affected parquet files in `.dml-staging/<operation_id>/` and swap the manifest
 once; they are still queue operations, not transactions. Consecutive INSERT jobs for one table are written into one parquet file. The
 queue writes accepted jobs to `data/dml.wal` with fsync before returning
 `queued`; pending jobs are replayed after a crash. The dispatcher is bounded by
-`MDTPDB_DML_QUEUE_SIZE` (default 100), and the INSERT coalescer by
-`MDTPDB_DML_INSERT_BATCH_JOBS` (default 32), with a short
+`dml.queue_size` or `MDTPDB_DML_QUEUE_SIZE` (default 100), and the INSERT
+coalescer by `dml.insert_batch_jobs` / `MDTPDB_DML_INSERT_BATCH_JOBS` (default
+32), with a short `dml.insert_batch_wait_ms` /
 `MDTPDB_DML_INSERT_BATCH_WAIT_MS` coalescing window (default 10 ms); when full,
 submitters wait. `WAIT` waits
 for this job's queue turn, not for later jobs. There is still no transaction
