@@ -47,8 +47,8 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
   parameterized `Describe`, create-then-write DDL.
 - Native DuckDB DML по TEMP-таблицам явно отделён от permanent-очереди;
   TEMP `RETURNING`/`ON CONFLICT` снова работают.
-- Документация: сравнение DML, утверждение «тестируется только DBeaver»,
-  восстановление WAL и отчёт по нагрузке.
+- Документация: сравнение DML, матрица клиентов (psql/JDBC обязательны,
+  DBeaver — единственный тестируемый UI), восстановление WAL и отчёт по нагрузке.
 - Проверка: unit/integration-тесты и non-superuser нагрузка (100k
   последовательно, 80k параллельно).
 

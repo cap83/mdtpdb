@@ -52,8 +52,8 @@ psql "host=127.0.0.1 port=55432 user=admin dbname=main"
 
 The bootstrap user is always a superuser. Create regular users with `CREATE USER`.
 
-> Only DBeaver is tested as a database GUI/SQL tool. Other tools are not part
-> of the test matrix.
+> `psql` and JDBC/pgJDBC are mandatory test clients. DBeaver is the only
+> tested GUI/SQL UI; other GUI tools are not part of the test matrix.
 
 In DBeaver use the PostgreSQL driver with the same host, port, database `main`,
 user `admin`, password `secret`, SSL disabled. Any database used in a connection

@@ -49,8 +49,8 @@ boundary.
   parameterized `Describe`, DDL create-then-write.
 - Native DuckDB DML on TEMP tables is explicitly separated from the permanent
   queue; TEMP `RETURNING`/`ON CONFLICT` work again.
-- Documentation: DML comparison, DBeaver-only tested-tool statement, WAL
-  recovery and load-test report.
+- Documentation: DML comparison, tested-client matrix (psql/JDBC mandatory,
+  DBeaver the only tested UI), WAL recovery and load-test report.
 - Validation: unit/integration tests plus a non-superuser load run (100k
   sequential rows, 80k parallel rows).
 

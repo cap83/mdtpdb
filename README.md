@@ -21,11 +21,11 @@ Version: **0.3.0** — stable release series.
 > guarantees are provided yet.
 
 > [!NOTE]
-> **Tested database tool: DBeaver only.** Among GUI/SQL database tools, only
-> DBeaver is covered by the project's test matrix. `psql`, `psycopg` and
-> pgJDBC are used for protocol-level tests, but other database tools
-> (DataGrip, Navicat, HeidiSQL, TablePlus, BI SQL consoles, etc.) are not
-> tested. They may work, but compatibility is not guaranteed.
+> **Tested clients.** `psql` and JDBC/pgJDBC are mandatory parts of the
+> project's test matrix; `psycopg` is also used for protocol tests. DBeaver is
+> the only tested GUI/SQL UI. Other GUI tools (DataGrip, Navicat, HeidiSQL,
+> TablePlus, BI SQL consoles, etc.) are not tested; they may work, but
+> compatibility is not guaranteed.
 
 ## Keywords
 

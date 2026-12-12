@@ -106,9 +106,9 @@ limits and the resource mode.
 
 ## 3. Connecting
 
-> **Tested database tool: DBeaver only.** Of GUI/SQL database tools, only
-> DBeaver is tested. `psql`, `psycopg` and pgJDBC are covered by protocol
-> tests, but other tools are not tested and may behave differently.
+> **Tested clients.** `psql` and JDBC/pgJDBC are mandatory test clients;
+> `psycopg` is also covered by protocol tests. DBeaver is the only tested
+> GUI/SQL UI. Other GUI tools are not tested and may behave differently.
 
 psql:
 
