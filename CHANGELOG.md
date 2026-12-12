@@ -32,6 +32,8 @@ Notable changes in each released version. The same notes are published on the
   the queued permanent DML contract.
 - DML on TEMP tables keeps DuckDB's `RETURNING` and `ON CONFLICT`; those
   restrictions apply only to permanent DML.
+- Documentation states that DBeaver is the only database GUI/SQL tool in the
+  test matrix; psql/psycopg/pgJDBC are protocol test clients.
 - `mdp.dml_queue` system view for queued/running/completed jobs and errors.
 - `UPDATE` privilege for permanent-table updates.
 

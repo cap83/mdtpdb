@@ -762,6 +762,9 @@ psql "postgresql://admin:secret@127.0.0.1:55432/demo?sslmode=disable" \
 
 ## 13. Current limitations
 
+- Among database GUI/SQL tools, only DBeaver is tested. `psql`/`psycopg`/
+  pgJDBC are protocol test clients; other tools are untested.
+
 - one server process, one catalog file — no horizontal scale-out;
 - roles are non-login only; nested role membership and `SET ROLE` are not supported;
 - managed S3 ingest is not implemented; S3 is read-only external tables;

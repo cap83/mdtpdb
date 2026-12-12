@@ -12,6 +12,11 @@ This page lists only the commands and MDTPDB functions supported in the current
 version. For general SQL syntax and functions, use the DuckDB dialect section
 below.
 
+> **Tested database tool: DBeaver only.** DBeaver is the only database GUI/SQL
+> tool in the test matrix. `psql`, `psycopg` and pgJDBC are used by protocol
+> tests, but other tools are not tested and their compatibility is not
+> guaranteed.
+
 ## 1. Catalog and object commands
 
 | Command | Example | Notes |

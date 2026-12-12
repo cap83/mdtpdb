@@ -20,6 +20,13 @@ Version: **0.2.9** — stable release series.
 > on-disk formats may change without notice, and no stability or security
 > guarantees are provided yet.
 
+> [!NOTE]
+> **Tested database tool: DBeaver only.** Among GUI/SQL database tools, only
+> DBeaver is covered by the project's test matrix. `psql`, `psycopg` and
+> pgJDBC are used for protocol-level tests, but other database tools
+> (DataGrip, Navicat, HeidiSQL, TablePlus, BI SQL consoles, etc.) are not
+> tested. They may work, but compatibility is not guaranteed.
+
 ## Keywords
 
 OLAP database · analytical SQL engine · Parquet query engine ·
