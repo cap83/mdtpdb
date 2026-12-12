@@ -25,6 +25,8 @@
 | `CREATE VIEW <name> AS <select>` | `CREATE VIEW sales.big AS SELECT ...` | Создатель должен читать все базовые таблицы/view |
 | `CREATE EXTERNAL TABLE <name> STORED AS PARQUET LOCATION '<path>'` | `CREATE EXTERNAL TABLE events STORED AS PARQUET LOCATION '/data/events';` | Нужен `CREATE` на схеме; read-only; Hive-папки `key=value` выводятся как колонки партиций |
 | `REGISTER TABLE <name> FROM '<path>'` | `REGISTER TABLE events FROM '/data/events';` | Регистрирует существующую parquet-папку |
+| `TRUNCATE TABLE <name>` | `TRUNCATE TABLE sales.orders;` | Быстрый сброс managed-таблицы: один пустой parquet без scan; нужен `DELETE` |
+| `DETACH TABLE <name> TO '<path>'` | `DETACH TABLE sales.orders TO '/app/data/archive/orders';` | Superuser: удаляет запись каталога и переносит папку таблицы; target вне папок всех баз |
 | `DROP TABLE [IF EXISTS] <name>` | `DROP TABLE sales.copy;` | Нужен `DELETE` на таблице |
 | `DROP VIEW [IF EXISTS] <name>` | `DROP VIEW sales.big;` | Нужен `DELETE` на view |
 | `ALTER TABLE <name> OWNER TO <user_or_role>` | `ALTER TABLE sales.orders OWNER TO alice;` | Только владелец или superuser |

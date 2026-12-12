@@ -84,6 +84,18 @@ class Drop:
 
 
 @dataclass
+class TruncateTable:
+    parts: list[str] = field(default_factory=list)
+    if_exists: bool = False
+
+
+@dataclass
+class DetachTable:
+    parts: list[str] = field(default_factory=list)
+    target: str = ""
+
+
+@dataclass
 class Grant:
     parts: list[str] = field(default_factory=list)
     user: str = ""
@@ -138,6 +150,8 @@ CatalogCommand = Union[
     CreateView,
     RegisterTable,
     Drop,
+    TruncateTable,
+    DetachTable,
     Grant,
     AlterDefaultPrivileges,
     AlterOwner,
@@ -409,6 +423,14 @@ def parse_create_table_as(sql: str) -> Optional[CreateTableAs]:
     )
 
 
+_DETACH_TABLE = re.compile(
+    r"^DETACH\s+TABLE\s+(?P<table>[A-Za-z_][A-Za-z0-9_$]*"
+    r"(?:\.[A-Za-z_][A-Za-z0-9_$]*){0,2})\s+TO\s+"
+    r"'(?P<path>(?:[^']|'')+)'\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
 def parse_command(sql: str) -> Optional[CatalogCommand]:
     """
     A catalog command, or None for regular SQL.
@@ -419,6 +441,13 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
     text = sql.strip().rstrip(";").strip()
     if not text:
         return None
+
+    detach = _DETACH_TABLE.match(text)
+    if detach is not None:
+        return DetachTable(
+            parts=detach.group("table").split("."),
+            target=detach.group("path").replace("''", "'"),
+        )
 
     if _DEFAULT_PRIVILEGES.match(text):
         return _default_privileges(text)
@@ -546,6 +575,17 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
                 parts=_table_parts(target),
                 sql=expression.expression.sql(dialect=MdtpDuckDB),
             )
+
+    if isinstance(expression, exp.TruncateTable):
+        targets = expression.expressions or []
+        if len(targets) != 1 or not isinstance(targets[0], exp.Table):
+            raise CommandError(
+                "TRUNCATE syntax: TRUNCATE [TABLE] [db.]schema.name"
+            )
+        return TruncateTable(
+            parts=_table_parts(targets[0]),
+            if_exists=bool(expression.args.get("exists")),
+        )
 
     if isinstance(expression, exp.Drop):
         kind = (expression.kind or "").upper()

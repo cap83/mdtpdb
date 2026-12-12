@@ -11,12 +11,14 @@ from mdtpdb.catalog.commands import (
     CreateDatabase,
     CreateSchema,
     CreateView,
+    DetachTable,
     Drop,
     Grant,
     RegisterTable,
     ShowDatabases,
     ShowSchemas,
     ShowTables,
+    TruncateTable,
 )
 from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
 from mdtpdb.catalog.metadata import (
@@ -791,3 +793,71 @@ def test_register_table_saves_only_changed_entities(catalog, workdir):
     assert set(saved) <= {"TableMetadata", "ColumnMetadata"}
     assert "DatabaseMetadata" not in saved
     assert "SchemaMetadata" not in saved
+
+
+def test_truncate_replaces_files_without_scan(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.ingest(
+        ["events"],
+        pa.table({"id": [1, 2, 3], "name": ["a", "b", "c"]}),
+    )
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    folder = Path(table.location)
+    old_files = list(table.files)
+
+    service.execute(TruncateTable(parts=["events"]))
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    assert len(table.files) == 1
+    assert table.files[0].startswith("truncate-")
+    assert [column.name for column in table.columns] == ["id", "name"]
+
+    con = duckdb.connect(":memory:")
+    try:
+        assert con.execute(
+            "select count(*) from read_parquet(?)",
+            [str(folder / table.files[0])],
+        ).fetchone()[0] == 0
+    finally:
+        con.close()
+
+    # The old files are not removed by TRUNCATE; compaction owns that.
+    for name in old_files:
+        assert (folder / name).exists()
+
+
+def test_detach_moves_folder_and_removes_metadata(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.ingest(
+        ["events"],
+        pa.table({"id": [1, 2, 3]}),
+    )
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    source = Path(table.location)
+    target = workdir / "archive" / "events"
+
+    assert source.is_dir()
+    service.execute(
+        DetachTable(parts=["events"], target=str(target))
+    )
+
+    assert Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events") is None
+    assert not source.exists()
+    assert target.is_dir()
+    assert list(target.glob("*.parquet"))
+
+
+def test_detach_rejects_targets_inside_a_database(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.ingest(["events"], pa.table({"id": [1]}))
+
+    with pytest.raises(CatalogError, match="inside a database folder"):
+        service.execute(
+            DetachTable(
+                parts=["events"],
+                target=str(workdir / "db1" / "archive" / "events"),
+            )
+        )

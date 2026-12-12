@@ -27,6 +27,7 @@ from mdtpdb.catalog.commands import (
     CreateSchema,
     CreateTable,
     CreateView,
+    DetachTable,
     Drop,
     Grant,
     RegisterTable,
@@ -34,6 +35,7 @@ from mdtpdb.catalog.commands import (
     ShowDatabases,
     ShowSchemas,
     ShowTables,
+    TruncateTable,
 )
 from mdtpdb.catalog.metadata import (
     DEFAULT_SCHEMA,
@@ -238,6 +240,14 @@ class CatalogService:
                 )
             if isinstance(command, CreateView):
                 return self._create_view(command, database_hint, user)
+            if isinstance(command, TruncateTable):
+                return self._truncate_table(
+                    command, database_hint, user
+                )
+            if isinstance(command, DetachTable):
+                return self._detach_table(
+                    command, database_hint, user
+                )
             if isinstance(command, Drop):
                 return self._drop(command, database_hint, user)
             if isinstance(command, Grant):
@@ -1309,6 +1319,153 @@ class CatalogService:
         )
 
         self._persist()
+        return None
+
+    def _truncate_table(
+        self,
+        command: TruncateTable,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        """Replace a managed table with an empty parquet file, without a scan."""
+        database, schema, name = self._table_scope(
+            command.parts, database_hint
+        )
+        table = _lookup(schema.tables, name)
+        if table is None:
+            if command.if_exists:
+                return None
+            raise CatalogError(f"table '{schema.name}.{name}' does not exist")
+
+        self._authorize(user, ("DELETE",), database, schema, table)
+        if not table.files:
+            raise CatalogError(
+                "TRUNCATE requires a managed table with a file manifest; "
+                "external and S3 tables are read-only"
+            )
+        if is_s3_uri(table.location):
+            raise CatalogError("external S3 tables are read-only")
+
+        folder = Path(
+            table.location
+            or (Path(database.location) / schema.name / table.name)
+        )
+        if not folder.is_dir():
+            raise CatalogError(f"table folder does not exist: {folder}")
+
+        operation = uuid4().hex[:12]
+        staging = folder / ".dml-staging" / f"truncate-{operation}"
+        staging.mkdir(parents=True, exist_ok=True)
+        new_name = f"truncate-{operation}.parquet"
+        staged_path = staging / new_name
+        temporary = staging / (new_name + ".tmp")
+
+        definitions = ", ".join(
+            f"{_sql_identifier(column.name)} {column.data_type}"
+            for column in table.columns
+        )
+        connection = duckdb.connect(":memory:")
+        try:
+            connection.execute(
+                f"CREATE TABLE __truncate ({definitions})"
+            )
+            data = connection.execute(
+                "SELECT * FROM __truncate WHERE FALSE"
+            ).fetch_arrow_table()
+            pq.write_table(data, temporary)
+            os.replace(temporary, staged_path)
+            self.replace_table_files(
+                command.parts,
+                list(table.files),
+                [new_name],
+                {new_name: staged_path},
+                database_hint=database_hint,
+                user=user,
+                privilege="DELETE",
+            )
+        finally:
+            connection.close()
+            shutil.rmtree(staging, ignore_errors=True)
+        return None
+
+    def _detach_table(
+        self,
+        command: DetachTable,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        """Unregister a managed table and move its whole folder elsewhere."""
+        self._require_superuser(user, "DETACH TABLE")
+        database, schema, name = self._table_scope(
+            command.parts, database_hint
+        )
+        table = _lookup(schema.tables, name)
+        if table is None:
+            raise CatalogError(f"table '{schema.name}.{name}' does not exist")
+        if not table.files:
+            raise CatalogError(
+                "DETACH requires a managed table with a file manifest"
+            )
+        if is_s3_uri(table.location):
+            raise CatalogError("external S3 tables cannot be moved")
+
+        source = Path(
+            table.location
+            or (Path(database.location) / schema.name / table.name)
+        ).resolve()
+        if not source.is_dir():
+            raise CatalogError(f"table folder does not exist: {source}")
+
+        raw_target = Path(command.target).expanduser()
+        if not raw_target.is_absolute():
+            raise CatalogError("DETACH target must be an absolute path")
+        target = raw_target.resolve(strict=False)
+
+        for other in Metadata.get().databases.values():
+            root = Path(other.location).resolve(strict=False)
+            if target == root or root in target.parents:
+                raise CatalogError(
+                    "DETACH target must not be inside a database folder"
+                )
+            if target in root.parents:
+                raise CatalogError(
+                    "DETACH target must not contain a database folder"
+                )
+        if target == source or source in target.parents:
+            raise CatalogError("DETACH target must not be inside the table folder")
+        if target.exists():
+            raise CatalogError(f"DETACH target already exists: {target}")
+
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise CatalogError(
+                f"cannot create DETACH target parent '{target.parent}': {exc}"
+            ) from exc
+
+        try:
+            shutil.move(str(source), str(target))
+        except OSError as exc:
+            raise CatalogError(f"cannot move table folder: {exc}") from exc
+
+        try:
+            for column in list(table.columns):
+                self._remove_entity(column)
+            schema.tables.pop(table.name, None)
+            self._remove_entity(table)
+            self._refresh_identity()
+            self._persist()
+        except Exception as exc:
+            # Do not leave the catalog pointing at a moved folder.
+            try:
+                shutil.move(str(target), str(source))
+            except OSError:
+                log.exception(
+                    "catalog: DETACH metadata failed and folder rollback failed"
+                )
+            raise CatalogError(f"cannot remove table metadata: {exc}") from exc
+
+        log.info("catalog: detached table %s.%s.%s to %s", database.name, schema.name, name, target)
         return None
 
     def _drop(

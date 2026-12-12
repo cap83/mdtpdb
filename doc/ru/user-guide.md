@@ -380,6 +380,20 @@ pending-задачи восстанавливаются после падени�
 отправители ждут. `WAIT` ждёт очередь до своей задачи, а не последующие.
 Изоляции и отката по-прежнему нет.
 
+Быстрый сброс и detach:
+
+```sql
+TRUNCATE TABLE public.events;
+DETACH TABLE public.events TO '/app/data/archive/events';
+```
+
+`TRUNCATE` заменяет manifest одним пустым parquet-файлом без scan строк;
+старые файлы остаются для compaction. Нужен `DELETE`.
+
+`DETACH` доступен только superuser: удаляет запись каталога и переносит всю
+папку таблицы в absolute target. Target должен быть вне папок всех баз и ещё
+не существовать. Перед detach остановите DML и читателей.
+
 Запрещено: `ATTACH`, `COPY`, `INSTALL`, `LOAD`, прямое чтение файлов
 (`read_parquet`, `read_csv`, …) — обход каталога закрыт.
 

@@ -4,6 +4,7 @@ import sqlglot
 from mdtpdb.catalog.commands import (
     AlterDefaultPrivileges,
     CreateTable,
+    DetachTable,
     AlterOwner,
     CommandError,
     CreateDatabase,
@@ -18,6 +19,7 @@ from mdtpdb.catalog.commands import (
     ShowDatabases,
     ShowSchemas,
     ShowTables,
+    TruncateTable,
     parse_command,
 )
 from mdtpdb.sql.dialect import MdtpDuckDB
@@ -284,3 +286,18 @@ def test_create_table_columns_parsing():
     assert command.parts == ["public", "candle"]
     assert "time" in command.columns_sql
     assert "volume" in command.columns_sql
+
+
+def test_truncate_table_parsing():
+    command = parse_command("TRUNCATE TABLE public.events")
+    assert isinstance(command, TruncateTable)
+    assert command.parts == ["public", "events"]
+
+
+def test_detach_table_parsing():
+    command = parse_command(
+        "DETACH TABLE public.events TO '/app/data/archive/events'"
+    )
+    assert isinstance(command, DetachTable)
+    assert command.parts == ["public", "events"]
+    assert command.target == "/app/data/archive/events"

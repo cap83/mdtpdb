@@ -11,6 +11,10 @@ Notable changes in each released version. The same notes are published on the
   `insert_batch_wait_ms`; environment variables still override YAML.
 - `compaction.defer_if_dml_pending` (default true): background compaction
   yields while permanent DML is queued/running; status `deferred`.
+- `TRUNCATE TABLE` for managed tables: one empty parquet file and manifest swap,
+  without scanning rows; old files remain for compaction.
+- superuser-only `DETACH TABLE <name> TO '<path>'`: remove the catalog entry
+  and move the whole table folder; target must be outside every database.
 - `mdp.compaction_status` exposes `defer_if_dml_pending`, `deferred_runs` and
   `last_defer_reason`.
 

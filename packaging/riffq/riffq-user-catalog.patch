@@ -4,8 +4,8 @@
              return false;
          }
      }
--    [ "select", "with", "insert", "update", "delete", "kill", "create", "alter", "grant", "revoke", "drop" ]
-+    [ "select", "with", "insert", "update", "delete", "kill", "create", "alter", "grant", "revoke", "drop", "reassign" ]
+-    [ "select", "with", "insert", "update", "delete", "kill", "create", "alter", "grant", "revoke", "drop", "truncate", "detach" ]
++    [ "select", "with", "insert", "update", "delete", "kill", "create", "alter", "grant", "revoke", "drop", "reassign", "truncate", "detach" ]
          .iter()
          .any(|prefix| q.starts_with(*prefix))
  }

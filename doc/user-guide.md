@@ -385,6 +385,20 @@ submitters wait. `WAIT` waits
 for this job's queue turn, not for later jobs. There is still no transaction
 isolation or rollback.
 
+Fast reset and detach:
+
+```sql
+TRUNCATE TABLE public.events;
+DETACH TABLE public.events TO '/app/data/archive/events';
+```
+
+`TRUNCATE` replaces the manifest with one empty parquet file without scanning
+rows; old files are left for compaction. It requires `DELETE`.
+
+`DETACH` is superuser-only: it unregisters the table and moves its whole folder
+to an absolute target. The target must be outside every database folder and
+must not already exist. Stop DML and readers before detaching a table.
+
 Blocked: `ATTACH`, `COPY`, `INSTALL`, `LOAD`, direct file access
 (`read_parquet`, `read_csv`, …) — bypassing the catalog is closed.
 
