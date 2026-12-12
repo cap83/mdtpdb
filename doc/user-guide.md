@@ -283,8 +283,29 @@ receives the file name. The `CREATE` privilege on the schema is required. An exi
 `AS SELECT` is still not supported.
 
 Allowed: `SELECT`/`UNION`, `CREATE TEMP TABLE … AS SELECT`, dropping temporary
-tables, `INSERT`/`UPDATE`/`DELETE` on temporary tables only, `SHOW`, `DESCRIBE`,
-`EXPLAIN`, `SET`, `PRAGMA`.
+tables, `INSERT`/`UPDATE`/`DELETE` on temporary tables, queued permanent DML,
+`SHOW`, `DESCRIBE`, `EXPLAIN`, `SET`, `PRAGMA`.
+
+### Permanent `INSERT` / `UPDATE` / `DELETE`
+
+Permanent DML is queued and executed by one parent-side writer. It exists for
+tool compatibility (DBeaver, loaders that send single-row statements); for
+large loads use Arrow Flight `do_put` instead. The client gets `queued` and an
+`operation_id` immediately, and can inspect progress in `mdp.dml_queue`
+(superuser only):
+
+```sql
+INSERT INTO public.events VALUES (1, 'a');
+UPDATE public.events SET value = 'b' WHERE id = 1 WAIT 30;
+DELETE FROM public.events WHERE id = 1 WAIT 30;
+```
+
+Only basic `INSERT VALUES/SELECT`, `UPDATE` and `DELETE` are supported.
+`RETURNING` and `ON CONFLICT` return `0A000`. `UPDATE`/`DELETE` use copy-on-write
+in v1 and rewrite the table, so they are intended for low-volume changes. The
+queue is in-memory and not durable across a crash; `WAIT` waits for this job's
+queue turn, not for later jobs. There is still no transaction isolation or
+rollback.
 
 Blocked: `ATTACH`, `COPY`, `INSTALL`, `LOAD`, direct file access
 (`read_parquet`, `read_csv`, …) — bypassing the catalog is closed.
@@ -316,14 +337,14 @@ is not a way to bypass privileges or file-access restrictions.
 
 ## 7. Permissions
 
-Privileges: `SELECT`, `INSERT`, `CREATE`, `DELETE`, `ALL`.
+Privileges: `SELECT`, `INSERT`, `UPDATE`, `CREATE`, `DELETE`, `ALL`.
 Grant targets: a table, a schema or a database — a grant on an ancestor covers
 everything inside.
 
 - a superuser can do anything;
 - if a user has no grants at all, access is open (transition mode);
-- `do_put` → `INSERT`/`CREATE`; `DROP` → `DELETE`; `CREATE VIEW` → `CREATE`;
-  manual compaction → superuser only.
+- `do_put` → `INSERT`/`CREATE`; queued permanent DML → `INSERT`/`UPDATE`/`DELETE`;
+  `DROP` → `DELETE`; `CREATE VIEW` → `CREATE`; manual compaction → superuser only.
 
 ### Default privileges
 
@@ -349,7 +370,7 @@ for `alice`. Existing objects are not changed.
 
 - the owner or a superuser may set another owner; otherwise `42501`;
 - without a schema the template covers all schemas of the current database;
-- privileges: `TABLES` — `SELECT`, `INSERT`, `DELETE`, `ALL`; `SCHEMAS` —
+- privileges: `TABLES` — `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `ALL`; `SCHEMAS` —
   `USAGE`, `CREATE`, `ALL`;
 - `REVOKE` removes the template; grants already issued stay;
 - templates are stored in the catalog and survive restarts.
@@ -595,8 +616,8 @@ SELECT arr[1], len(arr), st.a, mp['k'], json_extract(doc, '$.a') FROM ...;
 ## 14. Limitations
 
 - no transactions: `BEGIN`/`COMMIT`/`ROLLBACK` are accepted but do nothing;
-- permanent tables are read-only; writes go through `do_put` or temporary tables
-  (`CREATE TEMP TABLE … AS SELECT`);
+- permanent tables accept queued DML (basic INSERT/UPDATE/DELETE); bulk writes
+  should still use `do_put`;
 - after `overwrite`, old files stay until the next compaction pass;
 - `DROP TABLE` on an external table (registered from someone else's folder) does
   not delete the files;

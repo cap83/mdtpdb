@@ -280,8 +280,28 @@ CREATE TABLE events_archive AS SELECT * FROM tmp;
 по-прежнему не поддерживается.
 
 Разрешено: `SELECT`/`UNION`, `CREATE TEMP TABLE … AS SELECT`, `DROP` временных
-таблиц, `INSERT`/`UPDATE`/`DELETE` только по временным, `SHOW`, `DESCRIBE`,
-`EXPLAIN`, `SET`, `PRAGMA`.
+таблиц, `INSERT`/`UPDATE`/`DELETE` по временным, очередь permanent DML,
+`SHOW`, `DESCRIBE`, `EXPLAIN`, `SET`, `PRAGMA`.
+
+### Permanent `INSERT` / `UPDATE` / `DELETE`
+
+Постоянный DML ставится в очередь и выполняется одним writer’ом родительского
+процесса. Это совместимость с инструментами (DBeaver, загрузчики с одиночными
+строками); для больших загрузок используйте Arrow Flight `do_put`. Клиент
+сразу получает `queued` и `operation_id`, а прогресс виден в `mdp.dml_queue`
+(только superuser):
+
+```sql
+INSERT INTO public.events VALUES (1, 'a');
+UPDATE public.events SET value = 'b' WHERE id = 1 WAIT 30;
+DELETE FROM public.events WHERE id = 1 WAIT 30;
+```
+
+Поддерживаются только базовые `INSERT VALUES/SELECT`, `UPDATE`, `DELETE`.
+`RETURNING` и `ON CONFLICT` возвращают `0A000`. `UPDATE`/`DELETE` в v1 делают
+copy-on-write и переписывают таблицу, поэтому рассчитаны на небольшие изменения.
+Очередь in-memory и не переживает падение процесса; `WAIT` ждёт очередь до
+своей задачи, а не последующие. Изоляции и отката по-прежнему нет.
 
 Запрещено: `ATTACH`, `COPY`, `INSTALL`, `LOAD`, прямое чтение файлов
 (`read_parquet`, `read_csv`, …) — обход каталога закрыт.
@@ -313,14 +333,14 @@ DataFusion разбирает только внешний `SELECT mdp_query(...)
 
 ## 7. Права
 
-Права: `SELECT`, `INSERT`, `CREATE`, `DELETE`, `ALL`.
+Права: `SELECT`, `INSERT`, `UPDATE`, `CREATE`, `DELETE`, `ALL`.
 Объект гранта: таблица, схема или база — грант на предка действует на всё
 вложенное.
 
 - суперпользователь может всё;
 - если пользователю не выдан ни один грант, доступ открыт (переходный режим);
-- `do_put` → `INSERT`/`CREATE`; `DROP` → `DELETE`; `CREATE VIEW` → `CREATE`;
-  ручная компактизация → суперпользователь.
+- `do_put` → `INSERT`/`CREATE`; очередь permanent DML → `INSERT`/`UPDATE`/`DELETE`;
+  `DROP` → `DELETE`; `CREATE VIEW` → `CREATE`; ручная компактизация → суперпользователь.
 
 ### Права по умолчанию
 
@@ -347,7 +367,7 @@ SELECT mdp_alter_default_privileges(
 - владелец или суперпользователь может задать `FOR ROLE` через аргумент
   владельца; чужой владелец — ошибка `42501`;
 - без схемы шаблон действует на все схемы текущей базы;
-- права: для `TABLES` — `SELECT`, `INSERT`, `DELETE`, `ALL`; для `SCHEMAS` —
+- права: для `TABLES` — `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `ALL`; для `SCHEMAS` —
   `USAGE`, `CREATE`, `ALL`;
 - `REVOKE` удаляет шаблон; уже выданные гранты остаются;
 - шаблоны хранятся в каталоге и переживают рестарт.
@@ -539,8 +559,8 @@ SELECT arr[1], len(arr), st.a, mp['k'], json_extract(doc, '$.a') FROM ...;
 ## 14. Ограничения
 
 - нет транзакций: `BEGIN`/`COMMIT`/`ROLLBACK` принимаются, но ничего не делают;
-- постоянные таблицы только читаются; запись — через `do_put` или
-  временные таблицы (`CREATE TEMP TABLE … AS SELECT`);
+- постоянные таблицы принимают очередь DML (базовые INSERT/UPDATE/DELETE);
+  массовую запись по-прежнему лучше делать через `do_put`;
 - после `overwrite` старые файлы лежат до ближайшего прохода компактизации;
 - `DROP TABLE` внешней таблицы (зарегистрированной из чужой папки) не удаляет
   файлы;

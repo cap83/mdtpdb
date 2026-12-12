@@ -37,6 +37,7 @@ from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.catalog.service import CatalogError
 from mdtpdb.core.arrow_align import aligned_reader
 from mdtpdb.core.password_policy import before_password_change_allowed
+from mdtpdb.core.dml_queue import parse_dml
 from mdtpdb.core.pg_types import normalize_for_pg
 from mdtpdb.core.pg_settings import settings_query
 from mdtpdb.core.resources import ResourceLimitError, parse_resource_setting
@@ -595,6 +596,41 @@ def _empty_reader() -> pa.RecordBatchReader:
     return pa.RecordBatchReader.from_batches(schema, [batch])
 
 
+DML_RESULT_SCHEMA = pa.schema(
+    [
+        ("status", pa.string()),
+        ("operation_id", pa.string()),
+        ("kind", pa.string()),
+        ("message", pa.string()),
+        ("rows_affected", pa.int64()),
+    ]
+)
+
+
+def _dml_result_table(job) -> pa.Table:
+    status = job.status
+    if status == "queued":
+        message = f"{job.spec.kind.upper()} queued"
+    elif status == "succeeded":
+        message = f"{job.spec.kind.upper()} completed"
+    else:
+        message = f"{job.spec.kind.upper()} {status}"
+    return pa.table(
+        {
+            "status": [status],
+            "operation_id": [job.operation_id],
+            "kind": [job.spec.kind],
+            "message": [message],
+            "rows_affected": pa.array([job.rows_affected], type=pa.int64()),
+        },
+        schema=DML_RESULT_SCHEMA,
+    )
+
+
+def _empty_dml_result() -> pa.Table:
+    return pa.Table.from_batches([], schema=DML_RESULT_SCHEMA)
+
+
 class MdtpPostgresConnection(riffq.BaseConnection):
     """One client PG connection = one Flight session."""
 
@@ -869,6 +905,18 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self._handle_create_table_as(create_as, callback)
             return
 
+        try:
+            dml_job = self.server.submit_dml(sql, self.user, self.database)
+        except RewriteError as exc:
+            self.server.record_error()
+            callback(("ERROR", exc.code, str(exc)), is_error=True)
+            return
+        if dml_job is not None:
+            self.send_reader(
+                self._arrow_reader(_dml_result_table(dml_job)), callback
+            )
+            return
+
         if _is_client_setting(sql):
             self.send_reader(_empty_reader(), callback)
             return
@@ -1046,6 +1094,19 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         # Leading comments are common in DBeaver scripts. Classify the
         # statement by its first real keyword, not by "--" / "/*".
         text = _strip_sql_comments(sql).strip().rstrip(";").strip()
+        try:
+            dml_spec = parse_dml(
+                text, self.server.metadata, self.user, self.database
+            )
+        except RewriteError as exc:
+            self.server.record_error()
+            callback(("ERROR", exc.code, str(exc)), is_error=True)
+            return
+        if dml_spec is not None:
+            self.send_reader(
+                self._arrow_reader(_empty_dml_result()), callback
+            )
+            return
         lowered = text.lower()
         first = lowered.split(None, 1)[0] if lowered else ""
 

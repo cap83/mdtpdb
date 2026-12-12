@@ -759,7 +759,7 @@ class CatalogService:
         }
 
         # CONNECT on the database grants the right to request more resources.
-        allowed = ("SELECT", "INSERT", "CREATE", "DELETE", "CONNECT", "ALL")
+        allowed = ("SELECT", "INSERT", "UPDATE", "CREATE", "DELETE", "CONNECT", "ALL")
 
         if command.revoke:
             names = {name.upper() for name in command.privileges}
@@ -1010,7 +1010,7 @@ class CatalogService:
             schema_ids = [0]
 
         allowed = {
-            "table": ["SELECT", "INSERT", "DELETE"],
+            "table": ["SELECT", "INSERT", "UPDATE", "DELETE"],
             "schema": ["USAGE", "CREATE"],
         }[command.object_kind]
 
@@ -1640,6 +1640,77 @@ class CatalogService:
                 "columns": data.num_columns,
                 "registered": registered_now,
                 "mode": mode,
+            }
+
+    @_synchronized
+    def replace_table_data(
+        self,
+        parts: list[str],
+        data: pa.Table,
+        expected_files: list[str],
+        database_hint: str | None = None,
+        user: str | None = None,
+        privilege: str = "UPDATE",
+    ) -> dict:
+        """Atomically replace a managed table with a new parquet file.
+
+        The caller must have read the table snapshot identified by
+        ``expected_files``.  If another writer or compaction changed the
+        manifest meanwhile, the operation is rejected with a serialization
+        failure instead of silently losing an update.
+        """
+        if data.num_columns == 0:
+            raise CatalogError("cannot write a table without columns")
+
+        with self._lock:
+            database, schema, table_name = self._table_scope(parts, database_hint)
+            table = _lookup(schema.tables, table_name)
+            if table is None:
+                raise CatalogError(f"table '{schema.name}.{table_name}' not found")
+            if not table.files:
+                raise CatalogError(
+                    "permanent DML requires a managed table with a file manifest"
+                )
+            self._authorize(user, (privilege,), database, schema, table)
+            if list(table.files) != list(expected_files):
+                raise CatalogError(
+                    "table changed while the DML job was running; retry"
+                )
+
+            folder = Path(table.location or (Path(database.location) / schema.name / table_name))
+            if is_s3_uri(str(folder)):
+                raise CatalogError("external S3 tables are read-only")
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise CatalogError(f"cannot create table folder '{folder}': {exc}") from exc
+
+            file_name = f"dml-{uuid4().hex}.parquet"
+            temp_path = folder / (file_name + ".tmp")
+            final_path = folder / file_name
+            try:
+                pq.write_table(data, temp_path)
+                os.replace(temp_path, final_path)
+            except Exception as exc:
+                try:
+                    temp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                try:
+                    final_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise CatalogError(f"cannot write parquet '{final_path}': {exc}") from exc
+
+            table.files = [file_name]
+            table.location = str(folder)
+            self._persist()
+            return {
+                "database": database.name,
+                "schema": schema.name,
+                "table": table_name,
+                "file": file_name,
+                "rows": data.num_rows,
             }
 
     @_synchronized

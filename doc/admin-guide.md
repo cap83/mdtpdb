@@ -236,7 +236,7 @@ df -h /var/lib/docker/volumes/mdtpdb-data/_data
 
 ## 5. Privileges
 
-Privileges: `SELECT`, `INSERT`, `CREATE`, `DELETE`, `CONNECT`, `ALL`.
+Privileges: `SELECT`, `INSERT`, `UPDATE`, `CREATE`, `DELETE`, `CONNECT`, `ALL`.
 Objects: table, schema, database. A grant on a database/schema covers nested
 objects. The same checks filter the catalog views: DBeaver/psql see only the
 tables and columns the connected user is allowed to access.
@@ -244,6 +244,7 @@ tables and columns the connected user is allowed to access.
 ```sql
 GRANT SELECT ON TABLE demo.public.sales TO alice;
 GRANT INSERT ON TABLE demo.public.sales TO alice;
+GRANT UPDATE ON TABLE demo.public.sales TO alice;
 GRANT CREATE ON SCHEMA public TO alice;
 GRANT CONNECT ON DATABASE demo TO alice;
 ```
@@ -253,7 +254,12 @@ Inspect:
 ```sql
 SELECT * FROM mdp.privileges ORDER BY grantee, database_name, object_name;
 SELECT * FROM mdp.default_privileges;
+SELECT * FROM mdp.dml_queue;
 ```
+
+`mdp.dml_queue` (superuser) shows queued/running/completed permanent DML jobs,
+their `operation_id`, rows affected and errors. `WAIT` waits for the job's
+queue turn; see the SQL reference for the asynchronous DML contract.
 
 ### Ownership
 
@@ -307,8 +313,8 @@ the user's own grants and the grants of all assigned roles.
 
 #### What is inherited
 
-- `SELECT`, `INSERT`, `CREATE`, `DELETE` and `CONNECT` grants on databases,
-  schemas, tables and views;
+- `SELECT`, `INSERT`, `UPDATE`, `CREATE`, `DELETE` and `CONNECT` grants on
+  databases, schemas, tables and views;
 - default privileges whose grantee is a role (future objects created by the
   owner);
 - role membership immediately after the catalog snapshot is refreshed; new

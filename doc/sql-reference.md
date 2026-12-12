@@ -45,15 +45,49 @@ available on the PostgreSQL port.
 | `CREATE TEMP TABLE ... AS SELECT` | `CREATE TEMP TABLE top AS SELECT * FROM sales` | Session-local; source tables are rewritten |
 | `CREATE TEMP TABLE <name> (<columns>)` | `CREATE TEMP TABLE top (id INT, amount DOUBLE)` | Session-local |
 | `CREATE [OR REPLACE] TABLE ... AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Writes parquet and registers a catalog table; requires `CREATE` on the schema |
-| `INSERT` | `INSERT INTO top SELECT * FROM sales` | Temporary tables only |
-| `UPDATE` | `UPDATE top SET amount = 0 WHERE ...` | Temporary tables only |
-| `DELETE` | `DELETE FROM top WHERE ...` | Temporary tables only |
+| `INSERT` | `INSERT INTO sales.orders VALUES (...)` | Permanent tables are queued; temporary tables remain native |
+| `UPDATE` | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Permanent tables are queued (copy-on-write in v1) |
+| `DELETE` | `DELETE FROM sales.orders WHERE id = 1` | Permanent tables are queued (copy-on-write in v1) |
+| `... WAIT [seconds]` | `DELETE FROM sales.orders WHERE id = 1 WAIT 30` | Enqueue the same job and wait for its completion |
 | `DESCRIBE` | `DESCRIBE sales;` | Rewritten like a query |
 | `SET` | `SET threads = 2;` / `SET mdp_memory_limit = '2GB';` | Session setting; `mdp_*` is handled by the server |
 | `KILL '<session_id>'` | `KILL '8be7128d-...';` | Terminates a session you own, or any session as superuser |
 
 One statement per request. Transactions (`BEGIN`/`COMMIT`/`ROLLBACK`) are
 accepted as no-ops; they do not provide isolation or rollback.
+
+### Asynchronous permanent DML
+
+Permanent `INSERT`/`UPDATE`/`DELETE` are accepted into an in-memory parent-side
+queue and executed by one writer in FIFO order. The client receives immediately:
+
+```text
+status        operation_id       kind      message
+queued        dml_ab12cd34       update    UPDATE queued
+```
+
+`WAIT` (optionally with a timeout in seconds) uses the same queue and waits for
+that job to finish:
+
+```sql
+UPDATE sales.orders SET status = 'paid' WHERE id = 1 WAIT 30;
+DELETE FROM sales.orders WHERE id = 1 WAIT 30;
+```
+
+The queue is deliberately an ingestion-compatibility path, not the preferred
+bulk-loading path. For large loads use Arrow Flight (`do_put`): it streams data
+without a queue hop. Permanent DML:
+
+- supports only basic `INSERT VALUES/SELECT`, `UPDATE` and `DELETE`;
+- rejects `RETURNING` and `ON CONFLICT` with `0A000`;
+- requires `INSERT`, `UPDATE` or `DELETE` on the target table;
+- accepts only managed tables with a file manifest; external/S3 tables are
+  read-only;
+- uses an in-memory queue: a crash can lose accepted-but-not-executed jobs;
+- exposes queued, failed and completed jobs through `mdp.dml_queue`;
+- does not provide transactions or rollback. `UPDATE`/`DELETE` currently
+  rewrite the table via copy-on-write and are intended for low-volume changes;
+- `WAIT` waits for the job's queue turn, not for unrelated later jobs.
 
 ## 3. Privileges
 
@@ -63,6 +97,7 @@ Object privileges are granted to a user or a role:
 GRANT SELECT ON TABLE demo.public.sales TO alice;
 GRANT INSERT ON TABLE demo.public.sales TO alice;
 GRANT CREATE ON SCHEMA public TO alice;
+GRANT UPDATE ON TABLE demo.public.sales TO alice;
 GRANT DELETE ON TABLE demo.public.sales TO alice;
 GRANT CONNECT ON DATABASE demo TO alice;
 GRANT SELECT ON VIEW demo.public.sales_v TO alice;
@@ -70,9 +105,9 @@ GRANT SELECT ON VIEW demo.public.sales_v TO alice;
 REVOKE SELECT ON TABLE demo.public.sales FROM alice;
 ```
 
-Supported privileges are `SELECT`, `INSERT`, `CREATE`, `DELETE`, `CONNECT` and
-`ALL`. A grant on a database or schema covers nested objects. A superuser
-bypasses grants. A named user with no grants is denied by default.
+Supported privileges are `SELECT`, `INSERT`, `UPDATE`, `CREATE`, `DELETE`,
+`CONNECT` and `ALL`. A grant on a database or schema covers nested objects. A
+superuser bypasses grants. A named user with no grants is denied by default.
 
 Views are checked strictly: a grant on a view is not enough if the caller
 cannot also read every referenced table/view. The same rule applies to nested
@@ -158,11 +193,11 @@ System views (selected with `SELECT * FROM mdp.<name>`):
 sessions, session_metrics, resources, backup_manifest, active_queries,
 database_sizes, table_sizes, system_metrics, privileges,
 default_privileges, roles, compaction_status, compaction_tables,
-compaction_runs, compaction_errors, compaction_files
+compaction_runs, compaction_errors, compaction_files, dml_queue
 ```
 
-`privileges`, `default_privileges`, `roles`, storage and compaction views are
-superuser-only.
+`privileges`, `default_privileges`, `roles`, storage, compaction and
+`dml_queue` views are superuser-only.
 
 ## 5. DuckDB SQL dialect
 

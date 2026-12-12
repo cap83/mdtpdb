@@ -1,0 +1,221 @@
+"""Asynchronous permanent-table DML queue.
+
+Permanent writes are accepted after syntax/target/permission validation and
+executed serially by the parent writer.  ``WAIT`` runs the same queued job but
+blocks the client until it finishes; it does not bypass the queue.
+"""
+
+from __future__ import annotations
+
+import os
+import time
+import uuid
+
+import pytest
+
+psycopg = pytest.importorskip("psycopg")
+
+from live_server import LiveServer
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(scope="module")
+def live_server():
+    if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
+        pytest.skip("self-started live server disabled for external-only CI")
+    server = LiveServer(max_sessions=4)
+    try:
+        server.start()
+        server.connect_admin().close()
+        yield server
+    finally:
+        server.close()
+
+
+def _db(admin) -> str:
+    name = "dml_" + uuid.uuid4().hex[:8]
+    admin.execute(f"CREATE DATABASE {name}")
+    return name
+
+
+def _queue_row(admin, operation_id: str):
+    return admin.execute(
+        "SELECT status, rows_affected, error, error_code "
+        f"FROM mdp.dml_queue WHERE operation_id = '{operation_id}'"
+    ).fetchone()
+
+
+def _wait(admin, operation_id: str, timeout: float = 10.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        row = _queue_row(admin, operation_id)
+        if row is not None and row[0] in ("succeeded", "failed"):
+            return row
+        time.sleep(0.05)
+    raise AssertionError(f"DML job {operation_id} did not finish")
+
+
+def test_async_insert_update_delete_and_queue_view(live_server):
+    admin = live_server.connect_admin()
+    db = _db(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        conn.execute(
+            "CREATE TABLE public.items AS "
+            "SELECT 1 AS id, 'seed'::VARCHAR AS name"
+        )
+        queued = conn.execute(
+            "INSERT INTO public.items VALUES (2, 'two')"
+        ).fetchone()
+    assert queued[0] == "queued"
+    assert queued[1].startswith("dml_")
+    assert queued[2] == "insert"
+    operation_id = queued[1]
+
+    with live_server.connect(database=db) as admin_conn:
+        status, rows, error, code = _wait(admin_conn, operation_id)
+    assert (status, rows, error, code) == ("succeeded", 1, None, None)
+
+    with live_server.connect(database=db) as conn:
+        assert conn.execute(
+            "SELECT id, name FROM public.items ORDER BY id"
+        ).fetchall() == [(1, "seed"), (2, "two")]
+
+        update = conn.execute(
+            "UPDATE public.items SET name = 'TWO' WHERE id = 2"
+        ).fetchone()
+        delete = conn.execute(
+            "DELETE FROM public.items WHERE id = 1"
+        ).fetchone()
+
+    for job, kind in ((update, "update"), (delete, "delete")):
+        assert job[0] == "queued"
+        assert job[1].startswith("dml_")
+        assert job[2] == kind
+
+    with live_server.connect(database=db) as admin_conn:
+        assert _wait(admin_conn, update[1])[0] == "succeeded"
+        assert _wait(admin_conn, delete[1])[0] == "succeeded"
+        assert admin_conn.execute(
+            "SELECT count(*) FROM mdp.dml_queue"
+        ).fetchone()[0] >= 3
+
+    with live_server.connect(database=db) as conn:
+        assert conn.execute(
+            "SELECT id, name FROM public.items"
+        ).fetchall() == [(2, "TWO")]
+
+
+def test_insert_select_and_column_lists(live_server):
+    admin = live_server.connect_admin()
+    db = _db(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        conn.execute(
+            "CREATE TABLE public.source_items AS "
+            "SELECT 10 AS id, 'ten'::VARCHAR AS name"
+        )
+        conn.execute(
+            "CREATE TABLE public.target_items AS "
+            "SELECT 1 AS id, 'one'::VARCHAR AS name"
+        )
+        result = conn.execute(
+            "INSERT INTO public.target_items (id, name) "
+            "SELECT id, name FROM public.source_items WAIT 10"
+        ).fetchone()
+        assert result[0] == "succeeded"
+        assert result[4] == 1
+        assert conn.execute(
+            "SELECT id, name FROM public.target_items ORDER BY id"
+        ).fetchall() == [(1, "one"), (10, "ten")]
+
+
+def test_wait_runs_same_queue_and_returns_result(live_server):
+    admin = live_server.connect_admin()
+    db = _db(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        conn.execute(
+            "CREATE TABLE public.wait_items AS SELECT 1 AS id"
+        )
+        result = conn.execute(
+            "INSERT INTO public.wait_items VALUES (2) WAIT 10"
+        ).fetchone()
+        assert result[0] == "succeeded"
+        assert result[1].startswith("dml_")
+        assert result[3] == "INSERT completed"
+        assert result[4] == 1
+
+        result = conn.execute(
+            "UPDATE public.wait_items SET id = 3 WHERE id = 2 WAIT 10"
+        ).fetchone()
+        assert result[0] == "succeeded"
+        assert result[4] == 1
+
+        result = conn.execute(
+            "DELETE FROM public.wait_items WHERE id = 1 WAIT 10"
+        ).fetchone()
+        assert result[0] == "succeeded"
+        assert result[4] == 1
+
+
+def test_update_permission_is_required(live_server):
+    admin = live_server.connect_admin()
+    db = _db(admin)
+    user = "dml_user_" + uuid.uuid4().hex[:6]
+    password = "Testpass2!"
+    admin.execute(f"CREATE USER {user} WITH PASSWORD '{password}'")
+    admin.close()
+
+    with live_server.connect(database=db) as db_admin:
+        db_admin.execute(
+            "CREATE TABLE public.guarded AS SELECT 1 AS id"
+        )
+    with live_server.connect(database=db, user=user, password=password) as conn:
+        conn.execute(f"ALTER USER current_user WITH PASSWORD '{password}'")
+        with pytest.raises(psycopg.Error) as exc:
+            conn.execute("UPDATE public.guarded SET id = 2")
+        assert exc.value.sqlstate == "42501"
+
+    with live_server.connect(database=db) as db_admin:
+        db_admin.execute(f"GRANT UPDATE ON TABLE public.guarded TO {user}")
+
+    with live_server.connect(database=db, user=user, password=password) as conn:
+        result = conn.execute(
+            "UPDATE public.guarded SET id = 2 WAIT 10"
+        ).fetchone()
+        assert result[0] == "succeeded"
+
+
+def test_temporary_dml_stays_native(live_server):
+    admin = live_server.connect_admin()
+    db = _db(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        conn.execute("CREATE TEMP TABLE native_dml AS SELECT 1 AS id")
+        conn.execute("INSERT INTO native_dml VALUES (2)")
+        conn.execute("UPDATE native_dml SET id = 3 WHERE id = 2")
+        conn.execute("DELETE FROM native_dml WHERE id = 1")
+        assert conn.execute("SELECT id FROM native_dml").fetchall() == [(3,)]
+
+
+def test_unsupported_dml_surface_is_rejected(live_server):
+    admin = live_server.connect_admin()
+    db = _db(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        conn.execute("CREATE TABLE public.surface AS SELECT 1 AS id")
+        for sql in (
+            "INSERT INTO public.surface VALUES (2) RETURNING id",
+            "INSERT INTO public.surface VALUES (2) "
+            "ON CONFLICT (id) DO NOTHING",
+        ):
+            with pytest.raises(psycopg.Error) as exc:
+                conn.execute(sql)
+            assert exc.value.sqlstate == "0A000"

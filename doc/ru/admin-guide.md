@@ -114,6 +114,7 @@ CREATE DATABASE demo;
 ```sql
 GRANT SELECT ON TABLE demo.public.sales TO alice;
 GRANT INSERT ON TABLE demo.public.sales TO alice;
+GRANT UPDATE ON TABLE demo.public.sales TO alice;
 GRANT CREATE ON SCHEMA public TO alice;
 GRANT CONNECT ON DATABASE demo TO alice;
 ```
@@ -123,9 +124,15 @@ GRANT CONNECT ON DATABASE demo TO alice;
 ```sql
 SELECT * FROM mdp.privileges;
 SELECT * FROM mdp.default_privileges;
+SELECT * FROM mdp.dml_queue;
 ```
 
-Значения прав: `SELECT`, `INSERT`, `CREATE`, `DELETE`, `CONNECT`, `ALL`.
+`mdp.dml_queue` (только superuser) показывает очередь/выполнение завершённых
+permanent DML, `operation_id`, число строк и ошибки. `WAIT` ждёт очередь до
+своей задачи; контракт асинхронного DML описан в SQL reference.
+
+Значения прав: `SELECT`, `INSERT`, `UPDATE`, `CREATE`, `DELETE`, `CONNECT`,
+`ALL`.
 Право на базу/схему действует на вложенные объекты. Те же проверки фильтруют
 catalog views: DBeaver/psql видят только таблицы и колонки, к которым у
 подключённого пользователя есть доступ.
@@ -179,8 +186,8 @@ DROP ROLE IF EXISTS analysts;
 
 ### Что наследуется
 
-- гранты `SELECT`, `INSERT`, `CREATE`, `DELETE`, `CONNECT` на базы, схемы,
-  таблицы и view;
+- гранты `SELECT`, `INSERT`, `UPDATE`, `CREATE`, `DELETE`, `CONNECT` на базы,
+  схемы, таблицы и view;
 - default privileges, где получателем указана роль (для будущих объектов
   владельца);
 - членство в роли применяется сразу после обновления снимка каталога; новые

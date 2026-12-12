@@ -34,6 +34,7 @@ from mdtpdb.catalog.metadata import (
     UserMetadata,
 )
 from mdtpdb.catalog.service import CatalogService
+from mdtpdb.core.dml_queue import DmlJob, DmlQueue, parse_dml
 from mdtpdb.core.session.reaper import SessionReaper, cleanup_session_storage
 from mdtpdb.core.resources import (
     MIN_SESSION_MEMORY,
@@ -60,7 +61,14 @@ from mdtpdb.core.compaction_views import (
     status_row as compaction_status_row,
     table_rows as compaction_table_rows,
 )
-from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
+from mdtpdb.sql.rewrite import (
+    PermissionChecker,
+    RewriteError,
+    SessionContext,
+    rewrite_sql,
+)
+from mdtpdb.sql.dialect import MdtpDuckDB
+from sqlglot import exp
 from mdtpdb.storage.s3 import configure_duckdb_s3
 from mdtpdb.storage.compaction import CompactionWorker
 from mdtpdb.catalog.template import (
@@ -195,6 +203,8 @@ class MdtpServer:
             self.snapshot,
             config.compaction,
         )
+        self.dml_queue = DmlQueue(self._execute_dml_job)
+        self.dml_queue.start()
 
         self.sessions_dir = Path(config.sessions.storage_dir)
         ensure_writable_dir(self.sessions_dir, "sessions directory")
@@ -990,6 +1000,7 @@ class MdtpServer:
             "compaction_runs",
             "compaction_errors",
             "compaction_files",
+            "dml_queue",
         }
         if privileged and not self.is_superuser(user):
             raise RewriteError(
@@ -1033,6 +1044,11 @@ class MdtpServer:
             if "compaction_files" in referenced and self.compaction
             else []
         )
+        dml_queue_data = (
+            self.dml_queue.snapshot()
+            if "dml_queue" in referenced and getattr(self, "dml_queue", None)
+            else []
+        )
         return execute_system_query(
             sql,
             sessions,
@@ -1061,7 +1077,179 @@ class MdtpServer:
             compaction_run_rows=compaction_runs_data,
             compaction_error_rows=compaction_errors_data,
             compaction_file_rows=compaction_files_data,
+            dml_queue_rows=dml_queue_data,
         )
+
+    def submit_dml(
+        self,
+        sql: str,
+        user: str | None = None,
+        database: str | None = None,
+    ) -> DmlJob | None:
+        """Validate and enqueue permanent-table DML.
+
+        Returns ``None`` for non-DML or temp-table statements so the PG
+        frontend can use the normal session path.  A job with ``WAIT`` blocks
+        here until its queue turn and completion.
+        """
+        try:
+            spec = parse_dml(sql, self.metadata, user, database)
+        except RewriteError:
+            raise
+        if spec is None:
+            return None
+
+        job = self.dml_queue.submit(spec, user)
+        if spec.wait:
+            if not job.wait(spec.wait_timeout):
+                raise RewriteError(
+                    f"DML wait timeout after {spec.wait_timeout:g}s",
+                    "57014",
+                )
+            if job.status != "succeeded":
+                raise RewriteError(
+                    job.error or "DML job failed",
+                    job.error_code or "XX000",
+                )
+        return job
+
+    def _dml_table(self, parts: list[str]):
+        metadata = self.metadata
+        db = metadata.databases.get(parts[0])
+        if db is None:
+            db = next(
+                (
+                    candidate
+                    for candidate in metadata.databases.values()
+                    if candidate.name.lower() == parts[0].lower()
+                ),
+                None,
+            )
+        if db is None:
+            return None
+        schema = db.schemas.get(parts[1])
+        if schema is None:
+            schema = next(
+                (
+                    candidate
+                    for candidate in db.schemas.values()
+                    if candidate.name.lower() == parts[1].lower()
+                ),
+                None,
+            )
+        if schema is None:
+            return None
+        return schema.tables.get(parts[2]) or next(
+            (
+                candidate
+                for candidate in schema.tables.values()
+                if candidate.name.lower() == parts[2].lower()
+            ),
+            None,
+        )
+
+    @staticmethod
+    def _q(name: str) -> str:
+        return '"' + name.replace('"', '""') + '"'
+
+    def _execute_dml_job(self, job: DmlJob) -> int:
+        spec = job.spec
+        table = self._dml_table(spec.parts)
+        if table is None:
+            from mdtpdb.catalog.service import CatalogError
+
+            raise CatalogError(
+                f"table '{spec.schema}.{spec.table}' does not exist"
+            )
+
+        connection = duckdb.connect(":memory:")
+        try:
+            if spec.kind == "insert":
+                definitions = ", ".join(
+                    f"{self._q(column.name)} {column.data_type}"
+                    for column in table.columns
+                )
+                connection.execute(
+                    f"CREATE TABLE __dmp_target ({definitions})"
+                )
+                source = spec.source
+                if source is None:
+                    from mdtpdb.catalog.service import CatalogError
+
+                    raise CatalogError("INSERT has no source")
+                source_sql = source.sql(dialect=MdtpDuckDB)
+                if isinstance(source, exp.Select):
+                    source_sql = rewrite_sql(
+                        source_sql,
+                        self.metadata,
+                        SessionContext(user=job.user, database=spec.database),
+                    )
+                columns = spec.target_columns or [
+                    column.name for column in table.columns
+                ]
+                column_sql = ", ".join(self._q(name) for name in columns)
+                connection.execute(
+                    f"INSERT INTO __dmp_target ({column_sql}) {source_sql}"
+                )
+                rows = connection.execute(
+                    "SELECT * FROM __dmp_target"
+                ).fetch_arrow_table()
+                self.catalog.ingest(
+                    spec.parts,
+                    rows,
+                    database_hint=spec.database,
+                    user=job.user,
+                    mode="append",
+                )
+                return int(rows.num_rows)
+
+            if not table.files:
+                from mdtpdb.catalog.service import CatalogError
+
+                raise CatalogError(
+                    "permanent DML requires a managed table with a file manifest"
+                )
+            folder = table.location
+            if not folder:
+                database = self.metadata.databases[spec.database]
+                folder = str(Path(database.location) / spec.schema / spec.table)
+            paths = [
+                exp.Literal.string(f"{folder.rstrip('/\\')}/{name}")
+                for name in table.files
+            ]
+            source_expr = exp.Array(expressions=paths)
+            connection.execute(
+                "CREATE TABLE __dmp_target AS "
+                f"SELECT * FROM read_parquet({source_expr.sql(dialect=MdtpDuckDB)})"
+            )
+
+            modified = spec.expression.copy()
+            target = modified.this
+            if isinstance(target, exp.Schema):
+                target = target.this
+            target.set("this", exp.Identifier(this="__dmp_target"))
+            target.set("db", None)
+            target.set("catalog", None)
+            dml_sql = modified.sql(dialect=MdtpDuckDB)
+            affected = connection.execute(
+                dml_sql + " RETURNING 1"
+            ).fetchall()
+            rows_affected = len(affected)
+
+            data = connection.execute(
+                "SELECT * FROM __dmp_target"
+            ).fetch_arrow_table()
+            self.catalog.replace_table_data(
+                spec.parts,
+                data,
+                list(table.files),
+                database_hint=spec.database,
+                user=job.user,
+                privilege=spec.kind.upper(),
+            )
+            return rows_affected
+        finally:
+            connection.close()
 
     def ingest_table(self, payload: dict, data, user: str | None = None) -> dict:
         """Load a table via Flight: parquet + registration in the catalog."""
@@ -1286,6 +1474,9 @@ class MdtpServer:
         if getattr(self, "reaper", None) is not None:
             self.reaper.stop()
             self.reaper.join(timeout=5)
+
+        if getattr(self, "dml_queue", None) is not None:
+            self.dml_queue.stop()
 
         self.compaction.stop()
         self.compaction.join(timeout=5)

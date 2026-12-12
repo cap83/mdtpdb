@@ -1,0 +1,335 @@
+"""Asynchronous DML queue.
+
+Permanent-table ``INSERT``/``UPDATE``/``DELETE`` cannot be executed in the
+read-only session query path: the parent process owns the catalog and the
+parquet manifest.  The PG frontend validates the statement, puts a typed job
+on this queue and returns immediately.  One parent-side worker executes jobs
+serially so writes to one table cannot interleave.
+
+The queue is in-memory.  A job accepted by the server but not yet executed is
+lost on a process crash; that is part of the explicit asynchronous contract.
+"""
+
+from __future__ import annotations
+
+import queue
+import re
+import threading
+import uuid
+from collections import OrderedDict
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Callable
+
+import sqlglot
+from sqlglot import exp
+
+from mdtpdb.catalog.metadata import Metadata, TableMetadata
+from mdtpdb.sql.dialect import MdtpDuckDB
+from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
+
+
+@dataclass
+class DmlSpec:
+    """A validated permanent-table DML statement."""
+
+    kind: str
+    sql: str
+    database: str
+    schema: str
+    table: str
+    parts: list[str]
+    target_columns: list[str] = field(default_factory=list)
+    source: exp.Expression | None = None
+    expression: exp.Expression | None = None
+    table_metadata: TableMetadata | None = None
+    wait: bool = False
+    wait_timeout: float | None = None
+
+
+@dataclass
+class DmlJob:
+    operation_id: str
+    spec: DmlSpec
+    user: str | None
+    status: str = "queued"
+    enqueued_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    started_at: datetime | None = None
+    finished_at: datetime | None = None
+    rows_affected: int | None = None
+    error: str | None = None
+    error_code: str | None = None
+    done: threading.Event = field(default_factory=threading.Event, init=False)
+
+    def wait(self, timeout: float | None = None) -> bool:
+        return self.done.wait(timeout)
+
+    def row(self) -> dict:
+        return {
+            "operation_id": self.operation_id,
+            "kind": self.spec.kind,
+            "database_name": self.spec.database,
+            "schema_name": self.spec.schema,
+            "table_name": self.spec.table,
+            "user_name": self.user,
+            "status": self.status,
+            "enqueued_at": self.enqueued_at,
+            "started_at": self.started_at,
+            "finished_at": self.finished_at,
+            "rows_affected": self.rows_affected,
+            "error": self.error,
+            "error_code": self.error_code,
+        }
+
+
+def _lookup(mapping: dict, name: str):
+    value = mapping.get(name)
+    if value is not None:
+        return value
+    lowered = name.lower()
+    return next(
+        (value for key, value in mapping.items() if key.lower() == lowered),
+        None,
+    )
+
+
+def _target_parts(target: exp.Table) -> list[str]:
+    return [
+        part.name
+        for part in (
+            target.args.get("catalog"),
+            target.args.get("db"),
+            target.this,
+        )
+        if part is not None
+    ]
+
+
+def _table_name(target: exp.Expression) -> str:
+    if isinstance(target, exp.Schema):
+        target = target.this
+    if not isinstance(target, exp.Table):
+        raise RewriteError("DML target must be a table", "42601")
+    return target.name
+
+
+def _validate_target(
+    expression: exp.Expression,
+    metadata: Metadata,
+    user: str | None,
+    database_hint: str | None,
+    kind: str,
+) -> tuple[list[str], TableMetadata] | None:
+    target = expression.this
+    if isinstance(target, exp.Schema):
+        target = target.this
+    if not isinstance(target, exp.Table):
+        raise RewriteError("DML target must be a table", "42601")
+
+    parts = _target_parts(target)
+    if len(parts) == 1:
+        database_name = database_hint or ""
+        schema_name = "public"
+        table_name = parts[0]
+    elif len(parts) == 2:
+        database_name = database_hint or ""
+        schema_name, table_name = parts
+    elif len(parts) == 3:
+        database_name, schema_name, table_name = parts
+    else:
+        raise RewriteError("DML target must be a table", "42601")
+
+    db = _lookup(metadata.databases, database_name) if database_name else None
+    if db is None:
+        return None
+    schema_obj = _lookup(db.schemas, schema_name)
+    if schema_obj is None:
+        return None
+    table = _lookup(schema_obj.tables, table_name)
+    if table is None:
+        # A temp table is not in the catalog: let the session's native path
+        # handle it.  An unknown permanent table will fail there with 42P01.
+        return None
+    if not table.files:
+        raise RewriteError(
+            "permanent DML requires a managed table with a file manifest; "
+            "external and S3 tables are read-only",
+            "0A000",
+        )
+
+    PermissionChecker(metadata, user).check(
+        (kind.upper(),), db, schema_obj, table
+    )
+    return [db.name, schema_obj.name, table.name], table
+
+
+def parse_dml(
+    sql: str,
+    metadata: Metadata,
+    user: str | None,
+    database_hint: str | None = None,
+) -> DmlSpec | None:
+    """Parse and validate a basic permanent-table DML statement.
+
+    Returns None for non-DML SQL.  The supported surface is intentionally
+    small: one INSERT/UPDATE/DELETE, no RETURNING and no ON CONFLICT.
+    """
+    text = sql.strip()
+    if not text:
+        return None
+
+    wait = False
+    wait_timeout = None
+    wait_match = re.search(
+        r"\s+WAIT(?:\s+(?P<seconds>\d+(?:\.\d+)?))?\s*;?\s*$",
+        text,
+        re.IGNORECASE,
+    )
+    if wait_match is not None:
+        wait = True
+        seconds = wait_match.group("seconds")
+        wait_timeout = float(seconds) if seconds is not None else None
+        text = text[: wait_match.start()].rstrip()
+
+    try:
+        expression = sqlglot.parse_one(text, read=MdtpDuckDB)
+    except Exception:
+        return None
+
+    if isinstance(expression, exp.Insert):
+        kind = "insert"
+    elif isinstance(expression, exp.Update):
+        kind = "update"
+    elif isinstance(expression, exp.Delete):
+        kind = "delete"
+    else:
+        return None
+
+    if expression.args.get("returning"):
+        raise RewriteError("RETURNING is not supported for permanent DML", "0A000")
+    if expression.args.get("conflict") or expression.args.get("on_conflict"):
+        raise RewriteError(
+            "ON CONFLICT is not supported for permanent DML", "0A000"
+        )
+
+    target = _validate_target(
+        expression, metadata, user, database_hint, kind
+    )
+    if target is None:
+        return None
+    parts, table = target
+
+    target_columns: list[str] = []
+    source = None
+    if kind == "insert":
+        target = expression.this
+        if isinstance(target, exp.Schema):
+            target_columns = [column.name for column in target.expressions]
+        source = expression.expression
+        if source is None:
+            raise RewriteError("INSERT requires VALUES or SELECT", "42601")
+
+    return DmlSpec(
+        kind=kind,
+        sql=text,
+        database=parts[0],
+        schema=parts[1],
+        table=parts[2],
+        parts=parts,
+        target_columns=target_columns,
+        source=source,
+        expression=expression,
+        table_metadata=table,
+        wait=wait,
+        wait_timeout=wait_timeout,
+    )
+
+
+class DmlQueue:
+    """FIFO of validated DML jobs executed by one parent-side worker."""
+
+    def __init__(
+        self,
+        execute: Callable[[DmlJob], int | None],
+        *,
+        history_limit: int = 500,
+    ) -> None:
+        self._execute = execute
+        self._history_limit = history_limit
+        self._queue: queue.Queue[DmlJob | None] = queue.Queue()
+        self._jobs: OrderedDict[str, DmlJob] = OrderedDict()
+        self._lock = threading.Lock()
+        self._stopped = False
+        self._thread = threading.Thread(
+            target=self._run,
+            name="mdtpdb-dml-worker",
+            daemon=True,
+        )
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        if self._stopped:
+            return
+        self._stopped = True
+        self._queue.put(None)
+        self._thread.join(timeout=10)
+
+    def submit(self, spec: DmlSpec, user: str | None) -> DmlJob:
+        job = DmlJob(
+            operation_id="dml_" + uuid.uuid4().hex[:16],
+            spec=spec,
+            user=user,
+        )
+        with self._lock:
+            self._jobs[job.operation_id] = job
+        self._queue.put(job)
+        return job
+
+    def queued_ahead(self, job: DmlJob) -> int:
+        with self._lock:
+            return sum(
+                1
+                for candidate in self._jobs.values()
+                if candidate.status == "queued"
+                and candidate.enqueued_at < job.enqueued_at
+            )
+
+    def snapshot(self) -> list[dict]:
+        with self._lock:
+            return [job.row() for job in self._jobs.values()]
+
+    def _run(self) -> None:
+        while True:
+            job = self._queue.get()
+            if job is None:
+                return
+            job.status = "running"
+            job.started_at = datetime.now(timezone.utc)
+            try:
+                job.rows_affected = self._execute(job)
+                job.status = "succeeded"
+            except RewriteError as exc:
+                job.status = "failed"
+                job.error_code = exc.code
+                job.error = str(exc)
+            except Exception as exc:  # the error is exposed in mdp.dml_queue
+                job.status = "failed"
+                job.error_code = "XX000"
+                job.error = str(exc)
+            finally:
+                job.finished_at = datetime.now(timezone.utc)
+                job.done.set()
+                self._prune()
+
+    def _prune(self) -> None:
+        with self._lock:
+            completed = [
+                job
+                for job in self._jobs.values()
+                if job.status in ("succeeded", "failed")
+            ]
+            excess = len(completed) - self._history_limit
+            for job in completed[: max(0, excess)]:
+                self._jobs.pop(job.operation_id, None)

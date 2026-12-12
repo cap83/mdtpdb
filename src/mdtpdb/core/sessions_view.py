@@ -209,6 +209,24 @@ ROLES_SCHEMA = pa.schema(
     ]
 )
 
+DML_QUEUE_SCHEMA = pa.schema(
+    [
+        ("operation_id", pa.string()),
+        ("kind", pa.string()),
+        ("database_name", pa.string()),
+        ("schema_name", pa.string()),
+        ("table_name", pa.string()),
+        ("user_name", pa.string()),
+        ("status", pa.string()),
+        ("enqueued_at", pa.timestamp("us")),
+        ("started_at", pa.timestamp("us")),
+        ("finished_at", pa.timestamp("us")),
+        ("rows_affected", pa.int64()),
+        ("error", pa.string()),
+        ("error_code", pa.string()),
+    ]
+)
+
 COMPACTION_STATUS_SCHEMA = pa.schema(
     [
         ("enabled", pa.bool_()),
@@ -326,6 +344,7 @@ SYSTEM_TABLES = frozenset(
         "compaction_runs",
         "compaction_errors",
         "compaction_files",
+        "dml_queue",
     }
 )
 
@@ -371,6 +390,10 @@ def backup_table(rows: list[dict]) -> pa.Table:
 
 def active_queries_table(rows: list[dict]) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=ACTIVE_QUERIES_SCHEMA)
+
+
+def dml_queue_table(rows: list[dict]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=DML_QUEUE_SCHEMA)
 
 
 def database_sizes_table(rows: list[dict]) -> pa.Table:
@@ -449,6 +472,7 @@ def execute_system_query(
     compaction_run_rows: list[dict] | None = None,
     compaction_error_rows: list[dict] | None = None,
     compaction_file_rows: list[dict] | None = None,
+    dml_queue_rows: list[dict] | None = None,
 ) -> pa.Table:
     """Execute a user query against the session snapshot."""
     connection = duckdb.connect(":memory:")
@@ -500,6 +524,9 @@ def execute_system_query(
         connection.register(
             "sys_compaction_files",
             compaction_files_table(compaction_file_rows or []),
+        )
+        connection.register(
+            "sys_dml_queue", dml_queue_table(dml_queue_rows or [])
         )
 
         connection.execute("CREATE SCHEMA IF NOT EXISTS mdp")
@@ -565,6 +592,10 @@ def execute_system_query(
         connection.execute(
             "CREATE OR REPLACE VIEW mdp.compaction_files "
             "AS SELECT * FROM sys_compaction_files"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdp.dml_queue "
+            "AS SELECT * FROM sys_dml_queue"
         )
 
         return connection.execute(sql).to_arrow_table()

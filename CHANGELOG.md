@@ -3,6 +3,24 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [Unreleased]
+
+### Added
+
+- Asynchronous permanent-table `INSERT`/`UPDATE`/`DELETE`: statements are
+  validated and queued, then executed by one parent-side writer in FIFO order.
+- `WAIT [seconds]` for queued DML; it uses the same queue and returns the
+  completed job, its `operation_id`, row count or error.
+- `mdp.dml_queue` system view for queued/running/completed jobs and errors.
+- `UPDATE` privilege for permanent-table updates.
+
+### Notes
+
+- Permanent DML is an ingestion-compatibility path; bulk loads should use
+  Arrow Flight. `RETURNING` and `ON CONFLICT` return `0A000`.
+- `UPDATE`/`DELETE` use copy-on-write in this first version and are intended
+  for low-volume changes.
+
 ## [0.2.9] — 2026-12-12
 
 ### Added

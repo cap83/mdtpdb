@@ -368,7 +368,7 @@ def test_grant_unsupported_privilege(catalog, workdir):
 
     with pytest.raises(CatalogError):
         service.execute(
-            Grant(parts=["orders"], user="alice", privileges=["UPDATE"])
+            Grant(parts=["orders"], user="alice", privileges=["TRUNCATE"])
         )
 
 

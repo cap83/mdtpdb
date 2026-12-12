@@ -43,15 +43,50 @@ PostgreSQL-порту.
 | `CREATE TEMP TABLE ... AS SELECT` | `CREATE TEMP TABLE top AS SELECT * FROM sales` | Локально для сессии; источники переписываются |
 | `CREATE TEMP TABLE <name> (<columns>)` | `CREATE TEMP TABLE top (id INT, amount DOUBLE)` | Локально для сессии |
 | `CREATE [OR REPLACE] TABLE ... AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Пишет parquet и регистрирует таблицу; нужен `CREATE` на схеме |
-| `INSERT` | `INSERT INTO top SELECT * FROM sales` | Только временные таблицы |
-| `UPDATE` | `UPDATE top SET amount = 0 WHERE ...` | Только временные таблицы |
-| `DELETE` | `DELETE FROM top WHERE ...` | Только временные таблицы |
+| `INSERT` | `INSERT INTO sales.orders VALUES (...)` | Постоянные таблицы — через очередь; временные выполняются нативно |
+| `UPDATE` | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Постоянные таблицы — через очередь (в v1 copy-on-write) |
+| `DELETE` | `DELETE FROM sales.orders WHERE id = 1` | Постоянные таблицы — через очередь (в v1 copy-on-write) |
+| `... WAIT [seconds]` | `DELETE FROM sales.orders WHERE id = 1 WAIT 30` | Ставит ту же задачу и ждёт её завершения |
 | `DESCRIBE` | `DESCRIBE sales;` | Переписывается как запрос |
 | `SET` | `SET threads = 2;` / `SET mdp_memory_limit = '2GB';` | Настройка сессии; `mdp_*` обрабатывает сервер |
 | `KILL '<session_id>'` | `KILL '8be7128d-...';` | Завершает свою сессию или любую под суперпользователем |
 
 Один оператор на запрос. Транзакции (`BEGIN`/`COMMIT`/`ROLLBACK`) принимаются
 как no-op; изоляции и отката нет.
+
+### Асинхронный DML постоянных таблиц
+
+`INSERT`/`UPDATE`/`DELETE` по постоянным таблицам принимаются в in-memory
+очередь родительского процесса и выполняются одним writer’ом в порядке FIFO.
+Клиент сразу получает:
+
+```text
+status        operation_id       kind      message
+queued        dml_ab12cd34       update    UPDATE queued
+```
+
+`WAIT` (с необязательным таймаутом в секундах) использует ту же очередь и
+ждёт завершения именно этой задачи:
+
+```sql
+UPDATE sales.orders SET status = 'paid' WHERE id = 1 WAIT 30;
+DELETE FROM sales.orders WHERE id = 1 WAIT 30;
+```
+
+Это совместимость с инструментами, а не основной путь загрузки. Для больших
+загрузок используйте Arrow Flight (`do_put`): он передаёт данные потоком без
+лишнего queue-hop. Постоянный DML:
+
+- поддерживает только базовые `INSERT VALUES/SELECT`, `UPDATE`, `DELETE`;
+- `RETURNING` и `ON CONFLICT` возвращают `0A000`;
+- требует `INSERT`, `UPDATE` или `DELETE` на таблице;
+- работает только с managed-таблицами с manifest; external/S3 — read-only;
+- очередь in-memory: при падении процесса принятые, но не выполненные задачи
+  могут потеряться;
+- статусы и ошибки видны в `mdp.dml_queue`;
+- не даёт транзакций и отката. `UPDATE`/`DELETE` в v1 переписывают таблицу
+  (copy-on-write) и рассчитаны на небольшие изменения;
+- `WAIT` ждёт очередь до своей задачи, а не все последующие задачи.
 
 ## 3. Права
 
@@ -61,6 +96,7 @@ PostgreSQL-порту.
 GRANT SELECT ON TABLE demo.public.sales TO alice;
 GRANT INSERT ON TABLE demo.public.sales TO alice;
 GRANT CREATE ON SCHEMA public TO alice;
+GRANT UPDATE ON TABLE demo.public.sales TO alice;
 GRANT DELETE ON TABLE demo.public.sales TO alice;
 GRANT CONNECT ON DATABASE demo TO alice;
 GRANT SELECT ON VIEW demo.public.sales_v TO alice;
@@ -68,7 +104,8 @@ GRANT SELECT ON VIEW demo.public.sales_v TO alice;
 REVOKE SELECT ON TABLE demo.public.sales FROM alice;
 ```
 
-Поддерживаются `SELECT`, `INSERT`, `CREATE`, `DELETE`, `CONNECT` и `ALL`.
+Поддерживаются `SELECT`, `INSERT`, `UPDATE`, `CREATE`, `DELETE`, `CONNECT`
+и `ALL`.
 Право на базу или схему действует на вложенные объекты. Суперпользователь
 обходит гранты. Пользователь без грантов по умолчанию не имеет доступа.
 
@@ -157,11 +194,11 @@ SELECT mdp_alter_default_privileges(
 sessions, session_metrics, resources, backup_manifest, active_queries,
 database_sizes, table_sizes, system_metrics, privileges,
 default_privileges, roles, compaction_status, compaction_tables,
-compaction_runs, compaction_errors, compaction_files
+compaction_runs, compaction_errors, compaction_files, dml_queue
 ```
 
-`privileges`, `default_privileges`, `roles`, storage и compaction view доступны
-только суперпользователю.
+`privileges`, `default_privileges`, `roles`, storage, compaction и `dml_queue`
+доступны только суперпользователю.
 
 ## 5. Диалект DuckDB
 
