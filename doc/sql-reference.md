@@ -60,7 +60,8 @@ accepted as no-ops; they do not provide isolation or rollback.
 
 Permanent `INSERT`/`UPDATE`/`DELETE` are validated, written to a durable WAL,
 then accepted into a bounded parent-side queue and executed by one writer in
-FIFO order. The client receives immediately:
+FIFO order. Consecutive `INSERT` jobs for the same table are coalesced into one
+parquet file. The client receives immediately:
 
 ```text
 status        operation_id       kind      message
@@ -80,6 +81,8 @@ bulk-loading path. For large loads use Arrow Flight (`do_put`): it streams data
 without a queue hop. Permanent DML:
 
 - supports only basic `INSERT VALUES/SELECT`, `UPDATE` and `DELETE`;
+- batches consecutive `INSERT` jobs for one table into one parquet file;
+  batching stops at a non-INSERT or a different target table;
 - rejects `RETURNING` and `ON CONFLICT` with `0A000`;
 - requires `INSERT`, `UPDATE` or `DELETE` on the target table;
 - accepts only managed tables with a file manifest; external/S3 tables are

@@ -391,11 +391,15 @@ class DmlQueue:
         self,
         execute: Callable[[DmlJob], int | None],
         *,
+        batch_execute: Callable[[list[DmlJob]], list[int | None]] | None = None,
+        insert_batch_max: int = 32,
         history_limit: int = 500,
         wal: DmlWal | None = None,
         maxsize: int = 100,
     ) -> None:
         self._execute = execute
+        self._batch_execute = batch_execute
+        self._insert_batch_max = max(1, insert_batch_max)
         self._history_limit = history_limit
         self._wal = wal
         self._maxsize = max(1, maxsize)
@@ -476,35 +480,83 @@ class DmlQueue:
             return [job.row() for job in self._jobs.values()]
 
     def _run(self) -> None:
+        deferred: DmlJob | None = None
+        saw_sentinel = False
         while True:
-            job = self._queue.get()
-            if job is None:
-                return
-            job.status = "running"
-            job.started_at = datetime.now(timezone.utc)
+            if deferred is not None:
+                job = deferred
+                deferred = None
+            else:
+                job = self._queue.get()
+                if job is None:
+                    return
+
+            batch = [job]
+            if (
+                self._batch_execute is not None
+                and job.spec.kind == "insert"
+            ):
+                while len(batch) < self._insert_batch_max:
+                    try:
+                        candidate = self._queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    if candidate is None:
+                        saw_sentinel = True
+                        break
+                    if (
+                        candidate.spec.kind == "insert"
+                        and candidate.spec.parts == job.spec.parts
+                    ):
+                        batch.append(candidate)
+                    else:
+                        deferred = candidate
+                        break
+
+            for item in batch:
+                item.status = "running"
+                item.started_at = datetime.now(timezone.utc)
             try:
-                job.rows_affected = self._execute(job)
-                job.status = "succeeded"
+                if len(batch) > 1 and self._batch_execute is not None:
+                    results = self._batch_execute(batch)
+                    if len(results) != len(batch):
+                        raise RuntimeError("batch executor returned wrong row count")
+                    for item, rows in zip(batch, results):
+                        item.rows_affected = rows
+                        item.status = "succeeded"
+                else:
+                    for item in batch:
+                        item.rows_affected = self._execute(item)
+                        item.status = "succeeded"
             except RewriteError as exc:
-                job.status = "failed"
-                job.error_code = exc.code
-                job.error = str(exc)
+                for item in batch:
+                    item.status = "failed"
+                    item.error_code = exc.code
+                    item.error = str(exc)
             except Exception as exc:  # the error is exposed in mdp.dml_queue
-                job.status = "failed"
-                job.error_code = "XX000"
-                job.error = str(exc)
+                for item in batch:
+                    item.status = "failed"
+                    item.error_code = "XX000"
+                    item.error = str(exc)
             finally:
-                job.finished_at = datetime.now(timezone.utc)
+                finished = datetime.now(timezone.utc)
+                for item in batch:
+                    item.finished_at = finished
+                    if self._wal is not None:
+                        try:
+                            self._wal.append_done(item)
+                        except Exception:
+                            pass
+                    item.done.set()
                 if self._wal is not None:
                     try:
-                        self._wal.append_done(job)
                         self._wal.compact()
                     except Exception:
-                        # The data/catalog result is already committed; WAL
-                        # failure is logged by the caller's logger.
                         pass
-                job.done.set()
                 self._prune()
+
+            if saw_sentinel and deferred is None:
+                return
 
     def _prune(self) -> None:
         with self._lock:

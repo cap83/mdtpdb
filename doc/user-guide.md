@@ -70,6 +70,7 @@ Environment variables (one-shot bootstrap, not ongoing configuration):
 | `MDTPDB_DB_NAME` / `MDTPDB_DB_PATH` | create a database with this name/path |
 | `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` | `0` by default; `1` forces first-login change |
 | `MDTPDB_DML_QUEUE_SIZE` | maximum pending permanent DML jobs (default `100`) |
+| `MDTPDB_DML_INSERT_BATCH_JOBS` | maximum consecutive INSERTs coalesced into one file (default `32`) |
 
 Authentication: while the catalog has no users, everyone can connect (a warning
 is logged). Once a user exists, a password is required on both the PostgreSQL
@@ -304,10 +305,11 @@ DELETE FROM public.events WHERE id = 1 WAIT 30;
 Only basic `INSERT VALUES/SELECT`, `UPDATE` and `DELETE` are supported.
 `RETURNING` and `ON CONFLICT` return `0A000`. `UPDATE`/`DELETE` rewrite only
 affected parquet files in `.dml-staging/<operation_id>/` and swap the manifest
-once; they are still queue operations, not transactions. The
+once; they are still queue operations, not transactions. Consecutive INSERT jobs for one table are written into one parquet file. The
 queue writes accepted jobs to `data/dml.wal` with fsync before returning
 `queued`; pending jobs are replayed after a crash. The dispatcher is bounded by
-`MDTPDB_DML_QUEUE_SIZE` (default 100); when full, submitters wait. `WAIT` waits
+`MDTPDB_DML_QUEUE_SIZE` (default 100), and the INSERT coalescer by
+`MDTPDB_DML_INSERT_BATCH_JOBS` (default 32); when full, submitters wait. `WAIT` waits
 for this job's queue turn, not for later jobs. There is still no transaction
 isolation or rollback.
 

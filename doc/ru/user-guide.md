@@ -70,6 +70,7 @@ cd C:\code\mdtpdb
 | `MDTPDB_DB_NAME` / `MDTPDB_DB_PATH` | создать базу с заданным именем и путём |
 | `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` | `0` по умолчанию; `1` — обязательная смена при первом входе |
 | `MDTPDB_DML_QUEUE_SIZE` | максимум pending-задач permanent DML (по умолчанию `100`) |
+| `MDTPDB_DML_INSERT_BATCH_JOBS` | максимум подряд идущих INSERT в одном файле (по умолчанию `32`) |
 | `MDTPDB_TIMESTAMP_NS_AS_TEXT` | `1` (text, точные ns) или `0` (lossy timestamp) |
 | `MDTPDB_JSON_OID` | `1` — JSON OID 114; `0` — text OID 25 |
 
@@ -302,10 +303,12 @@ DELETE FROM public.events WHERE id = 1 WAIT 30;
 `RETURNING` и `ON CONFLICT` возвращают `0A000`. `UPDATE`/`DELETE` переписывают только затронутые parquet-файлы через
 `.dml-staging/<operation_id>/` и один раз меняют manifest; это по-прежнему
 операции очереди, а не транзакции.
-Очередь пишет принятые задачи в `data/dml.wal` с fsync до ответа `queued`;
+Подряд идущие `INSERT` к одной таблице пишутся одним parquet-файлом. Очередь
+пишет принятые задачи в `data/dml.wal` с fsync до ответа `queued`;
 pending-задачи восстанавливаются после падения. Dispatcher ограничен
-`MDTPDB_DML_QUEUE_SIZE` (по умолчанию 100); при переполнении отправители ждут.
-`WAIT` ждёт очередь до своей задачи, а не последующие. Изоляции и отката
+`MDTPDB_DML_QUEUE_SIZE` (по умолчанию 100), а batch INSERT —
+`MDTPDB_DML_INSERT_BATCH_JOBS` (по умолчанию 32); при переполнении отправители
+ждут. `WAIT` ждёт очередь до своей задачи, а не последующие. Изоляции и отката
 по-прежнему нет.
 
 Запрещено: `ATTACH`, `COPY`, `INSTALL`, `LOAD`, прямое чтение файлов

@@ -58,7 +58,8 @@ PostgreSQL-порту.
 
 `INSERT`/`UPDATE`/`DELETE` по постоянным таблицам проверяются, пишутся в
 durable WAL, затем принимаются в ограниченную очередь родительского процесса и
-выполняются одним writer’ом в порядке FIFO.
+выполняются одним writer’ом в порядке FIFO. Подряд идущие `INSERT` к одной
+таблице объединяются в один parquet-файл.
 Клиент сразу получает:
 
 ```text
@@ -79,6 +80,8 @@ DELETE FROM sales.orders WHERE id = 1 WAIT 30;
 лишнего queue-hop. Постоянный DML:
 
 - поддерживает только базовые `INSERT VALUES/SELECT`, `UPDATE`, `DELETE`;
+- подряд идущие `INSERT` к одной таблице пишутся одним parquet-файлом;
+  batch останавливается на non-INSERT или другой таблице;
 - `RETURNING` и `ON CONFLICT` возвращают `0A000`;
 - требует `INSERT`, `UPDATE` или `DELETE` на таблице;
 - работает только с managed-таблицами с manifest; external/S3 — read-only;

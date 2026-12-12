@@ -94,3 +94,31 @@ def test_queue_blocks_submit_when_full(tmp_path):
     finally:
         release.set()
         dml.stop()
+
+
+def test_queue_batches_consecutive_inserts():
+    batches = []
+    dml = DmlQueue(
+        lambda job: 1,
+        batch_execute=lambda jobs: batches.append(list(jobs)) or [1] * len(jobs),
+        insert_batch_max=10,
+    )
+    dml.submit(_spec("INSERT INTO public.t VALUES (1)"), "alice")
+    dml.submit(_spec("INSERT INTO public.t VALUES (2)"), "alice")
+    update = _spec("UPDATE public.t SET id = 3")
+    update.kind = "update"
+    dml.submit(update, "alice")
+    dml.start()
+    try:
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if len(batches) == 1 and any(
+                row["status"] == "succeeded" for row in dml.snapshot()
+            ):
+                break
+            time.sleep(0.01)
+        assert len(batches) == 1
+        assert len(batches[0]) == 2
+        assert all(job.spec.kind == "insert" for job in batches[0])
+    finally:
+        dml.stop()

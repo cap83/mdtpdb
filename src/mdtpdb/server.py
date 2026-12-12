@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 import duckdb
+import pyarrow as pa
 import pyarrow.parquet as pq
 
 from mdtpdb import __version__
@@ -212,8 +213,15 @@ class MdtpServer:
             queue_limit = 100
         wal_path = Path(self.config.metadata_db).parent / "dml.wal"
         self.dml_wal = DmlWal(wal_path)
+        raw_batch_limit = os.environ.get("MDTPDB_DML_INSERT_BATCH_JOBS", "32")
+        try:
+            batch_limit = max(1, int(raw_batch_limit))
+        except ValueError:
+            batch_limit = 32
         self.dml_queue = DmlQueue(
             self._execute_dml_job,
+            batch_execute=self._execute_insert_batch,
+            insert_batch_max=batch_limit,
             wal=self.dml_wal,
             maxsize=queue_limit,
         )
@@ -1179,6 +1187,72 @@ class MdtpServer:
     def _q(name: str) -> str:
         return '"' + name.replace('"', '""') + '"'
 
+    def _insert_rows(self, connection, job: DmlJob, table) -> pa.Table:
+        spec = job.spec
+        definitions = ", ".join(
+            f"{self._q(column.name)} {column.data_type}"
+            for column in table.columns
+        )
+        connection.execute(f"CREATE OR REPLACE TABLE __dmp_insert ({definitions})")
+        source = spec.source
+        if source is None:
+            from mdtpdb.catalog.service import CatalogError
+
+            raise CatalogError("INSERT has no source")
+        source_sql = source.sql(dialect=MdtpDuckDB)
+        if isinstance(source, exp.Select):
+            source_sql = rewrite_sql(
+                source_sql,
+                self.metadata,
+                SessionContext(user=job.user, database=spec.database),
+            )
+        columns = spec.target_columns or [column.name for column in table.columns]
+        column_sql = ", ".join(self._q(name) for name in columns)
+        connection.execute(
+            f"INSERT INTO __dmp_insert ({column_sql}) {source_sql}"
+        )
+        return connection.execute(
+            "SELECT * FROM __dmp_insert"
+        ).fetch_arrow_table()
+
+    def _execute_insert_batch(self, jobs: list[DmlJob]) -> list[int]:
+        """Write consecutive INSERT jobs into one parquet file."""
+        if not jobs:
+            return []
+        spec = jobs[0].spec
+        table = self._dml_table(spec.parts)
+        if table is None:
+            from mdtpdb.catalog.service import CatalogError
+
+            raise CatalogError(
+                f"table '{spec.schema}.{spec.table}' does not exist"
+            )
+        batch_id = jobs[0].operation_id
+        expected_file = f"dml-{batch_id}.parquet"
+        if expected_file in table.files:
+            return [0] * len(jobs)
+
+        connection = duckdb.connect(":memory:")
+        try:
+            tables = [
+                self._insert_rows(connection, job, table) for job in jobs
+            ]
+            if len(tables) == 1:
+                data = tables[0]
+            else:
+                data = pa.concat_tables(tables)
+            self.catalog.ingest(
+                spec.parts,
+                data,
+                database_hint=spec.database,
+                user=jobs[0].user,
+                mode="append",
+                operation_id=batch_id,
+            )
+            return [int(item.num_rows) for item in tables]
+        finally:
+            connection.close()
+
     def _execute_dml_job(self, job: DmlJob) -> int:
         spec = job.spec
         table = self._dml_table(spec.parts)
@@ -1192,35 +1266,7 @@ class MdtpServer:
         connection = duckdb.connect(":memory:")
         try:
             if spec.kind == "insert":
-                definitions = ", ".join(
-                    f"{self._q(column.name)} {column.data_type}"
-                    for column in table.columns
-                )
-                connection.execute(
-                    f"CREATE TABLE __dmp_target ({definitions})"
-                )
-                source = spec.source
-                if source is None:
-                    from mdtpdb.catalog.service import CatalogError
-
-                    raise CatalogError("INSERT has no source")
-                source_sql = source.sql(dialect=MdtpDuckDB)
-                if isinstance(source, exp.Select):
-                    source_sql = rewrite_sql(
-                        source_sql,
-                        self.metadata,
-                        SessionContext(user=job.user, database=spec.database),
-                    )
-                columns = spec.target_columns or [
-                    column.name for column in table.columns
-                ]
-                column_sql = ", ".join(self._q(name) for name in columns)
-                connection.execute(
-                    f"INSERT INTO __dmp_target ({column_sql}) {source_sql}"
-                )
-                rows = connection.execute(
-                    "SELECT * FROM __dmp_target"
-                ).fetch_arrow_table()
+                rows = self._insert_rows(connection, job, table)
                 self.catalog.ingest(
                     spec.parts,
                     rows,
