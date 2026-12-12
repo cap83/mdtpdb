@@ -1,7 +1,7 @@
 # Administrator guide
 
 This guide is for the person who runs the MDTPDB process, its storage and its
-network exposure. It describes the current **0.2.9** behaviour; the project is
+network exposure. It describes the current **0.3.0** behaviour; the project is
 still early-stage, so keep the deployment small and keep backups.
 
 Related documents:
@@ -70,6 +70,9 @@ Checklist:
 - [ ] Backup procedure tested before loading important data.
 
 ### Windows
+
+> The latest available Windows installers are 0.2.9; 0.3.0 is currently a
+> Docker/source release.
 
 Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.2.9.exe` for a
 service, `MDTPDB-Setup-0.2.9.exe` for the current user). The server data and

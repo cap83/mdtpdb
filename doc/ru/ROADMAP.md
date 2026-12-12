@@ -1,7 +1,7 @@
 # Roadmap проекта
 
 **Имя проекта:** TBD — нужно придумать  
-**Статус:** предложение, 2026-12-09, после `0.2.0`  
+**Статус:** активный, обновлён 2026-12-12 после `0.3.0`
 **Цель:** production-usable аналитическая СУБД для одного узла с PostgreSQL
 frontend, parquet-хранилищем и выполнением в DuckDB.
 
@@ -29,7 +29,43 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
 - `1.0` — точка, где фиксируются поддержанный SQL surface, схема каталога и
   metadata API и начинается deprecation policy.
 
-## База после 0.2.0
+## Релиз 0.3.0 — выпущен (2026-12-12)
+
+**Тема:** persistent DML, сценарии DBeaver и граница native/permanent DML.
+
+### Что сделано в 0.3.0
+
+- Асинхронные permanent `INSERT`/`UPDATE`/`DELETE`: валидация, ограниченная
+  очередь родителя, durable WAL, `WAIT`, идемпотентные operation id.
+- Per-file `UPDATE`/`DELETE` через `.dml-staging/<operation_id>/` и один swap
+  manifest; незатронутые parquet-файлы переиспользуются.
+- Коалесинг подряд идущих `INSERT` с коротким окном и настраиваемым размером
+  batch.
+- Аварийный сброс WAL суперпользователем (`mdp_dml_wal_reset('RESET')`).
+- Базовый `CREATE TABLE name (columns)` для пустых managed-таблиц.
+- Исправления DBeaver/JDBC: command tags транзакций, binding `$n`,
+  parameterized `Describe`, create-then-write DDL.
+- Native DuckDB DML по TEMP-таблицам явно отделён от permanent-очереди;
+  TEMP `RETURNING`/`ON CONFLICT` снова работают.
+- Документация: сравнение DML, утверждение «тестируется только DBeaver»,
+  восстановление WAL и отчёт по нагрузке.
+- Проверка: unit/integration-тесты и non-superuser нагрузка (100k
+  последовательно, 80k параллельно).
+
+### Что переносится из 0.3
+
+| Пункт | Куда | Причина |
+|---|---|---|
+| Общий write coordinator для DML, CTAS, Flight ingest и compaction | 0.4 | Очередь DML пока не связана с compaction |
+| Table lease / GC safety во время длинного DML | 0.4 | Compaction всё ещё может гонять с rewrite |
+| Автоматический retry при manifest CAS conflict | 0.4 | Конкурентное изменение manifest может уронить job |
+| Exactly-once applied ledger и очистка orphan/staging | 0.4 | WAL replay at-least-once в узком окне |
+| Полный backup/restore данных и restore drill | 0.4 | Metadata-only backup недостаточен |
+| Решение по публичному имени и массовый rename | 0.6 | Имя всё ещё TBD; избегаем half-rename |
+| Подпись Windows-инсталляторов, SBOM и upgrade-тест | 0.6 | Release engineering неполный |
+| Программа производительности DML | 0.5 | См. отдельный раздел 0.5 |
+
+## База после 0.3.0
 
 Уже работает:
 
@@ -41,19 +77,22 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
 - `pg_catalog`/`information_schema` для psql/DBeaver/JDBC;
 - `pg_get_viewdef()`, колонки view, EXPLAIN и prepared statements;
 - metadata-only backup, compaction, метрики, Windows/Docker-сборки;
-- патченный riffq для основных несовместимостей типов DuckDB → PostgreSQL.
+- патченный riffq для основных несовместимостей типов DuckDB → PostgreSQL;
+- асинхронный permanent DML с WAL, очередью, `WAIT`, batch INSERT, per-file
+  `UPDATE`/`DELETE` и аварийным сбросом WAL;
+- native DuckDB DML для TEMP-таблиц, явно отделённый от permanent DML.
 
 Что мешает production:
 
-1. Нет persistent SQL DML: постоянные таблицы — цель запросов/CTAS/import, но не
-   обычных `INSERT`/`UPDATE`/`DELETE`.
-2. `BEGIN`/`COMMIT`/`ROLLBACK` принимаются как protocol-совместимый no-op, но
+1. `BEGIN`/`COMMIT`/`ROLLBACK` принимаются как protocol-совместимый no-op, но
    не дают семантики транзакций PostgreSQL. Это осознанный контракт ради
    DBeaver/JDBC, а не обещание изоляции или отката.
-3. Остаются ENUM native types, STRUCT/MAP, типизированные PostgreSQL-массивы и семантика JSONB;
+2. Остаются ENUM native types, STRUCT/MAP, типизированные PostgreSQL-массивы и семантика JSONB;
    JSON, UUID, NULL в LIST, BIT, TIMESTAMP_NS и TIMETZ уже реализованы.
-4. Backup покрывает метаданные, но полный backup/restore данных и restore
+3. Backup покрывает метаданные, но полный backup/restore данных и restore
    drills не завершены.
+4. У DML остаётся узкое at-least-once окно и нет общего coordinator/lease с
+   compaction и Flight ingest.
 5. Нет гарантий совместимости с upstream riffq/DataFusion для catalog-
    поведения.
 6. Release engineering неполный: Windows-инсталляторы без подписи, нет
@@ -79,7 +118,13 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
 
 ## Фаза 0.3 — Совместимость, корректность и идентичность
 
-**Ориентир:** 4–6 недель после 0.2.0  
+**Статус:** выпущена как `0.3.0` 2026-12-12.
+**Сделано:** persistent async DML, сброс WAL, исправления DBeaver/JDBC,
+базовый `CREATE TABLE`, документация TEMP-vs-permanent DML.
+**Осталось и перенесено из 0.3:** полная матрица типов, публичное имя,
+завершённый release engineering; см. запись релиза выше.
+
+**Исходный ориентир:** 4–6 недель после 0.2.0
 **Тема:** сделать текущий набор функций доверенным и выбрать публичное имя.
 
 ### Объём
@@ -195,7 +240,11 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
 
 ### Также в 0.4
 
-- Persistent `INSERT` и `COPY` append (нужно для загрузки в партиции).
+- Общий write coordinator и table leases для DML, CTAS, Flight ingest и
+  compaction; никакого GC файлов, используемых незавершённым rewrite.
+- Автоматический retry при manifest CAS conflict и applied-operation ledger для
+  exactly-once replay; очистка staging/orphan после падений.
+- `COPY` append / более быстрый ingestion (нужно для загрузки в партиции).
 - Атомарный manifest/promotion и crash recovery.
 - Полный backup/restore каталога + parquet + manifests; restore drill.
 - Compaction после write/delete; очистка orphan-файлов.
@@ -213,6 +262,30 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
 
 **Ориентир:** 8–12 недель после 0.4  
 **Тема:** упростить загрузку данных и сделать СУБД наблюдаемой.
+
+### Производительность DML (обязательство)
+
+0.3 доказала корректность, но не производительность. В 0.5 делаем DML
+полноценным write path:
+
+- **group commit WAL**, чтобы один `fsync` подтверждал группу enqueue-задач;
+- убрать WAL compaction из горячего пути каждого job;
+- измерить и настроить окно INSERT-коалесинга и лимиты batch для
+  последовательных и параллельных producer’ов;
+- примеры client-side/pipelined submit, чтобы одиночный producer мог
+  формировать batch;
+- воспроизводимый DML-benchmark: последовательно и 2/8/32 producer’а, ack
+  p50/p95, rows/s, насыщение очереди, число WAL sync и crash-replay;
+- опубликовать before/after на документированном reference hardware. Абсолютные
+  latency/throughput не обещаем до baseline, но производительность DML —
+  явный deliverable 0.5, а не открытое пожелание.
+
+Критерии:
+
+- параллельные producer’ы больше не платят один fsync на job;
+- результаты последовательного и параллельного benchmark’а лежат в docs;
+- нет регрессии durability и replay correctness;
+- backpressure очереди ограничен и наблюдаем.
 
 ### Инструменты загрузки и коннекторы
 
@@ -340,6 +413,7 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
 | BI/client compatibility | DBeaver/psql/JDBC | — | JDBC metadata | dbt/SQLAlchemy/BI | гарантия |
 | Partitioning | — | range/list + pruning | S3/compaction | lifecycle polish | контракт |
 | Data loading | — | append path | pandas/Polars/Airbyte/Kafka | certification | гарантия |
+| DML performance | correctness path | coordinator/leases | **group commit + benchmarks** | tuning | SLO |
 | Profiling/logging | — | plan stats | query log + profiling | tracing/audit | SLO |
 | Durability | metadata smoke | полный backup/restore | retention | rolling restart | runbooks |
 | Security | scans/signing decision | partition isolation | audit | OIDC/LDAP/RLS | audit |
@@ -352,7 +426,8 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
    вообще? Не делать половину переименования.
 3. **Секционирование:** range/list только или сразу hash?
 4. **Целевая нагрузка:** BI/analytics или ещё умеренные OLTP-записи?
-5. **Persistent DML:** сначала append-only или copy-on-write update/delete?
+5. **Persistent DML:** решено в 0.3 как copy-on-write per-file;
+   общий coordinator и performance tuning остаются на 0.4/0.5.
 6. **Контракт транзакций:** решено — no-op ради совместимости с UI-клиентами;
    изоляции и отката нет, это явно документируется.
 7. **Распределённость:** подтверждаем single-node как границу 1.0?
@@ -366,12 +441,13 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
 1. Утвердить или отредактировать roadmap; назначить owners.
 2. Выбрать имя или явно отложить; записать naming brief с проверкой
    trademark/domain/package.
-3. Создать матрицу типов и failing-тесты для оставшихся типов.
-4. Зафиксировать no-op контракт транзакций в документации и клиентских тестах.
+3. Создать оставшуюся матрицу типов и failing-тесты.
+4. Спроектировать общий write coordinator и table lease для DML/CTAS/Flight/
+   compaction; внедрить очистку orphan/staging и CAS retry.
 5. Добавить live CI для Windows-артефактов и Linux integration.
 6. Написать design note по секционированию: metadata model, pruning, write
    routing, compaction, DDL.
-7. Набросать схему query log и правила редакции до добавления profiling.
+7. Запустить DML benchmark harness и снять baseline 0.3 для 0.5.
 
 ## Метрики успеха
 
@@ -382,5 +458,7 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
 - restore из backup укладывается в документированный RTO;
 - нет потери данных в crash/restart-тестах;
 - ingestion и query performance отслеживаются от релиза к релизу;
+- DML ack p50/p95 и rows/s отслеживаются для последовательных и параллельных
+  producer’ов;
 - подписанные или checksummed артефакты с SBOM;
 - upgrade с предыдущего релиза тестируется автоматически.

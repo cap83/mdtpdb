@@ -3,6 +3,14 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
+## [0.3.0] — 2026-12-12
+
+Асинхронный permanent DML: очередь, WAL, `WAIT`, батчинг INSERT, per-file
+`UPDATE`/`DELETE`, аварийный сброс WAL. Исправления DBeaver/JDBC: command tags
+транзакций, binding `$n`, parameterized `Describe`, базовый `CREATE TABLE`.
+Native DuckDB DML для TEMP-таблиц явно отделён от permanent-очереди.
+Подробности — в английском `CHANGELOG.md`.
+
 ## [0.2.0] — 2026-12-09
 
 ### Ломающие изменения

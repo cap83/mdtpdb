@@ -1,6 +1,6 @@
 # Deployment
 
-MDTPDB 0.2.9. This page covers running a published container and installing
+MDTPDB 0.3.0. This page covers running a published container and installing
 the Windows build. Building from sources is described in
 [Building from source](building-from-source.md).
 
@@ -170,6 +170,9 @@ docker exec mdtpdb python tools/smoke_test.py \
 The smoke test performs `health`, `login`, `select 42` and `logout`.
 
 ## 2. Windows installer
+
+> **0.3.0 is a Docker/source release.** The latest available Windows installers
+> are 0.2.9; 0.3.0 installers have not been rebuilt yet.
 
 Installers are attached to the GitHub release:
 

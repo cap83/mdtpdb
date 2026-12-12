@@ -3,7 +3,10 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## [Unreleased]
+## [0.3.0] — 2026-12-12
+
+**Headline:** persistent asynchronous DML for managed tables, DBeaver workflow
+fixes and the native-vs-permanent DML documentation.
 
 ### Added
 

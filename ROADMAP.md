@@ -1,7 +1,7 @@
 # Project Roadmap
 
 **Project name:** TBD — to be chosen  
-**Status:** proposal, 2026-12-09, after `0.2.0`  
+**Status:** active, updated 2026-12-12 after `0.3.0`
 **Goal:** a production-usable, single-node analytical database with a PostgreSQL
 frontend, parquet storage and DuckDB execution.
 
@@ -30,7 +30,44 @@ multi-node warehouse in the 1.0 scope.
 - `1.0` is the point where the supported SQL surface, catalog schema and
   metadata API are frozen and a deprecation policy starts.
 
-## Baseline after 0.2.0
+## Release 0.3.0 — shipped (2026-12-12)
+
+**Theme:** persistent DML, DBeaver workflows and the native-vs-permanent DML
+boundary.
+
+### Delivered in 0.3.0
+
+- Asynchronous permanent `INSERT`/`UPDATE`/`DELETE`: validation, bounded
+  parent-side queue, durable WAL, `WAIT`, idempotent operation ids.
+- Per-file `UPDATE`/`DELETE` through `.dml-staging/<operation_id>/` and one
+  manifest swap; unaffected parquet files are reused.
+- Consecutive `INSERT` coalescing with a short window and configurable batch
+  size.
+- Superuser emergency WAL reset (`mdp_dml_wal_reset('RESET')`).
+- Basic `CREATE TABLE name (columns)` for empty managed tables.
+- DBeaver/JDBC fixes: transaction command tags, `$n` parameter binding,
+  parameterized `Describe`, DDL create-then-write.
+- Native DuckDB DML on TEMP tables is explicitly separated from the permanent
+  queue; TEMP `RETURNING`/`ON CONFLICT` work again.
+- Documentation: DML comparison, DBeaver-only tested-tool statement, WAL
+  recovery and load-test report.
+- Validation: unit/integration tests plus a non-superuser load run (100k
+  sequential rows, 80k parallel rows).
+
+### Carried forward from 0.3
+
+| Item | Moved to | Reason |
+|---|---|---|
+| Shared write coordinator for DML, CTAS, Flight ingest and compaction | 0.4 | DML queue is still independent from compaction |
+| Table lease / GC safety during long DML | 0.4 | Compaction can still race a rewrite |
+| Automatic retry on manifest CAS failure | 0.4 | A concurrent manifest change can fail a DML job |
+| Exactly-once applied ledger and orphan/staging cleanup | 0.4 | WAL replay is at-least-once in a narrow window |
+| Full data backup/restore drill | 0.4 | Metadata-only backup is not enough |
+| Public-name decision and broad rename | 0.6 | Name remains TBD; avoid a half-rename |
+| Windows installer signing, SBOM and automated upgrade | 0.6 | Release engineering is still incomplete |
+| DML throughput/latency program | 0.5 | See the dedicated 0.5 DML performance section |
+
+## Baseline after 0.3.0
 
 What already works:
 
@@ -42,19 +79,22 @@ What already works:
 - `pg_catalog`/`information_schema` compatibility for psql/DBeaver/JDBC;
 - `pg_get_viewdef()`, view columns, EXPLAIN and prepared statements;
 - metadata-only backup, compaction, metrics and Windows/Docker packaging;
-- patched riffq for the main DuckDB → PostgreSQL type mismatches.
+- patched riffq for the main DuckDB → PostgreSQL type mismatches;
+- async permanent DML with WAL, queue, `WAIT`, INSERT batching, per-file
+  `UPDATE`/`DELETE` and an emergency WAL reset;
+- native DuckDB DML for TEMP tables, clearly separated from permanent DML.
 
 Known gaps that block production use:
 
-1. No persistent SQL DML: permanent tables are query/CTAS/import targets, not
-   normal `INSERT`/`UPDATE`/`DELETE` targets.
-2. `BEGIN`/`COMMIT`/`ROLLBACK` are accepted but do not provide PostgreSQL
+1. `BEGIN`/`COMMIT`/`ROLLBACK` are accepted but do not provide PostgreSQL
    transaction semantics.
-3. Type compatibility still has ENUM native types, STRUCT/MAP representation,
+2. Type compatibility still has ENUM native types, STRUCT/MAP representation,
    typed PostgreSQL arrays, and JSONB semantics open; JSON, UUID, `NULL` in
    `LIST`, BIT, TIMESTAMP_NS and TIMETZ are implemented.
-4. Backup covers metadata, but full data backup/restore and restore drills are
+3. Backup covers metadata, but full data backup/restore and restore drills are
    not complete.
+4. DML reliability still has a narrow at-least-once window and no shared
+   coordinator/lease with compaction and Flight ingest.
 5. No upstream compatibility guarantee for riffq/DataFusion-driven catalog
    behaviour.
 6. Release engineering is incomplete: unsigned Windows installers, no
@@ -78,7 +118,13 @@ Known gaps that block production use:
 
 ## Phase 0.3 — Compatibility, correctness and identity
 
-**Target:** 4–6 weeks after 0.2.0  
+**Status:** shipped as `0.3.0` on 2026-12-12.
+**Delivered:** persistent async DML, WAL reset, DBeaver/JDBC fixes, basic
+`CREATE TABLE`, TEMP-vs-permanent DML documentation.
+**Still open and moved out of 0.3:** full type matrix, public name, complete
+release engineering; see the 0.3 release record above.
+
+**Original target:** 4–6 weeks after 0.2.0
 **Theme:** make the existing feature set trustworthy and choose the public name.
 
 ### Scope
@@ -187,7 +233,11 @@ directory conventions.
 
 ### Also in 0.4
 
-- Persistent `INSERT` and `COPY` append path (needed to feed partitions).
+- Shared write coordinator and table leases across DML, CTAS, Flight ingest and
+  compaction; no GC of files used by an in-flight rewrite.
+- Automatic retry on manifest CAS conflicts and an applied-operation ledger for
+  exactly-once replay; staging/orphan cleanup after crashes.
+- `COPY` append / higher-throughput ingestion path (needed to feed partitions).
 - Atomic manifest/promotion and crash recovery.
 - Full backup/restore of catalog + parquet + manifests; restore drill.
 - Compaction after writes/deletes; orphan-file cleanup.
@@ -205,6 +255,29 @@ directory conventions.
 
 **Target:** 8–12 weeks after 0.4  
 **Theme:** make loading data easy and make the database observable.
+
+### DML performance (committed)
+
+0.3 proved the correctness path, not the performance path. In 0.5 we will make
+DML a first-class write path:
+
+- **group commit WAL** so one `fsync` acknowledges a group of enqueued jobs;
+- remove WAL compaction from the per-job hot path;
+- measure and tune the INSERT coalescing window and batch limits for both
+  sequential and parallel producers;
+- client-side/pipelined submit examples so a single producer can form batches;
+- a repeatable DML benchmark: sequential and 2/8/32 producer runs, ack
+  p50/p95, rows/s, queue saturation, WAL sync count and crash-replay checks;
+- publish before/after numbers on documented reference hardware. We will not
+  promise absolute latency or throughput before that baseline exists, but DML
+  performance is explicitly a 0.5 deliverable, not an open-ended aspiration.
+
+Acceptance for this item:
+
+- parallel producers no longer pay one fsync per job;
+- sequential and parallel benchmark results are checked into docs;
+- no regression in WAL durability or replay correctness;
+- queue backpressure is bounded and observable.
 
 ### Data-loading tools and connectors
 
@@ -331,6 +404,7 @@ expensive.
 | BI/client compatibility | DBeaver/psql/JDBC | — | JDBC metadata | dbt/SQLAlchemy/BI | guarantee |
 | Partitioning | — | range/list + pruning | S3/compaction | lifecycle polish | contract |
 | Data loading | — | append path | pandas/Polars/Airbyte/Kafka | certification | guarantee |
+| DML performance | correctness path | coordinator/leases | **group commit + benchmarks** | tuning | SLO |
 | Profiling/logging | — | plan stats | query log + profiling | tracing/audit | SLO |
 | Durability | metadata smoke | full backup/restore | retention | rolling restart | runbooks |
 | Security | scans/signing decision | partition isolation | audit | OIDC/LDAP/RLS | audit |
@@ -343,8 +417,10 @@ expensive.
    all? Avoid a half-rename.
 3. **Partitioning:** which first types — range/list only, or hash too?
 4. **Target workload:** BI/analytics only, or moderate OLTP-style writes?
-5. **Persistent DML:** append-only first, or copy-on-write updates/deletes?
-6. **Transaction contract:** read-only snapshots or explicit unsupported?
+5. **Persistent DML:** resolved in 0.3 as a copy-on-write per-file path;
+   shared coordinator and performance tuning remain 0.4/0.5 work.
+6. **Transaction contract:** resolved as an explicitly documented no-op for
+   DBeaver/JDBC compatibility; no isolation or rollback.
 7. **Distribution:** confirm single-node is the 1.0 boundary.
 8. **PostgreSQL compatibility:** which clients/tools are contractual? psql,
    DBeaver, pgJDBC, SQLAlchemy, dbt?
@@ -357,13 +433,13 @@ expensive.
 1. Approve or edit this roadmap; assign owners.
 2. Choose or explicitly defer the public name; write a naming brief with
    trademark/domain/package checks.
-3. Create the type compatibility matrix and failing tests for the remaining
-   types.
-4. Decide and implement the transaction contract.
+3. Create the remaining type compatibility matrix and failing tests.
+4. Design the shared write coordinator and table lease for DML/CTAS/Flight/
+   compaction; implement orphan/staging cleanup and CAS retry.
 5. Add live CI for Windows built artifacts and Linux integration.
 6. Write the partitioning design note: metadata model, pruning, write routing,
    compaction, DDL.
-7. Sketch the query-log schema and redaction rules before adding profiling.
+7. Start the DML benchmark harness and capture a 0.3 baseline for 0.5.
 
 ## Success metrics
 
@@ -374,5 +450,6 @@ expensive.
 - restore-from-backup completed within the documented RTO;
 - no data loss in crash/restart tests;
 - ingestion and query performance tracked release-over-release;
+- DML ack p50/p95 and rows/s tracked for sequential and parallel producers;
 - signed or checksummed artifacts with SBOM;
 - upgrade from previous release tested automatically.

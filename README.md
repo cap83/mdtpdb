@@ -12,7 +12,7 @@ per-session DuckDB engine.
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Version: **0.2.9** — stable release series.
+Version: **0.3.0** — stable release series.
 
 > [!WARNING]
 > **Early-stage project.** MDTPDB is under active development and is **not
@@ -188,6 +188,10 @@ A complete INSERT/SELECT example is in the
 [Quick start guide](doc/quickstart.md).
 
 ### Windows — GitHub Release
+
+> **0.3.0 is published as a Docker/source release.** The Windows installers
+> below are the latest available 0.2.9 builds; 0.3.0 installers have not been
+> rebuilt yet.
 
 Download the installers from
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.2.9):
