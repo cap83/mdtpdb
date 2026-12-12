@@ -237,6 +237,8 @@ COMPACTION_STATUS_SCHEMA = pa.schema(
         ("min_files", pa.int64()),
         ("target_file_size_bytes", pa.int64()),
         ("grace_seconds", pa.int64()),
+        ("max_run_seconds", pa.int64()),
+        ("max_batch_seconds", pa.int64()),
         ("current_run_id", pa.string()),
         ("current_database", pa.string()),
         ("current_schema", pa.string()),

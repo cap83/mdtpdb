@@ -87,7 +87,9 @@ def test_compaction_is_parsed(workdir):
             "  min_file_size_mb: 1\n"
             "  min_files: 3\n"
             "  target_file_size_mb: 64\n"
-            "  grace_seconds: 0\n",
+            "  grace_seconds: 0\n"
+            "  max_run_seconds: 7\n"
+            "  max_batch_seconds: 3\n",
         )
     )
 
@@ -97,6 +99,8 @@ def test_compaction_is_parsed(workdir):
     assert cfg.compaction.min_files == 3
     assert cfg.compaction.target_file_size_mb == 64
     assert cfg.compaction.grace_seconds == 0
+    assert cfg.compaction.max_run_seconds == 7
+    assert cfg.compaction.max_batch_seconds == 3
 
 
 def test_compaction_min_files_range(workdir):

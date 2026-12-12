@@ -209,3 +209,27 @@ def test_external_table_without_manifest_is_skipped(catalog, workdir):
 
     assert stats["tables_compacted"] == 0
     assert len(list(folder.glob("*.parquet"))) == 5
+
+
+def test_compaction_stops_at_run_deadline(catalog, workdir, monkeypatch):
+    service, _ = catalog
+    load_blocks(service, workdir, blocks=5)
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    before = list(table.files)
+
+    import mdtpdb.storage.compaction as compaction_module
+
+    clock = iter([0.0, 2.0, 2.1, 2.2])
+    monkeypatch.setattr(
+        compaction_module.time, "monotonic", lambda: next(clock)
+    )
+
+    worker = CompactionWorker(
+        service,
+        Metadata.get,
+        small_config(max_run_seconds=1),
+    )
+    worker.run_once()
+
+    assert worker.status_snapshot()["last_status"] == "timeout"
+    assert table.files == before

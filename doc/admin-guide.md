@@ -100,6 +100,8 @@ compaction:
   min_files: 4
   target_file_size_mb: 128
   grace_seconds: 300
+  max_run_seconds: 120
+  max_batch_seconds: 30
 
 metrics:
   enabled: true
@@ -490,6 +492,10 @@ Tuning:
 
 Small parquet files are merged by a background worker. The default thresholds
 are 32 MiB per small file, at least 4 files, target 128 MiB, grace 300 s.
+A background/manual run stops before the next table or merge batch after
+`max_run_seconds`; one merge is interrupted after `max_batch_seconds`. Completed
+batches are committed, unfinished ones remain for the next run. `0` disables
+the corresponding time limit.
 
 ```sql
 SELECT * FROM mdp.compaction_status;

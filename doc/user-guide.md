@@ -408,6 +408,8 @@ compaction:
   min_files: 4              # how many are needed to start
   target_file_size_mb: 128  # output file size
   grace_seconds: 300        # when old files may be deleted
+  max_run_seconds: 120      # soft budget per run; 0 = unlimited
+  max_batch_seconds: 30     # hard budget per merge; 0 = no interrupt
 ```
 
 Run it manually:
@@ -421,8 +423,9 @@ flight.compact(database="analytics")                  # whole database
 ```
 
 A manual run works even with `enabled: false`, ignores the `min_files` threshold
-(two small files are enough), but still respects `grace_seconds`. With configured
-users it requires a superuser.
+(two small files are enough), but still respects `grace_seconds` and the time
+budgets. With configured users it requires a superuser. When time runs out,
+finished batches are committed and unfinished tables wait for the next run.
 
 ## 10. Session monitoring
 

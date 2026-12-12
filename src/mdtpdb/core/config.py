@@ -31,6 +31,8 @@ DEFAULT_COMPACTION_MIN_FILE_SIZE_MB = 32
 DEFAULT_COMPACTION_MIN_FILES = 4
 DEFAULT_COMPACTION_TARGET_FILE_SIZE_MB = 128
 DEFAULT_COMPACTION_GRACE_SECONDS = 300
+DEFAULT_COMPACTION_MAX_RUN_SECONDS = 120
+DEFAULT_COMPACTION_MAX_BATCH_SECONDS = 30
 
 DEFAULT_MAX_SESSIONS = 8
 DEFAULT_RESOURCE_SHARES = 5
@@ -143,6 +145,10 @@ class CompactionConfig:
     min_files: int = DEFAULT_COMPACTION_MIN_FILES
     target_file_size_mb: int = DEFAULT_COMPACTION_TARGET_FILE_SIZE_MB
     grace_seconds: int = DEFAULT_COMPACTION_GRACE_SECONDS
+    # Soft budget for one background/manual run. 0 means unlimited.
+    max_run_seconds: int = DEFAULT_COMPACTION_MAX_RUN_SECONDS
+    # Hard budget for one COPY/merge; 0 disables interruption.
+    max_batch_seconds: int = DEFAULT_COMPACTION_MAX_BATCH_SECONDS
 
     @property
     def min_file_size_bytes(self) -> int:
@@ -199,6 +205,12 @@ def _compaction_config(data: dict, config_path) -> CompactionConfig:
         ),
         grace_seconds=_int(
             "grace_seconds", DEFAULT_COMPACTION_GRACE_SECONDS, 0
+        ),
+        max_run_seconds=_int(
+            "max_run_seconds", DEFAULT_COMPACTION_MAX_RUN_SECONDS, 0
+        ),
+        max_batch_seconds=_int(
+            "max_batch_seconds", DEFAULT_COMPACTION_MAX_BATCH_SECONDS, 0
         ),
     )
 

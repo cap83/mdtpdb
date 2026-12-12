@@ -107,6 +107,15 @@ class CompactionWorker(threading.Thread):
     def stop(self) -> None:
         self._stop.set()
 
+    def _deadline(self) -> float | None:
+        seconds = int(self.config.max_run_seconds or 0)
+        if seconds <= 0:
+            return None
+        return time.monotonic() + seconds
+
+    def _timed_out(self, deadline: float | None) -> bool:
+        return deadline is not None and time.monotonic() >= deadline
+
     def stats_snapshot(self) -> dict:
         with self._stats_lock:
             return dict(self.stats)
@@ -127,6 +136,8 @@ class CompactionWorker(threading.Thread):
                     "min_files": self.config.min_files,
                     "target_file_size_bytes": self.config.target_file_size_bytes,
                     "grace_seconds": self.config.grace_seconds,
+                    "max_run_seconds": self.config.max_run_seconds,
+                    "max_batch_seconds": self.config.max_batch_seconds,
                 },
             }
 
@@ -191,6 +202,9 @@ class CompactionWorker(threading.Thread):
         scanned = compacted = skipped = errors = 0
         files_before = files_after = bytes_before = bytes_after = 0
 
+        deadline = self._deadline()
+        stopped_early = False
+
         with self._stats_lock:
             self._state = "running"
             self._last_started_at = started_at
@@ -210,6 +224,9 @@ class CompactionWorker(threading.Thread):
                 for database in list(metadata.databases.values()):
                     for schema in list(database.schemas.values()):
                         for table in list(schema.tables.values()):
+                            if self._stop.is_set() or self._timed_out(deadline):
+                                stopped_early = True
+                                break
                             if not table.files:
                                 continue
                             scanned += 1
@@ -224,8 +241,14 @@ class CompactionWorker(threading.Thread):
                                 }
                             try:
                                 outcome = self._compact_table(
-                                    database, schema, table, connection
+                                    database,
+                                    schema,
+                                    table,
+                                    connection,
+                                    deadline=deadline,
                                 )
+                                if outcome.get("timeout"):
+                                    stopped_early = True
                                 if outcome.get("compacted"):
                                     compacted += 1
                                     files_before += outcome.get("merged_from", 0)
@@ -244,11 +267,20 @@ class CompactionWorker(threading.Thread):
                                     "compaction: failed for %s.%s.%s",
                                     database.name, schema.name, table.name,
                                 )
+                            if stopped_early:
+                                break
+                        if stopped_early:
+                            break
+                    if stopped_early:
+                        break
             finally:
                 connection.close()
 
             finished_at = time.time()
-            status = "partial" if errors else "ok"
+            if stopped_early:
+                status = "timeout"
+            else:
+                status = "partial" if errors else "ok"
             self._record_run(
                 run_id, "background", False, started_at, finished_at, status,
                 scanned, compacted, skipped, errors,
@@ -282,6 +314,8 @@ class CompactionWorker(threading.Thread):
         """
         run_id = uuid4().hex[:12]
         started_at = time.time()
+        deadline = self._deadline()
+        stopped_early = False
         scanned = compacted_count = skipped = errors = 0
         files_before = files_after = bytes_before = bytes_after = 0
 
@@ -318,6 +352,9 @@ class CompactionWorker(threading.Thread):
 
             try:
                 for db_obj, schema_obj, table_obj in targets:
+                    if self._stop.is_set() or self._timed_out(deadline):
+                        stopped_early = True
+                        break
                     if not table_obj.files:
                         continue
 
@@ -329,8 +366,11 @@ class CompactionWorker(threading.Thread):
                             table_obj,
                             connection,
                             force=force,
+                            deadline=deadline,
                         )
                         results.append(outcome)
+                        if outcome.get("timeout"):
+                            stopped_early = True
                         if outcome.get("compacted"):
                             compacted_count += 1
                             files_before += outcome.get("merged_from", 0)
@@ -358,26 +398,30 @@ class CompactionWorker(threading.Thread):
                                 "error": str(exc),
                             }
                         )
+                    if stopped_early:
+                        break
             finally:
                 connection.close()
 
         compacted = [item for item in results if item.get("compacted")]
         finished_at = time.time()
+        status = "timeout" if stopped_early else ("partial" if errors else "ok")
         self._record_run(
             run_id, "manual", force, started_at, finished_at,
-            "partial" if errors else "ok", scanned, compacted_count, skipped,
+            status, scanned, compacted_count, skipped,
             errors, files_before, files_after, bytes_before, bytes_after,
         )
         with self._stats_lock:
             self.stats["runs"] += 1
             self.stats["last_run"] = finished_at
             self._last_finished_at = finished_at
-            self._last_status = "partial" if errors else "ok"
+            self._last_status = status
 
         return {
             "database": db.name,
             "compacted": len(compacted),
             "tables": results,
+            "timeout": stopped_early,
         }
 
     @staticmethod
@@ -408,6 +452,7 @@ class CompactionWorker(threading.Thread):
         table,
         connection,
         force: bool = False,
+        deadline: float | None = None,
     ) -> dict:
         outcome = {
             "database": database.name,
@@ -419,6 +464,7 @@ class CompactionWorker(threading.Thread):
             "merged_to": 0,
             "bytes_before": 0,
             "bytes_after": 0,
+            "timeout": False,
         }
 
         if is_s3_uri(table.location):
@@ -472,10 +518,28 @@ class CompactionWorker(threading.Thread):
         for batch in batches:
             if len(batch) < 2:
                 continue
+            if self._stop.is_set() or self._timed_out(deadline):
+                outcome["timeout"] = True
+                break
 
             out_name = f"merged-{uuid4().hex[:12]}.parquet"
             out_path = folder / out_name
+            interrupted = threading.Event()
+            timer = None
 
+            def interrupt_merge() -> None:
+                interrupted.set()
+                try:
+                    connection.interrupt()
+                except Exception:
+                    pass
+
+            if self.config.max_batch_seconds > 0:
+                timer = threading.Timer(
+                    self.config.max_batch_seconds, interrupt_merge
+                )
+                timer.daemon = True
+                timer.start()
             try:
                 connection.execute(
                     "COPY (SELECT * FROM read_parquet([{}])) "
@@ -487,8 +551,17 @@ class CompactionWorker(threading.Thread):
                     )
                 )
             except Exception as exc:
-                log.warning("compaction: merge failed for %s: %s", folder, exc)
                 out_path.unlink(missing_ok=True)
+                if interrupted.is_set():
+                    outcome["timeout"] = True
+                    log.info(
+                        "compaction: merge timed out for %s.%s.%s",
+                        database.name,
+                        schema.name,
+                        table.name,
+                    )
+                    break
+                log.warning("compaction: merge failed for %s: %s", folder, exc)
                 with self._stats_lock:
                     current_run = self._current.get("run_id", "current")
                 self._record_error(
@@ -500,9 +573,15 @@ class CompactionWorker(threading.Thread):
                     exc,
                 )
                 continue
+            finally:
+                if timer is not None:
+                    timer.cancel()
 
             merged_from.extend(batch)
             merged_to.append(out_name)
+            if self._timed_out(deadline):
+                outcome["timeout"] = True
+                break
 
         if not merged_to:
             return outcome

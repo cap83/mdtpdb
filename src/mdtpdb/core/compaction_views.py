@@ -30,6 +30,8 @@ def status_row(worker) -> dict:
         "min_files": config["min_files"],
         "target_file_size_bytes": config["target_file_size_bytes"],
         "grace_seconds": config["grace_seconds"],
+        "max_run_seconds": config.get("max_run_seconds"),
+        "max_batch_seconds": config.get("max_batch_seconds"),
         "current_run_id": current.get("run_id"),
         "current_database": current.get("database"),
         "current_schema": current.get("schema"),

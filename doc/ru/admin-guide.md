@@ -357,6 +357,8 @@ compaction:
   min_files: 4
   target_file_size_mb: 128
   grace_seconds: 300
+  max_run_seconds: 120
+  max_batch_seconds: 30
 ```
 
 Ручной запуск (superuser, Flight):
@@ -365,8 +367,12 @@ compaction:
 client.compact(database="demo", table="sales", force=True)
 ```
 
-Старые файлы после слияния ждут `grace_seconds`, затем удаляются. Если
-`compaction_errors` не пуст — смотрите таблицу и фазу.
+Старые файлы после слияния ждут `grace_seconds`, затем удаляются. Один run
+останавливается перед следующей таблицей/батчем после `max_run_seconds`;
+один merge прерывается после `max_batch_seconds`. Завершённые батчи
+коммитятся, незавершённые остаются на следующий запуск. `0` отключает
+соответствующий лимит. Если `compaction_errors` не пуст — смотрите таблицу
+и фазу.
 
 ## Backup
 
