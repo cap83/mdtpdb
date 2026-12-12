@@ -3,6 +3,26 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [Unreleased]
+
+### Added
+
+- Object ownership: every database, schema, table and view records an owner;
+  the owner has all privileges without a GRANT.
+- `ALTER TABLE/VIEW/SCHEMA/DATABASE ... OWNER TO user_or_role`, permitted to
+  the current owner or a superuser.
+- `REASSIGN OWNED BY old_owner TO new_owner` (superuser only), moving database,
+  schema, table and view ownership.
+- Ownership is exposed through `pg_class.relowner`, `pg_namespace.nspowner` and
+  `pg_database.datdba`.
+- Bootstrap `main`/`public` are owned by the bootstrap administrator.
+- A role that still owns objects cannot be dropped; reassign them first.
+
+### Tests
+
+- Ownership regressions for owner grants, role ownership, ALTER OWNER,
+  REASSIGN OWNED, bootstrap ownership, catalog owner fields and owner DROP.
+
 ## [0.2.8] — 2026-12-12
 
 ### Fixed

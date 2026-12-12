@@ -86,6 +86,26 @@ SELECT * FROM mdp.default_privileges;
 catalog views: DBeaver/psql видят только таблицы и колонки, к которым у
 подключённого пользователя есть доступ.
 
+### Владение
+
+У каждой database, schema, table и view есть владелец. Владелец имеет все
+права на объект без отдельного `GRANT`; владение и гранты независимы.
+
+```sql
+ALTER TABLE demo.public.sales OWNER TO alice;
+ALTER SCHEMA sales OWNER TO alice;
+ALTER DATABASE demo OWNER TO alice;
+REASSIGN OWNED BY alice TO bob;
+```
+
+- `ALTER ... OWNER`: текущий владелец или superuser; новый владелец должен
+  быть существующим пользователем или ролью.
+- `REASSIGN OWNED`: только superuser; переносит database, schema, table и view
+  от старого владельца новому.
+- Bootstrap-базы `main` и `public` принадлежат bootstrap-администратору.
+- Владелец виден через `pg_class.relowner`, `pg_namespace.nspowner` и
+  `pg_database.datdba`.
+
 ## Роли
 
 Роли без входа группируют права; назначает их суперпользователь. Роль не

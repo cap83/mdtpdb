@@ -2014,7 +2014,11 @@ class _PgCatalogSource:
         metadata = self.server.snapshot()
         callback(
             [
-                {"oid": database.oid, "name": database.name}
+                {
+                    "oid": database.oid,
+                    "name": database.name,
+                    "datdba": database.owner_oid,
+                }
                 for database in (metadata.databases.values() if metadata else [])
             ]
         )
@@ -2024,7 +2028,11 @@ class _PgCatalogSource:
         db = _find(metadata.databases, database) if metadata else None
         callback(
             [
-                {"oid": schema.oid, "name": schema.name}
+                {
+                    "oid": schema.oid,
+                    "name": schema.name,
+                    "owner_oid": schema.owner_oid,
+                }
                 for schema in (db.schemas.values() if db else [])
             ]
         )
@@ -2055,6 +2063,7 @@ class _PgCatalogSource:
                 "reltype_oid": table.oid + 1_000_000,
                 "name": table.name,
                 "kind": "table",
+                "owner_oid": table.owner_oid,
                 "has_index": False,
             }
             for table in tables
@@ -2066,6 +2075,7 @@ class _PgCatalogSource:
                 "reltype_oid": view.oid + 1_000_000,
                 "name": view.name,
                 "kind": "view",
+                "owner_oid": view.owner_oid,
                 "has_index": False,
             }
             for view in views

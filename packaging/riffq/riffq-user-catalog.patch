@@ -1,5 +1,14 @@
 --- a/src/lib.rs
 +++ b/src/lib.rs
+@@ -2092,7 +2092,7 @@
+             return false;
+         }
+     }
+-    [ "select", "with", "insert", "update", "delete", "kill", "create", "alter", "grant", "revoke", "drop" ]
++    [ "select", "with", "insert", "update", "delete", "kill", "create", "alter", "grant", "revoke", "drop", "reassign" ]
+         .iter()
+         .any(|prefix| q.starts_with(*prefix))
+ }
 @@ -2237,6 +2237,9 @@
  struct CatalogSource {
      /// The source every context is built over, shared by all databases.

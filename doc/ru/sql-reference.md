@@ -21,6 +21,11 @@
 | `REGISTER TABLE <name> FROM '<path>'` | `REGISTER TABLE events FROM '/data/events';` | Регистрирует существующую parquet-папку |
 | `DROP TABLE [IF EXISTS] <name>` | `DROP TABLE sales.copy;` | Нужен `DELETE` на таблице |
 | `DROP VIEW [IF EXISTS] <name>` | `DROP VIEW sales.big;` | Нужен `DELETE` на view |
+| `ALTER TABLE <name> OWNER TO <user_or_role>` | `ALTER TABLE sales.orders OWNER TO alice;` | Только владелец или superuser |
+| `ALTER VIEW <name> OWNER TO <user_or_role>` | `ALTER VIEW sales.big OWNER TO alice;` | Только владелец или superuser |
+| `ALTER SCHEMA <name> OWNER TO <user_or_role>` | `ALTER SCHEMA sales OWNER TO alice;` | Только владелец или superuser |
+| `ALTER DATABASE <name> OWNER TO <user_or_role>` | `ALTER DATABASE demo OWNER TO alice;` | Только владелец или superuser |
+| `REASSIGN OWNED BY <old_owner> TO <new_owner>` | `REASSIGN OWNED BY alice TO bob;` | Только superuser; переносит database, schema, table и view |
 | `SHOW DATABASES` / `SHOW SCHEMAS` / `SHOW TABLES` | `SHOW TABLES;` | Списки каталога |
 | `CREATE USER <name> WITH PASSWORD '<password>' [SUPERUSER]` | `CREATE USER alice WITH PASSWORD 'initial1';` | Суперпользователь; новый пользователь меняет пароль при первом входе |
 | `ALTER USER current_user WITH PASSWORD '<password>'` | `ALTER USER current_user WITH PASSWORD 'new';` | Смена своего пароля; суперпользователь может изменить чужой |
@@ -70,6 +75,24 @@ REVOKE SELECT ON TABLE demo.public.sales FROM alice;
 View проверяются строго: гранта на view недостаточно, если вызывающий не может
 читать все таблицы/view, на которые она ссылается. Это же правило действует
 для вложенных view.
+
+### Владение
+
+У каждой database, schema, table и view есть владелец. Владелец имеет все
+права на объект; владение не зависит от `GRANT`.
+
+```sql
+ALTER TABLE demo.public.sales OWNER TO alice;
+ALTER SCHEMA sales OWNER TO alice;
+ALTER DATABASE demo OWNER TO alice;
+REASSIGN OWNED BY alice TO bob;
+```
+
+`ALTER ... OWNER` разрешён текущему владельцу или superuser. Новый владелец
+должен быть существующим пользователем или ролью. `REASSIGN OWNED` доступен
+только superuser и переносит все объекты старого владельца новому. Владение
+видно через `pg_class.relowner`, `pg_namespace.nspowner` и
+`pg_database.datdba`.
 
 ### Роли
 

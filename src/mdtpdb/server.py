@@ -1150,6 +1150,7 @@ class MdtpServer:
         md = Metadata.get()
         catalog = MetadataObject.catalog
         changed = False
+        created_db = None
 
         # The database is created if the catalog is empty (first run) or if it
         # was explicitly requested via env. Otherwise the catalog is untouched.
@@ -1159,6 +1160,7 @@ class MdtpServer:
             )
             db = md.add_database(DatabaseMetadata(name=db_name, location=db_path))
             db.add_schema(SchemaMetadata(database_id=0, name=DEFAULT_SCHEMA))
+            created_db = db
             log.info("catalog: bootstrapped database '%s' at '%s'", db_name, db_path)
             changed = True
 
@@ -1204,6 +1206,30 @@ class MdtpServer:
                     user.is_superuser = True
                     log.info("catalog: promoted bootstrap user '%s' to superuser", user_name)
                     changed = True
+
+        if user_name:
+            owner = next(
+                (
+                    u
+                    for u in catalog.get_all(UserMetadata)
+                    if u.name.lower() == user_name.lower()
+                ),
+                None,
+            )
+            target_db = created_db or md.get_database(db_name)
+            if owner is not None and target_db is not None:
+                # Fill ownership on old volumes that predate owner tracking.
+                # Never steal an object that already has a different owner.
+                if target_db.owner_oid == 0:
+                    target_db.owner_oid = owner.oid
+                    changed = True
+                for schema in target_db.schemas.values():
+                    if (
+                        schema.name == DEFAULT_SCHEMA
+                        and schema.owner_oid == 0
+                    ):
+                        schema.owner_oid = owner.oid
+                        changed = True
 
         if changed:
             self.repository.save(md)

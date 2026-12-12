@@ -23,6 +23,11 @@ below.
 | `REGISTER TABLE <name> FROM '<path>'` | `REGISTER TABLE events FROM '/data/events';` | Registers an existing parquet folder |
 | `DROP TABLE [IF EXISTS] <name>` | `DROP TABLE sales.copy;` | Requires `DELETE` on the table |
 | `DROP VIEW [IF EXISTS] <name>` | `DROP VIEW sales.big;` | Requires `DELETE` on the view |
+| `ALTER TABLE <name> OWNER TO <user_or_role>` | `ALTER TABLE sales.orders OWNER TO alice;` | Owner or superuser only |
+| `ALTER VIEW <name> OWNER TO <user_or_role>` | `ALTER VIEW sales.big OWNER TO alice;` | Owner or superuser only |
+| `ALTER SCHEMA <name> OWNER TO <user_or_role>` | `ALTER SCHEMA sales OWNER TO alice;` | Owner or superuser only |
+| `ALTER DATABASE <name> OWNER TO <user_or_role>` | `ALTER DATABASE demo OWNER TO alice;` | Owner or superuser only |
+| `REASSIGN OWNED BY <old_owner> TO <new_owner>` | `REASSIGN OWNED BY alice TO bob;` | Superuser only; moves database, schema, table and view ownership |
 | `SHOW DATABASES` / `SHOW SCHEMAS` / `SHOW TABLES` | `SHOW TABLES;` | Catalog listing |
 | `CREATE USER <name> WITH PASSWORD '<password>' [SUPERUSER]` | `CREATE USER alice WITH PASSWORD 'initial1';` | Superuser; new users change the password on first login |
 | `ALTER USER current_user WITH PASSWORD '<password>'` | `ALTER USER current_user WITH PASSWORD 'new';` | Self-service password change; a superuser may target another user |
@@ -72,6 +77,24 @@ bypasses grants. A named user with no grants is denied by default.
 Views are checked strictly: a grant on a view is not enough if the caller
 cannot also read every referenced table/view. The same rule applies to nested
 views.
+
+### Ownership
+
+Every database, schema, table and view has an owner. The owner has all
+privileges on the object; ownership is independent of `GRANT`.
+
+```sql
+ALTER TABLE demo.public.sales OWNER TO alice;
+ALTER SCHEMA sales OWNER TO alice;
+ALTER DATABASE demo OWNER TO alice;
+REASSIGN OWNED BY alice TO bob;
+```
+
+`ALTER ... OWNER` is allowed for the current owner or a superuser. The new
+owner must be an existing user or role. `REASSIGN OWNED` is superuser-only and
+moves all objects owned by the old principal to the new one. Ownership is
+visible through `pg_class.relowner`, `pg_namespace.nspowner` and
+`pg_database.datdba`.
 
 ### Roles
 

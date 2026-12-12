@@ -22,12 +22,14 @@ from mdtpdb.catalog.lock import CatalogLock
 
 from mdtpdb.catalog.commands import (
     AlterDefaultPrivileges,
+    AlterOwner,
     CreateDatabase,
     CreateSchema,
     CreateView,
     Drop,
     Grant,
     RegisterTable,
+    ReassignOwned,
     ShowDatabases,
     ShowSchemas,
     ShowTables,
@@ -243,6 +245,10 @@ class CatalogService:
                     database_hint,
                     user,
                 )
+            if isinstance(command, AlterOwner):
+                return self._alter_owner(command, database_hint, user)
+            if isinstance(command, ReassignOwned):
+                return self._reassign_owned(command, user)
 
             raise CatalogError(f"unsupported command: {type(command).__name__}")
 
@@ -287,7 +293,13 @@ class CatalogService:
                 owner_oid=owner.oid if owner is not None else 0,
             )
         )
-        db.add_schema(SchemaMetadata(database_id=0, name=self.default_schema))
+        db.add_schema(
+            SchemaMetadata(
+                database_id=0,
+                name=self.default_schema,
+                owner_oid=owner.oid if owner is not None else 0,
+            )
+        )
 
         self._persist()
         return None
@@ -590,6 +602,137 @@ class CatalogService:
         finally:
             shutil.rmtree(location, ignore_errors=True)
 
+    def _requester_oids(self, user: str | None) -> set[int]:
+        if not user:
+            return set()
+        requester = self._user(user)
+        if requester is None:
+            return set()
+        oids = {requester.oid}
+        catalog = MetadataObject.catalog
+        role_ids = {
+            membership.role_id
+            for membership in catalog.get_all(RoleUserMetadata)
+            if membership.user_id == requester.id
+        }
+        oids.update(
+            role.oid
+            for role in catalog.get_all(RoleMetadata)
+            if role.id in role_ids
+        )
+        return oids
+
+    def _require_owner_or_superuser(self, user: str | None, obj) -> None:
+        if not user:
+            return
+        requester = self._user(user)
+        if requester is not None and requester.is_superuser:
+            return
+        if obj is not None and getattr(obj, "owner_oid", 0) in self._requester_oids(user):
+            return
+        raise CatalogError(
+            "permission denied: only the object owner or a superuser "
+            "may change ownership"
+        )
+
+    def _principal(self, name: str | None, requester: str | None):
+        if not name:
+            raise CatalogError("owner name is required")
+        if name.lower() in ("current_user", "session_user", "current_role"):
+            name = requester
+        if not name:
+            raise CatalogError("current_user is not available")
+        principal = self._user(name) or self._role(name)
+        if principal is None:
+            raise CatalogError(f"user or role '{name}' does not exist")
+        return principal
+
+    def _alter_owner(
+        self,
+        command: AlterOwner,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        kind = command.kind.lower()
+        parts = command.parts
+
+        if kind == "database":
+            if len(parts) != 1:
+                raise CatalogError("ALTER DATABASE OWNER: expected database name")
+            target = _lookup(Metadata.get().databases, parts[0])
+            if target is None:
+                raise CatalogError(f"database '{parts[0]}' not found")
+        elif kind == "schema":
+            if len(parts) == 2:
+                database = _lookup(Metadata.get().databases, parts[0])
+                if database is None:
+                    raise CatalogError(f"database '{parts[0]}' not found")
+                schema_name = parts[1]
+            elif len(parts) == 1:
+                database = self._database(database_hint)
+                schema_name = parts[0]
+            else:
+                raise CatalogError(
+                    "ALTER SCHEMA OWNER: expected [db.]schema"
+                )
+            target = _lookup(database.schemas, schema_name)
+            if target is None:
+                raise CatalogError(
+                    f"schema '{schema_name}' not found in database "
+                    f"'{database.name}'"
+                )
+        elif kind in ("table", "view"):
+            database, schema, name = self._table_scope(parts, database_hint)
+            if kind == "table":
+                target = _lookup(schema.tables, name)
+            else:
+                target = _lookup(schema.views, name)
+            if target is None:
+                raise CatalogError(f"{kind} '{schema.name}.{name}' does not exist")
+        else:
+            raise CatalogError(f"ALTER {kind.upper()} OWNER is not supported")
+
+        self._require_owner_or_superuser(user, target)
+        principal = self._principal(command.owner, user)
+        if target.owner_oid != principal.oid:
+            target.owner_oid = principal.oid
+            self._persist()
+        return None
+
+    def _reassign_owned(
+        self,
+        command: ReassignOwned,
+        user: str | None = None,
+    ) -> None:
+        self._require_superuser(user, "REASSIGN OWNED")
+        old_owner = self._principal(command.old_owner, user)
+        new_owner = self._principal(command.new_owner, user)
+        if old_owner.oid == new_owner.oid:
+            return None
+
+        changed = 0
+        metadata = Metadata.get()
+        for database in metadata.databases.values():
+            if database.owner_oid == old_owner.oid:
+                database.owner_oid = new_owner.oid
+                changed += 1
+            for schema in database.schemas.values():
+                if schema.owner_oid == old_owner.oid:
+                    schema.owner_oid = new_owner.oid
+                    changed += 1
+                for table in schema.tables.values():
+                    if table.owner_oid == old_owner.oid:
+                        table.owner_oid = new_owner.oid
+                        changed += 1
+                for view in schema.views.values():
+                    if view.owner_oid == old_owner.oid:
+                        view.owner_oid = new_owner.oid
+                        changed += 1
+
+        if changed:
+            self._persist()
+        return None
+
     def _grant(
         self,
         command: Grant,
@@ -710,6 +853,29 @@ class CatalogService:
             raise CatalogError(f"role '{name}' does not exist")
 
         catalog = MetadataObject.catalog
+
+        # PostgreSQL refuses to drop a role that still owns objects. Leaving
+        # owner_oid pointing at a removed role would silently lock the object
+        # away from every non-superuser.
+        owned = []
+        for database in Metadata.get().databases.values():
+            if database.owner_oid == role.oid:
+                owned.append(f"database {database.name}")
+            for schema in database.schemas.values():
+                if schema.owner_oid == role.oid:
+                    owned.append(f"schema {database.name}.{schema.name}")
+                for table in schema.tables.values():
+                    if table.owner_oid == role.oid:
+                        owned.append(f"table {schema.name}.{table.name}")
+                for view in schema.views.values():
+                    if view.owner_oid == role.oid:
+                        owned.append(f"view {schema.name}.{view.name}")
+        if owned:
+            raise CatalogError(
+                f"role '{role.name}' owns objects; REASSIGN OWNED first: "
+                + ", ".join(owned[:5])
+            )
+
         for membership in list(catalog.get_all(RoleUserMetadata)):
             if membership.role_id == role.id:
                 self._remove_entity(membership)

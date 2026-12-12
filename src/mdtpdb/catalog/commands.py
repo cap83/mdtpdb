@@ -97,6 +97,19 @@ class AlterDefaultPrivileges:
 
 
 @dataclass
+class AlterOwner:
+    kind: str
+    parts: list[str] = field(default_factory=list)
+    owner: str = ""
+
+
+@dataclass
+class ReassignOwned:
+    old_owner: str
+    new_owner: str
+
+
+@dataclass
 class ShowDatabases:
     pass
 
@@ -119,6 +132,8 @@ CatalogCommand = Union[
     Drop,
     Grant,
     AlterDefaultPrivileges,
+    AlterOwner,
+    ReassignOwned,
     ShowDatabases,
     ShowSchemas,
     ShowTables,
@@ -143,6 +158,51 @@ _DEFAULT_PRIVILEGES_SYNTAX = re.compile(
     \s*$""",
     re.IGNORECASE | re.VERBOSE,
 )
+
+
+_OWNER_NAME = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_.-]*)'
+_OBJECT_NAME = rf'{_OWNER_NAME}(?:\.{_OWNER_NAME})*'
+_ALTER_OWNER = re.compile(
+    rf"^\s*alter\s+(?P<kind>table|view|schema|database)\s+"
+    rf"(?P<name>{_OBJECT_NAME})\s+owner\s+to\s+"
+    rf"(?P<owner>{_OWNER_NAME}|current_user|session_user|current_role)"
+    r"\s*;?\s*$",
+    re.IGNORECASE,
+)
+_REASSIGN_OWNED = re.compile(
+    rf"^\s*reassign\s+owned\s+by\s+(?P<old>{_OWNER_NAME}|current_user|session_user|current_role)"
+    rf"\s+to\s+(?P<new>{_OWNER_NAME}|current_user|session_user|current_role)"
+    r"\s*;?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _unquote_identifier(value: str) -> str:
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        return value[1:-1].replace('""', '"')
+    return value
+
+
+def _owner_command(sql: str):
+    text = sql.strip().rstrip(";").strip()
+    match = _ALTER_OWNER.match(text)
+    if match is not None:
+        return AlterOwner(
+            kind=match.group("kind").lower(),
+            parts=[
+                _unquote_identifier(part)
+                for part in match.group("name").split(".")
+            ],
+            owner=_unquote_identifier(match.group("owner")),
+        )
+    match = _REASSIGN_OWNED.match(text)
+    if match is not None:
+        return ReassignOwned(
+            old_owner=_unquote_identifier(match.group("old")),
+            new_owner=_unquote_identifier(match.group("new")),
+        )
+    return None
 
 
 def _names(raw: str) -> list[str]:
@@ -354,6 +414,10 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
 
     if _DEFAULT_PRIVILEGES.match(text):
         return _default_privileges(text)
+
+    owner_command = _owner_command(text)
+    if owner_command is not None:
+        return owner_command
 
     try:
         expression = sqlglot.parse_one(text, read=MdtpDuckDB)

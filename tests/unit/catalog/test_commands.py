@@ -3,6 +3,7 @@ import sqlglot
 
 from mdtpdb.catalog.commands import (
     AlterDefaultPrivileges,
+    AlterOwner,
     CommandError,
     CreateDatabase,
     CreateSchema,
@@ -11,6 +12,7 @@ from mdtpdb.catalog.commands import (
     Drop,
     Grant,
     RegisterTable,
+    ReassignOwned,
     parse_create_table_as,
     ShowDatabases,
     ShowSchemas,
@@ -249,3 +251,25 @@ def test_dialect_roundtrip_create_database():
     sql = "CREATE DATABASE a LOCATION 'C:/d'"
 
     assert sqlglot.parse_one(sql, read=MdtpDuckDB).sql(dialect=MdtpDuckDB) == sql
+
+
+@pytest.mark.parametrize(
+    "sql,kind,parts,owner",
+    [
+        ("ALTER TABLE public.orders OWNER TO alice", "table", ["public", "orders"], "alice"),
+        ("ALTER VIEW public.v OWNER TO bob", "view", ["public", "v"], "bob"),
+        ("ALTER SCHEMA public OWNER TO CURRENT_USER", "schema", ["public"], "CURRENT_USER"),
+        ("ALTER DATABASE demo OWNER TO bob", "database", ["demo"], "bob"),
+    ],
+)
+def test_alter_owner_parsing(sql, kind, parts, owner):
+    command = parse_command(sql)
+    assert isinstance(command, AlterOwner)
+    assert command.kind == kind
+    assert command.parts == parts
+    assert command.owner == owner
+
+
+def test_reassign_owned_parsing():
+    command = parse_command("REASSIGN OWNED BY alice TO bob")
+    assert command == ReassignOwned(old_owner="alice", new_owner="bob")

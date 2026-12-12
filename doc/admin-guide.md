@@ -211,6 +211,27 @@ SELECT * FROM mdp.privileges ORDER BY grantee, database_name, object_name;
 SELECT * FROM mdp.default_privileges;
 ```
 
+### Ownership
+
+Every database, schema, table and view has an owner. The owner has all
+privileges on the object, even without a `GRANT`; ownership and grants are
+independent.
+
+```sql
+ALTER TABLE demo.public.sales OWNER TO alice;
+ALTER SCHEMA sales OWNER TO alice;
+ALTER DATABASE demo OWNER TO alice;
+REASSIGN OWNED BY alice TO bob;
+```
+
+- `ALTER ... OWNER`: current owner or superuser; the target must be an existing
+  user or role.
+- `REASSIGN OWNED`: superuser only; moves database, schema, table and view
+  ownership from the old principal to the new one.
+- Bootstrap `main` and `public` belong to the bootstrap administrator.
+- The owner is exposed as `pg_class.relowner`, `pg_namespace.nspowner` and
+  `pg_database.datdba`.
+
 ### Roles
 
 MDTPDB supports PostgreSQL-style non-login roles: a role is a named group of
