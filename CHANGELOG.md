@@ -26,6 +26,12 @@ Notable changes in each released version. The same notes are published on the
 - `mdp.dml_queue` system view for queued/running/completed jobs and errors.
 - `UPDATE` privilege for permanent-table updates.
 
+### Fixed
+
+- `BEGIN`/`COMMIT`/`ROLLBACK` now return PostgreSQL command tags
+  (`BEGIN`/`COMMIT`/`ROLLBACK`) instead of `SELECT 0`, while remaining no-ops.
+  This fixes DBeaver/pgJDBC operations that require the transaction status.
+
 ### Notes
 
 - Permanent DML is an ingestion-compatibility path; bulk loads should use

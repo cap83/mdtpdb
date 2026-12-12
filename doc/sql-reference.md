@@ -55,7 +55,9 @@ available on the PostgreSQL port.
 | `KILL '<session_id>'` | `KILL '8be7128d-...';` | Terminates a session you own, or any session as superuser |
 
 One statement per request. Transactions (`BEGIN`/`COMMIT`/`ROLLBACK`) are
-accepted as no-ops; they do not provide isolation or rollback.
+accepted as no-ops; they do not provide isolation or rollback, but their
+PostgreSQL command tags (`BEGIN`/`COMMIT`/`ROLLBACK`) are preserved for
+DBeaver/pgJDBC.
 
 ### Asynchronous permanent DML
 

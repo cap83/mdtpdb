@@ -570,6 +570,17 @@ def _is_transaction_control(sql: str) -> bool:
     )
 
 
+def _transaction_tag(sql: str) -> str:
+    statement = sql.strip().lower().rstrip(";")
+    if statement == "begin" or statement.startswith("start transaction"):
+        return "BEGIN"
+    if statement == "commit" or statement == "end":
+        return "COMMIT"
+    if statement == "rollback" or statement == "abort":
+        return "ROLLBACK"
+    return "BEGIN"
+
+
 _SQLSTATE_PREFIX = re.compile(r"^([0-9A-Z]{5}):\s*(.*)$", re.DOTALL)
 
 
@@ -997,6 +1008,12 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                 return
 
             self.send_reader(self._arrow_reader(table), callback)
+            return
+
+        if _is_transaction_control(sql):
+            # Transactions are no-ops, but pgJDBC/DBeaver require the
+            # PostgreSQL command status (BEGIN/COMMIT/ROLLBACK), not SELECT 0.
+            callback(_transaction_tag(sql), is_tag=True)
             return
 
         try:

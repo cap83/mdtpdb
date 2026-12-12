@@ -62,9 +62,14 @@ def test_dbeaver_startup_and_settings(live_server):
         ):
             conn.execute(setting)
 
-        # DBeaver toggles transactions around metadata reads.
-        conn.execute("BEGIN")
-        conn.execute("COMMIT")
+        # DBeaver toggles transactions around metadata reads.  Transactions
+        # are no-ops, but the command status must match PostgreSQL.
+        begin = conn.execute("BEGIN")
+        assert begin.statusmessage == "BEGIN"
+        begin.close()
+        commit = conn.execute("COMMIT")
+        assert commit.statusmessage == "COMMIT"
+        commit.close()
 
         # PostgreSQL/JDBC metadata helpers used by the SQL editor.
         keywords = conn.execute(
