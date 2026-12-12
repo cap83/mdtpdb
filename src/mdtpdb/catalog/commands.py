@@ -47,6 +47,13 @@ class CreateSchema:
 
 
 @dataclass
+class CreateTable:
+    parts: list[str] = field(default_factory=list)
+    columns_sql: str = ""
+    if_not_exists: bool = False
+
+
+@dataclass
 class RegisterTable:
     parts: list[str] = field(default_factory=list)
     location: str = ""
@@ -127,6 +134,7 @@ class ShowTables:
 CatalogCommand = Union[
     CreateDatabase,
     CreateSchema,
+    CreateTable,
     CreateView,
     RegisterTable,
     Drop,
@@ -465,6 +473,33 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
             )
 
             if not is_external:
+                # Basic CREATE TABLE name (columns) without AS SELECT.
+                # Temporary tables stay in the session's native DuckDB path.
+                properties = expression.args.get("properties")
+                is_temp = bool(
+                    properties
+                    and any(
+                        isinstance(prop, exp.TemporaryProperty)
+                        for prop in properties.expressions
+                    )
+                )
+                target = expression.this
+                if (
+                    not is_temp
+                    and expression.expression is None
+                    and isinstance(target, exp.Schema)
+                    and target.expressions
+                ):
+                    table = target.this
+                    if isinstance(table, exp.Table):
+                        return CreateTable(
+                            parts=_table_parts(table),
+                            columns_sql=", ".join(
+                                column.sql(dialect=MdtpDuckDB)
+                                for column in target.expressions
+                            ),
+                            if_not_exists=bool(expression.args.get("exists")),
+                        )
                 return None
 
             target = expression.this

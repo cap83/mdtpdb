@@ -214,6 +214,39 @@ def test_update_permission_is_required(live_server):
         assert result[0] == "succeeded"
 
 
+def test_dbeaver_create_table_and_non_superuser_dml(live_server):
+    admin = live_server.connect_admin()
+    db = _db(admin)
+    user = "ddl_user_" + uuid.uuid4().hex[:6]
+    password = "Testpass2!"
+    admin.execute(f"CREATE USER {user} WITH PASSWORD '{password}'")
+    admin.close()
+
+    with live_server.connect(database=db) as db_admin:
+        db_admin.execute(f"GRANT CREATE ON SCHEMA public TO {user}")
+
+    with live_server.connect(database=db, user=user, password=password) as conn:
+        conn.execute(f"ALTER USER current_user WITH PASSWORD '{password}'")
+        conn.execute(
+            """CREATE TABLE public.candle (
+                "time" time NULL,
+                "open" double precision NULL,
+                "close" double precision NULL,
+                low double precision NULL,
+                high double precision NULL,
+                volume bigint NULL
+            )"""
+        )
+        result = conn.execute(
+            "INSERT INTO public.candle "
+            "VALUES ('12:00:00', 1.0, 2.0, 0.5, 2.5, 100) WAIT 10"
+        ).fetchone()
+        assert result[0] == "succeeded"
+        assert conn.execute(
+            "SELECT volume FROM public.candle"
+        ).fetchall() == [(100,)]
+
+
 def test_temporary_dml_stays_native(live_server):
     admin = live_server.connect_admin()
     db = _db(admin)

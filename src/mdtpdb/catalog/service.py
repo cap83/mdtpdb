@@ -25,6 +25,7 @@ from mdtpdb.catalog.commands import (
     AlterOwner,
     CreateDatabase,
     CreateSchema,
+    CreateTable,
     CreateView,
     Drop,
     Grant,
@@ -227,6 +228,8 @@ class CatalogService:
                 return self._create_database(command, user)
             if isinstance(command, CreateSchema):
                 return self._create_schema(command, database_hint, user)
+            if isinstance(command, CreateTable):
+                return self._create_table(command, database_hint, user)
             if isinstance(command, RegisterTable):
                 return self._register_table(
                     command,
@@ -330,6 +333,49 @@ class CatalogService:
         self._apply_default_privileges(db, schema, schema, "schema", user)
 
         self._persist()
+        return None
+
+    def _create_table(
+        self,
+        command: CreateTable,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        """Create an empty managed table from a basic CREATE TABLE DDL."""
+        db, schema, table_name = self._table_scope(
+            command.parts, database_hint
+        )
+        existing = _lookup(schema.tables, table_name)
+        if existing is not None:
+            if command.if_not_exists:
+                return None
+            raise CatalogError(
+                f"table '{schema.name}.{table_name}' already exists"
+            )
+        self._authorize(user, ("CREATE",), db, schema)
+
+        connection = duckdb.connect(":memory:")
+        try:
+            connection.execute(
+                'CREATE TABLE "__mdtp_empty" ('
+                + command.columns_sql
+                + ")"
+            )
+            data = connection.execute(
+                'SELECT * FROM "__mdtp_empty" WHERE FALSE'
+            ).fetch_arrow_table()
+        except Exception as exc:
+            raise CatalogError(f"cannot parse CREATE TABLE columns: {exc}") from exc
+        finally:
+            connection.close()
+
+        self.ingest(
+            command.parts,
+            data,
+            database_hint=database_hint,
+            user=user,
+            mode="append",
+        )
         return None
 
     def _register_table(

@@ -42,6 +42,7 @@ PostgreSQL-порту.
 | `WITH` (CTE) | `WITH x AS (SELECT ...) SELECT * FROM x` | Имена CTE перекрывают таблицы каталога в своём SQL scope |
 | `CREATE TEMP TABLE ... AS SELECT` | `CREATE TEMP TABLE top AS SELECT * FROM sales` | Локально для сессии; источники переписываются |
 | `CREATE TEMP TABLE <name> (<columns>)` | `CREATE TEMP TABLE top (id INT, amount DOUBLE)` | Локально для сессии |
+| `CREATE TABLE <name> (<columns>)` | `CREATE TABLE sales.candle (time TIME, open DOUBLE)` | Создаёт пустую managed-таблицу и parquet-файл; нужен `CREATE` на схеме |
 | `CREATE [OR REPLACE] TABLE ... AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Пишет parquet и регистрирует таблицу; нужен `CREATE` на схеме |
 | `INSERT` | `INSERT INTO sales.orders VALUES (...)` | Постоянные таблицы — через очередь; временные выполняются нативно |
 | `UPDATE` | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Постоянные таблицы — через очередь; переписываются только затронутые файлы |

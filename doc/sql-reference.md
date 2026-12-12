@@ -44,6 +44,7 @@ available on the PostgreSQL port.
 | `WITH` (CTE) | `WITH x AS (SELECT ...) SELECT * FROM x` | CTE names shadow catalog tables in their SQL scope |
 | `CREATE TEMP TABLE ... AS SELECT` | `CREATE TEMP TABLE top AS SELECT * FROM sales` | Session-local; source tables are rewritten |
 | `CREATE TEMP TABLE <name> (<columns>)` | `CREATE TEMP TABLE top (id INT, amount DOUBLE)` | Session-local |
+| `CREATE TABLE <name> (<columns>)` | `CREATE TABLE sales.candle (time TIME, open DOUBLE)` | Creates an empty managed table and parquet file; requires `CREATE` on the schema |
 | `CREATE [OR REPLACE] TABLE ... AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Writes parquet and registers a catalog table; requires `CREATE` on the schema |
 | `INSERT` | `INSERT INTO sales.orders VALUES (...)` | Permanent tables are queued; temporary tables remain native |
 | `UPDATE` | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Permanent tables are queued; only affected files are rewritten |

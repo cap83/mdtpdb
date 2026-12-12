@@ -283,7 +283,8 @@ temporary table. The session process writes parquet itself with DuckDB
 receives the file name. The `CREATE` privilege on the schema is required. An existing name is
 `42P07`; `CREATE TABLE IF NOT EXISTS` is a no-op when the table exists;
 `CREATE OR REPLACE TABLE` replaces the data. `CREATE TABLE` without
-`AS SELECT` is still not supported.
+`AS SELECT` creates an empty managed table, so DBeaver can create a target
+before issuing DML.
 
 Allowed: `SELECT`/`UNION`, `CREATE TEMP TABLE … AS SELECT`, dropping temporary
 tables, `INSERT`/`UPDATE`/`DELETE` on temporary tables, queued permanent DML,

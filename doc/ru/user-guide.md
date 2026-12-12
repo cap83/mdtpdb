@@ -280,7 +280,7 @@ CREATE TABLE events_archive AS SELECT * FROM tmp;
 получает только имя файла. Нужен грант `CREATE` на схему. Повторное имя — ошибка `42P07`;
 `CREATE TABLE IF NOT EXISTS` ничего не делает, если таблица уже есть;
 `CREATE OR REPLACE TABLE` заменяет данные. `CREATE TABLE` без `AS SELECT`
-по-прежнему не поддерживается.
+создаёт пустую managed-таблицу, чтобы DBeaver мог создать target перед DML.
 
 Разрешено: `SELECT`/`UNION`, `CREATE TEMP TABLE … AS SELECT`, `DROP` временных
 таблиц, `INSERT`/`UPDATE`/`DELETE` по временным, очередь permanent DML,

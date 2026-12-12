@@ -21,6 +21,8 @@ Notable changes in each released version. The same notes are published on the
 - Compaction time budgets: `max_run_seconds` stops a run between tables/batches;
   `max_batch_seconds` interrupts one merge with DuckDB's interrupt hook.
   Completed batches are committed and unfinished work is left for the next run.
+- Basic `CREATE TABLE name (columns)` without `AS SELECT` creates an empty
+  managed table and parquet file, enabling DBeaver-style create-then-write.
 - `mdp.dml_queue` system view for queued/running/completed jobs and errors.
 - `UPDATE` privilege for permanent-table updates.
 

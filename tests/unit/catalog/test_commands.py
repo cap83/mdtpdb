@@ -3,6 +3,7 @@ import sqlglot
 
 from mdtpdb.catalog.commands import (
     AlterDefaultPrivileges,
+    CreateTable,
     AlterOwner,
     CommandError,
     CreateDatabase,
@@ -226,7 +227,7 @@ def test_show_commands(sql, expected):
 @pytest.mark.parametrize(
     "sql",
     [
-        "CREATE TABLE t (a INT)",
+        # CREATE TABLE with columns is now a catalog command.
         "SELECT 1",
         "INSERT INTO t VALUES (1)",
         "SELECT * FROM orders",
@@ -273,3 +274,13 @@ def test_alter_owner_parsing(sql, kind, parts, owner):
 def test_reassign_owned_parsing():
     command = parse_command("REASSIGN OWNED BY alice TO bob")
     assert command == ReassignOwned(old_owner="alice", new_owner="bob")
+
+
+def test_create_table_columns_parsing():
+    command = parse_command(
+        'CREATE TABLE public.candle ("time" TIME NULL, volume BIGINT)'
+    )
+    assert isinstance(command, CreateTable)
+    assert command.parts == ["public", "candle"]
+    assert "time" in command.columns_sql
+    assert "volume" in command.columns_sql
