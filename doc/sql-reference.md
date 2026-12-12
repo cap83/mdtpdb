@@ -46,10 +46,9 @@ available on the PostgreSQL port.
 | `CREATE TEMP TABLE <name> (<columns>)` | `CREATE TEMP TABLE top (id INT, amount DOUBLE)` | Session-local |
 | `CREATE TABLE <name> (<columns>)` | `CREATE TABLE sales.candle (time TIME, open DOUBLE)` | Creates an empty managed table and parquet file; requires `CREATE` on the schema |
 | `CREATE [OR REPLACE] TABLE ... AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Writes parquet and registers a catalog table; requires `CREATE` on the schema |
-| `INSERT` | `INSERT INTO sales.orders VALUES (...)` | Permanent tables are queued; temporary tables remain native |
-| `UPDATE` | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Permanent tables are queued; only affected files are rewritten |
-| `DELETE` | `DELETE FROM sales.orders WHERE id = 1` | Permanent tables are queued; only affected files are rewritten |
-| `... WAIT [seconds]` | `DELETE FROM sales.orders WHERE id = 1 WAIT 30` | Enqueue the same job and wait for its completion |
+| `INSERT` / `UPDATE` / `DELETE` on a TEMP table | `UPDATE tmp SET v = 2 WHERE id = 1` | Native DuckDB DML in the session; no queue/WAL; full DuckDB syntax |
+| `INSERT` / `UPDATE` / `DELETE` on a managed table | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Async permanent DML; basic subset only; see below |
+| `... WAIT [seconds]` | `DELETE FROM sales.orders WHERE id = 1 WAIT 30` | Permanent DML only; temp DML runs synchronously |
 | `DESCRIBE` | `DESCRIBE sales;` | Rewritten like a query |
 | `SET` | `SET threads = 2;` / `SET mdp_memory_limit = '2GB';` | Session setting; `mdp_*` is handled by the server |
 | `KILL '<session_id>'` | `KILL '8be7128d-...';` | Terminates a session you own, or any session as superuser |
@@ -59,7 +58,83 @@ accepted as no-ops; they do not provide isolation or rollback, but their
 PostgreSQL command tags (`BEGIN`/`COMMIT`/`ROLLBACK`) are preserved for
 DBeaver/pgJDBC.
 
-### Asynchronous permanent DML
+### Two DML paths: temporary tables vs permanent tables
+
+This is the main DML distinction in MDTPDB. The same `INSERT` keyword means
+two different execution paths:
+
+| | TEMP table | Managed/catalog table |
+|---|---|---|
+| Where it runs | in the session process | parent-side writer |
+| Syntax | native DuckDB DML | small MDTPDB subset |
+| `RETURNING` / `ON CONFLICT` | supported natively | rejected with `0A000` |
+| Result | normal DuckDB result | `queued` + `operation_id` |
+| `WAIT` | not applicable | supported |
+| Durability | session `session.duckdb` | parquet + WAL/catalog |
+| Queue/WAL | no | yes |
+| Permissions | none (session-local) | `INSERT`/`UPDATE`/`DELETE` |
+| Drop at disconnect | yes | no; permanent |
+
+#### A. TEMP tables: native DuckDB DML
+
+Use `CREATE TEMP TABLE` first. DML on that table is ordinary DuckDB SQL and is
+executed directly in the session:
+
+```sql
+CREATE TEMP TABLE tmp_orders (
+    id BIGINT PRIMARY KEY,
+    amount DOUBLE
+);
+INSERT INTO tmp_orders
+SELECT id, amount FROM sales.orders WHERE amount > 100;
+
+INSERT INTO tmp_orders VALUES (1001, 250.0);
+INSERT INTO tmp_orders VALUES (1001, 300.0)
+ON CONFLICT (id) DO UPDATE SET amount = excluded.amount
+RETURNING id, amount;
+
+UPDATE tmp_orders SET amount = amount * 1.2 WHERE id = 1001;
+DELETE FROM tmp_orders WHERE id = 1001;
+```
+
+There is no `WAIT`, no `mdp.dml_queue` entry and no DML WAL for this path.
+TEMP tables disappear when the session ends. Use `CREATE TABLE ... AS SELECT`
+or Arrow Flight `do_put` to make the result permanent.
+
+#### B. Managed tables: asynchronous permanent DML
+
+Use `CREATE TABLE` (or `CREATE TABLE ... AS SELECT`) for a permanent table.
+DML is validated, written to `data/dml.wal`, queued, and executed by one
+parent-side writer:
+
+```sql
+CREATE TABLE sales.candle (
+    "time" TIME, "open" DOUBLE, "close" DOUBLE,
+    low DOUBLE, high DOUBLE, volume BIGINT
+);
+
+INSERT INTO sales.candle VALUES ('12:00:00', 1.0, 2.0, 0.5, 2.5, 100);
+UPDATE sales.candle SET volume = 101 WHERE "time" = '12:00:00' WAIT 30;
+DELETE FROM sales.candle WHERE volume = 0 WAIT 30;
+
+SELECT * FROM mdp.dml_queue;  -- superuser only
+```
+
+The client gets `queued`; the row is not necessarily visible immediately.
+Use `WAIT` or poll `mdp.dml_queue`.
+
+#### Choosing the path
+
+- For session-local staging, transformations, and DuckDB-specific syntax:
+  use `CREATE TEMP TABLE`.
+- For DBeaver/JDBC single-row writes and tool compatibility: permanent DML
+  is supported, but it is a queue.
+- For bulk permanent loads: prefer Arrow Flight `do_put`.
+- Do not give a TEMP table the same name as a catalog table. The server
+  resolves a target that exists in the catalog as permanent DML; keep TEMP
+  names distinct to avoid ambiguity.
+
+### Permanent DML: queue contract
 
 Permanent `INSERT`/`UPDATE`/`DELETE` are validated, written to a durable WAL,
 then accepted into a bounded parent-side queue and executed by one writer in

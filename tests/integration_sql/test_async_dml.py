@@ -312,6 +312,20 @@ def test_temporary_dml_stays_native(live_server):
         conn.execute("UPDATE native_dml SET id = 3 WHERE id = 2")
         conn.execute("DELETE FROM native_dml WHERE id = 1")
         assert conn.execute("SELECT id FROM native_dml").fetchall() == [(3,)]
+        # Temp DML is native DuckDB, not the permanent queue contract.
+        conn.execute("CREATE TEMP TABLE native_conflict (id INT PRIMARY KEY, v TEXT)")
+        conn.execute("INSERT INTO native_conflict VALUES (1, 'a')")
+        conn.execute(
+            "INSERT INTO native_conflict VALUES (1, 'b') "
+            "ON CONFLICT (id) DO UPDATE SET v = 'b'"
+        )
+        assert conn.execute(
+            "SELECT id, v FROM native_conflict"
+        ).fetchall() == [(1, "b")]
+        returned = conn.execute(
+            "INSERT INTO native_conflict VALUES (2, 'c') RETURNING id, v"
+        ).fetchall()
+        assert returned == [(2, "c")]
 
 
 def test_unsupported_dml_surface_is_rejected(live_server):

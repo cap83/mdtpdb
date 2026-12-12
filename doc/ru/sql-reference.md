@@ -44,10 +44,9 @@ PostgreSQL-порту.
 | `CREATE TEMP TABLE <name> (<columns>)` | `CREATE TEMP TABLE top (id INT, amount DOUBLE)` | Локально для сессии |
 | `CREATE TABLE <name> (<columns>)` | `CREATE TABLE sales.candle (time TIME, open DOUBLE)` | Создаёт пустую managed-таблицу и parquet-файл; нужен `CREATE` на схеме |
 | `CREATE [OR REPLACE] TABLE ... AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Пишет parquet и регистрирует таблицу; нужен `CREATE` на схеме |
-| `INSERT` | `INSERT INTO sales.orders VALUES (...)` | Постоянные таблицы — через очередь; временные выполняются нативно |
-| `UPDATE` | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Постоянные таблицы — через очередь; переписываются только затронутые файлы |
-| `DELETE` | `DELETE FROM sales.orders WHERE id = 1` | Постоянные таблицы — через очередь; переписываются только затронутые файлы |
-| `... WAIT [seconds]` | `DELETE FROM sales.orders WHERE id = 1 WAIT 30` | Ставит ту же задачу и ждёт её завершения |
+| `INSERT` / `UPDATE` / `DELETE` по TEMP-таблице | `UPDATE tmp SET v = 2 WHERE id = 1` | Native DuckDB DML в сессии; без очереди/WAL; полный синтаксис DuckDB |
+| `INSERT` / `UPDATE` / `DELETE` по managed-таблице | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Асинхронный permanent DML; только базовый subset; см. ниже |
+| `... WAIT [seconds]` | `DELETE FROM sales.orders WHERE id = 1 WAIT 30` | Только для permanent DML; temp DML выполняется синхронно |
 | `DESCRIBE` | `DESCRIBE sales;` | Переписывается как запрос |
 | `SET` | `SET threads = 2;` / `SET mdp_memory_limit = '2GB';` | Настройка сессии; `mdp_*` обрабатывает сервер |
 | `KILL '<session_id>'` | `KILL '8be7128d-...';` | Завершает свою сессию или любую под суперпользователем |
@@ -56,7 +55,82 @@ PostgreSQL-порту.
 как no-op; изоляции и отката нет, но PostgreSQL-теги команд
 (`BEGIN`/`COMMIT`/`ROLLBACK`) сохраняются для DBeaver/pgJDBC.
 
-### Асинхронный DML постоянных таблиц
+### Два пути DML: временные таблицы и permanent
+
+Это главное различие DML в MDTPDB. Один и тот же `INSERT` означает два разных
+режима:
+
+| | TEMP-таблица | Managed/catalog-таблица |
+|---|---|---|
+| Где выполняется | процесс сессии | writer родительского процесса |
+| Синтаксис | native DuckDB DML | небольшой subset MDTPDB |
+| `RETURNING` / `ON CONFLICT` | поддерживаются нативно | `0A000` |
+| Результат | обычный результат DuckDB | `queued` + `operation_id` |
+| `WAIT` | нет | да |
+| Durability | `session.duckdb` сессии | parquet + WAL/каталог |
+| Очередь/WAL | нет | да |
+| Права | нет, таблица локальна | `INSERT`/`UPDATE`/`DELETE` |
+| После disconnect | исчезает | остаётся |
+
+#### A. TEMP-таблицы: native DuckDB DML
+
+Сначала создайте `CREATE TEMP TABLE`. DML по ней — обычный DuckDB SQL,
+выполняется прямо в сессии:
+
+```sql
+CREATE TEMP TABLE tmp_orders (
+    id BIGINT PRIMARY KEY,
+    amount DOUBLE
+);
+INSERT INTO tmp_orders
+SELECT id, amount FROM sales.orders WHERE amount > 100;
+
+INSERT INTO tmp_orders VALUES (1001, 250.0);
+INSERT INTO tmp_orders VALUES (1001, 300.0)
+ON CONFLICT (id) DO UPDATE SET amount = excluded.amount
+RETURNING id, amount;
+
+UPDATE tmp_orders SET amount = amount * 1.2 WHERE id = 1001;
+DELETE FROM tmp_orders WHERE id = 1001;
+```
+
+Здесь нет `WAIT`, записи в `mdp.dml_queue` и DML WAL. TEMP-таблицы исчезают
+при завершении сессии. Чтобы сохранить результат, используйте
+`CREATE TABLE ... AS SELECT` или Arrow Flight `do_put`.
+
+#### B. Managed-таблицы: асинхронный permanent DML
+
+`CREATE TABLE` (или `CREATE TABLE ... AS SELECT`) создаёт постоянную таблицу.
+DML проверяется, пишется в `data/dml.wal`, ставится в очередь и выполняется
+одним writer’ом родительского процесса:
+
+```sql
+CREATE TABLE sales.candle (
+    "time" TIME, "open" DOUBLE, "close" DOUBLE,
+    low DOUBLE, high DOUBLE, volume BIGINT
+);
+
+INSERT INTO sales.candle VALUES ('12:00:00', 1.0, 2.0, 0.5, 2.5, 100);
+UPDATE sales.candle SET volume = 101 WHERE "time" = '12:00:00' WAIT 30;
+DELETE FROM sales.candle WHERE volume = 0 WAIT 30;
+
+SELECT * FROM mdp.dml_queue;  -- только superuser
+```
+
+Клиент получает `queued`; строка не обязана быть видна сразу. Используйте
+`WAIT` или опрашивайте `mdp.dml_queue`.
+
+#### Как выбрать путь
+
+- Для промежуточных данных, преобразований и DuckDB-специфичного синтаксиса:
+  `CREATE TEMP TABLE`.
+- Для одиночных записей из DBeaver/JDBC: permanent DML поддерживается, но это
+  очередь.
+- Для массовой загрузки: Arrow Flight `do_put`.
+- Не давайте TEMP-таблице имя, совпадающее с таблицей каталога: сервер
+  разрешает target, существующий в каталоге, как permanent DML.
+
+### Permanent DML: контракт очереди
 
 `INSERT`/`UPDATE`/`DELETE` по постоянным таблицам проверяются, пишутся в
 durable WAL, затем принимаются в ограниченную очередь родительского процесса и

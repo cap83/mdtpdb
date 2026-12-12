@@ -290,6 +290,65 @@ Allowed: `SELECT`/`UNION`, `CREATE TEMP TABLE … AS SELECT`, dropping temporary
 tables, `INSERT`/`UPDATE`/`DELETE` on temporary tables, queued permanent DML,
 `SHOW`, `DESCRIBE`, `EXPLAIN`, `SET`, `PRAGMA`.
 
+### Two kinds of DML: TEMP vs permanent
+
+Do not read `INSERT` as one feature. MDTPDB has two distinct DML paths:
+
+| | `CREATE TEMP TABLE` + DML | `CREATE TABLE` + DML |
+|---|---|---|
+| Execution | native DuckDB in the session | parent-side async queue |
+| Syntax | full DuckDB DML | basic `INSERT VALUES/SELECT`, `UPDATE`, `DELETE` |
+| `RETURNING` / `ON CONFLICT` | yes | no, `0A000` |
+| Result | normal DuckDB result | `queued` + `operation_id` |
+| `WAIT` | no | yes |
+| WAL / `mdp.dml_queue` | no | yes |
+| Survives disconnect | no | yes |
+| Permissions | none (session-local) | table privileges |
+
+**TEMP table — native DuckDB DML:**
+
+```sql
+CREATE TEMP TABLE tmp_candles (
+    dt DATE PRIMARY KEY,
+    open DOUBLE,
+    close DOUBLE
+);
+INSERT INTO tmp_candles
+SELECT dt, open, close FROM market.candles
+WHERE dt >= DATE '2026-01-01';
+
+INSERT INTO tmp_candles VALUES ('2026-01-02', 100.0, 101.0)
+ON CONFLICT (dt) DO UPDATE SET close = excluded.close;
+
+UPDATE tmp_candles SET close = close + 1 WHERE dt = DATE '2026-01-02';
+DELETE FROM tmp_candles WHERE close < 0;
+```
+
+This is ordinary DuckDB. `RETURNING`, `ON CONFLICT`, DuckDB casts and other
+native syntax work. There is no queue and no `WAIT`; the statement completes
+synchronously. TEMP tables live in the session DuckDB file and disappear when
+the client disconnects.
+
+**Permanent table — queued MDTPDB DML:**
+
+```sql
+CREATE TABLE market.candles (
+    dt DATE, open DOUBLE, close DOUBLE
+);
+
+INSERT INTO market.candles VALUES (DATE '2026-01-02', 100.0, 101.0);
+UPDATE market.candles SET close = 102.0 WHERE dt = DATE '2026-01-02' WAIT 30;
+DELETE FROM market.candles WHERE close < 0 WAIT 30;
+```
+
+Permanent DML returns `queued`; the write happens later in the parent process.
+Use `WAIT` if the next statement must see it, or poll `mdp.dml_queue`
+(superuser only).
+
+**Name resolution:** if the target name exists in the catalog, MDTPDB treats it
+as permanent DML. Keep TEMP table names distinct from catalog table names to
+avoid ambiguity.
+
 ### Permanent `INSERT` / `UPDATE` / `DELETE`
 
 Permanent DML is queued and executed by one parent-side writer. It exists for

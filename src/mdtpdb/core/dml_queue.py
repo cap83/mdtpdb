@@ -212,18 +212,20 @@ def parse_dml(
     else:
         return None
 
+    target = _validate_target(
+        expression, metadata, user, database_hint, kind
+    )
+    if target is None:
+        # Not a catalog table: a temp table (or an unknown table that the
+        # native session will resolve).  Keep DuckDB's full DML surface.
+        return None
+
     if expression.args.get("returning"):
         raise RewriteError("RETURNING is not supported for permanent DML", "0A000")
     if expression.args.get("conflict") or expression.args.get("on_conflict"):
         raise RewriteError(
             "ON CONFLICT is not supported for permanent DML", "0A000"
         )
-
-    target = _validate_target(
-        expression, metadata, user, database_hint, kind
-    )
-    if target is None:
-        return None
     parts, table = target
 
     target_columns: list[str] = []

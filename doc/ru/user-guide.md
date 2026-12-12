@@ -286,6 +286,63 @@ CREATE TABLE events_archive AS SELECT * FROM tmp;
 таблиц, `INSERT`/`UPDATE`/`DELETE` по временным, очередь permanent DML,
 `SHOW`, `DESCRIBE`, `EXPLAIN`, `SET`, `PRAGMA`.
 
+### Два вида DML: TEMP и permanent
+
+`INSERT` — это не одна функция. В MDTPDB есть два разных DML-пути:
+
+| | `CREATE TEMP TABLE` + DML | `CREATE TABLE` + DML |
+|---|---|---|
+| Выполнение | native DuckDB в сессии | асинхронная очередь родителя |
+| Синтаксис | полный DuckDB DML | базовые `INSERT VALUES/SELECT`, `UPDATE`, `DELETE` |
+| `RETURNING` / `ON CONFLICT` | да | нет, `0A000` |
+| Результат | обычный результат DuckDB | `queued` + `operation_id` |
+| `WAIT` | нет | да |
+| WAL / `mdp.dml_queue` | нет | да |
+| После disconnect | исчезает | остаётся |
+| Права | нет, таблица локальна | права на таблицу |
+
+**TEMP-таблица — native DuckDB DML:**
+
+```sql
+CREATE TEMP TABLE tmp_candles (
+    dt DATE PRIMARY KEY,
+    open DOUBLE,
+    close DOUBLE
+);
+INSERT INTO tmp_candles
+SELECT dt, open, close FROM market.candles
+WHERE dt >= DATE '2026-01-01';
+
+INSERT INTO tmp_candles VALUES (DATE '2026-01-02', 100.0, 101.0)
+ON CONFLICT (dt) DO UPDATE SET close = excluded.close;
+
+UPDATE tmp_candles SET close = close + 1 WHERE dt = DATE '2026-01-02';
+DELETE FROM tmp_candles WHERE close < 0;
+```
+
+Это обычный DuckDB: `RETURNING`, `ON CONFLICT`, касты и другой native-синтаксис
+работают. Очереди и `WAIT` здесь нет — запрос выполняется синхронно.
+TEMP-таблицы живут в DuckDB-файле сессии и исчезают при disconnect.
+
+**Permanent-таблица — очередь MDTPDB:**
+
+```sql
+CREATE TABLE market.candles (
+    dt DATE, open DOUBLE, close DOUBLE
+);
+
+INSERT INTO market.candles VALUES (DATE '2026-01-02', 100.0, 101.0);
+UPDATE market.candles SET close = 102.0 WHERE dt = DATE '2026-01-02' WAIT 30;
+DELETE FROM market.candles WHERE close < 0 WAIT 30;
+```
+
+Permanent DML возвращает `queued`; запись делается позже в родительском
+процессе. Если следующему запросу нужны эти данные — используйте `WAIT` или
+опрашивайте `mdp.dml_queue` (только superuser).
+
+**Разрешение имён:** если target существует в каталоге, MDTPDB считает его
+permanent DML. Не называйте TEMP-таблицу так же, как таблицу каталога.
+
 ### Permanent `INSERT` / `UPDATE` / `DELETE`
 
 Постоянный DML ставится в очередь и выполняется одним writer’ом родительского

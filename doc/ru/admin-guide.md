@@ -127,8 +127,10 @@ SELECT * FROM mdp.default_privileges;
 SELECT * FROM mdp.dml_queue;
 ```
 
-`mdp.dml_queue` (только superuser) показывает очередь/выполнение завершённых
-permanent DML, `operation_id`, число строк и ошибки. Принятые задачи
+`mdp.dml_queue` (только superuser) показывает только **permanent** DML:
+`operation_id`, число строк и ошибки. DML по TEMP-таблицам — native DuckDB,
+выполняется синхронно и в эту очередь/`dml.wal` не попадает. Принятые
+permanent-задачи
 сохраняются в `data/dml.wal` до ответа `queued`; pending-задачи
 восстанавливаются при старте. Лимит dispatcher’а — `MDTPDB_DML_QUEUE_SIZE`
 (по умолчанию 100); при переполнении новые задачи ждут. `WAIT` ждёт очередь
