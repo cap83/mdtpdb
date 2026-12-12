@@ -17,6 +17,8 @@ import re
 import socket
 import threading
 import time
+from datetime import date, datetime, time as datetime_time, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -584,6 +586,47 @@ def _transaction_tag(sql: str) -> str:
 _SQLSTATE_PREFIX = re.compile(r"^([0-9A-Z]{5}):\s*(.*)$", re.DOTALL)
 
 
+def _sql_literal(value) -> str:
+    """Render one bound value as a safely quoted SQL literal."""
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, (int, float, Decimal)):
+        return str(value)
+    if isinstance(value, (datetime, date, datetime_time)):
+        return "'" + value.isoformat(sep=" ") + "'"
+    if isinstance(value, timedelta):
+        return "'" + str(value) + "'"
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return "X'" + bytes(value).hex() + "'"
+    text = str(value).replace("'", "''")
+    return "'" + text + "'"
+
+
+def _bind_sql_params(sql: str, args) -> str:
+    """Inline ``$n`` bind parameters for the async DML queue.
+
+    PostgreSQL clients (including DBeaver/pgJDBC) often send
+    ``INSERT ... VALUES ($1, $2)`` while the queue stores a standalone SQL
+    statement for later execution.  The normal session path keeps bound
+    parameters native; only permanent DML is materialized here.
+    """
+    if not args:
+        return sql
+    values = list(args)
+
+    def replace(match: re.Match) -> str:
+        index = int(match.group(1)) - 1
+        if index < 0 or index >= len(values):
+            raise RewriteError(
+                f"missing bind parameter ${index + 1}", "08P01"
+            )
+        return _sql_literal(values[index])
+
+    return re.sub(r"\$(\d+)", replace, sql)
+
+
 def _first_line(exc: Exception) -> str:
     text = str(exc).strip()
 
@@ -917,7 +960,10 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             return
 
         try:
-            dml_job = self.server.submit_dml(sql, self.user, self.database)
+            dml_sql = _bind_sql_params(sql, kwargs.get("query_args"))
+            dml_job = self.server.submit_dml(
+                dml_sql, self.user, self.database
+            )
         except RewriteError as exc:
             self.server.record_error()
             callback(("ERROR", exc.code, str(exc)), is_error=True)
@@ -1115,6 +1161,13 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             dml_spec = parse_dml(
                 text, self.server.metadata, self.user, self.database
             )
+            if dml_spec is None and re.search(r"\$\d+", text):
+                dml_spec = parse_dml(
+                    re.sub(r"\$\d+", "NULL", text),
+                    self.server.metadata,
+                    self.user,
+                    self.database,
+                )
         except RewriteError as exc:
             self.server.record_error()
             callback(("ERROR", exc.code, str(exc)), is_error=True)

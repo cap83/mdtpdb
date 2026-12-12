@@ -214,6 +214,24 @@ def test_update_permission_is_required(live_server):
         assert result[0] == "succeeded"
 
 
+def test_parameterized_insert_is_bound_before_queue(live_server):
+    admin = live_server.connect_admin()
+    db = _db(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        conn.execute("CREATE TABLE public.calendar (dt text, v bigint)")
+        result = conn.execute(
+            "INSERT INTO public.calendar (dt, v) VALUES (%s, %s)",
+            ("2023-12-31 +03", 96),
+            prepare=True,
+        ).fetchone()
+        assert result[0] == "queued"
+        assert conn.execute(
+            "SELECT dt, v FROM public.calendar"
+        ).fetchall() == [("2023-12-31 +03", 96)]
+
+
 def test_dbeaver_create_table_and_non_superuser_dml(live_server):
     admin = live_server.connect_admin()
     db = _db(admin)

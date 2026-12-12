@@ -82,6 +82,7 @@ DELETE FROM sales.orders WHERE id = 1 WAIT 30;
 лишнего queue-hop. Постоянный DML:
 
 - поддерживает только базовые `INSERT VALUES/SELECT`, `UPDATE`, `DELETE`;
+- связывает `$n`-параметры permanent DML до постановки в очередь (импорт DBeaver/JDBC);
 - подряд идущие `INSERT` к одной таблице пишутся одним parquet-файлом;
   batch останавливается на non-INSERT или другой таблице;
 - `RETURNING` и `ON CONFLICT` возвращают `0A000`;

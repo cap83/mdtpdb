@@ -84,6 +84,7 @@ bulk-loading path. For large loads use Arrow Flight (`do_put`): it streams data
 without a queue hop. Permanent DML:
 
 - supports only basic `INSERT VALUES/SELECT`, `UPDATE` and `DELETE`;
+- binds `$n` parameters for permanent DML before queueing (DBeaver/JDBC imports);
 - batches consecutive `INSERT` jobs for one table into one parquet file;
   batching stops at a non-INSERT or a different target table;
 - rejects `RETURNING` and `ON CONFLICT` with `0A000`;

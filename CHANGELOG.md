@@ -23,6 +23,8 @@ Notable changes in each released version. The same notes are published on the
   Completed batches are committed and unfinished work is left for the next run.
 - Basic `CREATE TABLE name (columns)` without `AS SELECT` creates an empty
   managed table and parquet file, enabling DBeaver-style create-then-write.
+- Permanent DML binds `$n` parameters before enqueueing, fixing DBeaver/JDBC
+  import batches such as `INSERT ... VALUES ($1, $2)`.
 - `mdp.dml_queue` system view for queued/running/completed jobs and errors.
 - `UPDATE` privilege for permanent-table updates.
 
