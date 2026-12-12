@@ -594,8 +594,10 @@ def _sql_literal(value) -> str:
         return "TRUE" if value else "FALSE"
     if isinstance(value, (int, float, Decimal)):
         return str(value)
-    if isinstance(value, (datetime, date, datetime_time)):
+    if isinstance(value, datetime):
         return "'" + value.isoformat(sep=" ") + "'"
+    if isinstance(value, (date, datetime_time)):
+        return "'" + value.isoformat() + "'"
     if isinstance(value, timedelta):
         return "'" + str(value) + "'"
     if isinstance(value, (bytes, bytearray, memoryview)):
