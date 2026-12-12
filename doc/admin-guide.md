@@ -143,6 +143,50 @@ The password is hashed with PBKDF2 and SQL logs are redacted. The Flight action
 `create_user` and `examples/create_user.py` provide the same operation for
 automation. A new user has no grants by default.
 
+### If the only superuser forgot the password
+
+`MDTPDB_USER`/`MDTPDB_PASSWORD` are initialization-only and will not reset an
+existing account.
+
+If another superuser can still log in, use that account:
+
+```sql
+ALTER USER admin WITH PASSWORD 'new-strong-password';
+```
+
+If the forgotten account is the only superuser, stop MDTPDB and reset the
+catalog offline. The server must be stopped: DuckDB does not allow a second
+writer.
+
+```bash
+# 1. Stop the server/container.
+docker stop mdtpdb
+
+# 2. Back up the catalog first.
+docker run --rm -v mdtpdb-data:/data alpine \
+  cp /data/system.db /data/system.db.bak
+
+# 3. Reset the password from the same image; it prompts, so the password is
+#    not written to shell history.
+docker run --rm -it -v mdtpdb-data:/app/data \
+  cap83/mdtpdb:latest \
+  python tools/reset_password.py --catalog /app/data/system.db --user admin
+
+# 4. Start the server again.
+docker start mdtpdb
+```
+
+For a source checkout, replace the container command with:
+
+```bash
+python tools/reset_password.py --catalog data/system.db --user admin
+```
+
+The script asks for the password twice, requires at least 8 characters, updates
+only `catalog_user.password_hash`, clears the first-login flag, and never prints
+the password. It does not change grants or ownership. Replace `mdtpdb-data`
+with the actual volume name if it differs.
+
 Create the first database:
 
 ```sql

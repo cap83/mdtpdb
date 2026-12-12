@@ -18,10 +18,19 @@ Notable changes in each released version. The same notes are published on the
 - Bootstrap `main`/`public` are owned by the bootstrap administrator.
 - A role that still owns objects cannot be dropped; reassign them first.
 
+### Added (password recovery)
+
+- `tools/reset_password.py` for offline recovery when the only superuser has
+  forgotten the password; the server must be stopped. It prompts for the new
+  password and updates only `catalog_user.password_hash`.
+- Administrator-guide recovery instructions for both cases: another superuser
+  exists, or the forgotten account is the only superuser.
+
 ### Tests
 
 - Ownership regressions for owner grants, role ownership, ALTER OWNER,
   REASSIGN OWNED, bootstrap ownership, catalog owner fields and owner DROP.
+- Offline password-reset tool tests.
 
 ## [0.2.8] — 2026-12-12
 

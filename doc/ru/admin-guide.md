@@ -59,6 +59,50 @@ ALTER USER alice WITH PASSWORD 'reset-password';  -- superuser
 `28000`. Пароль хранится как PBKDF2-хеш, в логах маскируется. У нового
 пользователя нет прав по умолчанию.
 
+### Если единственный суперпользователь забыл пароль
+
+`MDTPDB_USER`/`MDTPDB_PASSWORD` действуют только при инициализации и не
+сбрасывают пароль существующего аккаунта.
+
+Если другой суперпользователь ещё может войти, используйте его:
+
+```sql
+ALTER USER admin WITH PASSWORD 'new-strong-password';
+```
+
+Если забыт единственный суперпользователь, остановите MDTPDB и сбросьте
+пароль offline. Сервер должен быть остановлен: DuckDB не разрешает второго
+писателя.
+
+```bash
+# 1. Остановите сервер/контейнер.
+docker stop mdtpdb
+
+# 2. Сначала сделайте резервную копию каталога.
+docker run --rm -v mdtpdb-data:/data alpine \
+  cp /data/system.db /data/system.db.bak
+
+# 3. Сбросьте пароль из того же образа; пароль запрашивается интерактивно
+#    и не попадает в history.
+docker run --rm -it -v mdtpdb-data:/app/data \
+  cap83/mdtpdb:latest \
+  python tools/reset_password.py --catalog /app/data/system.db --user admin
+
+# 4. Запустите сервер снова.
+docker start mdtpdb
+```
+
+Для запуска из исходников:
+
+```bash
+python tools/reset_password.py --catalog data/system.db --user admin
+```
+
+Скрипт спрашивает пароль дважды, требует минимум 8 символов, меняет только
+`catalog_user.password_hash`, снимает флаг первого входа и не печатает пароль.
+Права и владение объектами не меняются. Если имя volume другое, замените
+`mdtpdb-data`.
+
 Создайте базу:
 
 ```sql
