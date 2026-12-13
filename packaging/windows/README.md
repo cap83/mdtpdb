@@ -3,7 +3,7 @@
 MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend.
 
 Published installers are attached to the GitHub release:
-<https://github.com/cap83/mdtpdb/releases/tag/v0.3.0>.
+<https://github.com/cap83/mdtpdb/releases/tag/v0.3.1>.
 
 Three artifacts are produced:
 

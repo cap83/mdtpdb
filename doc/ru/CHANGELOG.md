@@ -3,6 +3,13 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
+## [0.3.1] — 2026-12-13
+
+Production-ориентированные defaults DML: очередь 10000, batch 64 job, окно
+250 мс. Добавлены YAML-блок `dml:`, откладывание compaction при pending DML,
+быстрый `TRUNCATE TABLE` и `DETACH TABLE ... TO`. Документация требует
+батчевые INSERT для DML и указывает Arrow Flight как штатный bulk-путь.
+
 ## [0.3.0] — 2026-12-12
 
 Асинхронный permanent DML: очередь, WAL, `WAIT`, батчинг INSERT, per-file

@@ -3,7 +3,10 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## [Unreleased]
+## [0.3.1] — 2026-12-13
+
+**Headline:** production-oriented DML defaults, batched-loading guidance,
+compaction deferral, fast TRUNCATE and metadata DETACH.
 
 ### Added
 
@@ -20,6 +23,14 @@ Notable changes in each released version. The same notes are published on the
   and move the whole table folder; target must be outside every database.
 - `mdp.compaction_status` exposes `defer_if_dml_pending`, `deferred_runs` and
   `last_defer_reason`.
+
+### Changed
+
+- DML defaults: `queue_size=10000`, `insert_batch_jobs=64`,
+  `insert_batch_wait_ms=250`.
+- Documentation requires batched INSERTs for DML loading and names Arrow Flight
+  as the normal bulk-loading path.
+- Windows installers for 0.3.1 (unsigned).
 
 ## [0.3.0] — 2026-12-12
 

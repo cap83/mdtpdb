@@ -1,7 +1,7 @@
 # Project Roadmap
 
 **Project name:** TBD — to be chosen  
-**Status:** active, updated 2026-12-12 after `0.3.0`
+**Status:** active, updated 2026-12-13 after `0.3.1`
 **Goal:** a production-usable, single-node analytical database with a PostgreSQL
 frontend, parquet storage and DuckDB execution.
 
@@ -68,6 +68,34 @@ boundary.
 | Public-name decision and broad rename | 0.6 | Name remains TBD; avoid a half-rename |
 | Windows installer signing, SBOM and automated upgrade | 0.6 | Release engineering is still incomplete |
 | DML throughput/latency program | 0.5 | See the dedicated 0.5 DML performance section |
+
+## Release 0.3.1 — shipped (2026-12-13)
+
+**Theme:** make DML operationally sane and add the missing maintenance
+primitives.
+
+### Delivered in 0.3.1
+
+- `dml:` YAML block with `queue_size`, `insert_batch_jobs` and
+  `insert_batch_wait_ms`; environment variables still override it.
+- Production-oriented defaults: queue 10000, batch 64 jobs, coalescing window
+  250 ms.
+- Background compaction defers while permanent DML is queued/running
+  (`compaction.defer_if_dml_pending`); status `deferred` is exposed.
+- Fast `TRUNCATE TABLE` for managed tables: one empty parquet and manifest swap,
+  no row scan.
+- Superuser `DETACH TABLE <name> TO '<path>'`: unregister the table and move its
+  folder outside every database location.
+- Documentation: DML loading requires batched INSERTs; Arrow Flight is the
+  normal bulk path; tested-client matrix clarified.
+- Windows portable bundle/installers and Docker image for 0.3.1.
+
+### Carried forward from 0.3.1
+
+The 0.4/0.5/0.6 items from the 0.3 release record remain unchanged: shared
+write coordinator and leases, CAS retry/exactly-once cleanup, full backup,
+public name, and release engineering are still future work. DML performance
+stays committed to 0.5.
 
 ## Baseline after 0.3.0
 

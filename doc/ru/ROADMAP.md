@@ -1,7 +1,7 @@
 # Roadmap проекта
 
 **Имя проекта:** TBD — нужно придумать  
-**Статус:** активный, обновлён 2026-12-12 после `0.3.0`
+**Статус:** активный, обновлён 2026-12-13 после `0.3.1`
 **Цель:** production-usable аналитическая СУБД для одного узла с PostgreSQL
 frontend, parquet-хранилищем и выполнением в DuckDB.
 
@@ -66,6 +66,34 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
 | Решение по публичному имени и массовый rename | 0.6 | Имя всё ещё TBD; избегаем half-rename |
 | Подпись Windows-инсталляторов, SBOM и upgrade-тест | 0.6 | Release engineering неполный |
 | Программа производительности DML | 0.5 | См. отдельный раздел 0.5 |
+
+## Релиз 0.3.1 — выпущен (2026-12-13)
+
+**Тема:** сделать DML эксплуатационно разумным и добавить недостающие
+ maintenance-команды.
+
+### Что сделано в 0.3.1
+
+- Блок `dml:` в YAML: `queue_size`, `insert_batch_jobs`,
+  `insert_batch_wait_ms`; env-переменные по-прежнему переопределяют.
+- Production-ориентированные defaults: очередь 10000, batch 64 job, окно
+  250 мс.
+- Background compaction откладывается, пока permanent DML в очереди/работе
+  (`compaction.defer_if_dml_pending`); статус `deferred` виден.
+- Быстрый `TRUNCATE TABLE` для managed-таблиц: один пустой parquet и swap
+  manifest, без scan строк.
+- Superuser `DETACH TABLE <name> TO '<path>'`: удаление записи каталога и
+  перенос папки вне всех баз.
+- Документация: DML-загрузка требует батчевых INSERT; штатный bulk-путь —
+  Arrow Flight; матрица тестируемых клиентов уточнена.
+- Windows portable/installers и Docker-образ 0.3.1.
+
+### Перенесено из 0.3.1
+
+Пункты 0.4/0.5/0.6 из записи 0.3 остаются в силе: общий write coordinator и
+leases, CAS retry/exactly-once cleanup, полный backup, публичное имя и
+release engineering — будущая работа. Производительность DML остаётся
+обязательством 0.5.
 
 ## База после 0.3.0
 
