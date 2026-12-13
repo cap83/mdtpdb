@@ -53,9 +53,9 @@ cd C:\code\mdtpdb
 | `pg_port` | `5432` | порт PostgreSQL |
 | `flight_port` | `8815` | порт Arrow Flight |
 | `compaction.*` | см. раздел 9 | фоновая компактизация |
-| `dml.queue_size` | `100` | максимум pending-задач permanent DML |
-| `dml.insert_batch_jobs` | `32` | максимум подряд идущих INSERT в одном parquet-файле |
-| `dml.insert_batch_wait_ms` | `10` | окно объединения последовательных INSERT |
+| `dml.queue_size` | `10000` | максимум pending-задач permanent DML |
+| `dml.insert_batch_jobs` | `64` | максимум подряд идущих INSERT в одном parquet-файле |
+| `dml.insert_batch_wait_ms` | `250` | окно объединения последовательных INSERT |
 | `sessions.max_sessions` | `8` | одновременных сессий |
 | `sessions.memory_fraction` | `0.8` | доля памяти сервера для сессий |
 | `sessions.resource_shares` | `5` | на сколько долей делятся ресурсы |
@@ -73,9 +73,9 @@ cd C:\code\mdtpdb
 | `MDTPDB_USER` / `MDTPDB_PASSWORD` | создать bootstrap-суперпользователя при первом старте; существующий пароль не сбрасывается |
 | `MDTPDB_DB_NAME` / `MDTPDB_DB_PATH` | создать базу с заданным именем и путём |
 | `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` | `0` по умолчанию; `1` — обязательная смена при первом входе |
-| `MDTPDB_DML_QUEUE_SIZE` | максимум pending-задач permanent DML (по умолчанию `100`) |
-| `MDTPDB_DML_INSERT_BATCH_JOBS` | максимум подряд идущих INSERT в одном файле (по умолчанию `32`) |
-| `MDTPDB_DML_INSERT_BATCH_WAIT_MS` | короткое окно объединения последовательных INSERT (по умолчанию `10`) |
+| `MDTPDB_DML_QUEUE_SIZE` | максимум pending-задач permanent DML (по умолчанию `10000`) |
+| `MDTPDB_DML_INSERT_BATCH_JOBS` | максимум подряд идущих INSERT в одном файле (по умолчанию `64`) |
+| `MDTPDB_DML_INSERT_BATCH_WAIT_MS` | короткое окно объединения последовательных INSERT (по умолчанию `250`) |
 | `MDTPDB_TIMESTAMP_NS_AS_TEXT` | `1` (text, точные ns) или `0` (lossy timestamp) |
 | `MDTPDB_JSON_OID` | `1` — JSON OID 114; `0` — text OID 25 |
 
@@ -354,6 +354,11 @@ permanent DML. Не называйте TEMP-таблицу так же, как �
 
 ### Permanent `INSERT` / `UPDATE` / `DELETE`
 
+> **DML для загрузки — только с батчевыми INSERT.** Объединяйте сотни–тысячи
+> строк в один `INSERT ... VALUES (...), (...)` или `INSERT ... SELECT`.
+> Построчный INSERT — только совместимость: он создаёт много мелких parquet
+> и работает медленно. Штатный bulk-путь — Arrow Flight `do_put`.
+
 Постоянный DML ставится в очередь и выполняется одним writer’ом родительского
 процесса. Это совместимость с инструментами (DBeaver, загрузчики с одиночными
 строками); для больших загрузок используйте Arrow Flight `do_put`. Клиент
@@ -373,10 +378,10 @@ DELETE FROM public.events WHERE id = 1 WAIT 30;
 Подряд идущие `INSERT` к одной таблице пишутся одним parquet-файлом. Очередь
 пишет принятые задачи в `data/dml.wal` с fsync до ответа `queued`;
 pending-задачи восстанавливаются после падения. Dispatcher ограничен
-`dml.queue_size` / `MDTPDB_DML_QUEUE_SIZE` (по умолчанию 100), а batch INSERT —
-`dml.insert_batch_jobs` / `MDTPDB_DML_INSERT_BATCH_JOBS` (по умолчанию 32) и
+`dml.queue_size` / `MDTPDB_DML_QUEUE_SIZE` (по умолчанию 10000), а batch INSERT —
+`dml.insert_batch_jobs` / `MDTPDB_DML_INSERT_BATCH_JOBS` (по умолчанию 64) и
 коротким окном `dml.insert_batch_wait_ms` /
-`MDTPDB_DML_INSERT_BATCH_WAIT_MS` (по умолчанию 10 мс); при переполнении
+`MDTPDB_DML_INSERT_BATCH_WAIT_MS` (по умолчанию 250 мс); при переполнении
 отправители ждут. `WAIT` ждёт очередь до своей задачи, а не последующие.
 Изоляции и отката по-прежнему нет.
 
@@ -625,8 +630,9 @@ print(flight.health())
 каталога, таблица типов (DuckDB → PostgreSQL → Arrow/parquet) и все функции
 DuckDB 1.5.4 с ограничениями ([документация функций DuckDB 1.5](https://duckdb.org/docs/1.5/sql/functions/overview)).
 
-Коротко: доступны типы и функции DuckDB, но постоянные таблицы только
-читаются, файловые функции заблокированы. С пропатченным riffq
+Коротко: доступны типы и функции DuckDB; постоянные таблицы принимают очередь
+DML, но массовую загрузку лучше делать через Arrow Flight. Файловые функции
+заблокированы. С пропатченным riffq
 `TIME`/`INTERVAL` возвращаются как нормальные PostgreSQL-типы; `TIMETZ`
 использует PostgreSQL `timetz` и сохраняет offset для выражений, view и managed CTAS-таблиц.
 Старые parquet-таблицы до roundtrip-фикса могут содержать UTC; конвертация может замедлять запросы,

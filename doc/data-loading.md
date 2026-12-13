@@ -11,6 +11,12 @@ Both paths are available alongside normal SQL. Flight is the right choice when
 MDTPDB should own the table and its file lifecycle; a folder is the right choice
 when parquet is already produced by another system.
 
+> [!IMPORTANT]
+> **DML is not the normal bulk-loading path.** For permanent tables, use Arrow
+> Flight `do_put`. If you must load through DML, always use batched INSERTs
+> (hundreds to thousands of rows per statement). Row-by-row INSERT is only a
+> compatibility path and produces many small parquet files.
+
 ---
 
 ## 1. Before loading

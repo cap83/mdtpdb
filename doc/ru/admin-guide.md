@@ -132,9 +132,11 @@ SELECT * FROM mdp.dml_queue;
 выполняется синхронно и в эту очередь/`dml.wal` не попадает. Принятые
 permanent-задачи
 сохраняются в `data/dml.wal` до ответа `queued`; pending-задачи
-восстанавливаются при старте. Лимит dispatcher’а — `MDTPDB_DML_QUEUE_SIZE`
-(по умолчанию 100); при переполнении новые задачи ждут. `WAIT` ждёт очередь
-до своей задачи; контракт асинхронного DML описан в SQL reference.
+восстанавливаются при старте. Лимит dispatcher’а — `dml.queue_size` /
+`MDTPDB_DML_QUEUE_SIZE` (по умолчанию 10000); при переполнении новые задачи
+ждут. INSERT-коалесинг по умолчанию — 64 job и окно 250 мс. `WAIT` ждёт очередь
+до своей задачи; контракт асинхронного DML описан в SQL reference. Для
+загрузки через DML используйте батчевые INSERT; штатный bulk-путь — Flight.
 
 Значения прав: `SELECT`, `INSERT`, `UPDATE`, `CREATE`, `DELETE`, `CONNECT`,
 `ALL`.
@@ -382,9 +384,9 @@ compaction:
   defer_if_dml_pending: true
 
 dml:
-  queue_size: 100
-  insert_batch_jobs: 32
-  insert_batch_wait_ms: 10
+  queue_size: 10000
+  insert_batch_jobs: 64
+  insert_batch_wait_ms: 250
 ```
 
 Ручной запуск (superuser, Flight):

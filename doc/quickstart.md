@@ -111,8 +111,9 @@ SELECT * FROM demo_archive ORDER BY id;
 ```
 
 The new table is registered in the catalog and is visible to other connections
-to the same database. Permanent tables are read-only; new data arrives through
-Arrow Flight `do_put`, or by replacing the table:
+to the same database. New bulk data arrives through Arrow Flight `do_put`.
+Permanent DML is also available, but **use batched INSERTs** (hundreds to
+thousands of rows per statement), not row-by-row loading:
 
 ```sql
 CREATE OR REPLACE TABLE demo_archive AS
@@ -129,8 +130,9 @@ DROP TABLE demo;
 ## Notes
 
 - `CREATE TEMP TABLE` is session-local and survives an idle session suspension.
-- `INSERT`/`UPDATE`/`DELETE` work on temporary tables only; catalog tables are
-  read-only.
+- `INSERT`/`UPDATE`/`DELETE` work on temporary tables and on managed catalog
+  tables through the DML queue. Bulk loading must use Arrow Flight; if DML is
+  used, send batched INSERTs.
 - A table created with `CREATE TABLE ... AS SELECT` is a normal catalog table;
   `CREATE TABLE` without `AS SELECT` is not supported.
 - Data loading with a Python client is shown in

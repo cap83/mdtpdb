@@ -140,6 +140,12 @@ SELECT * FROM mdp.dml_queue;  -- только superuser
 
 ### Permanent DML: контракт очереди
 
+> **Правило загрузки.** Для сколько-нибудь серьёзной загрузки через permanent
+> DML **всегда объединяйте строки в один `INSERT`** (сотни–тысячи строк в
+> statement). Построчный INSERT — только совместимость с инструментами: он
+> создаёт много мелких parquet и работает медленно. Штатный bulk-путь —
+> Arrow Flight `do_put`, а не DML.
+
 `INSERT`/`UPDATE`/`DELETE` по постоянным таблицам проверяются, пишутся в
 durable WAL, затем принимаются в ограниченную очередь родительского процесса и
 выполняются одним writer’ом в порядке FIFO. Подряд идущие `INSERT` к одной
@@ -175,8 +181,9 @@ DELETE FROM sales.orders WHERE id = 1 WAIT 30;
 
 - поддерживает только базовые `INSERT VALUES/SELECT`, `UPDATE`, `DELETE`;
 - связывает `$n`-параметры permanent DML до постановки в очередь (импорт DBeaver/JDBC);
-- подряд идущие `INSERT` к одной таблице пишутся одним parquet-файлом;
-  batch останавливается на non-INSERT или другой таблице;
+- подряд идущие `INSERT` к одной таблице пишутся одним parquet-файлом
+  (`dml.insert_batch_jobs`, по умолчанию 64; `dml.insert_batch_wait_ms`,
+  по умолчанию 250 мс); batch останавливается на non-INSERT или другой таблице;
 - `RETURNING` и `ON CONFLICT` возвращают `0A000`;
 - требует `INSERT`, `UPDATE` или `DELETE` на таблице;
 - работает только с managed-таблицами с manifest; external/S3 — read-only;
@@ -187,7 +194,8 @@ DELETE FROM sales.orders WHERE id = 1 WAIT 30;
   parquet-файлы, где есть совпадения, затем один раз меняют manifest; старые
   файлы остаются для читателей и compaction;
 - `WAIT` ждёт очередь до своей задачи, а не все последующие задачи;
-- in-memory dispatcher ограничен `MDTPDB_DML_QUEUE_SIZE` (по умолчанию 100);
+- in-memory dispatcher ограничен `dml.queue_size` /
+  `MDTPDB_DML_QUEUE_SIZE` (по умолчанию 10000);
   при переполнении новые задачи ждут, а не теряются;
 - replay WAL — at-least-once в узком окне после обновления manifest; имена
   файлов INSERT/UPDATE/DELETE содержат `operation_id`, чтобы не создавать

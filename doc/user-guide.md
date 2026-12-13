@@ -53,9 +53,9 @@ Default file: `config/server.yaml` (override with `--config <file>` or the
 | `pg_port` | `5432` | PostgreSQL port |
 | `flight_port` | `8815` | Arrow Flight port |
 | `compaction.*` | see section 9 | background compaction |
-| `dml.queue_size` | `100` | maximum pending permanent DML jobs |
-| `dml.insert_batch_jobs` | `32` | maximum consecutive INSERTs coalesced into one parquet file |
-| `dml.insert_batch_wait_ms` | `10` | coalescing window for sequential INSERTs |
+| `dml.queue_size` | `10000` | maximum pending permanent DML jobs |
+| `dml.insert_batch_jobs` | `64` | maximum consecutive INSERTs coalesced into one parquet file |
+| `dml.insert_batch_wait_ms` | `250` | coalescing window for sequential INSERTs |
 | `sessions.max_sessions` | `8` | concurrent sessions |
 | `sessions.memory_fraction` | `0.8` | share of server RAM for sessions |
 | `sessions.resource_shares` | `5` | how many shares resources are split into |
@@ -73,9 +73,9 @@ the `dml` YAML block):
 | `MDTPDB_USER` / `MDTPDB_PASSWORD` | create the bootstrap superuser on first start; existing password is not reset |
 | `MDTPDB_DB_NAME` / `MDTPDB_DB_PATH` | create a database with this name/path |
 | `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` | `0` by default; `1` forces first-login change |
-| `MDTPDB_DML_QUEUE_SIZE` | maximum pending permanent DML jobs (default `100`) |
-| `MDTPDB_DML_INSERT_BATCH_JOBS` | maximum consecutive INSERTs coalesced into one file (default `32`) |
-| `MDTPDB_DML_INSERT_BATCH_WAIT_MS` | short coalescing window for sequential INSERTs (default `10`) |
+| `MDTPDB_DML_QUEUE_SIZE` | maximum pending permanent DML jobs (default `10000`) |
+| `MDTPDB_DML_INSERT_BATCH_JOBS` | maximum consecutive INSERTs coalesced into one file (default `64`) |
+| `MDTPDB_DML_INSERT_BATCH_WAIT_MS` | short coalescing window for sequential INSERTs (default `250`) |
 
 Authentication: while the catalog has no users, everyone can connect (a warning
 is logged). Once a user exists, a password is required on both the PostgreSQL
@@ -359,6 +359,11 @@ avoid ambiguity.
 
 ### Permanent `INSERT` / `UPDATE` / `DELETE`
 
+> **Use DML for loading only with batched INSERTs.** Put hundreds to thousands
+> of rows into one `INSERT ... VALUES (...), (...)` or `INSERT ... SELECT`.
+> Row-by-row INSERT is compatibility only: it creates many small parquet files
+> and is slow. The normal bulk-loading path is Arrow Flight `do_put`.
+
 Permanent DML is queued and executed by one parent-side writer. It exists for
 tool compatibility (DBeaver, loaders that send single-row statements); for
 large loads use Arrow Flight `do_put` instead. The client gets `queued` and an
@@ -377,10 +382,10 @@ affected parquet files in `.dml-staging/<operation_id>/` and swap the manifest
 once; they are still queue operations, not transactions. Consecutive INSERT jobs for one table are written into one parquet file. The
 queue writes accepted jobs to `data/dml.wal` with fsync before returning
 `queued`; pending jobs are replayed after a crash. The dispatcher is bounded by
-`dml.queue_size` or `MDTPDB_DML_QUEUE_SIZE` (default 100), and the INSERT
+`dml.queue_size` or `MDTPDB_DML_QUEUE_SIZE` (default 10000), and the INSERT
 coalescer by `dml.insert_batch_jobs` / `MDTPDB_DML_INSERT_BATCH_JOBS` (default
-32), with a short `dml.insert_batch_wait_ms` /
-`MDTPDB_DML_INSERT_BATCH_WAIT_MS` coalescing window (default 10 ms); when full,
+64), with a short `dml.insert_batch_wait_ms` /
+`MDTPDB_DML_INSERT_BATCH_WAIT_MS` coalescing window (default 250 ms); when full,
 submitters wait. `WAIT` waits
 for this job's queue turn, not for later jobs. There is still no transaction
 isolation or rollback.
@@ -676,8 +681,8 @@ commands, the type table (DuckDB → PostgreSQL → Arrow/parquet), and every
 DuckDB 1.5.4 function with its restrictions
 ([DuckDB 1.5 function documentation](https://duckdb.org/docs/1.5/sql/functions/overview)).
 
-In short: DuckDB types and functions are available, but permanent tables are
-read-only, file functions are blocked. With the patched riffq wheel,
+In short: DuckDB types and functions are available; permanent tables accept
+queued DML, but bulk loading should use Arrow Flight. File functions are blocked. With the patched riffq wheel,
 `TIME`/`INTERVAL` are returned as proper PostgreSQL types; `TIMETZ` uses
 PostgreSQL `timetz` and keeps the offset for expressions, views, and managed
 CTAS tables. Older parquet tables written before the roundtrip fix may still

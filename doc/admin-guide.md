@@ -108,9 +108,9 @@ compaction:
   defer_if_dml_pending: true
 
 dml:
-  queue_size: 100
-  insert_batch_jobs: 32
-  insert_batch_wait_ms: 10
+  queue_size: 10000
+  insert_batch_jobs: 64
+  insert_batch_wait_ms: 250
 
 metrics:
   enabled: true
@@ -273,8 +273,9 @@ SELECT * FROM mdp.dml_queue;
 runs synchronously and never appears in this queue or in `dml.wal`. Accepted
 permanent jobs are persisted to
 `data/dml.wal` before the `queued` response; pending jobs are replayed at
-startup. The dispatcher limit is `MDTPDB_DML_QUEUE_SIZE` (default 100); when it
-is full, new submissions wait. `WAIT` waits for the job's queue turn; see the
+startup. The dispatcher limit is `dml.queue_size` /
+`MDTPDB_DML_QUEUE_SIZE` (default 10000); when it is full, new submissions wait.
+`WAIT` waits for the job's queue turn; see the
 SQL reference for the asynchronous DML contract.
 
 ### Ownership

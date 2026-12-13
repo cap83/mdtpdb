@@ -31,9 +31,9 @@ compaction:
 #   MDTPDB_DML_INSERT_BATCH_JOBS
 #   MDTPDB_DML_INSERT_BATCH_WAIT_MS
 dml:
-  queue_size: 100          # pending permanent DML jobs
-  insert_batch_jobs: 32   # max consecutive INSERTs in one parquet file
-  insert_batch_wait_ms: 10 # coalescing window for sequential INSERTs
+  queue_size: 10000        # pending permanent DML jobs
+  insert_batch_jobs: 64    # max consecutive INSERTs in one parquet file
+  insert_batch_wait_ms: 250 # coalescing window for sequential INSERTs
 
 # User sessions and their resources.
 # A session is created on the first query of a connection.

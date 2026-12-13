@@ -143,6 +143,12 @@ Use `WAIT` or poll `mdp.dml_queue`.
 
 ### Permanent DML: queue contract
 
+> **Loading rule.** For any meaningful data load through permanent DML,
+> **always batch rows into one `INSERT`** (hundreds to thousands of rows per
+> statement). Row-by-row INSERT is supported for tool compatibility only; it
+> creates many small parquet files and is slow. The normal bulk-loading path is
+> Arrow Flight `do_put`, not DML.
+
 Permanent `INSERT`/`UPDATE`/`DELETE` are validated, written to a durable WAL,
 then accepted into a bounded parent-side queue and executed by one writer in
 FIFO order. Consecutive `INSERT` jobs for the same table are coalesced into one
@@ -177,8 +183,9 @@ without a queue hop. Permanent DML:
 
 - supports only basic `INSERT VALUES/SELECT`, `UPDATE` and `DELETE`;
 - binds `$n` parameters for permanent DML before queueing (DBeaver/JDBC imports);
-- batches consecutive `INSERT` jobs for one table into one parquet file;
-  batching stops at a non-INSERT or a different target table;
+- batches consecutive `INSERT` jobs for one table into one parquet file
+  (`dml.insert_batch_jobs`, default 64; `dml.insert_batch_wait_ms`, default
+  250 ms); batching stops at a non-INSERT or a different target table;
 - rejects `RETURNING` and `ON CONFLICT` with `0A000`;
 - requires `INSERT`, `UPDATE` or `DELETE` on the target table;
 - accepts only managed tables with a file manifest; external/S3 tables are
@@ -190,7 +197,8 @@ without a queue hop. Permanent DML:
   the parquet files that contain matching rows, then swap the manifest once;
   the old files remain for compaction/readers;
 - `WAIT` waits for the job's queue turn, not for unrelated later jobs.
-- the in-memory dispatcher is bounded by `MDTPDB_DML_QUEUE_SIZE` (default 100);
+- the in-memory dispatcher is bounded by `dml.queue_size` /
+  `MDTPDB_DML_QUEUE_SIZE` (default 10000);
   when full, new submissions wait instead of losing the job;
 - WAL replay is at-least-once for the narrow crash window after a manifest
   update; INSERT/UPDATE/DELETE file names include the operation id to avoid

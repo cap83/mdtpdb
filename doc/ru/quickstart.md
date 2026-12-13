@@ -110,8 +110,9 @@ SELECT * FROM demo_archive ORDER BY id;
 ```
 
 Таблица регистрируется в каталоге и видна другим подключениям к той же базе.
-Постоянные таблицы только читаются; новые данные загружаются через Arrow
-Flight `do_put` или заменой таблицы:
+Новые массовые данные загружаются через Arrow Flight `do_put`. Permanent DML
+тоже доступен, но **используйте батчевые INSERT** (сотни–тысячи строк в
+statement), а не построчную загрузку:
 
 ```sql
 CREATE OR REPLACE TABLE demo_archive AS
@@ -128,8 +129,9 @@ DROP TABLE demo;
 ## Замечания
 
 - `CREATE TEMP TABLE` живёт в сессии и переживает приостановку по простою.
-- `INSERT`/`UPDATE`/`DELETE` работают только с временными таблицами; таблицы
-  каталога только читаются.
+- `INSERT`/`UPDATE`/`DELETE` работают с временными таблицами и с managed-таблицами
+  каталога через DML-очередь. Массовую загрузку нужно делать через Arrow Flight;
+  если используется DML — только батчевые INSERT.
 - `CREATE TABLE ... AS SELECT` создаёт обычную таблицу каталога; `CREATE TABLE`
   без `AS SELECT` не поддерживается.
 - Загрузка данных из Python — в [`tools/flight_demo.py`](../../tools/flight_demo.py)

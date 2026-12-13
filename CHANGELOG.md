@@ -9,6 +9,9 @@ Notable changes in each released version. The same notes are published on the
 
 - `dml:` YAML block for `queue_size`, `insert_batch_jobs` and
   `insert_batch_wait_ms`; environment variables still override YAML.
+- DML defaults are now `queue_size=10000`, `insert_batch_jobs=64` and
+  `insert_batch_wait_ms=250`; the docs require batched INSERTs for DML loading
+  and identify Arrow Flight as the normal bulk path.
 - `compaction.defer_if_dml_pending` (default true): background compaction
   yields while permanent DML is queued/running; status `deferred`.
 - `TRUNCATE TABLE` for managed tables: one empty parquet file and manifest swap,
