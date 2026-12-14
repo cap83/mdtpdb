@@ -1,0 +1,47 @@
+--- a/src/api/portal.rs
++++ b/src/api/portal.rs
+@@ -41,6 +41,11 @@
+     Suspended(QueryResponse),
+     Finished,
+ }
++
++/// Hard upper bound for one buffered portal fetch.  `max_rows=0` is
++/// streamed instead of buffered; very large finite requests are chunked to
++/// keep the server memory bounded.
++const MAX_PORTAL_FETCH_ROWS: usize = 1_000_000;
+ 
+ /// Result of fetching rows from a portal in `Suspended` state.
+ #[derive(Debug)]
+@@ -206,6 +211,32 @@
+     pub async fn fetch(&self, max_rows: usize) -> PgWireResult<FetchResult> {
+         let mut state = self.state.lock().await;
+ 
++        // PostgreSQL interprets max_rows=0 as "fetch all".  Collecting all
++        // rows into a Vec (the old pgwire implementation) can exhaust the
++        // server on a large table.  Return the existing row stream directly;
++        // the caller consumes it lazily and this portal becomes finished.
++        if max_rows == 0 {
++            let previous = std::mem::replace(
++                state.deref_mut(),
++                PortalExecutionState::Finished,
++            );
++            return match previous {
++                PortalExecutionState::Initial => Err(PgWireError::PortalNotStarted),
++                PortalExecutionState::Suspended(response) => Ok(FetchResult {
++                    response,
++                    suspended: false,
++                }),
++                PortalExecutionState::Finished => Ok(FetchResult {
++                    response: QueryResponse::new(
++                        Arc::new(vec![]),
++                        futures::stream::empty(),
++                    ),
++                    suspended: false,
++                }),
++            };
++        }
++
++        let max_rows = max_rows.min(MAX_PORTAL_FETCH_ROWS);
+         match state.deref_mut() {
+             PortalExecutionState::Initial => Err(PgWireError::PortalNotStarted),
+             PortalExecutionState::Finished => Ok(FetchResult {

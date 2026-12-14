@@ -23,6 +23,7 @@ COPY packaging/riffq/riffq-passthrough.patch /tmp/riffq-passthrough.patch
 COPY packaging/riffq/riffq-type-compat.patch /tmp/riffq-type-compat.patch
 COPY packaging/riffq/riffq-user-catalog.patch /tmp/riffq-user-catalog.patch
 COPY packaging/riffq/riffq-streaming.patch /tmp/riffq-streaming.patch
+COPY packaging/riffq/pgwire-portal.patch /tmp/pgwire-portal.patch
 RUN pip download riffq==0.4.1 --no-deps --no-binary=:all: -d /src \
  && tar -xzf /src/riffq-0.4.1.tar.gz -C /src \
  && cd /src/riffq-0.4.1 \
@@ -30,6 +31,10 @@ RUN pip download riffq==0.4.1 --no-deps --no-binary=:all: -d /src \
  && patch -p1 < /tmp/riffq-type-compat.patch \
  && patch -p1 < /tmp/riffq-user-catalog.patch \
  && patch -p1 < /tmp/riffq-streaming.patch \
+ && curl -fsSL https://static.crates.io/crates/pgwire/pgwire-0.42.1.crate -o /tmp/pgwire.crate \
+ && tar -xzf /tmp/pgwire.crate -C /src \
+ && patch -p1 -d /src/pgwire-0.42.1 < /tmp/pgwire-portal.patch \
+ && printf '\n[patch.crates-io]\npgwire = { path = "/src/pgwire-0.42.1" }\n' >> Cargo.toml \
  && pip wheel . --no-deps -w /wheels
 
 
