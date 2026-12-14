@@ -2,15 +2,15 @@
 
 Metadata-Driven Tabular Platform, DuckDB Backend.
 
-> Snapshot: 2026-12-07, branch `main`, version `0.2.9`, environment Windows + Python 3.12.10.
+> Snapshot: 2026-12-14, branch `main`, version `0.3.1`, environment Windows + Python 3.12.
 > The document describes the **target architecture** (vision) and **what is already
 > implemented** from it. Discrepancies are marked explicitly.
 
 - Repository: `https://github.com/cap83/mdtpdb`
-- Version: `0.2.9`
+- Version: `0.3.1`
 - Stage: **early development**, not for production
 - Environment: `.venv`, Python 3.12.10, Windows
-- Tests: `281 passed, 62 skipped`
+- Tests: `329 unit tests passed`; SQL integration suite is opt-in.
 
 ---
 
@@ -84,6 +84,10 @@ queues, shared memory and the metadata service (ZMQ REQ/REP).
 | Startup from scratch: copying the catalog template | **works** |
 | Default database when the catalog is empty | **works** |
 | Catalog commands: `CREATE DATABASE/SCHEMA`, `REGISTER TABLE`, `SHOW` | **works** |
+| Permanent DML: `INSERT`/`UPDATE`/`DELETE`, `WAIT`, durable binary WAL | **works** (section 6.4) |
+| Per-table DML workers with global `max_parallel_workers` | **works** (section 6.4) |
+| `TRUNCATE`, `DETACH`, `ALTER TABLE/VIEW ... SET SCHEMA` | **works** (section 4.6) |
+| Query progress in `mdp.active_queries` | **works** (section 6.5) |
 | Own sqlglot dialect for catalog commands | **works** |
 | Arrow Flight: login/query/stream | **works** |
 | PG: handshake, auth by catalog, SELECT, CTAS into a temporary table | **works** |
@@ -127,6 +131,8 @@ queues, shared memory and the metadata service (ZMQ REQ/REP).
 | `src/mdtpdb/core/session/sql_session.py` | `SQLSession`: id, `current_db`, `default_catalog` |
 | `src/mdtpdb/core/session/sql_session_worker.py` | worker process, shared memory, slot protocol, suspend/resume |
 | `src/mdtpdb/core/session/reaper.py` | suspension of idle sessions, cleanup of orphaned directories |
+| `src/mdtpdb/core/dml_queue.py` | binary WAL, per-table DML queues/workers, group fsync |
+| `src/mdtpdb/core/sessions_view.py` | Arrow-backed `mdp.*` system views, including active queries |
 | `src/mdtpdb/core/pg_types.py` | nested Arrow types → JSON/`text[]` for PG |
 | `src/mdtpdb/catalog/metadata.py` | catalog model, grants, dirty tracking, `MetadataStore`/`Cache` (legacy) |
 | `src/mdtpdb/catalog/lock.py` | tracked catalog lock: owner, waiters |
@@ -226,6 +232,11 @@ CREATE SCHEMA   [IF NOT EXISTS] <name>
 CREATE EXTERNAL TABLE <name> STORED AS PARQUET LOCATION '<folder>'
 CREATE VIEW     [<schema>.]<name> AS SELECT ...
 DROP TABLE|VIEW [IF EXISTS] [<schema>.]<name>
+TRUNCATE TABLE  [<schema>.]<name>
+DETACH TABLE    [<schema>.]<name> TO '<path>'
+ALTER TABLE|VIEW [<schema>.]<name> SET SCHEMA <schema>
+ALTER TABLE|VIEW|SCHEMA|DATABASE <name> OWNER TO <user_or_role>
+REASSIGN OWNED BY <old_owner> TO <new_owner>
 GRANT <priv> ON [TABLE|SCHEMA|DATABASE] <object> TO <user>
 ALTER DEFAULT PRIVILEGES [FOR ROLE <owner>] [IN SCHEMA <schema>]
     GRANT|REVOKE <priv> ON TABLES|SCHEMAS TO|FROM <user>
@@ -257,6 +268,13 @@ object is a table, schema or database (`GRANT CREATE ON SCHEMA public TO alice`,
   riffq) rejects this syntax before MDTPDB, so on the PG port
   `SELECT mdp_alter_default_privileges(...)` is used.
 - `SHOW` responds with a table: `database_name` / `schema_name` / `table_name`.
+- `TRUNCATE TABLE` writes one empty parquet file and swaps the manifest; it
+  requires `DELETE` and does not scan rows.
+- `DETACH TABLE ... TO` is superuser-only: it removes the catalog entry and
+  moves the managed folder to an absolute path outside every database.
+- `ALTER TABLE|VIEW ... SET SCHEMA` requires ownership (or superuser) and
+  `CREATE` on the target schema. A managed table's folder moves with it;
+  unqualified view references are rebased and dependent views are updated.
 - Errors (duplicate, no folder, no schema, no database) are returned as a PG error.
 - Catalog commands are handled by the PG frontend; the Flight path does not execute them
   (except the `do_put` load, which registers the table itself).
@@ -377,26 +395,32 @@ Limitations of the current PG layer:
 
 ### 6.3 Session monitoring
 
-Schema `mdtpdb` (three tables, read by ordinary SQL):
+Schema `mdp` (system views, read by ordinary SQL):
 
 - `mdp.sessions`: `session_id`, `user_name`, `database_name`,
   `schema_name`, `client`, `started_at`, `state` (`running`/`idle`),
   `current_query`, `last_query`, `queries`, `memory_limit_bytes`, `threads`,
   `resource_mode` (`share`/`os`/`requested`), `requested_memory_bytes`,
-  `requested_threads`, `current_query_started_at`, `locked_by`,
+  `requested_threads`, `current_query_started_at`, `progress_percent`, `locked_by`,
   `blocked_by`, `lock_state` (`holding`/`waiting`/NULL);
 - `mdp.session_metrics`: `session_id`, `read_bytes`, `write_bytes`,
   `read_ops`, `write_ops` — cumulative counters of the session process;
 - `mdp.resources`: one row — total memory/cores, `resource_shares`,
   share size, `os` mode limits, `max_sessions`, `active_sessions`,
-  `active_queries`.
+  `active_queries`;
+- `mdp.active_queries`: running queries with duration, CPU/I/O, memory,
+  lock state and `progress_percent` (section 6.5);
+- `mdp.dml_queue`, `mdp.compaction_*`, `mdp.database_sizes`,
+  `mdp.table_sizes`, `mdp.system_metrics`, `mdp.privileges`,
+  `mdp.default_privileges`, `mdp.roles`: operational views; storage/privilege
+  views require superuser.
 
 The data lives in the parent process, so queries to these tables are
 intercepted by the PG frontend (`core/sessions_view.is_system_query`), which puts the
 snapshot into Arrow tables, registers them in a separate in-memory DuckDB under
-the names `mdp.sessions` / `mdp.session_metrics` / `mdp.resources` and
-executes the query there — that is why `WHERE`, `JOIN`, `ORDER BY` and
-aggregates work.
+the names `mdp.sessions`, `mdp.session_metrics`, `mdp.resources`,
+`mdp.active_queries` and the other operational views, and executes the query
+there — that is why `WHERE`, `JOIN`, `ORDER BY` and aggregates work.
 
 Sources:
 
@@ -410,6 +434,90 @@ Sources:
 
 Visibility: a superuser sees all sessions, others — only their own
 (`server.sessions_snapshot(user)`).
+
+
+### 6.4 Permanent DML
+
+Permanent `INSERT`/`UPDATE`/`DELETE` are handled by the PG frontend, not by the
+read-only session rewrite:
+
+```text
+parse_dml(sql) -> DmlSpec -> permission check
+    -> binary WAL append + durability barrier
+    -> DmlQueue (per-table ordered queues)
+    -> per-table worker -> parquet rewrite / ingest -> manifest swap
+    -> mdp.dml_queue status
+```
+
+The initial response is `queued` with an `operation_id`; `WAIT` (optionally with
+seconds) waits for that job. TEMP-table DML stays in the session's native DuckDB
+path and never enters this queue.
+
+**WAL format.** `data/dml.wal` is append-only binary v2, not JSONL. Each frame is:
+
+```text
+magic     8s   "MDPDML2\0"
+version   B    2
+type      B    1=enqueue, 2=done
+flags     H    0
+length    I    payload length
+crc32     I    CRC32(payload)
+payload   ...  length-prefixed strings, optional int64 timestamps/counts
+```
+
+An enqueue payload contains operation id, kind, database/schema/table, user, SQL
+text and enqueue time. A done payload contains operation id, status, affected
+rows, error code/text and finish time. The WAL stores SQL, not rows; recovery
+reparses it. Old JSONL WALs are explicitly rejected.
+
+**Group fsync.** `dml.group_fsync` (or `MDTPDB_DML_GROUP_FSYNC`) is off by
+default. When enabled, a background flusher combines concurrent enqueues into one
+`fsync`; waiters are acknowledged only after the barrier. The group is bounded by
+`group_fsync_window_ms`, `group_fsync_max_records` and
+`group_fsync_max_bytes` (YAML or `MDTPDB_DML_GROUP_FSYNC_*`).
+
+**Workers and data.** One table has one ordered worker; different tables run in
+parallel, capped by `dml.max_parallel_workers`. The queue capacity
+(`dml.queue_size`) counts queued, not running, jobs. INSERT batches produce
+`dml-<first_operation_id>.parquet`. UPDATE/DELETE rewrite affected files into
+`.dml-staging/<operation_id>/`, then under the catalog lock rename files and
+swap the manifest in one step; untouched files are reused. Names are
+`dml-<operation_id>-NNNNNN.parquet`, or `-empty.parquet` when all rows are gone.
+`mdp.dml_queue` exposes queued/running/succeeded/failed jobs; the WAL is archived
+by the superuser reset function.
+
+### 6.5 Query progress
+
+Progress is measured **inside the session child process**, where the DuckDB
+connection actually lives:
+
+```text
+parent SQLSessionWorker
+  ├── mp.Value("i", 0)   query_running
+  ├── mp.Value("d", -1)  query_progress
+  │
+  └── child process
+        ├── DuckDB connection: executes SQL
+        └── progress watcher thread (100 ms)
+              if query_running:
+                  conn.query_progress() -> shared Value
+```
+
+The child enables DuckDB progress reporting with
+`enable_progress_bar=true`, `enable_progress_bar_print=false` and
+`progress_bar_time=0`. The watcher writes `-1` while idle and the DuckDB
+percentage during execution. The parent's `SQLSessionWorker.status()` maps
+`-1`/NaN to `NULL`, clamps the upper value to 100 and includes
+`progress_percent` in session snapshots.
+
+When a query references `mdp.active_queries`, the PG frontend builds an Arrow
+table from the running sessions, registers it in a parent-side in-memory DuckDB
+and executes the system query there. That is why the value is available as a
+normal SQL column without an IPC call per client poll.
+
+Progress is a best-effort percentage: it is `NULL` for short queries and
+operators where DuckDB has no estimate; updates are roughly every 100 ms and no
+history is retained.
 
 ---
 
@@ -437,6 +545,9 @@ Visibility: a superuser sees all sessions, others — only their own
   `queries`, `current_query_started_at` — under `threading.Lock`, which is
   excluded from pickle; I/O — `mp.Value` (`read/write` bytes and ops),
   updated by the child process after every command;
+- progress — `mp.Value` (`mp.Value("d", -1.0)`); the child watcher samples
+  `conn.query_progress()` every 100 ms while `query_running` is set; the parent
+  maps `-1` to `NULL` (section 6.5);
 - prepared statements: riffq calls `handle_query` twice — with
   `do_describe=True` (schema only) and `False` (execution); the describe phase
   returns the schema via `LIMIT 0`/an empty result and **does not execute**
@@ -561,7 +672,7 @@ Parsing — by the `MdtpDuckDB` dialect. Allowed statements:
   (`begin_promotion` / `finish_promotion`) — the data does not pass through
   shared memory and the parent's memory; `IF NOT EXISTS` — no-op, name reuse —
   `42P07`, a `CREATE` grant on the schema is required;
-- `DROP` (of temporary ones), `INSERT`/`UPDATE`/`DELETE` — only for temporary tables;
+- `DROP` of temporary objects; permanent `INSERT`/`UPDATE`/`DELETE` go through section 6.4;
 - `SHOW` / `DESCRIBE` / `EXPLAIN` / `SET` / `PRAGMA`.
 
 Everything else — `0A000`. Direct file reading (`read_parquet`, `read_csv`,
@@ -674,6 +785,16 @@ compaction:
   min_files: 4
   target_file_size_mb: 128
   grace_seconds: 300
+  defer_if_dml_pending: true
+dml:
+  queue_size: 10000
+  insert_batch_jobs: 64
+  insert_batch_wait_ms: 250
+  max_parallel_workers: 4
+  group_fsync: false
+  group_fsync_window_ms: 5
+  group_fsync_max_records: 256
+  group_fsync_max_bytes: 8388608
 sessions:
   max_sessions: 8
   resource_shares: 5
@@ -742,8 +863,9 @@ in `data/main`, brought up both ports; via psycopg passed `CREATE DATABASE`,
 
 - one server process and one catalog file; there is no horizontal scaling or
   failover;
-- catalog and parquet data share one data volume; backup is a volume-level
-  operation;
+- catalog and parquet data may live on one or separate local folders; the
+  current standalone server does not coordinate multi-node backup; cover every
+  mounted data folder in the backup;
 - Docker needs `--shm-size=1g` for more than one concurrent session;
 - the container runs as uid/gid `10001`; `/app` is writable for tests, so a
   production deployment can make the code read-only and run tests separately;
@@ -755,7 +877,7 @@ in `data/main`, brought up both ports; via psycopg passed `CREATE DATABASE`,
 
 ## 12. Tests
 
-`281 passed, 62 skipped`:
+`329 unit tests passed`; the SQL integration suite is opt-in:
 
 - `tests/unit/catalog/test_metadata.py` — types from the class tree, catalog
   roundtrip (JSON lists, grants, location), the “save after load” regression,
@@ -791,6 +913,12 @@ in `data/main`, brought up both ports; via psycopg passed `CREATE DATABASE`,
   DuckDB, while ordinary `SET threads`/`SET mdp_*` are not intercepted;
 - `tests/unit/core/test_sessions_view.py` — recognition of system queries,
   schema of empty tables, JOIN/FILTER over `mdp.sessions`, the form of I/O metrics;
+- `tests/unit/core/test_dml_queue.py` — bounded queue, INSERT batching,
+  WAL recovery/reset, binary v2 framing, old-JSON rejection, group fsync and
+  per-table parallelism;
+- `tests/unit/catalog/test_commands.py` / `test_service.py` — `TRUNCATE`,
+  `DETACH`, schema moves, ownership/`CREATE` checks and dependent-view updates;
+- `tests/unit/core/test_sessions_view.py` also covers `progress_percent`;
 - `tests/unit/core/test_arrow_align.py` — decimal128 alignment (including
   nullable), preservation of the schema of an empty result and of ordinary columns;
 - `tests/unit/sql/test_rewrite.py` — table rewriting (qualifications, JOIN,
@@ -822,8 +950,7 @@ function overloads (945 names), checks 35 blocked names and executes 1,190
 simple scalar/aggregate signatures with `LIMIT 0` plus an operator matrix.
 Details: [`tests/integration_sql/README.md`](../tests/integration_sql/README.md).
 
-The fast unit suite remains separate: `281 passed, 62 skipped`; the 62 skipped
-tests are the integration suite.
+The fast unit suite remains separate: `329 unit tests passed`; the SQL integration suite is opt-in and runs separately.
 
 ---
 Integration testing of PG+Flight was performed manually (see section 6.2).
@@ -951,7 +1078,16 @@ schema/database via SQL.
 Remaining from phase 3: structured logs, view columns in `information_schema`,
 grants on views, restriction of allowed paths.
 
-**Phase 4 — distribution (next).**
+**Phase 4 — DML and observability (done).**
+
+- permanent `INSERT`/`UPDATE`/`DELETE` queue with `WAIT`;
+- binary v2 WAL with optional group fsync;
+- per-table workers with a global parallelism cap;
+- `TRUNCATE`, `DETACH`, `ALTER TABLE/VIEW ... SET SCHEMA`;
+- DuckDB query progress in `mdp.active_queries`;
+- compaction deferral while DML is pending.
+
+**Phase 5 — distribution (next).**
 
 - Flight as a protocol between nodes (exchange of catalog snapshots and data);
 - several execution nodes, session routing;
@@ -966,8 +1102,9 @@ grants on views, restriction of allowed paths.
 2. **Temporary tables.** Should they be visible in the session's `pg_catalog` (yes) and
    how to distinguish them from permanent ones during rewriting: a catalog check +
    a list of temporary ones in the session?
-3. **Writing.** Permanent tables are parquet (immutable). Are
-   INSERT/UPDATE/DELETE needed, or only loading via Flight?
+3. **Writing.** Permanent DML now exists through the queue (section 6.4).
+   Remaining questions: isolation/transaction semantics, backpressure tuning and
+   group-fsync defaults.
 4. **Transactions.** Currently `BEGIN/COMMIT` are dummies. Are real
    transactions needed in a session (DuckDB supports them) and what is considered atomic when
    writing parquet?
@@ -987,7 +1124,7 @@ grants on views, restriction of allowed paths.
 
 ## 16. Security review
 
-Date: 2026-12-05 · Version: 0.2.9 + current `main` changes.
+Date: 2026-12-14 · Version: 0.3.1 + current `main` changes.
 
 This is a focused review of the network-facing surface: PostgreSQL wire,
 Arrow Flight, the metrics endpoint, authentication, catalog checks and the
@@ -1224,6 +1361,9 @@ client.logout()
 | catalog | metadata database (DuckDB, `metadata_db`) |
 | session | a process with a per-session DuckDB file serving the user |
 | permanent table | catalog record + parquet folder |
+| DML job | validated permanent DML statement tracked by `operation_id` |
+| DML WAL | binary v2 durable ingress log, `data/dml.wal` |
+| query progress | best-effort DuckDB `query_progress()` percentage for a running query |
 | temporary table | a table in the session's DuckDB file (CTAS), outside the catalog; survives suspension |
 | snapshot | the authoritative `Metadata` graph held by the metadata service process |
 | slot | a shared memory segment (8 MB) for one Arrow batch |

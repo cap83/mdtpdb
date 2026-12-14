@@ -2,15 +2,15 @@
 
 Metadata-Driven Tabular Platform, DuckDB Backend.
 
-> Снимок: 2026-12-07, ветка `main`, версия `0.2.9`, окружение Windows + Python 3.12.10.
+> Снимок: 2026-12-14, ветка `main`, версия `0.3.1`, окружение Windows + Python 3.12.
 > Документ описывает **целевую архитектуру** (видение) и то, **что уже
 > реализовано** из неё. Расхождения помечены явно.
 
 - Репозиторий: `https://github.com/cap83/mdtpdb`
-- Версия: `0.2.9`
+- Версия: `0.3.1`
 - Стадия: **ранняя разработка**, не для production
 - Окружение: `.venv`, Python 3.12.10, Windows
-- Тесты: `281 passed, 62 skipped`
+- Тесты: `329 unit tests passed`; SQL-интеграция запускается отдельно.
 
 ---
 
@@ -84,6 +84,10 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой *
 | Запуск с нуля: копирование эталона каталога | **работает** |
 | База по умолчанию при пустом каталоге | **работает** |
 | Команды каталога: `CREATE DATABASE/SCHEMA`, `REGISTER TABLE`, `SHOW` | **работает** |
+| Permanent DML: `INSERT`/`UPDATE`/`DELETE`, `WAIT`, durable binary WAL | **работает** (раздел 6.4) |
+| Per-table DML workers с общим `max_parallel_workers` | **работает** (раздел 6.4) |
+| `TRUNCATE`, `DETACH`, `ALTER TABLE/VIEW ... SET SCHEMA` | **работает** (раздел 4.6) |
+| Progress запроса в `mdp.active_queries` | **работает** (раздел 6.5) |
 | Свой диалект sqlglot для команд каталога | **работает** |
 | Arrow Flight: login/query/stream | **работает** |
 | PG: handshake, auth по каталогу, SELECT, CTAS во временную таблицу | **работает** |
@@ -127,6 +131,8 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой *
 | `src/mdtpdb/core/session/sql_session.py` | `SQLSession`: id, `current_db`, `default_catalog` |
 | `src/mdtpdb/core/session/sql_session_worker.py` | процесс-воркер, shared memory, протокол слотов, suspend/resume |
 | `src/mdtpdb/core/session/reaper.py` | приостановка простаивающих сессий, уборка осиротевших каталогов |
+| `src/mdtpdb/core/dml_queue.py` | бинарный WAL, per-table DML-очереди/воркеры, group fsync |
+| `src/mdtpdb/core/sessions_view.py` | Arrow-backed `mdp.*` system views, включая active queries |
 | `src/mdtpdb/core/pg_types.py` | вложенные Arrow-типы → JSON/`text[]` для PG |
 | `src/mdtpdb/catalog/metadata.py` | модель каталога, grants, dirty-tracking, `MetadataStore`/`Cache` (legacy) |
 | `src/mdtpdb/catalog/lock.py` | отслеживаемый catalog lock: owner, waiters |
@@ -226,6 +232,11 @@ CREATE SCHEMA   [IF NOT EXISTS] <name>
 CREATE EXTERNAL TABLE <name> STORED AS PARQUET LOCATION '<folder>'
 CREATE VIEW     [<schema>.]<name> AS SELECT ...
 DROP TABLE|VIEW [IF EXISTS] [<schema>.]<name>
+TRUNCATE TABLE  [<schema>.]<name>
+DETACH TABLE    [<schema>.]<name> TO '<path>'
+ALTER TABLE|VIEW [<schema>.]<name> SET SCHEMA <schema>
+ALTER TABLE|VIEW|SCHEMA|DATABASE <name> OWNER TO <user_or_role>
+REASSIGN OWNED BY <old_owner> TO <new_owner>
 GRANT <priv> ON [TABLE|SCHEMA|DATABASE] <object> TO <user>
 ALTER DEFAULT PRIVILEGES [FOR ROLE <owner>] [IN SCHEMA <schema>]
     GRANT|REVOKE <priv> ON TABLES|SCHEMAS TO|FROM <user>
@@ -257,6 +268,13 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
   riffq) отклоняет этот синтаксис до MDTPDB, поэтому на PG-порту используется
   `SELECT mdp_alter_default_privileges(...)`.
 - `SHOW` отвечает таблицей: `database_name` / `schema_name` / `table_name`.
+- `TRUNCATE TABLE` пишет один пустой parquet и меняет manifest; нужен
+  `DELETE`, строки не сканируются.
+- `DETACH TABLE ... TO` доступен superuser: удаляет запись каталога и
+  переносит managed-папку в absolute path вне всех баз.
+- `ALTER TABLE|VIEW ... SET SCHEMA` требует владения объектом (или superuser)
+  и `CREATE` на целевой схеме. Папка managed-таблицы переезжает; ссылки view
+  перепривязываются, зависимые view обновляются.
 - Ошибки (дубль, нет папки, нет схемы, нет базы) возвращаются как PG-ошибка.
 - Команды каталога обрабатывает PG-фронтенд; Flight-путь их не исполняет
   (кроме загрузки `do_put`, которая сама регистрирует таблицу).
@@ -377,26 +395,32 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
 
 ### 6.3 Мониторинг сессий
 
-Схема `mdtpdb` (три таблицы, читаются обычным SQL):
+Схема `mdp` (system views, читаются обычным SQL):
 
 - `mdp.sessions`: `session_id`, `user_name`, `database_name`,
   `schema_name`, `client`, `started_at`, `state` (`running`/`idle`),
   `current_query`, `last_query`, `queries`, `memory_limit_bytes`, `threads`,
   `resource_mode` (`share`/`os`/`requested`), `requested_memory_bytes`,
-  `requested_threads`, `current_query_started_at`, `locked_by`,
+  `requested_threads`, `current_query_started_at`, `progress_percent`, `locked_by`,
   `blocked_by`, `lock_state` (`holding`/`waiting`/NULL);
 - `mdp.session_metrics`: `session_id`, `read_bytes`, `write_bytes`,
   `read_ops`, `write_ops` — накопительные счётчики процесса сессии;
 - `mdp.resources`: одна строка — всего памяти/ядер, `resource_shares`,
   размер доли, лимиты режима `os`, `max_sessions`, `active_sessions`,
-  `active_queries`.
+  `active_queries`;
+- `mdp.active_queries`: running-запросы с duration, CPU/I/O, памятью,
+  lock state и `progress_percent` (раздел 6.5);
+- `mdp.dml_queue`, `mdp.compaction_*`, `mdp.database_sizes`,
+  `mdp.table_sizes`, `mdp.system_metrics`, `mdp.privileges`,
+  `mdp.default_privileges`, `mdp.roles`: операционные view; storage/privilege
+  view требуют superuser.
 
 Данные живут в родительском процессе, поэтому запросы к этим таблицам
 перехватывает PG-фронтенд (`core/sessions_view.is_system_query`), складывает
 снимок в Arrow-таблицы, регистрирует их в отдельном in-memory DuckDB под
-именами `mdp.sessions` / `mdp.session_metrics` / `mdp.resources` и
-исполняет запрос там — поэтому работают `WHERE`, `JOIN`, `ORDER BY` и
-агрегаты.
+именами `mdp.sessions`, `mdp.session_metrics`, `mdp.resources`,
+`mdp.active_queries` и остальных операционных view, и исполняет запрос там —
+поэтому работают `WHERE`, `JOIN`, `ORDER BY` и агрегаты.
 
 Источники:
 
@@ -410,6 +434,87 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
 
 Видимость: суперпользователь видит все сессии, остальные — только свои
 (`server.sessions_snapshot(user)`).
+
+
+### 6.4 Permanent DML
+
+Permanent `INSERT`/`UPDATE`/`DELETE` обрабатывает PG-фронтенд, а не read-only
+переписывание сессии:
+
+```text
+parse_dml(sql) -> DmlSpec -> проверка прав
+    -> бинарный WAL + барьер durability
+    -> DmlQueue (per-table ordered queues)
+    -> per-table worker -> parquet rewrite / ingest -> manifest swap
+    -> статус в mdp.dml_queue
+```
+
+Сначала клиент получает `queued` и `operation_id`; `WAIT` (с необязательными
+секундами) ждёт завершения именно этой задачи. DML по TEMP-таблицам остаётся в
+native DuckDB сессии и в эту очередь не попадает.
+
+**Формат WAL.** `data/dml.wal` — append-only binary v2, не JSONL. Кадр:
+
+```text
+magic     8s   "MDPDML2\0"
+version   B    2
+type      B    1=enqueue, 2=done
+flags     H    0
+length    I    длина payload
+crc32     I    CRC32(payload)
+payload   ...  length-prefixed strings, optional int64
+```
+
+Enqueue payload: operation id, kind, database/schema/table, user, SQL, время
+постановки. Done payload: operation id, status, rows, error code/text,
+finished_at. WAL хранит SQL, а не строки; при восстановлении SQL парсится
+заново. Старый JSONL явно отвергается.
+
+**Групповой fsync.** `dml.group_fsync` (или `MDTPDB_DML_GROUP_FSYNC`) по
+умолчанию выключен. Если включён, фоновый flusher объединяет конкурентные
+enqueue в один `fsync`; ожидающие получают ack только после барьера. Границы:
+`group_fsync_window_ms`, `group_fsync_max_records`,
+`group_fsync_max_bytes` (YAML или `MDTPDB_DML_GROUP_FSYNC_*`).
+
+**Workers и данные.** У одной таблицы один ordered worker; разные таблицы идут
+параллельно, общий cap — `dml.max_parallel_workers`. `dml.queue_size`
+ограничивает queued, не running jobs. INSERT batch пишет
+`dml-<operation_id_первой_задачи>.parquet`. UPDATE/DELETE переписывают
+затронутые файлы в `.dml-staging/<operation_id>/`, затем под catalog lock
+переименовывают и атомарно меняют manifest; нетронутые файлы
+переиспользуются. Имена: `dml-<operation_id>-NNNNNN.parquet` или
+`-empty.parquet`, если строк не осталось. `mdp.dml_queue` показывает
+queued/running/succeeded/failed; WAL архивируется superuser-reset.
+
+### 6.5 Progress запроса
+
+Прогресс измеряется **внутри child-процесса сессии**, где живёт DuckDB:
+
+```text
+parent SQLSessionWorker
+  ├── mp.Value("i", 0)   query_running
+  ├── mp.Value("d", -1)  query_progress
+  │
+  └── child process
+        ├── DuckDB connection: выполняет SQL
+        └── progress watcher thread (100 мс)
+              if query_running:
+                  conn.query_progress() -> shared Value
+```
+
+Child включает progress reporting:
+`enable_progress_bar=true`, `enable_progress_bar_print=false`,
+`progress_bar_time=0`. Watcher пишет `-1` в idle и процент DuckDB во время
+запроса. `SQLSessionWorker.status()` в parent превращает `-1`/NaN в `NULL`,
+clamp до 100 и добавляет `progress_percent` в snapshot.
+
+Когда запрос ссылается на `mdp.active_queries`, PG-фронтенд собирает Arrow
+таблицу из running-сессий, регистрирует её в in-memory DuckDB parent и
+исполняет system query там. Поэтому клиент читает обычную SQL-колонку без IPC
+на каждый poll.
+
+Progress — best-effort: `NULL` для коротких запросов и операторов без оценки;
+обновление примерно раз в 100 мс, история не хранится.
 
 ---
 
@@ -437,6 +542,9 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
   `queries`, `current_query_started_at` — под `threading.Lock`, который
   исключается из pickle; I/O — `mp.Value` (`read/write` bytes и ops),
   обновляются дочерним процессом после каждой команды;
+- progress — `mp.Value("d", -1.0)`; watcher в child опрашивает
+  `conn.query_progress()` каждые 100 мс при `query_running`; parent
+  превращает `-1` в `NULL` (раздел 6.5);
 - prepared statements: riffq вызывает `handle_query` дважды — с
   `do_describe=True` (только схема) и `False` (исполнение); describe-фаза
   возвращает схему через `LIMIT 0`/пустой результат и **не выполняет**
@@ -561,7 +669,7 @@ DuckDB 1.5.4 → Arrow → riffq/PG wire → клиент
   (`begin_promotion` / `finish_promotion`) — данные не проходят через
   shared memory и память родителя; `IF NOT EXISTS` — no-op, повтор имени —
   `42P07`, нужен грант `CREATE` на схему;
-- `DROP` (временных), `INSERT`/`UPDATE`/`DELETE` — только для временных таблиц;
+- `DROP` временных объектов; permanent `INSERT`/`UPDATE`/`DELETE` — раздел 6.4;
 - `SHOW` / `DESCRIBE` / `EXPLAIN` / `SET` / `PRAGMA`.
 
 Остальное — `0A000`. Прямое чтение файлов (`read_parquet`, `read_csv`,
@@ -674,6 +782,16 @@ compaction:
   min_files: 4
   target_file_size_mb: 128
   grace_seconds: 300
+  defer_if_dml_pending: true
+dml:
+  queue_size: 10000
+  insert_batch_jobs: 64
+  insert_batch_wait_ms: 250
+  max_parallel_workers: 4
+  group_fsync: false
+  group_fsync_window_ms: 5
+  group_fsync_max_records: 256
+  group_fsync_max_bytes: 8388608
 sessions:
   max_sessions: 8
   resource_shares: 5
@@ -742,8 +860,9 @@ sessions:
 
 - один процесс сервера и один файл каталога; горизонтального масштабирования и
   failover нет;
-- каталог и parquet-данные используют один том; backup выполняется на уровне
-  тома;
+- каталог и parquet-данные могут лежать в одной или разных локальных папках;
+  standalone-сервер не координирует multi-node backup; в backup должны входить
+  все смонтированные data-папки;
 - Docker требует `--shm-size=1g` для более чем одной одновременной сессии;
 - контейнер работает от uid/gid `10001`; `/app` доступен на запись для тестов,
   поэтому в production код можно сделать read-only, а тесты запускать отдельно;
@@ -755,7 +874,7 @@ sessions:
 
 ## 12. Тесты
 
-`281 passed, 62 skipped`:
+`329 unit tests passed`; SQL-интеграция запускается отдельно:
 
 - `tests/unit/catalog/test_metadata.py` — типы из дерева классов, roundtrip
   каталога (JSON-списки, grants, location), регрессия «save после load»,
@@ -791,6 +910,12 @@ sessions:
   DuckDB, а обычные `SET threads`/`SET mdp_*` не перехватываются;
 - `tests/unit/core/test_sessions_view.py` — распознавание системных запросов,
   схема пустых таблиц, JOIN/FILTER по `mdp.sessions`, форма I/O-метрик;
+- `tests/unit/core/test_dml_queue.py` — bounded queue, INSERT batching,
+  WAL recovery/reset, binary v2 framing, отказ от старого JSON, group fsync и
+  per-table параллелизм;
+- `tests/unit/catalog/test_commands.py` / `test_service.py` — `TRUNCATE`,
+  `DETACH`, schema moves, проверки owner/`CREATE` и зависимые view;
+- `tests/unit/core/test_sessions_view.py` также покрывает `progress_percent`;
 - `tests/unit/core/test_arrow_align.py` — выравнивание decimal128 (включая
   nullable), сохранение схемы пустого результата и обычных колонок;
 - `tests/unit/sql/test_rewrite.py` — переписывание таблиц (квалификации, JOIN,
@@ -821,8 +946,7 @@ privileges, комментарии, prepared statements и DuckDB-специфи
 заблокированных имён, 1 190 простых scalar/aggregate сигнатур с `LIMIT 0` и
 матрица операторов. Подробнее — `tests/integration_sql/README.md`.
 
-Быстрый unit-набор остаётся отдельным: `281 passed, 62 skipped`; 54
-пропущенных — это интеграционный набор.
+Быстрый unit-набор остаётся отдельным: `329 unit tests passed`; SQL-интеграция запускается отдельно.
 
 ---
 Интеграционная проверка PG+Flight выполнялась вручную (см. раздел 6.2).
@@ -950,7 +1074,16 @@ sqlglot, PG-листенер с auth, проксирование PG → Flight, 
 Осталось из фазы 3: структурные логи, колонки вьюх в `information_schema`,
 гранты на вьюхи, ограничение разрешённых путей.
 
-**Фаза 4 — распределённость (следующая).**
+**Фаза 4 — DML и наблюдаемость (сделано).**
+
+- очередь permanent `INSERT`/`UPDATE`/`DELETE` с `WAIT`;
+- бинарный WAL v2 с опциональным group fsync;
+- per-table workers с общим лимитом параллелизма;
+- `TRUNCATE`, `DETACH`, `ALTER TABLE/VIEW ... SET SCHEMA`;
+- DuckDB progress в `mdp.active_queries`;
+- deferral compaction при pending DML.
+
+**Фаза 5 — распределённость (следующая).**
 
 - Flight как протокол между нодами (обмен снапшотами каталога и данными);
 - несколько узлов исполнения, маршрутизация сессий;
@@ -965,8 +1098,9 @@ sqlglot, PG-листенер с auth, проксирование PG → Flight, 
 2. **Временные таблицы.** Нужно ли их видеть в `pg_catalog` сессии (да) и
    как отличать от постоянных при переписывании: проверка по каталогу +
    список временных в сессии?
-3. **Запись.** Постоянные таблицы — parquet (immutable). Нужны ли
-   INSERT/UPDATE/DELETE, или только загрузка через Flight?
+3. **Запись.** Permanent DML уже есть через очередь (раздел 6.4).
+   Остаются вопросы изоляции/транзакций, настройки backpressure и дефолтов
+   group fsync.
 4. **Транзакции.** Сейчас `BEGIN/COMMIT` — пустышки. Нужны ли реальные
    транзакции в сессии (DuckDB поддерживает) и что считать атомарным при
    записи parquet?
@@ -986,7 +1120,7 @@ sqlglot, PG-листенер с auth, проксирование PG → Flight, 
 
 ## 16. Обзор безопасности
 
-Дата: 2026-12-05 · Версия: 0.2.9 + текущие изменения `main`.
+Дата: 2026-12-14 · Версия: 0.3.1 + текущие изменения `main`.
 
 Это обзор сетевой поверхности: PostgreSQL wire, Arrow Flight, endpoint
 метрик, аутентификация, проверки каталога и дефолтное развёртывание. Это не
@@ -1221,6 +1355,9 @@ client.logout()
 | каталог | база метаданных (DuckDB, `metadata_db`) |
 | сессия | процесс с DuckDB-файлом сессии, обслуживающий пользователя |
 | постоянная таблица | запись каталога + папка parquet |
+| DML job | проверенный permanent DML, отслеживаемый по `operation_id` |
+| DML WAL | бинарный durable ingress log v2, `data/dml.wal` |
+| query progress | best-effort процент DuckDB `query_progress()` для running-запроса |
 | временная таблица | таблица в DuckDB-файле сессии (CTAS), вне каталога; переживает приостановку |
 | снапшот | актуальный граф `Metadata`, который хранит процесс сервиса метаданных |
 | слот | сегмент shared memory (8 МБ) для одного Arrow-батча |
