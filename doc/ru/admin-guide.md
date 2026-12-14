@@ -138,7 +138,8 @@ permanent-задачи
 `MDTPDB_DML_MAX_PARALLEL_WORKERS` задаёт максимум одновременных таблиц
 (по умолчанию 4). WAL теперь бинарный v2; `dml.group_fsync` /
 `MDTPDB_DML_GROUP_FSYNC` объединяет fsync нескольких enqueue в один барьер
-(по умолчанию выключен). INSERT-коалесинг по умолчанию — 64 job и окно 250 мс. `WAIT` ждёт завершения своей задачи; контракт асинхронного DML описан в SQL reference. Для
+(по умолчанию выключен). Границы группы: `group_fsync_window_ms` (5 мс),
+`group_fsync_max_records` (256) и `group_fsync_max_bytes` (8 МиБ). INSERT-коалесинг по умолчанию — 64 job и окно 250 мс. `WAIT` ждёт завершения своей задачи; контракт асинхронного DML описан в SQL reference. Для
 загрузки через DML используйте батчевые INSERT; штатный bulk-путь — Flight.
 
 Значения прав: `SELECT`, `INSERT`, `UPDATE`, `CREATE`, `DELETE`, `CONNECT`,
@@ -407,6 +408,9 @@ dml:
   insert_batch_wait_ms: 250
   max_parallel_workers: 4
   group_fsync: false
+  group_fsync_window_ms: 5
+  group_fsync_max_records: 256
+  group_fsync_max_bytes: 8388608
 ```
 
 Ручной запуск (superuser, Flight):

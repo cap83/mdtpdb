@@ -5,6 +5,9 @@ from mdtpdb.core.config import (
     DEFAULT_DML_INSERT_BATCH_JOBS,
     DEFAULT_DML_INSERT_BATCH_WAIT_MS,
     DEFAULT_DML_GROUP_FSYNC,
+    DEFAULT_DML_GROUP_FSYNC_MAX_BYTES,
+    DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS,
+    DEFAULT_DML_GROUP_FSYNC_WINDOW_MS,
     DEFAULT_DML_MAX_PARALLEL_WORKERS,
     DEFAULT_DML_QUEUE_SIZE,
     DEFAULT_FLIGHT_PORT,
@@ -273,6 +276,9 @@ def test_dml_defaults(workdir):
     assert cfg.dml.insert_batch_wait_ms == DEFAULT_DML_INSERT_BATCH_WAIT_MS
     assert cfg.dml.max_parallel_workers == DEFAULT_DML_MAX_PARALLEL_WORKERS
     assert cfg.dml.group_fsync is DEFAULT_DML_GROUP_FSYNC
+    assert cfg.dml.group_fsync_window_ms == DEFAULT_DML_GROUP_FSYNC_WINDOW_MS
+    assert cfg.dml.group_fsync_max_records == DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS
+    assert cfg.dml.group_fsync_max_bytes == DEFAULT_DML_GROUP_FSYNC_MAX_BYTES
 
 
 def test_dml_is_parsed(workdir):
@@ -284,7 +290,10 @@ def test_dml_is_parsed(workdir):
             "  insert_batch_jobs: 128\n"
             "  insert_batch_wait_ms: 50\n"
             "  max_parallel_workers: 3\n"
-            "  group_fsync: true\n",
+            "  group_fsync: true\n"
+            "  group_fsync_window_ms: 12.5\n"
+            "  group_fsync_max_records: 7\n"
+            "  group_fsync_max_bytes: 4096\n",
         )
     )
 
@@ -293,6 +302,9 @@ def test_dml_is_parsed(workdir):
     assert cfg.dml.insert_batch_wait_ms == 50.0
     assert cfg.dml.max_parallel_workers == 3
     assert cfg.dml.group_fsync is True
+    assert cfg.dml.group_fsync_window_ms == 12.5
+    assert cfg.dml.group_fsync_max_records == 7
+    assert cfg.dml.group_fsync_max_bytes == 4096
 
 
 def test_dml_must_be_mapping(workdir):

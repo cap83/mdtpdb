@@ -383,7 +383,8 @@ once; they are still queue operations, not transactions. Consecutive INSERT jobs
 queue writes accepted jobs to `data/dml.wal` as binary v2 records with a
 CRC32 and fsync before returning `queued`; pending jobs are replayed after a
 crash. `dml.group_fsync: true` batches concurrent enqueues into one fsync
-barrier (default false). The dispatcher is bounded by
+barrier (default false), bounded by `group_fsync_window_ms` (5 ms),
+`group_fsync_max_records` (256) and `group_fsync_max_bytes` (8 MiB). The dispatcher is bounded by
 `dml.queue_size` or `MDTPDB_DML_QUEUE_SIZE` (default 10000), and the INSERT
 coalescer by `dml.insert_batch_jobs` / `MDTPDB_DML_INSERT_BATCH_JOBS` (default
 64), with a short `dml.insert_batch_wait_ms` /

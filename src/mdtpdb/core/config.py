@@ -45,6 +45,9 @@ DEFAULT_DML_INSERT_BATCH_JOBS = 64
 DEFAULT_DML_INSERT_BATCH_WAIT_MS = 250
 DEFAULT_DML_MAX_PARALLEL_WORKERS = 4
 DEFAULT_DML_GROUP_FSYNC = False
+DEFAULT_DML_GROUP_FSYNC_WINDOW_MS = 5.0
+DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS = 256
+DEFAULT_DML_GROUP_FSYNC_MAX_BYTES = 8 * 1024 * 1024
 
 DEFAULT_METRICS_ENABLED = True
 DEFAULT_METRICS_HOST = "127.0.0.1"
@@ -150,6 +153,9 @@ class DmlConfig:
     insert_batch_wait_ms: float = DEFAULT_DML_INSERT_BATCH_WAIT_MS
     max_parallel_workers: int = DEFAULT_DML_MAX_PARALLEL_WORKERS
     group_fsync: bool = DEFAULT_DML_GROUP_FSYNC
+    group_fsync_window_ms: float = DEFAULT_DML_GROUP_FSYNC_WINDOW_MS
+    group_fsync_max_records: int = DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS
+    group_fsync_max_bytes: int = DEFAULT_DML_GROUP_FSYNC_MAX_BYTES
 
 
 def _dml_config(data: dict, config_path) -> DmlConfig:
@@ -201,6 +207,35 @@ def _dml_config(data: dict, config_path) -> DmlConfig:
             "must be a boolean"
         )
 
+    try:
+        group_fsync_window_ms = float(
+            raw.get(
+                "group_fsync_window_ms",
+                DEFAULT_DML_GROUP_FSYNC_WINDOW_MS,
+            )
+        )
+    except (TypeError, ValueError) as e:
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'dml.group_fsync_window_ms' must be a number"
+        ) from e
+    if group_fsync_window_ms < 0:
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'dml.group_fsync_window_ms' must be >= 0"
+        )
+
+    group_fsync_max_records = _int(
+        "group_fsync_max_records",
+        DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS,
+        1,
+    )
+    group_fsync_max_bytes = _int(
+        "group_fsync_max_bytes",
+        DEFAULT_DML_GROUP_FSYNC_MAX_BYTES,
+        1,
+    )
+
     return DmlConfig(
         queue_size=_int("queue_size", DEFAULT_DML_QUEUE_SIZE, 1),
         insert_batch_jobs=_int(
@@ -211,6 +246,9 @@ def _dml_config(data: dict, config_path) -> DmlConfig:
             "max_parallel_workers", DEFAULT_DML_MAX_PARALLEL_WORKERS, 1
         ),
         group_fsync=group_fsync,
+        group_fsync_window_ms=group_fsync_window_ms,
+        group_fsync_max_records=group_fsync_max_records,
+        group_fsync_max_bytes=group_fsync_max_bytes,
     )
 
 

@@ -113,6 +113,9 @@ dml:
   insert_batch_wait_ms: 250
   max_parallel_workers: 4
   group_fsync: false
+  group_fsync_window_ms: 5
+  group_fsync_max_records: 256
+  group_fsync_max_bytes: 8388608
 
 metrics:
   enabled: true
@@ -281,7 +284,8 @@ DML workers are per-table; `dml.max_parallel_workers` /
 `MDTPDB_DML_MAX_PARALLEL_WORKERS` caps how many tables execute concurrently
 (default 4). The WAL is binary v2; `dml.group_fsync` /
 `MDTPDB_DML_GROUP_FSYNC` batches concurrent fsyncs into one durability barrier
-(default false). `WAIT` waits for the job to finish; see the
+(default false). The group is bounded by `group_fsync_window_ms` (default 5),
+`group_fsync_max_records` (256) and `group_fsync_max_bytes` (8 MiB). `WAIT` waits for the job to finish; see the
 SQL reference for the asynchronous DML contract.
 
 ### Ownership

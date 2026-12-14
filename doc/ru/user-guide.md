@@ -379,7 +379,8 @@ DELETE FROM public.events WHERE id = 1 WAIT 30;
 пишет принятые задачи в `data/dml.wal` бинарными записями v2 с CRC32 и
 fsync до ответа `queued`; pending-задачи восстанавливаются после падения.
 `dml.group_fsync: true` объединяет fsync нескольких enqueue в один барьер
-(по умолчанию выключен). Dispatcher ограничен
+(по умолчанию выключен), с границами `group_fsync_window_ms` (5 мс),
+`group_fsync_max_records` (256), `group_fsync_max_bytes` (8 МиБ). Dispatcher ограничен
 `dml.queue_size` / `MDTPDB_DML_QUEUE_SIZE` (по умолчанию 10000), а batch INSERT —
 `dml.insert_batch_jobs` / `MDTPDB_DML_INSERT_BATCH_JOBS` (по умолчанию 64) и
 коротким окном `dml.insert_batch_wait_ms` /

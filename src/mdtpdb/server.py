@@ -225,8 +225,50 @@ class MdtpServer:
             "yes",
             "on",
         )
+        try:
+            group_fsync_window_ms = max(
+                0.0,
+                float(
+                    os.environ.get(
+                        "MDTPDB_DML_GROUP_FSYNC_WINDOW_MS",
+                        str(dml_config.group_fsync_window_ms),
+                    )
+                ),
+            )
+        except ValueError:
+            group_fsync_window_ms = dml_config.group_fsync_window_ms
+        try:
+            group_fsync_max_records = max(
+                1,
+                int(
+                    os.environ.get(
+                        "MDTPDB_DML_GROUP_FSYNC_MAX_RECORDS",
+                        str(dml_config.group_fsync_max_records),
+                    )
+                ),
+            )
+        except ValueError:
+            group_fsync_max_records = dml_config.group_fsync_max_records
+        try:
+            group_fsync_max_bytes = max(
+                1,
+                int(
+                    os.environ.get(
+                        "MDTPDB_DML_GROUP_FSYNC_MAX_BYTES",
+                        str(dml_config.group_fsync_max_bytes),
+                    )
+                ),
+            )
+        except ValueError:
+            group_fsync_max_bytes = dml_config.group_fsync_max_bytes
         wal_path = Path(self.config.metadata_db).parent / "dml.wal"
-        self.dml_wal = DmlWal(wal_path, group_fsync=group_fsync)
+        self.dml_wal = DmlWal(
+            wal_path,
+            group_fsync=group_fsync,
+            group_fsync_window_ms=group_fsync_window_ms,
+            group_fsync_max_records=group_fsync_max_records,
+            group_fsync_max_bytes=group_fsync_max_bytes,
+        )
         raw_batch_limit = os.environ.get(
             "MDTPDB_DML_INSERT_BATCH_JOBS",
             str(dml_config.insert_batch_jobs),

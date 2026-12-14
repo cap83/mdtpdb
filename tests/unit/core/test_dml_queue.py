@@ -291,3 +291,25 @@ def test_wal_group_fsync_roundtrip(tmp_path):
     finally:
         dml.stop()
         wal.close()
+
+def test_group_fsync_respects_record_limit(tmp_path):
+    wal = DmlWal(
+        tmp_path / "dml.wal",
+        group_fsync=True,
+        group_fsync_window_ms=50,
+        group_fsync_max_records=2,
+    )
+    dml = DmlQueue(lambda job: 1, wal=wal, maxsize=10)
+    dml.start()
+    try:
+        jobs = [
+            dml.submit(_spec(f"INSERT INTO public.t VALUES ({index})"), "alice")
+            for index in range(6)
+        ]
+        for job in jobs:
+            assert job.wait(5)
+            assert job.status == "succeeded"
+        assert wal.pending() == []
+    finally:
+        dml.stop()
+        wal.close()

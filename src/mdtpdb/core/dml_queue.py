@@ -289,6 +289,8 @@ class DmlWal:
         *,
         group_fsync: bool = False,
         group_fsync_window_ms: float | None = None,
+        group_fsync_max_records: int = 256,
+        group_fsync_max_bytes: int = 8 * 1024 * 1024,
     ) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -304,6 +306,10 @@ class DmlWal:
             )
             / 1000.0,
         )
+        self._group_max_records = max(1, int(group_fsync_max_records))
+        self._group_max_bytes = max(1, int(group_fsync_max_bytes))
+        self._pending_records = 0
+        self._pending_bytes = 0
         self._sequence = 0
         self._durable_sequence = 0
         self._dirty = False
@@ -523,6 +529,8 @@ class DmlWal:
 
             self._sequence += 1
             sequence = self._sequence
+            self._pending_records += 1
+            self._pending_bytes += len(frame)
             if not self._group_fsync:
                 with self.path.open("r+b") as handle:
                     os.fsync(handle.fileno())
@@ -549,11 +557,18 @@ class DmlWal:
                     return
                 deadline = time.monotonic() + self._group_window
                 while self._dirty and not self._closed:
+                    if (
+                        self._pending_records >= self._group_max_records
+                        or self._pending_bytes >= self._group_max_bytes
+                    ):
+                        break
                     remaining = deadline - time.monotonic()
                     if remaining <= 0:
                         break
                     self._condition.wait(remaining)
                 target = self._sequence
+                self._pending_records = 0
+                self._pending_bytes = 0
                 self._dirty = False
                 # Hold the lock through fsync so compact/reset cannot replace
                 # the file between the write and its durability barrier.
@@ -661,6 +676,8 @@ class DmlWal:
                 )
                 os.replace(self.path, archive)
             self.path.touch()
+            self._pending_records = 0
+            self._pending_bytes = 0
             try:
                 os.chmod(self.path, 0o600)
             except OSError:
@@ -685,6 +702,8 @@ class DmlWal:
             if not pending:
                 temp.write_bytes(b"")
                 os.replace(temp, self.path)
+                self._pending_records = 0
+                self._pending_bytes = 0
                 return
             with temp.open("wb") as handle:
                 for data in pending:
@@ -697,6 +716,8 @@ class DmlWal:
                 handle.flush()
                 os.fsync(handle.fileno())
             os.replace(temp, self.path)
+            self._pending_records = 0
+            self._pending_bytes = 0
 
 
 class DmlQueue:

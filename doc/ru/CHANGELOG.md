@@ -18,8 +18,10 @@
   `dml.max_parallel_workers` / `MDTPDB_DML_MAX_PARALLEL_WORKERS` ограничивает
   число одновременных таблиц (по умолчанию 4).
 - WAL DML переведён на бинарный формат v2 с компактным payload и CRC32;
-  старый JSONL не читается. `dml.group_fsync` /
-  `MDTPDB_DML_GROUP_FSYNC` опционально объединяет fsync нескольких записей.
+  старый JSONL не читается. Групповой fsync задаётся
+  `dml.group_fsync` / `MDTPDB_DML_GROUP_FSYNC` (по умолчанию выключен) и
+  ограничен `group_fsync_window_ms` (5 мс), `group_fsync_max_records` (256)
+  и `group_fsync_max_bytes` (8 МиБ).
 
 ## [0.3.1] — 2026-12-13
 
