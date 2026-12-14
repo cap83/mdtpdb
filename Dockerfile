@@ -4,6 +4,9 @@
 # throwaway Rust stage and reuse the wheel in the runtime image.
 FROM python:3.12-slim AS riffq-builder
 
+ENV PIP_DEFAULT_TIMEOUT=120 \
+    PIP_RETRIES=20
+
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
       build-essential curl ca-certificates patch \
@@ -19,12 +22,14 @@ ENV PATH="/root/.cargo/bin:${PATH}"
 COPY packaging/riffq/riffq-passthrough.patch /tmp/riffq-passthrough.patch
 COPY packaging/riffq/riffq-type-compat.patch /tmp/riffq-type-compat.patch
 COPY packaging/riffq/riffq-user-catalog.patch /tmp/riffq-user-catalog.patch
+COPY packaging/riffq/riffq-streaming.patch /tmp/riffq-streaming.patch
 RUN pip download riffq==0.4.1 --no-deps --no-binary=:all: -d /src \
  && tar -xzf /src/riffq-0.4.1.tar.gz -C /src \
  && cd /src/riffq-0.4.1 \
  && patch -p1 < /tmp/riffq-passthrough.patch \
  && patch -p1 < /tmp/riffq-type-compat.patch \
  && patch -p1 < /tmp/riffq-user-catalog.patch \
+ && patch -p1 < /tmp/riffq-streaming.patch \
  && pip wheel . --no-deps -w /wheels
 
 

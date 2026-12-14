@@ -139,6 +139,28 @@ example `main` or a previously created database). riffq 0.4.1 rejects an
 unknown database at connect time, so connect to `main` first, run
 `CREATE DATABASE`, then reconnect to the new database.
 
+### Large tables in DBeaver
+
+When you open a table in the DBeaver data editor, it runs a plain
+`SELECT ... FROM table` and asks the driver for a page. For PostgreSQL/JDBC,
+`fetchSize` only uses a server-side portal when **auto-commit is off**.
+DBeaver connections default to auto-commit on: the driver then sends no row
+limit and the server returns the whole table.
+
+Before opening a large table:
+
+1. turn off **Auto-commit** in the DBeaver toolbar (or in the connection
+   settings);
+2. set the data-editor **Fetch size** to `200`.
+
+The server now streams Arrow batches lazily, so the first portal page does not
+materialise the whole result. As a fallback, open the table through the SQL
+editor with an explicit limit:
+
+```sql
+SELECT * FROM fhv.trips LIMIT 200;
+```
+
 ## 4. Catalog commands
 
 They run over the PostgreSQL port and change the metadata catalog.

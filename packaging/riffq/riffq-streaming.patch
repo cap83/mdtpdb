@@ -1,0 +1,238 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -18,6 +18,7 @@
+ use tokio::net::TcpStream;
+ use tokio::signal;
+ use tokio::sync::OnceCell;
++use tokio::sync::mpsc as tokio_mpsc;
+ use tokio::sync::oneshot;
+ use tokio_rustls::TlsAcceptor;
+ use tokio_rustls::rustls::ServerConfig;
+@@ -43,6 +44,7 @@
+     Array, BinaryArray, Decimal128Array, Decimal256Array, FixedSizeBinaryArray, FixedSizeListArray,
+     LargeBinaryArray, LargeListArray, ListArray, RecordBatch,
+ };
++use arrow::error::ArrowError;
+ use arrow::ffi_stream::ArrowArrayStreamReader;
+ // no explicit import of i256 required; we only use to_string() on values
+ use arrow::array::cast::AsArray;
+@@ -222,6 +224,12 @@
+ /// lets a host answer queries asynchronously. The `Option` empties on the first
+ /// call, so a handler that calls back twice is ignored the second time rather
+ /// than delivering a result nobody is waiting for.
++/// `ArrowArrayStreamReader` is consumed by one worker thread, but the C stream
++/// is not declared `Send` by the Arrow crate. We never share it: ownership moves
++/// into the worker and the caller drops its handle.
++struct SendReader(ArrowArrayStreamReader);
++unsafe impl Send for SendReader {}
++
+ #[pyclass]
+ struct CallbackWrapper {
+     responder: Arc<Mutex<Option<oneshot::Sender<QueryResult>>>>,
+@@ -407,20 +415,36 @@
+ 
+             // `ptr` is a live ArrowArrayStream* produced by PyArrow
+             // (CallbackWrapper received it directly from Python).
+-            // ArrowArrayStreamReader takes ownership and will call `release`
+-            // *when the reader itself is dropped*.  We read every batch,
+-            // clone them into `batches`, clone the schema, and only then let
+-            // `reader` fall out of scope, so the underlying C buffers stay
+-            // alive as long as any RecordBatch/Schema clones do.  No
+-            // use-after-free possible.
++            // ArrowArrayStreamReader takes ownership and calls `release` when
++            // the worker drops it. The worker owns the stream; no other thread
++            // reads from it, and the schema is cloned before it moves.
+             unsafe {
+-                let mut reader = ArrowArrayStreamReader::from_raw(ptr.cast()).unwrap();
+-                let mut batches = Vec::new();
+-                while let Some(batch) = reader.next().transpose().unwrap() {
+-                    batches.push(batch);
+-                }
++                let reader = ArrowArrayStreamReader::from_raw(ptr.cast()).unwrap();
+                 let schema = reader.schema();
+-                let _ = sender.send(QueryResult::Arrow(batches, schema));
++                let (tx, rx) = tokio_mpsc::channel(4);
++                let mut reader = SendReader(reader);
++                thread::spawn(move || {
++                    loop {
++                        // PyArrow's C stream calls back into Python; acquire
++                        // the GIL on this worker rather than on the callback
++                        // thread that has already returned to Python.
++                        let item = Python::try_attach(|_py| reader.0.next());
++                        match item {
++                            None => break,
++                            Some(Some(Ok(batch))) => {
++                                if tx.blocking_send(Ok(batch)).is_err() {
++                                    break;
++                                }
++                            }
++                            Some(Some(Err(err))) => {
++                                let _ = tx.blocking_send(Err(err));
++                                break;
++                            }
++                            Some(None) => break,
++                        }
++                    }
++                });
++                let _ = sender.send(QueryResult::ArrowStream(schema, rx));
+             }
+             return;
+         }
+@@ -519,6 +543,77 @@
+     });
+ 
+     // pin + box so it is Unpin
++    (field_defs, Box::pin(row_stream))
++}
++
++/// Build the same lazy row stream as [`arrow_to_pg_rows`], but pull batches
++/// from a receiver instead of owning a fully materialised vector. This is what
++/// lets a portal return its first page before the whole query is consumed.
++fn arrow_stream_to_pg_rows(
++    schema: Arc<Schema>,
++    receiver: tokio_mpsc::Receiver<Result<RecordBatch, ArrowError>>,
++    formats: Vec<FieldFormat>,
++) -> DescribedRowStream {
++    let field_defs: Arc<Vec<FieldInfo>> = Arc::new(
++        schema
++            .fields()
++            .iter()
++            .enumerate()
++            .map(|(idx, f)| {
++                let format = formats.get(idx).copied().unwrap_or(FieldFormat::Text);
++                FieldInfo::new(f.name().clone(), None, None, field_to_pgwire(f), format)
++            })
++            .collect(),
++    );
++
++    let meta_for_stream = field_defs.clone();
++    let row_stream = stream::unfold(
++        (receiver, None::<RecordBatch>, 0usize),
++        move |(mut receiver, mut batch, mut row_idx)| {
++            let meta = meta_for_stream.clone();
++            async move {
++                loop {
++                    if let Some(current) = batch.as_ref() {
++                        if row_idx < current.num_rows() {
++                            let mut enc = DataRowEncoder::new(meta.clone());
++                            for (col_idx, col) in current.columns().iter().enumerate() {
++                                let format = meta.get(col_idx).map_or(
++                                    FieldFormat::Text,
++                                    pgwire::api::results::FieldInfo::format,
++                                );
++                                if let Err(e) = encode_arrow_value(
++                                    &mut enc,
++                                    col.as_ref(),
++                                    row_idx,
++                                    format,
++                                ) {
++                                    return Some((Err(e), (receiver, batch, row_idx + 1)));
++                                }
++                            }
++                            return Some((Ok(enc.take_row()), (receiver, batch, row_idx + 1)));
++                        }
++                        batch = None;
++                        row_idx = 0;
++                    }
++
++                    match receiver.recv().await {
++                        Some(Ok(next)) => {
++                            batch = Some(next);
++                            row_idx = 0;
++                        }
++                        Some(Err(err)) => {
++                            return Some((
++                                Err(PgWireError::ApiError(Box::new(err))),
++                                (receiver, None, 0),
++                            ));
++                        }
++                        None => return None,
++                    }
++                }
++            }
++        },
++    );
++
+     (field_defs, Box::pin(row_stream))
+ }
+ 
+@@ -1990,6 +2085,12 @@
+ pub enum QueryResult {
+     /// A result set: the batches and the schema describing them.
+     Arrow(Vec<RecordBatch>, Arc<Schema>),
++    /// A lazily produced result set. The receiver is filled by a worker that
++    /// pulls from the Python Arrow C stream only as pgwire consumes rows.
++    ArrowStream(
++        Arc<Schema>,
++        tokio_mpsc::Receiver<Result<RecordBatch, ArrowError>>,
++    ),
+     /// A command tag such as "INSERT 0 1" for a statement that returns no rows.
+     Tag(String),
+     /// An error the host raised, to be sent to the client as-is.
+@@ -2158,6 +2259,22 @@
+                     .await
+                 {
+                     QueryResult::Arrow(b, s) => Ok((b, s)),
++                    QueryResult::ArrowStream(schema, mut receiver) => {
++                        // Catalog/metadata queries still use the DataFusion
++                        // response shape. Their results are small; collect them
++                        // here rather than exposing the streaming variant to
++                        // DataFusion.
++                        let mut batches = Vec::new();
++                        while let Some(item) = receiver.recv().await {
++                            match item {
++                                Ok(batch) => batches.push(batch),
++                                Err(err) => {
++                                    return Err(DataFusionError::External(Box::new(err)));
++                                }
++                            }
++                        }
++                        Ok((batches, schema))
++                    }
+                     QueryResult::Tag(tag) => {
+                         *tag_store.lock().unwrap() = Some(tag);
+                         Ok((Vec::new(), Arc::new(Schema::empty())))
+@@ -2985,6 +3102,12 @@
+                 let (schema, data_row_stream) = arrow_to_pg_rows(batches, &schema, &formats);
+                 Ok(Response::Query(QueryResponse::new(schema, data_row_stream)))
+             }
++            QueryResult::ArrowStream(schema, receiver) => {
++                let formats: Vec<FieldFormat> = vec![FieldFormat::Text; schema.fields().len()];
++                let (schema, data_row_stream) =
++                    arrow_stream_to_pg_rows(schema, receiver, formats);
++                Ok(Response::Query(QueryResponse::new(schema, data_row_stream)))
++            }
+             QueryResult::Tag(tag) => Ok(Response::Execution(Tag::new(&tag))),
+             QueryResult::Error(e) => Err(PgWireError::UserError(e)),
+         }
+@@ -3235,6 +3358,14 @@
+                 let (schema, data_row_stream) = arrow_to_pg_rows(batches, &schema, &formats);
+                 Ok(Response::Query(QueryResponse::new(schema, data_row_stream)))
+             }
++            QueryResult::ArrowStream(schema, receiver) => {
++                let formats: Vec<FieldFormat> = (0..schema.fields().len())
++                    .map(|i| portal.result_column_format.format_for(i))
++                    .collect();
++                let (schema, data_row_stream) =
++                    arrow_stream_to_pg_rows(schema, receiver, formats);
++                Ok(Response::Query(QueryResponse::new(schema, data_row_stream)))
++            }
+             QueryResult::Tag(tag) => Ok(Response::Execution(Tag::new(&tag))),
+             QueryResult::Error(e) => Err(PgWireError::UserError(e)),
+         }
+@@ -3281,6 +3412,7 @@
+ 
+         let schema = match result {
+             QueryResult::Arrow(_, schema) => schema,
++            QueryResult::ArrowStream(schema, _) => schema,
+             QueryResult::Tag(_) => Arc::new(Schema::empty()),
+             QueryResult::Error(e) => return Err(PgWireError::UserError(e)),
+         };
+@@ -3337,6 +3469,7 @@
+             .map_err(|e| PgWireError::ApiError(Box::new(e)))?;
+         let schema = match result {
+             QueryResult::Arrow(_, schema) => schema,
++            QueryResult::ArrowStream(schema, _) => schema,
+             QueryResult::Tag(_) => Arc::new(Schema::empty()),
+             QueryResult::Error(e) => return Err(PgWireError::UserError(e)),
+         };

@@ -519,6 +519,25 @@ Progress is a best-effort percentage: it is `NULL` for short queries and
 operators where DuckDB has no estimate; updates are roughly every 100 ms and no
 history is retained.
 
+### 6.6 Result streaming and portal fetch
+
+`pgwire` already owns the extended-protocol portal: `Execute` carries
+`max_rows`, and the portal either returns `PortalSuspended` or
+`CommandComplete`. Riffq previously collected every Arrow batch from the
+Python C stream before building that response, so a portal asking for its first
+200 rows still made the host materialise the whole table.
+
+`riffq-streaming.patch` moves the collection to a bounded worker:
+`ArrowArrayStreamReader` is consumed on a dedicated thread (with the GIL
+acquired per batch) and feeds a four-batch `tokio` channel. The pgwire row
+stream pulls from that channel only as the portal consumes rows. The first page
+therefore does not depend on the total result size, and a disconnected client
+stops the producer when the receiver is dropped.
+
+The client still has to ask for a page: pgJDBC uses a portal only when
+`autoCommit=false` and `fetchSize>0`. DBeaver defaults to auto-commit on, which
+sends no row limit; see the large-table note in the user guide.
+
 ---
 
 ## 7. Session and worker

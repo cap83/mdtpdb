@@ -12,7 +12,9 @@ bypassing DataFusion for ordinary user SQL.
 - keeps `pg_catalog`, `information_schema`, `SHOW`, `SET`, transactions and
   PostgreSQL session/version functions on the DataFusion router;
 - drops trailing comments after the final semicolon in the simple-query batch
-  splitter, so `SELECT ...; -- note` is one statement.
+  splitter, so `SELECT ...; -- note` is one statement;
+- streams Arrow batches lazily so a portal page does not require the full result
+  to be materialised (`riffq-streaming.patch`).
 
 ## Type compatibility patch
 
