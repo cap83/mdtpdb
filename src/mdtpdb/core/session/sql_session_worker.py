@@ -103,6 +103,7 @@ SLOT_SIZE = 8 * 1024 * 1024
 SLOTS = 4
 CANCEL_GRACE_SECONDS = 2.0
 CANCEL_POLL_SECONDS = 0.05
+PROGRESS_POLL_SECONDS = 0.1
 
 log = logging.getLogger(__name__)
 
@@ -167,6 +168,8 @@ class SQLSessionWorker:
         # Cancellation: the parent sets the event, the child interrupts DuckDB.
         self.cancel_event = self.ctx.Event()
         self.query_running = self.ctx.Value("i", 0)
+        # DuckDB reports -1 when it has no progress estimate; 0..100 otherwise.
+        self.query_progress = self.ctx.Value("d", -1.0)
 
         self._status_lock = threading.Lock()
         self._lifecycle_lock = threading.RLock()
@@ -426,6 +429,7 @@ class SQLSessionWorker:
             self.current_query_started_at = time.time()
             self.last_activity = time.monotonic()
             self.queries += 1
+            self.query_progress.value = -1.0
             stats = process_stats(self.worker.pid if self.worker else None)
             self._query_cpu_start = stats.get("cpu_seconds") if stats else None
             self._query_io_start = stats
@@ -436,6 +440,7 @@ class SQLSessionWorker:
             self.last_query = self.current_query
             self.current_query = None
             self.current_query_started_at = None
+            self.query_progress.value = -1.0
             self.last_activity = time.monotonic()
             self._query_cpu_start = None
             self._query_io_start = None
@@ -491,6 +496,11 @@ class SQLSessionWorker:
             started_at = self.current_query_started_at
 
         current_stats = process_stats(self.worker.pid if self.worker else None)
+        progress = float(self.query_progress.value)
+        if progress < 0 or progress != progress:
+            progress = None
+        else:
+            progress = min(100.0, progress)
         cpu_seconds = None
         memory_bytes = None
         query_read_bytes = query_write_bytes = None
@@ -528,6 +538,7 @@ class SQLSessionWorker:
             "current_query_started_at": (
                 datetime.fromtimestamp(started_at) if started_at else None
             ),
+            "progress_percent": progress,
             "pid": self.worker.pid if self.worker else None,
             "cpu_seconds": cpu_seconds,
             "memory_bytes": memory_bytes,
@@ -683,6 +694,18 @@ class SQLSessionWorker:
             except Exception:
                 pass
 
+        # DuckDB only maintains query_progress() while its progress reporting
+        # is active. Suppress the terminal progress bar itself.
+        for setting in (
+            "SET enable_progress_bar_print=false",
+            "SET enable_progress_bar=true",
+            "SET progress_bar_time=0",
+        ):
+            try:
+                conn.execute(setting)
+            except Exception:
+                pass
+
         if s3_config is not None and getattr(s3_config, "enabled", False):
             configure_duckdb_s3(conn, s3_config, install=False)
 
@@ -729,6 +752,24 @@ class SQLSessionWorker:
         watcher = threading.Thread(target=cancel_watcher, daemon=True)
         watcher.start()
 
+        stop_progress = threading.Event()
+
+        def progress_watcher() -> None:
+            while not stop_progress.wait(PROGRESS_POLL_SECONDS):
+                if not self.query_running.value:
+                    self.query_progress.value = -1.0
+                    continue
+                try:
+                    value = float(conn.query_progress())
+                except Exception:
+                    value = -1.0
+                self.query_progress.value = value
+
+        progress_thread = threading.Thread(
+            target=progress_watcher, daemon=True
+        )
+        progress_thread.start()
+
         # Baseline process counters before the first query.
         self._publish_io()
 
@@ -737,6 +778,7 @@ class SQLSessionWorker:
             command = command_queue.get()
 
             if command is None:
+                stop_progress.set()
                 break
 
             # Internal export: write parquet from the session process without

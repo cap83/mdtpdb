@@ -3,6 +3,7 @@ import sqlglot
 
 from mdtpdb.catalog.commands import (
     AlterDefaultPrivileges,
+    AlterObjectSchema,
     CreateTable,
     DetachTable,
     AlterOwner,
@@ -286,6 +287,28 @@ def test_create_table_columns_parsing():
     assert command.parts == ["public", "candle"]
     assert "time" in command.columns_sql
     assert "volume" in command.columns_sql
+
+
+def test_alter_object_set_schema_parsing():
+    table = parse_command("ALTER TABLE public.orders SET SCHEMA archive")
+    assert table == AlterObjectSchema(
+        kind="table",
+        parts=["public", "orders"],
+        new_schema="archive",
+    )
+
+    view = parse_command(
+        'ALTER VIEW "sales"."monthly report" SET SCHEMA "archive"'
+    )
+    assert view == AlterObjectSchema(
+        kind="view",
+        parts=["sales", "monthly report"],
+        new_schema="archive",
+    )
+
+
+def test_set_schema_requires_an_object_kind():
+    assert parse_command("ALTER SCHEMA public SET SCHEMA archive") is None
 
 
 def test_truncate_table_parsing():

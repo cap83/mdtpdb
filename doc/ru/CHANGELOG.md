@@ -3,6 +3,17 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
+## [Unreleased]
+
+### Добавлено
+
+- `ALTER TABLE ... SET SCHEMA` и `ALTER VIEW ... SET SCHEMA` — перенос объектов
+  между схемами одной базы. Нужно владение объектом (или superuser) и `CREATE`
+  на целевой схеме. Папка managed-таблицы переносится; ссылки view
+  перепривязываются, зависимые view обновляются при переносе таблицы.
+- `mdp.active_queries.progress_percent` — оценка прогресса DuckDB (0–100,
+  `NULL`, если недоступна).
+
 ## [0.3.1] — 2026-12-13
 
 Production-ориентированные defaults DML: очередь 10000, batch 64 job, окно

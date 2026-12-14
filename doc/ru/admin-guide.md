@@ -310,6 +310,10 @@ SELECT * FROM mdp.sessions;
 SELECT * FROM mdp.active_queries ORDER BY cpu_seconds DESC;
 ```
 
+`progress_percent` в `mdp.active_queries` — оценка прогресса DuckDB (0–100;
+`NULL`, если DuckDB не может её дать). `cpu_percent` считается относительно
+одного ядра и может быть больше 100.
+
 Лимиты:
 
 ```sql

@@ -4,6 +4,7 @@ import pyarrow as pa
 
 from mdtpdb.core.proc_io import process_io
 from mdtpdb.core.sessions_view import (
+    active_queries_table,
     execute_system_query,
     is_system_query,
     metrics_table,
@@ -67,6 +68,45 @@ def test_detects_system_queries():
     assert not is_system_query("select * from events")
     assert not is_system_query("select * from public.sessions")
     assert not is_system_query("select 1")
+
+
+def test_active_queries_exposes_progress():
+    active = active_queries_table([])
+    assert active.schema.field("progress_percent").type == pa.float64()
+
+    row = {
+        "session_id": "s1",
+        "user_name": "alice",
+        "database_name": "analytics",
+        "schema_name": "public",
+        "client": "127.0.0.1:5000",
+        "query": "select sum(x) from huge",
+        "started_at": datetime(2026, 1, 1, 12, 0, 0),
+        "duration_seconds": 1.5,
+        "progress_percent": 42.0,
+        "cpu_seconds": 1.0,
+        "cpu_percent": 66.0,
+        "memory_bytes": 1024,
+        "read_bytes": 10,
+        "write_bytes": 0,
+        "read_ops": 1,
+        "write_ops": 0,
+        "threads": 2,
+        "memory_limit_bytes": 4096,
+        "pid": 123,
+        "state": "running",
+        "locked_by": None,
+        "blocked_by": None,
+        "lock_state": None,
+    }
+    table = execute_system_query(
+        "select progress_percent from mdp.active_queries",
+        [],
+        [],
+        [_resources_row()],
+        active_query_rows=[row],
+    )
+    assert table.to_pylist() == [{"progress_percent": 42.0}]
 
 
 def test_empty_tables_keep_schema():

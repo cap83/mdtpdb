@@ -399,6 +399,19 @@ DETACH TABLE public.events TO '/app/data/archive/events';
 папку таблицы в absolute target. Target должен быть вне папок всех баз и ещё
 не существовать. Перед detach остановите DML и читателей.
 
+Перенос объектов между схемами:
+
+```sql
+ALTER TABLE public.events SET SCHEMA archive;
+ALTER VIEW public.report SET SCHEMA archive;
+```
+
+Переносить объект может только владелец или superuser; нужен `CREATE` на
+целевой схеме. Папка managed-таблицы переносится вместе с объектом;
+external/S3-данные остаются по текущему пути. Ссылки view перепривязываются
+к старой схеме, а зависимые view обновляются при переносе таблицы. Исходная и
+целевая схемы должны быть в одной базе.
+
 Запрещено: `ATTACH`, `COPY`, `INSTALL`, `LOAD`, прямое чтение файлов
 (`read_parquet`, `read_csv`, …) — обход каталога закрыт.
 
@@ -558,6 +571,10 @@ JOIN mdp.session_metrics m USING (session_id);
 `mdp.session_metrics` — накопительные счётчики процесса сессии:
 `read_bytes`, `write_bytes`, `read_ops`, `write_ops` (реальные счётчики ОС:
 Windows `GetProcessIoCounters`, Linux `/proc/self/io`).
+
+`mdp.active_queries.progress_percent` показывает оценку прогресса DuckDB
+(0–100); `NULL`, если запрос слишком короткий или оператор не умеет отдавать
+прогресс. Прогресс обновляется примерно раз в 100 мс.
 
 Права: обычный пользователь видит только свои сессии, суперпользователь — все.
 Долгий запрос не блокирует мониторинг: запросы разных подключений

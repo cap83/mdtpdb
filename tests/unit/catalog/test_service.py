@@ -8,6 +8,7 @@ import pytest
 
 from mdtpdb.catalog.commands import (
     AlterDefaultPrivileges,
+    AlterObjectSchema,
     CreateDatabase,
     CreateSchema,
     CreateView,
@@ -847,6 +848,157 @@ def test_detach_moves_folder_and_removes_metadata(catalog, workdir):
     assert not source.exists()
     assert target.is_dir()
     assert list(target.glob("*.parquet"))
+
+
+def test_alter_table_set_schema_moves_managed_folder(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.execute(CreateSchema(name="s1"))
+    service.execute(CreateSchema(name="s2"))
+    service.ingest(["s1", "events"], pa.table({"id": [1, 2]}))
+
+    table = Metadata.get().get_table("db1", "s1", "events")
+    source = Path(table.location)
+    target = workdir / "db1" / "s2" / "events"
+
+    service.execute(
+        AlterObjectSchema(
+            kind="table",
+            parts=["s1", "events"],
+            new_schema="s2",
+        )
+    )
+
+    assert Metadata.get().get_table("db1", "s1", "events") is None
+    moved = Metadata.get().get_table("db1", "s2", "events")
+    assert moved is not None
+    assert Path(moved.location) == target
+    assert not source.exists()
+    assert target.is_dir()
+    assert (target / moved.files[0]).is_file()
+
+
+def test_alter_view_set_schema_preserves_old_schema_references(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.execute(CreateSchema(name="archive"))
+    service.ingest(["base"], pa.table({"id": [1]}))
+    service.execute(CreateView(parts=["v"], sql="select id from base"))
+
+    service.execute(
+        AlterObjectSchema(
+            kind="view",
+            parts=["v"],
+            new_schema="archive",
+        )
+    )
+
+    assert "v" not in Metadata.get().get_schema("db1", DEFAULT_SCHEMA).views
+    moved = Metadata.get().get_schema("db1", "archive").views["v"]
+    # The unqualified reference meant public.base; after the move it must
+    # still mean public.base rather than archive.base.
+    assert "public" in moved.sql.lower()
+    assert "base" in moved.sql.lower()
+
+
+def test_alter_table_set_schema_rewrites_dependent_views(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.execute(CreateSchema(name="archive"))
+    service.ingest(["base"], pa.table({"id": [1]}))
+    service.execute(CreateView(parts=["v"], sql="select id from base"))
+
+    service.execute(
+        AlterObjectSchema(
+            kind="table",
+            parts=["base"],
+            new_schema="archive",
+        )
+    )
+
+    view = Metadata.get().get_schema("db1", DEFAULT_SCHEMA).views["v"]
+    assert "archive" in view.sql.lower()
+    assert Metadata.get().get_table("db1", "archive", "base") is not None
+
+
+def test_alter_object_set_schema_requires_owner_and_create(catalog, workdir):
+    service, _, _ = catalog
+    admin = UserMetadata(name="admin", is_superuser=True)
+    alice = UserMetadata(name="alice")
+
+    service.execute(
+        CreateDatabase(name="db1", location=str(workdir / "db1")),
+        user="admin",
+    )
+    service.execute(CreateSchema(name="s1"), user="admin")
+    service.execute(CreateSchema(name="s2"), user="admin")
+    service.ingest(["s1", "events"], pa.table({"id": [1]}), user="admin")
+
+    table = Metadata.get().get_table("db1", "s1", "events")
+    table.owner_oid = alice.oid
+
+    # The owner needs CREATE on the target schema.
+    with pytest.raises(CatalogError, match="permission denied"):
+        service.execute(
+            AlterObjectSchema(
+                kind="table",
+                parts=["s1", "events"],
+                new_schema="s2",
+            ),
+            user="alice",
+        )
+
+    service.execute(
+        Grant(
+            parts=["s2"],
+            user="alice",
+            privileges=["CREATE"],
+            object_kind="schema",
+        ),
+        user="admin",
+    )
+    service.execute(
+        AlterObjectSchema(
+            kind="table",
+            parts=["s1", "events"],
+            new_schema="s2",
+        ),
+        user="alice",
+    )
+    assert Metadata.get().get_table("db1", "s2", "events") is not None
+
+
+def test_alter_object_set_schema_rejects_non_owner(catalog, workdir):
+    service, _, _ = catalog
+    admin = UserMetadata(name="admin", is_superuser=True)
+    alice = UserMetadata(name="alice")
+
+    service.execute(
+        CreateDatabase(name="db1", location=str(workdir / "db1")),
+        user="admin",
+    )
+    service.execute(CreateSchema(name="s1"), user="admin")
+    service.execute(CreateSchema(name="s2"), user="admin")
+    service.ingest(["s1", "events"], pa.table({"id": [1]}), user="admin")
+    service.execute(
+        Grant(
+            parts=["s2"],
+            user="alice",
+            privileges=["CREATE"],
+            object_kind="schema",
+        ),
+        user="admin",
+    )
+
+    with pytest.raises(CatalogError, match="only the object owner"):
+        service.execute(
+            AlterObjectSchema(
+                kind="table",
+                parts=["s1", "events"],
+                new_schema="s2",
+            ),
+            user="alice",
+        )
 
 
 def test_detach_rejects_targets_inside_a_database(catalog, workdir):

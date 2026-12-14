@@ -28,6 +28,8 @@ below.
 | `REGISTER TABLE <name> FROM '<path>'` | `REGISTER TABLE events FROM '/data/events';` | Registers an existing parquet folder |
 | `TRUNCATE TABLE <name>` | `TRUNCATE TABLE sales.orders;` | Fast managed-table reset: writes one empty parquet file, no row scan; requires `DELETE` |
 | `DETACH TABLE <name> TO '<path>'` | `DETACH TABLE sales.orders TO '/app/data/archive/orders';` | Superuser: removes the catalog entry and moves the table folder; target must be outside every database folder |
+| `ALTER TABLE <name> SET SCHEMA <schema>` | `ALTER TABLE sales.orders SET SCHEMA archive;` | Owner or superuser; requires `CREATE` on the target schema; moves the managed table folder |
+| `ALTER VIEW <name> SET SCHEMA <schema>` | `ALTER VIEW sales.big SET SCHEMA archive;` | Owner or superuser; requires `CREATE` on the target schema; view references stay bound to the old schema |
 | `DROP TABLE [IF EXISTS] <name>` | `DROP TABLE sales.copy;` | Requires `DELETE` on the table |
 | `DROP VIEW [IF EXISTS] <name>` | `DROP VIEW sales.big;` | Requires `DELETE` on the view |
 | `ALTER TABLE <name> OWNER TO <user_or_role>` | `ALTER TABLE sales.orders OWNER TO alice;` | Owner or superuser only |
@@ -247,6 +249,19 @@ owner must be an existing user or role. `REASSIGN OWNED` is superuser-only and
 moves all objects owned by the old principal to the new one. Ownership is
 visible through `pg_class.relowner`, `pg_namespace.nspowner` and
 `pg_database.datdba`.
+
+### Moving objects between schemas
+
+```sql
+ALTER TABLE sales.orders SET SCHEMA archive;
+ALTER VIEW sales.big_report SET SCHEMA archive;
+```
+
+The caller must own the table/view (or be a superuser) and have `CREATE` on the
+target schema. Both objects stay in the same database. A managed table's folder
+is moved to the new schema; an external/S3 table keeps its existing data path.
+Unqualified table references in a view are rewritten to the old schema before
+the view moves, and dependent views are updated when a table moves.
 
 ### Roles
 

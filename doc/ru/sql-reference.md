@@ -27,6 +27,8 @@
 | `REGISTER TABLE <name> FROM '<path>'` | `REGISTER TABLE events FROM '/data/events';` | Регистрирует существующую parquet-папку |
 | `TRUNCATE TABLE <name>` | `TRUNCATE TABLE sales.orders;` | Быстрый сброс managed-таблицы: один пустой parquet без scan; нужен `DELETE` |
 | `DETACH TABLE <name> TO '<path>'` | `DETACH TABLE sales.orders TO '/app/data/archive/orders';` | Superuser: удаляет запись каталога и переносит папку таблицы; target вне папок всех баз |
+| `ALTER TABLE <name> SET SCHEMA <schema>` | `ALTER TABLE sales.orders SET SCHEMA archive;` | Владелец или superuser; нужен `CREATE` на целевой схеме; папка managed-таблицы переносится |
+| `ALTER VIEW <name> SET SCHEMA <schema>` | `ALTER VIEW sales.big SET SCHEMA archive;` | Владелец или superuser; нужен `CREATE` на целевой схеме; ссылки view остаются привязаны к старой схеме |
 | `DROP TABLE [IF EXISTS] <name>` | `DROP TABLE sales.copy;` | Нужен `DELETE` на таблице |
 | `DROP VIEW [IF EXISTS] <name>` | `DROP VIEW sales.big;` | Нужен `DELETE` на view |
 | `ALTER TABLE <name> OWNER TO <user_or_role>` | `ALTER TABLE sales.orders OWNER TO alice;` | Только владелец или superuser |
@@ -245,6 +247,20 @@ REASSIGN OWNED BY alice TO bob;
 только superuser и переносит все объекты старого владельца новому. Владение
 видно через `pg_class.relowner`, `pg_namespace.nspowner` и
 `pg_database.datdba`.
+
+### Перенос объектов между схемами
+
+```sql
+ALTER TABLE sales.orders SET SCHEMA archive;
+ALTER VIEW sales.big_report SET SCHEMA archive;
+```
+
+Вызывающий должен владеть таблицей/view (или быть superuser) и иметь
+`CREATE` на целевой схеме. Оба объекта остаются в той же базе. Папка
+managed-таблицы переносится в новую схему; external/S3-таблица сохраняет
+текущий путь к данным. Неквалифицированные ссылки в view перед переносом
+переписываются на старую схему, а зависимые view обновляются при переносе
+таблицы.
 
 ### Роли
 

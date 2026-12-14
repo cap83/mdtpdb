@@ -84,6 +84,15 @@ class Drop:
 
 
 @dataclass
+class AlterObjectSchema:
+    """Move a table or view to another schema in the same database."""
+
+    kind: str
+    parts: list[str] = field(default_factory=list)
+    new_schema: str = ""
+
+
+@dataclass
 class TruncateTable:
     parts: list[str] = field(default_factory=list)
     if_exists: bool = False
@@ -150,6 +159,7 @@ CatalogCommand = Union[
     CreateView,
     RegisterTable,
     Drop,
+    AlterObjectSchema,
     TruncateTable,
     DetachTable,
     Grant,
@@ -430,6 +440,13 @@ _DETACH_TABLE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 
+_ALTER_SET_SCHEMA = re.compile(
+    rf"^\s*alter\s+(?P<kind>table|view)\s+"
+    rf"(?P<name>{_OBJECT_NAME})\s+set\s+schema\s+"
+    rf"(?P<schema>{_OWNER_NAME})\s*;?\s*$",
+    re.IGNORECASE,
+)
+
 
 def parse_command(sql: str) -> Optional[CatalogCommand]:
     """
@@ -441,6 +458,17 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
     text = sql.strip().rstrip(";").strip()
     if not text:
         return None
+
+    move = _ALTER_SET_SCHEMA.match(text)
+    if move is not None:
+        return AlterObjectSchema(
+            kind=move.group("kind").lower(),
+            parts=[
+                _unquote_identifier(part)
+                for part in move.group("name").split(".")
+            ],
+            new_schema=_unquote_identifier(move.group("schema")),
+        )
 
     detach = _DETACH_TABLE.match(text)
     if detach is not None:

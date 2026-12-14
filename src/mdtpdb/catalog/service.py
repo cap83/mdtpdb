@@ -17,11 +17,14 @@ from uuid import uuid4
 import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
+import sqlglot
+from sqlglot import exp
 
 from mdtpdb.catalog.lock import CatalogLock
 
 from mdtpdb.catalog.commands import (
     AlterDefaultPrivileges,
+    AlterObjectSchema,
     AlterOwner,
     CreateDatabase,
     CreateSchema,
@@ -53,6 +56,7 @@ from mdtpdb.catalog.metadata import (
     ViewMetadata,
 )
 from mdtpdb.core.logger import log
+from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import (
     PermissionChecker,
     RewriteError,
@@ -240,6 +244,10 @@ class CatalogService:
                 )
             if isinstance(command, CreateView):
                 return self._create_view(command, database_hint, user)
+            if isinstance(command, AlterObjectSchema):
+                return self._alter_object_schema(
+                    command, database_hint, user
+                )
             if isinstance(command, TruncateTable):
                 return self._truncate_table(
                     command, database_hint, user
@@ -1319,6 +1327,314 @@ class CatalogService:
         )
 
         self._persist()
+        return None
+
+    def _require_object_owner(
+        self,
+        user: str | None,
+        obj,
+        action: str,
+    ) -> None:
+        if not user:
+            return
+        requester = self._user(user)
+        if requester is not None and requester.is_superuser:
+            return
+        if obj is not None and getattr(obj, "owner_oid", 0) in self._requester_oids(user):
+            return
+        raise CatalogError(
+            f"permission denied: only the object owner or a superuser may {action}"
+        )
+
+    def _qualify_view_sql(self, sql: str, database, schema) -> str:
+        """Qualify references to objects in the view's current schema.
+
+        A view stores SQL text rather than bound dependencies. When the view is
+        moved, unqualified references must keep pointing at the old schema.
+        """
+        try:
+            expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
+        except Exception as exc:
+            raise CatalogError(
+                f"cannot rewrite view definition for schema move: {exc}"
+            ) from exc
+
+        cte_names = {
+            cte.alias.lower()
+            for cte in expression.find_all(exp.CTE)
+            if getattr(cte, "alias", None)
+        }
+
+        for table in expression.find_all(exp.Table):
+            if not isinstance(table.this, exp.Identifier):
+                continue
+
+            parts = [
+                part.name
+                for part in (
+                    table.args.get("catalog"),
+                    table.args.get("db"),
+                    table.this,
+                )
+                if part is not None
+            ]
+            if not parts:
+                continue
+
+            if len(parts) == 1:
+                name = parts[0]
+                if name.lower() in cte_names:
+                    continue
+                if (
+                    _lookup(schema.tables, name) is None
+                    and _lookup(schema.views, name) is None
+                ):
+                    continue
+                table.set("catalog", exp.to_identifier(database.name))
+                table.set("db", exp.to_identifier(schema.name))
+            elif len(parts) == 2 and parts[0].lower() == schema.name.lower():
+                table.set("catalog", exp.to_identifier(database.name))
+
+        return expression.sql(dialect=MdtpDuckDB)
+
+    def _dependent_view_updates(
+        self,
+        database,
+        source_schema,
+        target_schema,
+        object_name: str,
+    ):
+        """Rewrite views that still point at the object in its old schema."""
+        updates = []
+        for view_schema in database.schemas.values():
+            for view in view_schema.views.values():
+                try:
+                    expression = sqlglot.parse_one(
+                        view.sql, read=MdtpDuckDB
+                    )
+                except Exception:
+                    # An unparsable view cannot be safely rewritten. Leave it
+                    # unchanged; the move itself is still allowed.
+                    continue
+
+                cte_names = {
+                    cte.alias.lower()
+                    for cte in expression.find_all(exp.CTE)
+                    if getattr(cte, "alias", None)
+                }
+                changed = False
+                for table in expression.find_all(exp.Table):
+                    if not isinstance(table.this, exp.Identifier):
+                        continue
+                    parts = [
+                        part.name
+                        for part in (
+                            table.args.get("catalog"),
+                            table.args.get("db"),
+                            table.this,
+                        )
+                        if part is not None
+                    ]
+                    if not parts or parts[-1].lower() != object_name.lower():
+                        continue
+                    if len(parts) == 1:
+                        if (
+                            view_schema.name.lower()
+                            != source_schema.name.lower()
+                            or parts[0].lower() in cte_names
+                        ):
+                            continue
+                        table.set(
+                            "catalog", exp.to_identifier(database.name)
+                        )
+                        table.set(
+                            "db", exp.to_identifier(target_schema.name)
+                        )
+                        changed = True
+                    elif len(parts) == 2:
+                        if parts[0].lower() != source_schema.name.lower():
+                            continue
+                        table.set(
+                            "catalog", exp.to_identifier(database.name)
+                        )
+                        table.set(
+                            "db", exp.to_identifier(target_schema.name)
+                        )
+                        changed = True
+                    elif len(parts) == 3:
+                        if (
+                            parts[0].lower() == database.name.lower()
+                            and parts[1].lower() == source_schema.name.lower()
+                        ):
+                            table.set(
+                                "db", exp.to_identifier(target_schema.name)
+                            )
+                            changed = True
+
+                if changed:
+                    updates.append(
+                        (
+                            view,
+                            view.sql,
+                            expression.sql(dialect=MdtpDuckDB),
+                        )
+                    )
+        return updates
+
+    def _alter_object_schema(
+        self,
+        command: AlterObjectSchema,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        """Move a table or view to another schema in the same database."""
+        database, source_schema, name = self._table_scope(
+            command.parts, database_hint
+        )
+        target_schema = _lookup(database.schemas, command.new_schema)
+        if target_schema is None:
+            raise CatalogError(
+                f"schema '{command.new_schema}' not found in database "
+                f"'{database.name}'"
+            )
+
+        if target_schema.name.lower() == source_schema.name.lower():
+            return None
+
+        if command.kind == "view":
+            obj = _lookup(source_schema.views, name)
+            if obj is None:
+                raise CatalogError(
+                    f"view '{source_schema.name}.{name}' does not exist"
+                )
+            if _lookup(target_schema.views, name) is not None:
+                raise CatalogError(
+                    f"view '{target_schema.name}.{name}' already exists"
+                )
+            if _lookup(target_schema.tables, name) is not None:
+                raise CatalogError(
+                    f"table '{target_schema.name}.{name}' already exists"
+                )
+        else:
+            obj = _lookup(source_schema.tables, name)
+            if obj is None:
+                raise CatalogError(
+                    f"table '{source_schema.name}.{name}' does not exist"
+                )
+            if (
+                _lookup(target_schema.tables, name) is not None
+                or _lookup(target_schema.views, name) is not None
+            ):
+                raise CatalogError(
+                    f"relation '{target_schema.name}.{name}' already exists"
+                )
+
+        self._require_object_owner(
+            user, obj, f"move {command.kind}"
+        )
+        self._authorize(user, ("CREATE",), database, target_schema)
+
+        old_view_sql = getattr(obj, "sql", None)
+        new_view_sql = None
+        if command.kind == "view":
+            new_view_sql = self._qualify_view_sql(
+                obj.sql, database, source_schema
+            )
+
+        dependent_views = self._dependent_view_updates(
+            database,
+            source_schema,
+            target_schema,
+            name,
+        )
+
+        source_folder = None
+        target_folder = None
+        old_location = getattr(obj, "location", None)
+        moved = False
+
+        if (
+            command.kind == "table"
+            and obj.files
+            and not is_s3_uri(str(old_location or ""))
+        ):
+            source_folder = Path(
+                old_location
+                or (Path(database.location) / source_schema.name / name)
+            ).resolve()
+            target_folder = (
+                Path(database.location) / target_schema.name / name
+            ).resolve()
+
+            if source_folder != target_folder:
+                if not source_folder.is_dir():
+                    raise CatalogError(
+                        f"table folder does not exist: {source_folder}"
+                    )
+                if target_folder.exists():
+                    raise CatalogError(
+                        f"target table folder already exists: {target_folder}"
+                    )
+                try:
+                    target_folder.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(source_folder), str(target_folder))
+                except OSError as exc:
+                    raise CatalogError(
+                        f"cannot move table folder: {exc}"
+                    ) from exc
+                moved = True
+
+        try:
+            if command.kind == "view":
+                source_schema.views.pop(name, None)
+                if new_view_sql is not None:
+                    obj.sql = new_view_sql
+                target_schema.add_view(obj)
+            else:
+                source_schema.tables.pop(name, None)
+                if moved:
+                    obj.location = str(target_folder)
+                target_schema.add_table(obj)
+
+            for view, _old_sql, new_sql in dependent_views:
+                view.sql = new_sql
+
+            self._persist()
+        except Exception as exc:
+            # Restore both the in-memory catalog and the physical folder.
+            try:
+                for view, old_sql, _new_sql in dependent_views:
+                    view.sql = old_sql
+                if command.kind == "view":
+                    target_schema.views.pop(name, None)
+                    source_schema.views[name] = obj
+                    obj.schema_id = source_schema.id
+                    if old_view_sql is not None:
+                        obj.sql = old_view_sql
+                else:
+                    target_schema.tables.pop(name, None)
+                    source_schema.tables[name] = obj
+                    obj.schema_id = source_schema.id
+                    obj.location = old_location
+                    if moved and target_folder is not None and source_folder is not None:
+                        shutil.move(str(target_folder), str(source_folder))
+            except Exception:
+                log.exception(
+                    "catalog: failed to roll back schema move for %s.%s",
+                    source_schema.name,
+                    name,
+                )
+            raise CatalogError(
+                f"cannot move {command.kind} '{source_schema.name}.{name}': {exc}"
+            ) from exc
+
+        log.info(
+            "catalog: moved %s %s.%s to schema %s",
+            command.kind,
+            source_schema.name,
+            name,
+            target_schema.name,
+        )
         return None
 
     def _truncate_table(

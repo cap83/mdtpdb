@@ -404,6 +404,19 @@ rows; old files are left for compaction. It requires `DELETE`.
 to an absolute target. The target must be outside every database folder and
 must not already exist. Stop DML and readers before detaching a table.
 
+Moving objects between schemas:
+
+```sql
+ALTER TABLE public.events SET SCHEMA archive;
+ALTER VIEW public.report SET SCHEMA archive;
+```
+
+Only the object owner or a superuser may move it, and the caller needs `CREATE`
+on the target schema. A managed table's folder moves with it; external/S3 data
+stays at its current path. View references are rebased to the old schema, and
+dependent views are updated when a table moves. The source and target must be in
+the same database.
+
 Blocked: `ATTACH`, `COPY`, `INSTALL`, `LOAD`, direct file access
 (`read_parquet`, `read_csv`, …) — bypassing the catalog is closed.
 
@@ -573,7 +586,8 @@ The `mdtpdb` schema also exposes operational views:
 ```sql
 -- find the most expensive running query
 SELECT session_id, user_name, database_name, duration_seconds,
-       cpu_seconds, cpu_percent, memory_bytes, read_bytes, write_bytes
+       progress_percent, cpu_seconds, cpu_percent, memory_bytes,
+       read_bytes, write_bytes
 FROM mdp.active_queries
 ORDER BY cpu_seconds DESC;
 
@@ -592,6 +606,8 @@ SELECT * FROM mdp.default_privileges;
 `active_queries` shows only queries whose `state` is `running`. Its
 `cpu_seconds` and I/O counters are measured from the start of the current
 query; `cpu_percent` can exceed 100 because a session may use several threads.
+`progress_percent` is DuckDB's progress estimate (0–100); it is `NULL` when
+DuckDB cannot estimate progress for that operator or the query is too short.
 `database_sizes` and `table_sizes` scan managed parquet folders; external S3
 tables have `size_bytes = NULL`. `system_metrics` returns one current row;
 rates are calculated from consecutive samples and unsupported host counters are

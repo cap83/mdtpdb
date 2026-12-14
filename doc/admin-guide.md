@@ -593,7 +593,9 @@ SELECT * FROM mdp.compaction_status;
 ```
 
 `active_queries` uses per-query CPU/I/O counters (query start baseline) and
-current RSS. `cpu_percent` is relative to one core and can exceed 100.
+current RSS. `progress_percent` is DuckDB's progress estimate for the running
+query; it is `NULL` when DuckDB cannot estimate it. `cpu_percent` is relative
+to one core and can exceed 100.
 `system_metrics` is sampled on access; `sample_interval_seconds` tells the
 interval used for the rates. Disk/network fields are `NULL` where the platform
 cannot provide them without extra dependencies (notably Windows).

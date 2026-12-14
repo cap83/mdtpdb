@@ -3,6 +3,18 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [Unreleased]
+
+### Added
+
+- `ALTER TABLE ... SET SCHEMA` and `ALTER VIEW ... SET SCHEMA` move objects
+  between schemas in the same database. The caller must own the object (or be a
+  superuser) and have `CREATE` on the target schema. Managed table folders move
+  with the table; view references are rebased and dependent views are updated
+  when a table moves.
+- `mdp.active_queries.progress_percent` exposes DuckDB's query progress
+  (0–100, `NULL` when unavailable).
+
 ## [0.3.1] — 2026-12-13
 
 **Headline:** production-oriented DML defaults, batched-loading guidance,
