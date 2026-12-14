@@ -716,6 +716,9 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         self._lock = threading.Lock()
         self._active_lock = threading.Lock()
         self._active_reader = None
+        self._session_query_active = False
+        self._active_sql: Optional[str] = None
+        self._active_schema = None
 
     # --- lifecycle --------------------------------------------------------
 
@@ -1206,6 +1209,19 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         depth: int = 0,
     ) -> None:
         """Return only result metadata for a prepared statement."""
+        # DBeaver re-parses the same SQL on scroll while the previous portal
+        # is still suspended. Its Describe only needs the schema; running
+        # another query here would compete with the old stream. Return the
+        # cached schema and let the new Execute cancel the old stream.
+        if (
+            self._session_query_active
+            and self._active_sql == sql
+            and self._active_schema is not None
+        ):
+            table = pa.Table.from_batches([], schema=self._active_schema)
+            log.info("pg: describe uses cached schema")
+            self.send_reader(self._arrow_reader(table), callback)
+            return
         if _is_comment_only(sql):
             self.send_reader(_empty_reader(), callback)
             return
@@ -1402,20 +1418,26 @@ class MdtpPostgresConnection(riffq.BaseConnection):
     # --- internals --------------------------------------------------------
 
     def _cancel_active_reader(self) -> None:
-        """Stop a suspended Flight stream before a new query on this session."""
+        """Stop a previously opened Flight stream on this session."""
         with self._active_lock:
             old = self._active_reader
             self._active_reader = None
-        if old is None:
+            had_query = self._session_query_active or old is not None
+            self._session_query_active = False
+        if not had_query:
+            log.info("pg: query switch: no previous stream")
             return
-        try:
-            old.close()
-        except Exception:
-            pass
+        log.info("pg: query switch: stopping previous stream")
+        if old is not None:
+            try:
+                old.close()
+            except Exception:
+                pass
         client = self._client
         session_id = self._session_id
         if client is not None and session_id is not None:
             try:
+                log.info("pg: cancelling previous query session=%s", session_id)
                 client.cancel(session_id)
             except Exception:
                 log.debug("pg: could not cancel previous query", exc_info=True)
@@ -1427,16 +1449,25 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self._login()
             reader = self._client.query_reader(sql)
         self._active_reader = reader
+        self._session_query_active = True
         schema = normalize_schema_for_pg(reader.schema)
+        self._active_sql = sql
+        self._active_schema = schema
 
         def stream_batches():
+            log.info("pg: stream reader start")
+            completed = False
             try:
                 for chunk in reader:
                     yield normalize_batch_for_pg(chunk.data)
+                completed = True
             finally:
+                log.info("pg: stream reader finished completed=%s", completed)
                 with self._active_lock:
                     if self._active_reader is reader:
                         self._active_reader = None
+                    if completed:
+                        self._session_query_active = False
 
         return aligned_stream_reader(schema, stream_batches())
 

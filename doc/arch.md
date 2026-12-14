@@ -552,6 +552,13 @@ closes its previous Flight reader and cancels the previous session query before
 starting a new stream; otherwise the one-query session can be left with two
 active reads and the server can exhaust memory.
 
+The new statement's `Describe` comes before `Execute`. For the same SQL while a
+stream is active, `_handle_describe()` returns the cached PG schema instead of
+running another `LIMIT 0` query; the following `Execute` cancels the old stream
+and starts the new one. Without this schema cache the describe query competes
+with the suspended query and can also leave a cancelled state for the new
+`Execute`.
+
 DBeaver/pgJDBC pages an unnamed portal inside an explicit transaction. The
 stock pgwire `Sync` handler removed that portal after every page; riffq now maps
 `BEGIN` to a transaction start and preserves the unnamed portal while the
