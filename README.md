@@ -224,6 +224,7 @@ Windows project virtual environment:
 - [Architecture](doc/arch.md)
 - [Partitioning (experimental)](doc/partitioning.md)
 - [Node API for planners / AI](doc/ai-api.md)
+- [Deploying the AI-methods node](doc/deploy-ai-methods.md)
 - [SQL reference](doc/sql-reference.md)
 - [Type compatibility](doc/type-compatibility.md)
 - [Benchmark](doc/benchmark.md)

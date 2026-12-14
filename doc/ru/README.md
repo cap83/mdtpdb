@@ -8,6 +8,7 @@
 - [Архитектура](arch.md)
 - [Секционирование (экспериментально)](partitioning.md)
 - [Node API для планировщиков / AI](ai-api.md)
+- [Развёртывание узла ai-methods](deploy-ai-methods.md)
 - [SQL reference](sql-reference.md)
 - [Совместимость типов](type-compatibility.md)
 - [Бенчмарк](benchmark.md)
