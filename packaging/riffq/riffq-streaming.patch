@@ -1,6 +1,14 @@
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -18,6 +18,7 @@
+@@ -9,6 +9,7 @@
+ use pyo3::{Bound, IntoPyObjectExt, PyAny};
+ use rustls_pemfile::{certs, private_key};
+ use rustls_pki_types::{CertificateDer, PrivateKeyDer};
++use std::fmt::Debug;
+ use std::fs::File;
+ use std::io::{BufReader, Error as IOError, ErrorKind};
+ use std::sync::{Arc, Mutex};
+@@ -18,6 +19,7 @@
  use tokio::net::TcpStream;
  use tokio::signal;
  use tokio::sync::OnceCell;
@@ -8,7 +16,7 @@
  use tokio::sync::oneshot;
  use tokio_rustls::TlsAcceptor;
  use tokio_rustls::rustls::ServerConfig;
-@@ -43,6 +44,7 @@
+@@ -43,6 +45,7 @@
      Array, BinaryArray, Decimal128Array, Decimal256Array, FixedSizeBinaryArray, FixedSizeListArray,
      LargeBinaryArray, LargeListArray, ListArray, RecordBatch,
  };
@@ -16,7 +24,42 @@
  use arrow::ffi_stream::ArrowArrayStreamReader;
  // no explicit import of i256 required; we only use to_string() on values
  use arrow::array::cast::AsArray;
-@@ -222,6 +224,12 @@
+@@ -80,10 +83,12 @@
+     QueryResponse, Response, Tag,
+ };
+ use pgwire::api::stmt::StoredStatement;
+-use pgwire::api::{ClientInfo, NoopHandler, PgWireServerHandlers, Type};
++use pgwire::api::{ClientInfo, ClientPortalStore, NoopHandler, PgWireServerHandlers, Type};
++use pgwire::api::store::PortalStore;
+ use pgwire::error::{ErrorInfo, PgWireError, PgWireResult};
+ use pgwire::messages::data::DataRow;
+-use pgwire::messages::response::ErrorResponse;
++use pgwire::messages::extendedquery::Sync as PgSync;
++use pgwire::messages::response::{ErrorResponse, ReadyForQuery, TransactionStatus};
+ use pgwire::messages::startup::{Authentication, PasswordMessageFamily, Startup};
+ use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
+ use pgwire::tokio::process_socket;
+@@ -98,6 +103,19 @@
+ /// The isolation level riffq reports. Fixed, because riffq runs every statement
+ /// on its own and offers no transaction machinery to isolate anything from.
+ const TRANSACTION_ISOLATION_LEVEL: &str = "read committed";
++
++/// Turn the host's transaction command tag into a pgwire transaction response.
++/// MDTPDB treats transactions as no-ops for DuckDB, but pgJDBC/DBeaver still
++/// need the protocol state so an unnamed portal survives Sync between pages.
++fn transaction_response(tag: String) -> Response {
++    let upper = tag.trim().to_ascii_uppercase();
++    let first = upper.split_whitespace().next().unwrap_or("");
++    match first {
++        "BEGIN" | "START" => Response::TransactionStart(Tag::new(&tag)),
++        "COMMIT" | "END" | "ROLLBACK" => Response::TransactionEnd(Tag::new(&tag)),
++        _ => Response::Execution(Tag::new(&tag)),
++    }
++}
+ use helpers::_debug_parameters;
+ use pg::arrow_map::field_to_pgwire;
+ use sqlparser::ast::Statement;
+@@ -222,6 +240,12 @@
  /// lets a host answer queries asynchronously. The `Option` empties on the first
  /// call, so a handler that calls back twice is ignored the second time rather
  /// than delivering a result nobody is waiting for.
@@ -29,7 +72,7 @@
  #[pyclass]
  struct CallbackWrapper {
      responder: Arc<Mutex<Option<oneshot::Sender<QueryResult>>>>,
-@@ -407,20 +415,36 @@
+@@ -407,20 +431,36 @@
  
              // `ptr` is a live ArrowArrayStream* produced by PyArrow
              // (CallbackWrapper received it directly from Python).
@@ -78,7 +121,7 @@
              }
              return;
          }
-@@ -519,6 +543,77 @@
+@@ -519,6 +559,77 @@
      });
  
      // pin + box so it is Unpin
@@ -156,7 +199,7 @@
      (field_defs, Box::pin(row_stream))
  }
  
-@@ -1990,6 +2085,12 @@
+@@ -1990,6 +2101,12 @@
  pub enum QueryResult {
      /// A result set: the batches and the schema describing them.
      Arrow(Vec<RecordBatch>, Arc<Schema>),
@@ -169,7 +212,7 @@
      /// A command tag such as "INSERT 0 1" for a statement that returns no rows.
      Tag(String),
      /// An error the host raised, to be sent to the client as-is.
-@@ -2158,6 +2259,22 @@
+@@ -2158,6 +2275,22 @@
                      .await
                  {
                      QueryResult::Arrow(b, s) => Ok((b, s)),
@@ -192,23 +235,55 @@
                      QueryResult::Tag(tag) => {
                          *tag_store.lock().unwrap() = Some(tag);
                          Ok((Vec::new(), Arc::new(Schema::empty())))
-@@ -2985,6 +3102,12 @@
+@@ -2985,7 +3118,13 @@
                  let (schema, data_row_stream) = arrow_to_pg_rows(batches, &schema, &formats);
                  Ok(Response::Query(QueryResponse::new(schema, data_row_stream)))
              }
+-            QueryResult::Tag(tag) => Ok(Response::Execution(Tag::new(&tag))),
 +            QueryResult::ArrowStream(schema, receiver) => {
 +                let formats: Vec<FieldFormat> = vec![FieldFormat::Text; schema.fields().len()];
 +                let (schema, data_row_stream) =
 +                    arrow_stream_to_pg_rows(schema, receiver, formats);
 +                Ok(Response::Query(QueryResponse::new(schema, data_row_stream)))
 +            }
-             QueryResult::Tag(tag) => Ok(Response::Execution(Tag::new(&tag))),
++            QueryResult::Tag(tag) => Ok(transaction_response(tag)),
              QueryResult::Error(e) => Err(PgWireError::UserError(e)),
          }
-@@ -3235,6 +3358,14 @@
+     }
+@@ -3136,6 +3275,28 @@
+     // _debug_parameters lives in helpers.rs under a leading underscore; it is a
+     // real debugging aid, not an unused placeholder, and renaming it belongs to
+     // that module.
++    async fn on_sync<C>(&self, client: &mut C, _message: PgSync) -> PgWireResult<()>
++    where
++        C: ClientInfo + ClientPortalStore + Sink<PgWireBackendMessage> + Unpin + Send + Sync,
++        C::PortalStore: PortalStore<Statement = Self::Statement>,
++        C::Error: Debug,
++        PgWireError: From<<C as Sink<PgWireBackendMessage>>::Error>,
++    {
++        // pgwire's default drops the unnamed portal on every Sync, even inside
++        // an explicit transaction. PostgreSQL keeps it until COMMIT/ROLLBACK;
++        // pgJDBC portals (DBeaver paging) rely on that.
++        if client.transaction_status() == TransactionStatus::Idle {
++            client.portal_store().rm_portal(pgwire::api::DEFAULT_NAME);
++        }
++        client
++            .send(PgWireBackendMessage::ReadyForQuery(ReadyForQuery::new(
++                client.transaction_status(),
++            )))
++            .await?;
++        client.flush().await?;
++        Ok(())
++    }
++
+     #[allow(clippy::used_underscore_items)]
+     async fn do_query<C>(
+         &self,
+@@ -3235,7 +3396,15 @@
                  let (schema, data_row_stream) = arrow_to_pg_rows(batches, &schema, &formats);
                  Ok(Response::Query(QueryResponse::new(schema, data_row_stream)))
              }
+-            QueryResult::Tag(tag) => Ok(Response::Execution(Tag::new(&tag))),
 +            QueryResult::ArrowStream(schema, receiver) => {
 +                let formats: Vec<FieldFormat> = (0..schema.fields().len())
 +                    .map(|i| portal.result_column_format.format_for(i))
@@ -217,10 +292,11 @@
 +                    arrow_stream_to_pg_rows(schema, receiver, formats);
 +                Ok(Response::Query(QueryResponse::new(schema, data_row_stream)))
 +            }
-             QueryResult::Tag(tag) => Ok(Response::Execution(Tag::new(&tag))),
++            QueryResult::Tag(tag) => Ok(transaction_response(tag)),
              QueryResult::Error(e) => Err(PgWireError::UserError(e)),
          }
-@@ -3281,6 +3412,7 @@
+     }
+@@ -3281,6 +3450,7 @@
  
          let schema = match result {
              QueryResult::Arrow(_, schema) => schema,
@@ -228,7 +304,7 @@
              QueryResult::Tag(_) => Arc::new(Schema::empty()),
              QueryResult::Error(e) => return Err(PgWireError::UserError(e)),
          };
-@@ -3337,6 +3469,7 @@
+@@ -3337,6 +3507,7 @@
              .map_err(|e| PgWireError::ApiError(Box::new(e)))?;
          let schema = match result {
              QueryResult::Arrow(_, schema) => schema,

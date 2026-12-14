@@ -546,6 +546,12 @@ The client still has to ask for a page: pgJDBC uses a portal only when
 `autoCommit=false` and `fetchSize>0`. DBeaver defaults to auto-commit on, which
 sends no row limit; see the large-table note in the user guide.
 
+DBeaver/pgJDBC pages an unnamed portal inside an explicit transaction. The
+stock pgwire `Sync` handler removed that portal after every page; riffq now maps
+`BEGIN` to a transaction start and preserves the unnamed portal while the
+transaction status is `T`, removing it on `COMMIT`/`ROLLBACK`. Without this the
+first page works and the second returns `26000 Portal not found`.
+
 ---
 
 ## 7. Session and worker
