@@ -3,6 +3,41 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.3.3] — 2026-12-15
+
+**Headline:** experimental catalog-managed RANGE/LIST partitioning and
+DBeaver multi-window stability.
+
+### Added
+
+- Catalog-managed RANGE/LIST partitions: `CREATE TABLE ... PARTITION BY`,
+  explicit `ALTER TABLE ... ADD/DROP/DETACH/TRUNCATE PARTITION`,
+  `TRUNCATE TABLE`, managed folder moves and `DROP TABLE` cleanup.
+- In-place conversion of an existing unpartitioned managed table:
+  `ALTER TABLE <name> PARTITION BY RANGE (<column>) INTERVAL '1 month'`
+  (DATE/TIMESTAMP; day/month/year intervals).
+- `INSERT` and Flight append split incoming Arrow rows by the partition key;
+  static partition pruning in the SQL rewriter.
+- `mdp.table_partitions` exposes partition bounds/values, file counts, rows
+  and bytes.
+- Partition metadata is stored in `catalog_partition`; existing tables remain
+  unpartitioned.
+
+### Fixed
+
+- `pgwire` no longer buffers the entire result when `max_rows=0`; finite
+  portal fetches are capped at 1,000,000 rows per call.
+- Opening a second table in DBeaver no longer runs its `Describe` query in the
+  Flight session that still holds the first table's suspended stream; this
+  removes the 24GB server OOM seen with two table windows.
+
+### Notes
+
+- Partitioning in 0.3.3 is an experimental MVP. `UPDATE`/`DELETE` on
+  partitioned tables, per-partition compaction, partition overwrite, external
+  Hive partitioning and dynamic join pruning remain for 0.4.0.
+- DML WAL remains binary v2; existing 0.3.2 catalogs upgrade in place.
+
 ## [0.3.2] — 2026-12-14
 
 **Headline:** parallel DML, binary WAL, schema moves, query progress and

@@ -12,7 +12,7 @@ per-session DuckDB engine.
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Version: **0.3.2** — stable release series.
+Version: **0.3.3** — stable release series.
 
 > [!WARNING]
 > **Early-stage project.** MDTPDB is under active development and is **not
@@ -189,15 +189,15 @@ A complete INSERT/SELECT example is in the
 
 ### Windows — GitHub Release
 
-> **0.3.2 Windows installers are unsigned.** Verify the published SHA-256
+> **0.3.3 Windows installers are unsigned.** Verify the published SHA-256
 > checksums before running.
 
 Download the installers from
-[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.3.2):
+[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.3.3):
 
-- [MDTPDB-Setup-0.3.2.exe](https://github.com/cap83/mdtpdb/releases/download/v0.3.2/MDTPDB-Setup-0.3.2.exe)
+- [MDTPDB-Setup-0.3.3.exe](https://github.com/cap83/mdtpdb/releases/download/v0.3.3/MDTPDB-Setup-0.3.3.exe)
   — per-user installation, no administrator rights;
-- [MDTPDB-AllUsers-Setup-0.3.2.exe](https://github.com/cap83/mdtpdb/releases/download/v0.3.2/MDTPDB-AllUsers-Setup-0.3.2.exe)
+- [MDTPDB-AllUsers-Setup-0.3.3.exe](https://github.com/cap83/mdtpdb/releases/download/v0.3.3/MDTPDB-AllUsers-Setup-0.3.3.exe)
   — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
 
 After installation the server listens on PostgreSQL `5432`, Flight `8815` and

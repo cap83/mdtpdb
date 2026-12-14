@@ -1,10 +1,10 @@
-# Partitioning (experimental, 0.4 branch)
+# Partitioning (experimental, 0.3.3)
 
 Partitioning is catalog-managed: the catalog stores the partition specification,
 bounds/list values, and a file manifest for every partition. Directory names are
 never used to infer the partition key.
 
-This branch implements the first MVP: RANGE and LIST, one partition column, and
+0.3.3 implements the first MVP: RANGE and LIST, one partition column, and
 explicitly created partitions.
 
 ## SQL

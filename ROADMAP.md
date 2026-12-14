@@ -1,7 +1,7 @@
 # Project Roadmap
 
 **Project name:** TBD — to be chosen  
-**Status:** active, updated 2026-12-14 after `0.3.2`
+**Status:** active, updated 2026-12-15 after `0.3.3`
 **Goal:** a production-usable, single-node analytical database with a PostgreSQL
 frontend, parquet storage and DuckDB execution.
 
@@ -123,6 +123,30 @@ resource-safe client streaming.
 **0.4.0 remains reserved for partitioning and data layout** (Phase 0.4 below),
 together with the shared write coordinator/leases carried over from 0.3. The
 0.3.2 DML/observability/streaming work does not replace that phase.
+
+## Release 0.3.3 — shipped (2026-12-15)
+
+**Theme:** experimental RANGE/LIST partitioning, including a supported
+in-place conversion path for existing managed tables.
+
+### Delivered in 0.3.3
+
+- Catalog-managed RANGE/LIST partitions with explicit
+  `ADD/DROP/DETACH/TRUNCATE PARTITION` and `mdp.table_partitions`.
+- In-place conversion:
+  `ALTER TABLE <name> PARTITION BY RANGE (<column>) INTERVAL '1 month'`.
+- INSERT and Flight append routing with static partition pruning.
+- DBeaver multi-window OOM fix: the second table's Describe uses a fresh Flight
+  session; pgwire streams `max_rows=0` and caps finite portal fetches.
+- Existing catalogs upgrade in place; no data is moved for unpartitioned tables.
+- 339 unit tests; partitioning and DBeaver integration tests.
+
+### Carried forward from 0.3.3
+
+0.3.3 is the partitioning **MVP**. 0.4.0 still owns the full partitioning and
+data-layout phase: UPDATE/DELETE on partitioned tables, per-partition
+compaction, partition overwrite, external Hive partitions, dynamic join
+pruning, shared write coordinator/leases and backup/restore.
 
 ## Baseline after 0.3.0
 
@@ -246,7 +270,7 @@ release engineering; see the 0.3 release record above.
 
 ## Phase 0.4 — Partitioning and data layout
 
-**Target:** 6–10 weeks after 0.3.2
+**Target:** 6–10 weeks after 0.3.3
 **Theme:** make large analytical tables predictable to store and scan.
 
 ### Partitioning vision

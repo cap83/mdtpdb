@@ -3,6 +3,41 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
+## [0.3.3] — 2026-12-15
+
+Кратко: экспериментальное каталог-управляемое RANGE/LIST-секционирование и
+устойчивость DBeaver при двух открытых таблицах.
+
+### Добавлено
+
+- Партиции RANGE/LIST в каталоге: `CREATE TABLE ... PARTITION BY`, явные
+  `ALTER TABLE ... ADD/DROP/DETACH/TRUNCATE PARTITION`, `TRUNCATE TABLE`,
+  перенос папок managed-таблиц и очистка при `DROP TABLE`.
+- Преобразование существующей непартиционированной managed-таблицы на месте:
+  `ALTER TABLE <name> PARTITION BY RANGE (<column>) INTERVAL '1 month'`
+  (DATE/TIMESTAMP; интервалы day/month/year).
+- `INSERT` и Flight append разбивают входящие Arrow-строки по ключу партиции;
+  статический pruning партиций в SQL rewriter.
+- `mdp.table_partitions` показывает границы/значения, число файлов, строки и
+  байты.
+- Метаданные партиций хранятся в `catalog_partition`; существующие таблицы
+  остаются непартиционированными.
+
+### Исправлено
+
+- `pgwire` не собирает весь результат при `max_rows=0`; конечные portal-fetch
+  ограничены 1 000 000 строк на вызов.
+- Открытие второй таблицы в DBeaver больше не запускает `Describe` в Flight-
+  сессии, где висит suspended-поток первой таблицы; это устраняет серверный
+  OOM ~24GB при двух окнах таблиц.
+
+### Примечания
+
+- Секционирование в 0.3.3 — экспериментальный MVP. `UPDATE`/`DELETE` по
+  партиционированным таблицам, per-partition compaction, partition overwrite,
+  внешние Hive-партиции и dynamic join pruning остаются на 0.4.0.
+- WAL DML остаётся бинарным v2; каталоги 0.3.2 обновляются на месте.
+
 ## [0.3.2] — 2026-12-14
 
 Кратко: параллельный DML, бинарный WAL, перенос схем, progress запросов и

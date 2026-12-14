@@ -1,6 +1,6 @@
 # Развёртывание
 
-MDTPDB 0.3.2. Здесь описаны запуск опубликованного контейнера и установка
+MDTPDB 0.3.3. Здесь описаны запуск опубликованного контейнера и установка
 Windows-сборки. Сборка из исходников — в
 [Сборка из источников](building-from-source.md).
 
@@ -158,14 +158,14 @@ Smoke-тест выполняет `health`, `login`, `select 42` и `logout`.
 
 ## 2. Установщик Windows
 
-> **Установщики Windows 0.3.2 не подписаны.** Перед запуском проверьте
+> **Установщики Windows 0.3.3 не подписаны.** Перед запуском проверьте
 > опубликованные SHA-256 checksums.
 
 Установщики приложены к GitHub release:
 
-- [`MDTPDB-Setup-0.3.2.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.3.2/MDTPDB-Setup-0.3.2.exe)
+- [`MDTPDB-Setup-0.3.3.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.3.3/MDTPDB-Setup-0.3.3.exe)
   — установка для пользователя, без прав администратора;
-- [`MDTPDB-AllUsers-Setup-0.3.2.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.3.2/MDTPDB-AllUsers-Setup-0.3.2.exe)
+- [`MDTPDB-AllUsers-Setup-0.3.3.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.3.3/MDTPDB-AllUsers-Setup-0.3.3.exe)
   — Program Files, ProgramData и служба `MDTPDB`; требуются права UAC.
 
 Установщики не подписаны; Windows SmartScreen может показать предупреждение.
@@ -204,7 +204,7 @@ loopback, поэтому правило firewall для них не добавл
 Тихая установка:
 
 ```powershell
-MDTPDB-AllUsers-Setup-0.3.2.exe /VERYSILENT /SUPPRESSMSGBOXES `
+MDTPDB-AllUsers-Setup-0.3.3.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /PGPORT=55432 /FLIGHTPORT=58815 /METRICSPORT=9090
 ```
 
