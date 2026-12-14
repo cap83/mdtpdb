@@ -1,0 +1,117 @@
+# Секционирование (экспериментально, ветка 0.4)
+
+Секционирование управляется каталогом: в каталоге хранятся спецификация
+партиций, границы/значения и manifest файлов каждой партиции. Имена директорий
+не используются для вывода ключа партиционирования.
+
+В этой ветке реализован первый MVP: RANGE и LIST, один ключ и только явно
+созданные партиции.
+
+## SQL
+
+```sql
+CREATE TABLE events (
+    event_date DATE,
+    id BIGINT
+) PARTITION BY RANGE (event_date);
+
+ALTER TABLE events ADD PARTITION p2026_01
+    FOR VALUES FROM ('2026-01-01') TO ('2026-02-01');
+
+INSERT INTO events VALUES (DATE '2026-01-10', 1)
+    WAIT 5;
+```
+
+LIST:
+
+```sql
+CREATE TABLE regions (
+    region TEXT,
+    id BIGINT
+) PARTITION BY LIST (region);
+
+ALTER TABLE regions ADD PARTITION p_eu
+    FOR VALUES IN ('eu', 'uk');
+```
+
+Операции:
+
+```sql
+ALTER TABLE events ADD PARTITION p2026_03
+    FOR VALUES FROM ('2026-03-01') TO ('2026-04-01');
+ALTER TABLE events DROP PARTITION p2026_03;
+ALTER TABLE events DETACH PARTITION p2026_01 TO '<abs path>';
+ALTER TABLE events TRUNCATE PARTITION p2026_01;
+TRUNCATE TABLE events;
+```
+
+Имена партиций — простые SQL-идентификаторы. RANGE полуоткрытый:
+`[lower, upper)`. Значения LIST не повторяются. Менять партиции может владелец
+таблицы или superuser.
+
+## Партиционирование существующей непартиционированной таблицы
+
+Managed-таблицу без партиций можно преобразовать на месте:
+
+```sql
+ALTER TABLE uber.trips
+    PARTITION BY RANGE (pickup_datetime) INTERVAL '1 month';
+```
+
+Операция поддерживает DATE/TIMESTAMP-ключ и интервалы `1 month`, `1 day`,
+`1 year` (можно кратные, с выравниванием по месяцу/дню). Все файлы партиций
+сначала пишутся в staging-каталог, затем каталог переключается одним
+обновлением; только после этого удаляются старые плоские файлы. Операция
+блокирующая и держит catalog write lock. Для ценной таблицы держите отдельную
+копию исходных данных.
+
+## Чтение и pruning
+
+Для партиционированной таблицы rewriter собирает активные партиции, применяет
+статический pruning из `WHERE` ближайшего `SELECT` и передаёт в `read_parquet`
+только файлы выбранных партиций. Если подходящих партиций нет, таблица
+заменяется пустым отношением с сохранением схемы.
+
+Поддерживаются `=`, `<`, `<=`, `>`, `>=`, `BETWEEN`, `IN`, `AND`, `OR` для
+прямого сравнения с ключом. Остальные выражения считаются неизвестными и
+читают все партиции. Динамического pruning по JOIN в MVP нет.
+
+```sql
+SELECT partition_name, lower_bound, upper_bound, rows, file_count, state
+FROM mdp.table_partitions
+WHERE table_name = 'events';
+```
+
+## Запись
+
+`INSERT` и Flight append разбивают Arrow-таблицу по ключу и пишут отдельный
+parquet в каждую затронутую партицию. Operation id даёт идемпотентность файлов
+партиции. Строка без подходящей партиции или с NULL-ключом завершает DML
+ошибкой.
+
+Hive-таблицы и partition overwrite пока не реализованы. `UPDATE`/`DELETE` для
+партиционированных таблиц и `mode=overwrite` явно отклоняются. Background
+compaction пока пропускает партиционированные таблицы и не удаляет их файлы.
+
+## Расположение
+
+```text
+<database>/<schema>/<table>/
+  partitions/
+    p2026_01/
+      dml-<operation>-p2026_01.parquet
+```
+
+`TableMetadata.partition_columns` оставлен для совместимости/внешних Hive
+метаданных; managed-партиционирование использует `partition_strategy` и
+`partition_column`. Метаданные партиций хранятся в `catalog_partition`.
+
+## Совместимость
+
+- Старые таблицы остаются непартиционированными, данные при обновлении не
+  переносятся.
+- Catalog upsert теперь перечисляет все колонки явно, поэтому добавление полей
+  в старый каталог не сдвигает значения.
+- `ALTER TABLE ... SET SCHEMA` переносит всю managed-папку таблицы, включая
+  `partitions/`.
+- `DROP TABLE` удаляет строки партиций и managed-папку.

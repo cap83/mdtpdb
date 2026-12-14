@@ -157,7 +157,7 @@ def _validate_target(
         # A temp table is not in the catalog: let the session's native path
         # handle it.  An unknown permanent table will fail there with 42P01.
         return None
-    if not table.files:
+    if not table.files and not table.partition_strategy:
         raise RewriteError(
             "permanent DML requires a managed table with a file manifest; "
             "external and S3 tables are read-only",

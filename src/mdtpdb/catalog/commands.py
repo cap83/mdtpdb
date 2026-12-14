@@ -51,6 +51,8 @@ class CreateTable:
     parts: list[str] = field(default_factory=list)
     columns_sql: str = ""
     if_not_exists: bool = False
+    partition_strategy: Optional[str] = None
+    partition_column: Optional[str] = None
 
 
 @dataclass
@@ -102,6 +104,29 @@ class TruncateTable:
 class DetachTable:
     parts: list[str] = field(default_factory=list)
     target: str = ""
+
+
+@dataclass
+class PartitionTable:
+    """Convert an existing unpartitioned table to range partitions."""
+
+    parts: list[str] = field(default_factory=list)
+    strategy: str = "range"
+    column: str = ""
+    interval: str = ""
+
+
+@dataclass
+class AlterPartition:
+    """Catalog-level ADD/DROP/DETACH/TRUNCATE of a range/list partition."""
+
+    parts: list[str] = field(default_factory=list)
+    action: str = "add"
+    name: str = ""
+    lower: Optional[str] = None
+    upper: Optional[str] = None
+    values: list[str] = field(default_factory=list)
+    target: Optional[str] = None
 
 
 @dataclass
@@ -162,6 +187,8 @@ CatalogCommand = Union[
     AlterObjectSchema,
     TruncateTable,
     DetachTable,
+    AlterPartition,
+    PartitionTable,
     Grant,
     AlterDefaultPrivileges,
     AlterOwner,
@@ -447,6 +474,98 @@ _ALTER_SET_SCHEMA = re.compile(
     re.IGNORECASE,
 )
 
+_PARTITION_NAME = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)'
+_ALTER_PARTITION_BY = re.compile(
+    rf"^\s*alter\s+table\s+(?P<name>{_OBJECT_NAME})\s+"
+    r"partition\s+by\s+(?P<strategy>range)\s*\(\s*"
+    r'(?P<column>"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)\s*\)'
+    r"\s+interval\s+'(?P<interval>[^']+)'\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_ALTER_PARTITION = re.compile(
+    rf"^\s*alter\s+table\s+(?P<name>{_OBJECT_NAME})\s+"
+    rf"(?P<action>add|drop|detach|truncate)\s+partition\s+"
+    rf"(?P<partition>{_PARTITION_NAME})\b(?P<rest>.*)$",
+    re.IGNORECASE | re.DOTALL,
+)
+_CREATE_PARTITION_BY = re.compile(
+    r"^(?P<head>.*?)\s+partition\s+by\s+"
+    r"(?P<strategy>range|list)\s*\(\s*"
+    r'(?P<column>"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)\s*\)\s*;?\s*$',
+    re.IGNORECASE | re.DOTALL,
+)
+_PARTITION_FROM_TO = re.compile(
+    r"^\s*for\s+values\s+from\s*\((?P<low>.*?)\)\s+to\s*"
+    r"\((?P<high>.*?)\)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_PARTITION_IN = re.compile(
+    r"^\s*for\s+values\s+in\s*\((?P<values>.*)\)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_PARTITION_TO = re.compile(
+    r"^\s*to\s+'(?P<path>(?:[^']|'')*)'\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_LITERAL = re.compile(r"'(?:[^']|'')*'|[^,]+")
+
+
+def _literal_text(raw: str) -> str:
+    raw = raw.strip()
+    if len(raw) >= 2 and raw[0] == raw[-1] == "'":
+        return raw[1:-1].replace("''", "'")
+    return raw
+
+
+def _partition_values(raw: str) -> list[str]:
+    result = []
+    for item in _LITERAL.findall(raw):
+        item = item.strip()
+        if not item:
+            continue
+        result.append(_literal_text(item))
+    return result
+
+
+def _parse_alter_partition(text: str) -> Optional[AlterPartition]:
+    match = _ALTER_PARTITION.match(text)
+    if match is None:
+        return None
+    action = match.group("action").lower()
+    rest = match.group("rest").strip().rstrip(";").strip()
+    command = AlterPartition(
+        parts=[_unquote_identifier(part) for part in match.group("name").split(".")],
+        action=action,
+        name=_unquote_identifier(match.group("partition")),
+    )
+    if action == "add":
+        bounds = _PARTITION_FROM_TO.match(rest)
+        if bounds is not None:
+            command.lower = _literal_text(bounds.group("low"))
+            command.upper = _literal_text(bounds.group("high"))
+            return command
+        items = _PARTITION_IN.match(rest)
+        if items is not None:
+            command.values = _partition_values(items.group("values"))
+            return command
+        raise CommandError(
+            "ALTER TABLE ... ADD PARTITION syntax: FOR VALUES FROM ('x') TO ('y') "
+            "or FOR VALUES IN ('a', 'b')"
+        )
+    if action == "detach":
+        target = _PARTITION_TO.match(rest)
+        if target is None:
+            raise CommandError(
+                "ALTER TABLE ... DETACH PARTITION syntax: ... TO '<path>'"
+            )
+        command.target = target.group("path").replace("''", "'")
+        return command
+    if rest:
+        raise CommandError(
+            f"ALTER TABLE ... {action.upper()} PARTITION does not accept extra arguments"
+        )
+    return command
+
 
 def parse_command(sql: str) -> Optional[CatalogCommand]:
     """
@@ -470,6 +589,29 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
             new_schema=_unquote_identifier(move.group("schema")),
         )
 
+    convert = _ALTER_PARTITION_BY.match(text)
+    if convert is not None:
+        return PartitionTable(
+            parts=[
+                _unquote_identifier(part)
+                for part in convert.group("name").split(".")
+            ],
+            strategy=convert.group("strategy").lower(),
+            column=_unquote_identifier(convert.group("column")),
+            interval=convert.group("interval"),
+        )
+
+    partition_command = _parse_alter_partition(text)
+    if partition_command is not None:
+        return partition_command
+
+    partition_by = None
+    parse_text = text
+    create_partition = _CREATE_PARTITION_BY.match(text)
+    if create_partition is not None:
+        parse_text = create_partition.group("head").rstrip()
+        partition_by = create_partition
+
     detach = _DETACH_TABLE.match(text)
     if detach is not None:
         return DetachTable(
@@ -485,7 +627,7 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
         return owner_command
 
     try:
-        expression = sqlglot.parse_one(text, read=MdtpDuckDB)
+        expression = sqlglot.parse_one(parse_text, read=MdtpDuckDB)
     except SqlglotError as exc:
         if _REGISTER.match(text):
             raise CommandError(
@@ -556,6 +698,16 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
                                 for column in target.expressions
                             ),
                             if_not_exists=bool(expression.args.get("exists")),
+                            partition_strategy=(
+                                partition_by.group("strategy").lower()
+                                if partition_by is not None
+                                else None
+                            ),
+                            partition_column=(
+                                _unquote_identifier(partition_by.group("column"))
+                                if partition_by is not None
+                                else None
+                            ),
                         )
                 return None
 

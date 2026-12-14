@@ -35,8 +35,10 @@ from mdtpdb.catalog.metadata import (
     MetadataObject,
     RoleMetadata,
     RoleUserMetadata,
+    TableMetadata,
     UserMetadata,
 )
+from mdtpdb.core.partitioning import partition_may_match
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.storage.s3 import is_s3_uri, s3_glob
 
@@ -381,22 +383,37 @@ class TableResolver:
                 f"{schema.name}/{table_meta.name}"
             )
 
-        files = [name for name in (table_meta.files or []) if name]
-
-        if files:
-            # Managed table: read exactly the manifest files, which lets
-            # compaction swap the file set atomically.
+        if table_meta.partition_strategy:
+            selected = self._selected_partitions(table_meta, table)
             base = location.rstrip("/\\")
+            files = [
+                f"{base}/{(partition.directory or 'partitions/' + partition.name).strip('/')}/{name}"
+                for partition in selected
+                for name in partition.files
+                if name
+            ]
+            if not files:
+                return self._empty_relation(table_meta, table)
             source = exp.Array(
-                expressions=[
-                    exp.Literal.string(f"{base}/{name}") for name in files
-                ]
+                expressions=[exp.Literal.string(name) for name in files]
             )
         else:
-            # External table: read the whole folder (a glob for S3 prefixes).
-            source = exp.Literal.string(
-                s3_glob(location) if is_s3_uri(location) else location
-            )
+            files = [name for name in (table_meta.files or []) if name]
+
+            if files:
+                # Managed table: read exactly the manifest files, which lets
+                # compaction swap the file set atomically.
+                base = location.rstrip("/\\")
+                source = exp.Array(
+                    expressions=[
+                        exp.Literal.string(f"{base}/{name}") for name in files
+                    ]
+                )
+            else:
+                # External table: read the whole folder (a glob for S3 prefixes).
+                source = exp.Literal.string(
+                    s3_glob(location) if is_s3_uri(location) else location
+                )
 
         function = exp.Anonymous(
             this="read_parquet",
@@ -429,6 +446,160 @@ class TableResolver:
         if alias is None:
             alias = exp.TableAlias(this=exp.to_identifier(table_meta.name))
         return exp.Subquery(this=wrapped, alias=alias.copy())
+
+    def _selected_partitions(self, table_meta: TableMetadata, table: exp.Table):
+        partitions = [
+            item
+            for item in table_meta.partitions
+            if getattr(item, "state", "active") == "active"
+        ]
+        if not partitions:
+            return partitions
+        select = table.find_ancestor(exp.Select)
+        if select is None:
+            return partitions
+        where = select.args.get("where")
+        if where is None or where.this is None:
+            return partitions
+        key = table_meta.partition_column
+        column = next(
+            (
+                item
+                for item in table_meta.columns
+                if item.name.lower() == (key or "").lower()
+            ),
+            None,
+        )
+        if column is None:
+            return partitions
+        alias = table.alias_or_name
+        table_count = len(list(select.find_all(exp.Table)))
+        result = []
+        for partition in partitions:
+            if self._condition_may_match(
+                where.this,
+                column.name,
+                column.data_type,
+                alias,
+                table_meta.name,
+                table_count,
+                partition,
+                table_meta.partition_strategy,
+            ):
+                result.append(partition)
+        return result
+
+    def _empty_relation(self, table_meta: TableMetadata, table: exp.Table):
+        alias = table.args.get("alias")
+        if alias is None:
+            alias = exp.TableAlias(this=exp.to_identifier(table_meta.name))
+        columns = ", ".join(
+            f'CAST(NULL AS {column.data_type}) AS "{column.name.replace(chr(34), chr(34) * 2)}"'
+            for column in table_meta.columns
+        )
+        expression = sqlglot.parse_one(
+            f"SELECT {columns} WHERE FALSE", read=MdtpDuckDB
+        )
+        return exp.Subquery(this=expression, alias=alias.copy())
+
+    def _condition_may_match(
+        self,
+        node: exp.Expression,
+        key: str,
+        data_type: str,
+        alias: str,
+        table_name: str,
+        table_count: int,
+        partition,
+        strategy: str,
+    ) -> bool:
+        """Conservative predicate evaluation for one partition."""
+        if isinstance(node, exp.Paren):
+            return self._condition_may_match(
+                node.this, key, data_type, alias, table_name,
+                table_count, partition, strategy,
+            )
+        if isinstance(node, exp.And):
+            return all(
+                self._condition_may_match(
+                    child, key, data_type, alias, table_name,
+                    table_count, partition, strategy,
+                )
+                for child in (node.this, node.expression)
+                if child is not None
+            )
+        if isinstance(node, exp.Or):
+            return any(
+                self._condition_may_match(
+                    child, key, data_type, alias, table_name,
+                    table_count, partition, strategy,
+                )
+                for child in (node.this, node.expression)
+                if child is not None
+            )
+
+        def match_column(column) -> bool:
+            if not isinstance(column, exp.Column):
+                return False
+            if column.name.lower() != key.lower():
+                return False
+            qualifier = column.table
+            if qualifier:
+                return qualifier.lower() in (alias.lower(), table_name.lower())
+            return table_count == 1
+
+        def literal(value):
+            if isinstance(value, exp.Neg):
+                inner = literal(value.this)
+                return None if inner is None else -inner
+            if isinstance(value, exp.Literal):
+                raw = value.this
+                if value.is_string:
+                    return raw
+                try:
+                    if "." in raw:
+                        return float(raw)
+                    return int(raw)
+                except ValueError:
+                    return raw
+            if isinstance(value, exp.Cast):
+                return literal(value.this)
+            return None
+
+        op = None
+        value = None
+        if isinstance(node, exp.Between):
+            low = literal(node.args.get("low"))
+            high = literal(node.args.get("high"))
+            if low is not None and high is not None and match_column(node.this):
+                op, value = "between", (low, high)
+        elif isinstance(node, exp.In):
+            values = [literal(item) for item in (node.expressions or [])]
+            if values and all(item is not None for item in values) and match_column(node.this):
+                op, value = "in", tuple(values)
+        else:
+            comparison = {
+                exp.EQ: "eq",
+                exp.GT: "gt",
+                exp.GTE: "gte",
+                exp.LT: "lt",
+                exp.LTE: "lte",
+            }.get(type(node))
+            if comparison is not None:
+                left, right = node.this, node.expression
+                if match_column(left) and literal(right) is not None:
+                    op, value = comparison, literal(right)
+                elif match_column(right) and literal(left) is not None:
+                    reverse = {
+                        "eq": "eq", "gt": "lt", "gte": "lte",
+                        "lt": "gt", "lte": "gte",
+                    }[comparison]
+                    op, value = reverse, literal(left)
+
+        if op is None:
+            # Unsupported expression: fail open, never drop a partition.
+            return True
+        return partition_may_match(partition, strategy, data_type, op, value)
 
     def _view_expression(self, view, database, schema, table):
         """Catalog view -> subquery with rewritten tables."""

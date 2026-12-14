@@ -53,6 +53,7 @@ from mdtpdb.core.sessions_view import (
 from mdtpdb.core.host_metrics import HostMetricsSampler
 from mdtpdb.core.system_views import (
     default_privilege_rows,
+    partition_rows,
     privilege_rows,
     role_rows,
     storage_rows,
@@ -1109,6 +1110,7 @@ class MdtpServer:
             "compaction_errors",
             "compaction_files",
             "dml_queue",
+            "table_partitions",
         }
         if privileged and not self.is_superuser(user):
             raise RewriteError(
@@ -1157,6 +1159,11 @@ class MdtpServer:
             if "dml_queue" in referenced and getattr(self, "dml_queue", None)
             else []
         )
+        table_partition_data = (
+            partition_rows(self.metadata)
+            if "table_partitions" in referenced
+            else []
+        )
         return execute_system_query(
             sql,
             sessions,
@@ -1186,6 +1193,7 @@ class MdtpServer:
             compaction_error_rows=compaction_errors_data,
             compaction_file_rows=compaction_files_data,
             dml_queue_rows=dml_queue_data,
+            table_partition_rows=table_partition_data,
         )
 
     def _recover_dml_spec(self, record: dict):
@@ -1355,6 +1363,14 @@ class MdtpServer:
 
         connection = duckdb.connect(":memory:")
         try:
+            if table.partition_strategy and spec.kind != "insert":
+                from mdtpdb.catalog.service import CatalogError
+
+                raise CatalogError(
+                    f"{spec.kind.upper()} on partitioned tables is not implemented "
+                    "in this branch; use DELETE/INSERT by partition"
+                )
+
             if spec.kind == "insert":
                 rows = self._insert_rows(connection, job, table)
                 self.catalog.ingest(

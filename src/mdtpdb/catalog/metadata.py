@@ -232,6 +232,28 @@ class ColumnMetadata(MetadataEntity):
 
 
 @dataclass
+class PartitionMetadata(MetadataEntity):
+    """One catalog-managed range or list partition of a table."""
+
+    table_id: int
+    name: str
+    # RANGE: [lower, upper); LIST: values.  Values are canonical text in the
+    # partition-key type; the strategy lives on the parent TableMetadata.
+    lower: Optional[str] = None
+    upper: Optional[str] = None
+    values: list[str] = field(
+        default_factory=list, metadata={"storage": "json"}
+    )
+    directory: Optional[str] = None
+    files: list[str] = field(
+        default_factory=list, metadata={"storage": "json"}
+    )
+    rows: int = 0
+    file_bytes: int = 0
+    state: str = "active"
+
+
+@dataclass
 class TableMetadata(MetadataEntity):
     schema_id: int
     name: str
@@ -243,15 +265,24 @@ class TableMetadata(MetadataEntity):
     partition_columns: list[str] = field(
         default_factory=list, metadata={"storage": "json"}
     )
+    # Catalog-managed partitioning.  partition_columns is retained for
+    # external/Hive metadata and backwards compatibility; managed tables use
+    # this explicit spec.
+    partition_strategy: Optional[str] = None
+    partition_column: Optional[str] = None
     tags: list[str] = field(
         default_factory=list, metadata={"storage": "json"}
     )
     # File manifest (names inside location). Empty — read the whole folder
-    # (external table registered from a ready dataset).
+    # (external table registered from a ready dataset) or the partition
+    # manifests for a partitioned table.
     files: list[str] = field(
         default_factory=list, metadata={"storage": "json"}
     )
     columns: list[ColumnMetadata] = field(
+        default_factory=list, metadata={"storage": False}
+    )
+    partitions: list[PartitionMetadata] = field(
         default_factory=list, metadata={"storage": False}
     )
 
@@ -261,6 +292,11 @@ class TableMetadata(MetadataEntity):
             column.ordinal = len(self.columns)
         self.columns.append(column)
         return column
+
+    def add_partition(self, partition: PartitionMetadata) -> PartitionMetadata:
+        partition.table_id = self.id
+        self.partitions.append(partition)
+        return partition
 
 
 @dataclass
@@ -400,6 +436,12 @@ class Metadata:
             if sch is None:
                 continue
             sch.add_table(obj)
+
+        for obj in catalog.get_all(PartitionMetadata):
+            table = catalog.get(TableMetadata, obj.table_id)
+            if table is None:
+                continue
+            table.add_partition(obj)
 
         for obj in catalog.get_all(ColumnMetadata):
             table = catalog.get(TableMetadata, obj.table_id)

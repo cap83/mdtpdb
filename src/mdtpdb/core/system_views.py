@@ -237,3 +237,32 @@ def default_privilege_rows(metadata: Metadata) -> list[dict]:
             }
         )
     return rows
+
+def partition_rows(metadata: Metadata) -> list[dict]:
+    """Rows for mdp.table_partitions (catalog-managed partitions)."""
+    rows = []
+    for database in metadata.databases.values():
+        for schema in database.schemas.values():
+            for table in schema.tables.values():
+                if not getattr(table, "partition_strategy", None):
+                    continue
+                for partition in getattr(table, "partitions", []) or []:
+                    rows.append(
+                        {
+                            "database_name": database.name,
+                            "schema_name": schema.name,
+                            "table_name": table.name,
+                            "partition_name": partition.name,
+                            "strategy": table.partition_strategy,
+                            "column_name": table.partition_column,
+                            "lower_bound": partition.lower,
+                            "upper_bound": partition.upper,
+                            "list_values": ", ".join(partition.values or []),
+                            "directory": partition.directory,
+                            "file_count": len(partition.files or []),
+                            "rows": int(partition.rows or 0),
+                            "file_bytes": int(partition.file_bytes or 0),
+                            "state": partition.state,
+                        }
+                    )
+    return rows

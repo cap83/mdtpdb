@@ -26,7 +26,9 @@ from mdtpdb.catalog.commands import (
     AlterDefaultPrivileges,
     AlterObjectSchema,
     AlterOwner,
+    AlterPartition,
     CreateDatabase,
+    PartitionTable,
     CreateSchema,
     CreateTable,
     CreateView,
@@ -48,6 +50,7 @@ from mdtpdb.catalog.metadata import (
     GrantMetadata,
     Metadata,
     MetadataObject,
+    PartitionMetadata,
     RoleMetadata,
     RoleUserMetadata,
     SchemaMetadata,
@@ -56,6 +59,17 @@ from mdtpdb.catalog.metadata import (
     ViewMetadata,
 )
 from mdtpdb.core.logger import log
+from mdtpdb.core.partitioning import (
+    DATE_TYPES,
+    TIMESTAMP_TYPES,
+    canonical_value,
+    find_partition,
+    is_supported_type,
+    normalize_value,
+    parse_interval,
+    partition_plan,
+    type_name,
+)
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import (
     PermissionChecker,
@@ -256,6 +270,14 @@ class CatalogService:
                 return self._detach_table(
                     command, database_hint, user
                 )
+            if isinstance(command, AlterPartition):
+                return self._alter_partition(
+                    command, database_hint, user
+                )
+            if isinstance(command, PartitionTable):
+                return self._partition_table(
+                    command, database_hint, user
+                )
             if isinstance(command, Drop):
                 return self._drop(command, database_hint, user)
             if isinstance(command, Grant):
@@ -382,10 +404,72 @@ class CatalogService:
             data = connection.execute(
                 'SELECT * FROM "__mdtp_empty" WHERE FALSE'
             ).fetch_arrow_table()
+            described_columns = connection.execute(
+                'DESCRIBE "__mdtp_empty"'
+            ).fetchall()
         except Exception as exc:
             raise CatalogError(f"cannot parse CREATE TABLE columns: {exc}") from exc
         finally:
             connection.close()
+
+        if command.partition_strategy:
+            strategy = command.partition_strategy.lower()
+            if strategy not in ("range", "list"):
+                raise CatalogError(
+                    "PARTITION BY supports RANGE and LIST"
+                )
+            if not command.partition_column:
+                raise CatalogError("PARTITION BY requires a column")
+            column = next(
+                (
+                    item
+                    for item in data.schema
+                    if item.name.lower() == command.partition_column.lower()
+                ),
+                None,
+            )
+            if column is None:
+                raise CatalogError(
+                    f"partition column '{command.partition_column}' does not exist"
+                )
+            column_types = {
+                row[0].lower(): str(row[1]) for row in described_columns
+            }
+            partition_type = column_types.get(column.name.lower(), str(column.type))
+            if not is_supported_type(partition_type):
+                raise CatalogError(
+                    f"partition column '{column.name}' has unsupported type "
+                    f"{partition_type}; supported: integer, date, timestamp, text, decimal"
+                )
+            owner = self._user(user)
+            folder = Path(db.location) / schema.name / table_name
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise CatalogError(f"cannot create table folder '{folder}': {exc}") from exc
+            table = TableMetadata(
+                schema_id=schema.id,
+                name=table_name,
+                location=str(folder),
+                partition_strategy=strategy,
+                partition_column=column.name,
+                partition_columns=[column.name],
+                owner_oid=owner.oid if owner is not None else 0,
+            )
+            for index, item in enumerate(data.schema):
+                table.add_column(
+                    ColumnMetadata(
+                        table_id=0,
+                        name=item.name,
+                        data_type=column_types.get(item.name.lower(), str(item.type)),
+                        nullable=bool(item.nullable),
+                        ordinal=index,
+                    )
+                )
+            schema.add_table(table)
+            self._apply_default_privileges(db, schema, table, "table", user)
+            self._persist()
+            return None
 
         self.ingest(
             command.parts,
@@ -395,6 +479,387 @@ class CatalogService:
             mode="append",
         )
         return None
+
+    def _partition_table(
+        self,
+        command: PartitionTable,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        """Rewrite an unpartitioned managed table into monthly/daily partitions.
+
+        The copy is written to a staging directory first.  Only after every
+        partition file is complete is the catalog switched to the partitioned
+        layout; on failure the old flat manifest remains valid.
+        """
+        database, schema, table_name = self._table_scope(
+            command.parts, database_hint
+        )
+        table = _lookup(schema.tables, table_name)
+        if table is None:
+            raise CatalogError(
+                f"table '{schema.name}.{table_name}' does not exist"
+            )
+        self._require_object_owner(user, table, "partition table")
+        if table.partition_strategy:
+            raise CatalogError(
+                f"table '{schema.name}.{table_name}' is already partitioned"
+            )
+        if command.strategy != "range":
+            raise CatalogError("in-place partitioning supports RANGE only")
+        if not table.files:
+            raise CatalogError(
+                "in-place partitioning requires a managed table with files"
+            )
+        if is_s3_uri(str(table.location or "")):
+            raise CatalogError("external S3 tables cannot be repartitioned")
+        column = next(
+            (
+                item
+                for item in table.columns
+                if item.name.lower() == command.column.lower()
+            ),
+            None,
+        )
+        if column is None:
+            raise CatalogError(
+                f"partition column '{command.column}' does not exist"
+            )
+        dtype = type_name(column.data_type)
+        if dtype not in DATE_TYPES | TIMESTAMP_TYPES:
+            raise CatalogError(
+                "in-place RANGE partitioning supports DATE and TIMESTAMP columns"
+            )
+        try:
+            parse_interval(command.interval)
+        except ValueError as exc:
+            raise CatalogError(str(exc)) from exc
+
+        folder = Path(
+            table.location
+            or (Path(database.location) / schema.name / table.name)
+        ).resolve()
+        old_files = list(table.files)
+        source_paths = [folder / name for name in old_files]
+        missing = [str(path) for path in source_paths if not path.is_file()]
+        if missing:
+            raise CatalogError(
+                "table files are missing: " + ", ".join(missing[:3])
+            )
+
+        key_sql = _sql_identifier(column.name)
+        source_list = ", ".join(
+            exp.Literal.string(str(path)).sql(dialect=MdtpDuckDB)
+            for path in source_paths
+        )
+        read_sql = f"read_parquet([{source_list}])"
+        connection = duckdb.connect(":memory:")
+        token = uuid4().hex[:12]
+        staging_parent = folder / f".repartition-{token}"
+        staging = staging_parent / "files"
+        try:
+            minimum, maximum, nulls = connection.execute(
+                f"SELECT min({key_sql}), max({key_sql}), "
+                f"count(*) FILTER (WHERE {key_sql} IS NULL) FROM {read_sql}"
+            ).fetchone()
+            if nulls:
+                raise CatalogError(
+                    "partition key contains NULL values; clean them before "
+                    "partitioning"
+                )
+            try:
+                plan = partition_plan(
+                    minimum,
+                    maximum,
+                    column.data_type,
+                    command.interval,
+                )
+            except ValueError as exc:
+                raise CatalogError(str(exc)) from exc
+
+            staging_parent.mkdir(parents=True, exist_ok=False)
+            new_partitions = []
+            format_sql = (
+                "strftime({key}, '%Y-%m')"
+                if parse_interval(command.interval)[1] == "month"
+                else "strftime({key}, '%Y-%m-%d')"
+            ).format(key=key_sql)
+            if plan:
+                connection.execute(
+                    f"COPY (SELECT *, {format_sql} AS \"__mdp_partition\" "
+                    f"FROM {read_sql}) TO "
+                    f"{exp.Literal.string(str(staging)).sql(dialect=MdtpDuckDB)} "
+                    "(FORMAT PARQUET, PARTITION_BY (__mdp_partition))"
+                )
+                for entry in plan:
+                    partition = PartitionMetadata(
+                        table_id=table.id,
+                        name=entry["name"],
+                        lower=entry["lower"],
+                        upper=entry["upper"],
+                        directory=f"partitions/{entry['name']}",
+                        state="active",
+                    )
+                    partition_folder = folder / partition.directory
+                    partition_folder.mkdir(parents=True, exist_ok=True)
+                    staged_folder = staging / f"__mdp_partition={entry['label']}"
+                    index = 0
+                    if staged_folder.is_dir():
+                        for staged_file in sorted(staged_folder.glob("*.parquet")):
+                            final_name = (
+                                f"part-{token}-{entry['name']}-{index}.parquet"
+                            )
+                            final_path = partition_folder / final_name
+                            temporary = final_path.with_suffix(".parquet.tmp")
+                            export_sql = (
+                                f"SELECT * EXCLUDE (\"__mdp_partition\") "
+                                f"FROM read_parquet("
+                                f"{exp.Literal.string(str(staged_file)).sql(dialect=MdtpDuckDB)})"
+                            )
+                            copied = connection.execute(
+                                f"COPY ({export_sql}) TO "
+                                f"{exp.Literal.string(str(temporary)).sql(dialect=MdtpDuckDB)} "
+                                "(FORMAT PARQUET)"
+                            ).fetchone()
+                            os.replace(temporary, final_path)
+                            partition.files.append(final_name)
+                            partition.rows += int(copied[0]) if copied else 0
+                            partition.file_bytes += final_path.stat().st_size
+                            index += 1
+                    new_partitions.append(partition)
+
+            table.partition_strategy = "range"
+            table.partition_column = column.name
+            table.partition_columns = [column.name]
+            table.files = []
+            for partition in new_partitions:
+                table.add_partition(partition)
+            self._touch(table)
+            self._persist()
+
+            # The flat source files are no longer referenced.  The original
+            # source table (if this table was created as a copy) is untouched;
+            # readers on an older snapshot may still need these files, so only
+            # remove them after the new manifest is published.
+            for path in source_paths:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as exc:
+                    log.warning(
+                        "catalog: cannot remove old table file %s: %s", path, exc
+                    )
+        except Exception:
+            shutil.rmtree(staging_parent, ignore_errors=True)
+            raise
+        finally:
+            connection.close()
+            shutil.rmtree(staging_parent, ignore_errors=True)
+
+    def _partition_column_type(self, table, strategy: str) -> str:
+        column = next(
+            (
+                item
+                for item in table.columns
+                if item.name.lower() == (table.partition_column or "").lower()
+            ),
+            None,
+        )
+        if column is None:
+            raise CatalogError(
+                f"partition column '{table.partition_column}' does not exist"
+            )
+        return column.data_type
+
+    def _partition_folder(self, database, schema, table, partition) -> Path:
+        base = Path(
+            table.location
+            or (Path(database.location) / schema.name / table.name)
+        )
+        return base / (partition.directory or f"partitions/{partition.name}")
+
+    def _alter_partition(
+        self,
+        command: AlterPartition,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        database, schema, table_name = self._table_scope(
+            command.parts, database_hint
+        )
+        table = _lookup(schema.tables, table_name)
+        if table is None:
+            raise CatalogError(
+                f"table '{schema.name}.{table_name}' does not exist"
+            )
+        self._require_object_owner(user, table, f"{command.action} partition")
+        if not table.partition_strategy:
+            raise CatalogError(
+                f"table '{schema.name}.{table_name}' is not partitioned"
+            )
+        current = next(
+            (
+                item
+                for item in table.partitions
+                if item.name.lower() == command.name.lower()
+            ),
+            None,
+        )
+
+        if command.action == "add":
+            if current is not None:
+                raise CatalogError(
+                    f"partition '{command.name}' already exists"
+                )
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", command.name):
+                raise CatalogError(
+                    "partition name must be a simple SQL identifier"
+                )
+            data_type = self._partition_column_type(table, table.partition_strategy)
+            partition = PartitionMetadata(
+                table_id=table.id,
+                name=command.name,
+                directory=f"partitions/{command.name}",
+                state="active",
+            )
+            strategy = table.partition_strategy
+            try:
+                if strategy == "range":
+                    if command.lower is None or command.upper is None:
+                        raise CatalogError(
+                            "RANGE partition requires FOR VALUES FROM ... TO ..."
+                        )
+                    low = normalize_value(command.lower, data_type)
+                    high = normalize_value(command.upper, data_type)
+                    if low is None or high is None or low >= high:
+                        raise CatalogError(
+                            "RANGE partition requires lower < upper"
+                        )
+                    for other in table.partitions:
+                        if other.state != "active":
+                            continue
+                        other_low = normalize_value(other.lower, data_type)
+                        other_high = normalize_value(other.upper, data_type)
+                        if other_low is None or other_high is None:
+                            continue
+                        if not (high <= other_low or other_high <= low):
+                            raise CatalogError(
+                                f"RANGE partition overlaps partition '{other.name}'"
+                            )
+                    partition.lower = canonical_value(command.lower, data_type)
+                    partition.upper = canonical_value(command.upper, data_type)
+                elif strategy == "list":
+                    if not command.values:
+                        raise CatalogError(
+                            "LIST partition requires non-empty FOR VALUES IN (...)"
+                        )
+                    values = []
+                    for raw in command.values:
+                        value = normalize_value(raw, data_type)
+                        if value is None:
+                            raise CatalogError("partition key cannot be NULL")
+                        values.append(canonical_value(raw, data_type))
+                    if len(set(values)) != len(values):
+                        raise CatalogError("duplicate value in LIST partition")
+                    existing_values = {
+                        value
+                        for other in table.partitions
+                        if other.state == "active"
+                        for value in (other.values or [])
+                    }
+                    duplicate = existing_values.intersection(values)
+                    if duplicate:
+                        raise CatalogError(
+                            "LIST partition value already assigned: "
+                            + ", ".join(sorted(duplicate))
+                        )
+                    partition.values = values
+            except CatalogError:
+                raise
+            except (TypeError, ValueError) as exc:
+                raise CatalogError(
+                    f"invalid partition value for type {data_type}: {exc}"
+                ) from exc
+
+            folder = self._partition_folder(database, schema, table, partition)
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise CatalogError(
+                    f"cannot create partition folder '{folder}': {exc}"
+                ) from exc
+            table.add_partition(partition)
+            self._touch(table)
+            self._persist()
+            return None
+
+        if current is None:
+            raise CatalogError(
+                f"partition '{command.name}' does not exist in "
+                f"'{schema.name}.{table_name}'"
+            )
+        folder = self._partition_folder(database, schema, table, current)
+
+        if command.action == "truncate":
+            if folder.is_dir():
+                for path in folder.glob("*.parquet"):
+                    try:
+                        path.unlink()
+                    except OSError as exc:
+                        raise CatalogError(
+                            f"cannot remove partition file '{path}': {exc}"
+                        ) from exc
+            for name in list(current.files):
+                try:
+                    (folder / name).unlink(missing_ok=True)
+                except OSError:
+                    pass
+            current.files = []
+            current.rows = 0
+            current.file_bytes = 0
+            self._touch(current)
+            self._touch(table)
+            self._persist()
+            return None
+
+        if command.action == "detach":
+            if not command.target:
+                raise CatalogError("DETACH PARTITION requires TO '<path>'")
+            raw_target = Path(command.target).expanduser()
+            if not raw_target.is_absolute():
+                raise CatalogError("DETACH PARTITION target must be an absolute path")
+            target = raw_target.resolve(strict=False)
+            for other in Metadata.get().databases.values():
+                root = Path(other.location).resolve(strict=False)
+                if target == root or root in target.parents:
+                    raise CatalogError(
+                        "DETACH PARTITION target must not be inside a database folder"
+                    )
+                if target in root.parents:
+                    raise CatalogError(
+                        "DETACH PARTITION target must not contain a database folder"
+                    )
+            if target.exists():
+                raise CatalogError(f"DETACH PARTITION target already exists: {target}")
+            if folder.is_dir():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    shutil.move(str(folder), str(target))
+                except OSError as exc:
+                    raise CatalogError(f"cannot move partition folder: {exc}") from exc
+
+        if command.action in ("drop", "detach"):
+            if folder.is_dir():
+                try:
+                    shutil.rmtree(folder)
+                except OSError as exc:
+                    log.warning("catalog: cannot remove partition folder %s: %s", folder, exc)
+            table.partitions.remove(current)
+            self._remove_entity(current)
+            self._touch(table)
+            self._persist()
+            return None
+
+        raise CatalogError(f"unsupported partition action '{command.action}'")
 
     def _register_table(
         self,
@@ -1555,7 +2020,7 @@ class CatalogService:
 
         if (
             command.kind == "table"
-            and obj.files
+            and (obj.files or obj.partition_strategy)
             and not is_s3_uri(str(old_location or ""))
         ):
             source_folder = Path(
@@ -1654,6 +2119,26 @@ class CatalogService:
             raise CatalogError(f"table '{schema.name}.{name}' does not exist")
 
         self._authorize(user, ("DELETE",), database, schema, table)
+        if table.partition_strategy:
+            if is_s3_uri(table.location):
+                raise CatalogError("external S3 tables are read-only")
+            for partition in table.partitions:
+                folder = self._partition_folder(database, schema, table, partition)
+                if folder.is_dir():
+                    for path in folder.glob("*.parquet"):
+                        try:
+                            path.unlink()
+                        except OSError as exc:
+                            raise CatalogError(
+                                f"cannot remove partition file '{path}': {exc}"
+                            ) from exc
+                partition.files = []
+                partition.rows = 0
+                partition.file_bytes = 0
+                self._touch(partition)
+            self._touch(table)
+            self._persist()
+            return None
         if not table.files:
             raise CatalogError(
                 "TRUNCATE requires a managed table with a file manifest; "
@@ -1718,7 +2203,7 @@ class CatalogService:
         table = _lookup(schema.tables, name)
         if table is None:
             raise CatalogError(f"table '{schema.name}.{name}' does not exist")
-        if not table.files:
+        if not table.files and not table.partition_strategy:
             raise CatalogError(
                 "DETACH requires a managed table with a file manifest"
             )
@@ -1765,6 +2250,8 @@ class CatalogService:
             raise CatalogError(f"cannot move table folder: {exc}") from exc
 
         try:
+            for partition in list(table.partitions):
+                self._remove_entity(partition)
             for column in list(table.columns):
                 self._remove_entity(column)
             schema.tables.pop(table.name, None)
@@ -1814,6 +2301,8 @@ class CatalogService:
 
         self._authorize(user, ("DELETE",), database, schema, table)
 
+        for partition in list(table.partitions):
+            self._remove_entity(partition)
         for column in list(table.columns):
             self._remove_entity(column)
 
@@ -1827,7 +2316,7 @@ class CatalogService:
 
     def _remove_data(self, table) -> None:
         """Delete managed table files; leave an external folder untouched."""
-        if not table.files or not table.location:
+        if not (table.files or table.partition_strategy) or not table.location:
             return
         if is_s3_uri(table.location):
             # Managed S3 is not implemented; never try to unlink remote objects.
@@ -1835,6 +2324,10 @@ class CatalogService:
 
         folder = Path(table.location)
         if not folder.is_dir():
+            return
+
+        if table.partition_strategy:
+            shutil.rmtree(folder, ignore_errors=True)
             return
 
         for path in folder.glob("*.parquet"):
@@ -2049,6 +2542,124 @@ class CatalogService:
                 "mode": "overwrite" if state["replace"] else "create",
             }
 
+    def _ingest_partitioned(
+        self,
+        table: TableMetadata,
+        database,
+        schema,
+        folder: Path,
+        data: pa.Table,
+        mode: str,
+        operation_id: str | None,
+    ) -> dict:
+        """Append Arrow rows to catalog-managed partitions."""
+        if mode != "append":
+            raise CatalogError(
+                "overwrite ingest is not supported for partitioned tables; "
+                "use append mode or truncate the target partition first"
+            )
+        if not data.num_columns:
+            raise CatalogError("cannot load a table without columns")
+        key = table.partition_column
+        if not key or key not in data.column_names:
+            raise CatalogError(
+                f"partition key column '{key}' is missing from ingest data"
+            )
+        data_type = self._partition_column_type(table, table.partition_strategy)
+        key_index = data.schema.get_field_index(key)
+        values = data.column(key_index).to_pylist()
+
+        token = operation_id or uuid4().hex[:12]
+        groups: dict[str, list[int]] = {}
+        for index, value in enumerate(values):
+            if value is None:
+                raise CatalogError(
+                    f"partition key '{key}' cannot be NULL"
+                )
+            try:
+                canonical = canonical_value(value, data_type)
+            except (TypeError, ValueError) as exc:
+                raise CatalogError(
+                    f"invalid partition value for type {data_type}: {exc}"
+                ) from exc
+            partition = find_partition(
+                table.partitions,
+                table.partition_strategy,
+                data_type,
+                value,
+            )
+            if partition is None:
+                raise CatalogError(
+                    f"no partition for {key}={canonical}"
+                )
+            groups.setdefault(partition.name, []).append(index)
+
+        if not groups:
+            return {
+                "database": database.name,
+                "schema": schema.name,
+                "table": table.name,
+                "location": str(folder),
+                "file": None,
+                "rows": 0,
+                "columns": data.num_columns,
+                "registered": False,
+                "mode": mode,
+            }
+
+        written: list[str] = []
+        for partition_name, indices in groups.items():
+            partition = next(
+                item for item in table.partitions if item.name == partition_name
+            )
+            file_name = (
+                f"dml-{token}-{partition.name}.parquet"
+                if operation_id
+                else f"part-{token}-{partition.name}.parquet"
+            )
+            if operation_id and file_name in partition.files:
+                # Replay of an operation that has already reached the manifest.
+                continue
+            partition_folder = (
+                folder / (partition.directory or f"partitions/{partition.name}")
+            )
+            partition_folder.mkdir(parents=True, exist_ok=True)
+            destination = partition_folder / file_name
+            temporary = destination.with_suffix(destination.suffix + ".tmp")
+            subset = data.take(pa.array(indices, type=pa.int64()))
+            try:
+                pq.write_table(subset, temporary)
+                os.replace(temporary, destination)
+            except Exception as exc:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise CatalogError(
+                    f"cannot write partition parquet '{destination}': {exc}"
+                ) from exc
+            if file_name not in partition.files:
+                partition.files.append(file_name)
+            partition.rows += subset.num_rows
+            partition.file_bytes += destination.stat().st_size
+            written.append(file_name)
+            self._touch(partition)
+
+        self._touch(table)
+        self._persist()
+        return {
+            "database": database.name,
+            "schema": schema.name,
+            "table": table.name,
+            "location": str(folder),
+            "file": written[0] if len(written) == 1 else None,
+            "files": written,
+            "rows": data.num_rows,
+            "columns": data.num_columns,
+            "registered": False,
+            "mode": mode,
+        }
+
     @_synchronized
     def ingest(
         self,
@@ -2094,6 +2705,23 @@ class CatalogService:
 
             if data.num_columns == 0:
                 raise CatalogError("cannot load a table without columns")
+
+            if existing is not None and existing.partition_strategy:
+                try:
+                    folder.mkdir(parents=True, exist_ok=True)
+                except OSError as exc:
+                    raise CatalogError(
+                        f"cannot create table folder '{folder}': {exc}"
+                    ) from exc
+                return self._ingest_partitioned(
+                    existing,
+                    database,
+                    schema,
+                    folder,
+                    data,
+                    mode,
+                    operation_id,
+                )
 
             try:
                 folder.mkdir(parents=True, exist_ok=True)

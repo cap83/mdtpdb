@@ -1,0 +1,124 @@
+# Partitioning (experimental, 0.4 branch)
+
+Partitioning is catalog-managed: the catalog stores the partition specification,
+bounds/list values, and a file manifest for every partition. Directory names are
+never used to infer the partition key.
+
+This branch implements the first MVP: RANGE and LIST, one partition column, and
+explicitly created partitions.
+
+## SQL
+
+```sql
+CREATE TABLE events (
+    event_date DATE,
+    id BIGINT
+) PARTITION BY RANGE (event_date);
+
+ALTER TABLE events ADD PARTITION p2026_01
+    FOR VALUES FROM ('2026-01-01') TO ('2026-02-01');
+
+INSERT INTO events VALUES (DATE '2026-01-10', 1)
+    WAIT 5;
+```
+
+LIST partitions:
+
+```sql
+CREATE TABLE regions (
+    region TEXT,
+    id BIGINT
+) PARTITION BY LIST (region);
+
+ALTER TABLE regions ADD PARTITION p_eu
+    FOR VALUES IN ('eu', 'uk');
+
+INSERT INTO regions VALUES ('eu', 1), ('us', 2) WAIT 5;
+```
+
+Supported partition operations:
+
+```sql
+ALTER TABLE events ADD PARTITION p2026_03
+    FOR VALUES FROM ('2026-03-01') TO ('2026-04-01');
+ALTER TABLE events DROP PARTITION p2026_03;
+ALTER TABLE events DETACH PARTITION p2026_01 TO '<absolute path>';
+ALTER TABLE events TRUNCATE PARTITION p2026_01;
+TRUNCATE TABLE events;
+```
+
+Partition names are simple SQL identifiers. Range is half-open: `[lower, upper)`.
+List values are unique across the table. Only the table owner (or a superuser)
+can change its partitions.
+
+## Partitioning an existing unpartitioned table
+
+A managed unpartitioned table can be converted in place:
+
+```sql
+ALTER TABLE uber.trips
+    PARTITION BY RANGE (pickup_datetime) INTERVAL '1 month';
+```
+
+The operation accepts DATE or TIMESTAMP keys, and `1 month`, `1 day` or
+`1 year` intervals (multiples are accepted, aligned to month/day buckets). It
+writes all partition files into a staging directory first, then switches the
+catalog in one update; only after that are the old flat files removed. The
+operation is blocking and holds the catalog write lock while it runs. Keep an
+independent copy of the source data when converting a valuable table.
+
+## Read path and pruning
+
+For a partitioned table the rewriter collects the active partitions, applies
+static pruning from the nearest `SELECT`'s `WHERE`, and passes only the selected
+partition files to `read_parquet`. If no partition matches, the relation is
+replaced with an empty relation that preserves the table schema.
+
+Pruning supports `=`, `<`, `<=`, `>`, `>=`, `BETWEEN`, `IN`, `AND` and `OR`
+when the predicate is a direct comparison on the partition key. Any other
+expression is treated as unknown and therefore reads all partitions. There is
+no dynamic join pruning in this MVP.
+
+`mdp.table_partitions` exposes the catalog state:
+
+```sql
+SELECT partition_name, lower_bound, upper_bound, rows, file_count, state
+FROM mdp.table_partitions
+WHERE table_name = 'events';
+```
+
+## Write path
+
+Permanent `INSERT` and Flight append split the incoming Arrow table by the
+partition key and write one parquet file per touched partition. Operation ids
+keep the per-partition files idempotent. A row whose key matches no partition,
+or a NULL key, fails the DML operation.
+
+External Hive partitioning and partition overwrite are not implemented yet.
+`UPDATE`/`DELETE` on partitioned tables and `mode=overwrite` ingest are
+rejected explicitly. Background compaction currently skips partitioned tables;
+it does not merge or delete their files.
+
+## Storage layout
+
+```text
+<database>/<schema>/<table>/
+  partitions/
+    p2026_01/
+      dml-<operation>-p2026_01.parquet
+    p2026_02/
+      dml-<operation>-p2026_02.parquet
+```
+
+`TableMetadata.partition_columns` is retained for external/Hive metadata and
+compatibility; managed partitioning uses `partition_strategy` and
+`partition_column`. Partition metadata is stored in `catalog_partition`.
+
+## Compatibility notes
+
+- Existing tables are unpartitioned; no data is moved during upgrade.
+- The catalog upsert now names every column explicitly, so adding catalog fields
+  to an older catalog does not shift values by column position.
+- `ALTER TABLE ... SET SCHEMA` moves the whole managed table folder, including
+  `partitions/`.
+- `DROP TABLE` removes partition catalog rows and the managed folder.
