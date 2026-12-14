@@ -250,7 +250,14 @@ def table_stats(
         if not path.is_file():
             continue
         parquet = pq.ParquetFile(path)
-        for batch in parquet.iter_batches(columns=names, batch_size=65_536):
+        remaining = sample_rows - sampled
+        if remaining <= 0:
+            break
+        for batch in parquet.iter_batches(
+            columns=names, batch_size=min(65_536, max(1, remaining))
+        ):
+            if batch.num_rows > remaining:
+                batch = batch.slice(0, remaining)
             table_data = batch.to_pydict()
             rows = batch.num_rows
             for name in names:
@@ -259,7 +266,8 @@ def table_stats(
                     for value in table_data[name]
                 )
             sampled += rows
-            if sampled >= sample_rows:
+            remaining = sample_rows - sampled
+            if remaining <= 0:
                 break
     total_rows = sum(part["rows"] for part in parts)
     column_rows = []
