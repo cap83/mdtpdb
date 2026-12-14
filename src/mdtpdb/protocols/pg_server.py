@@ -1303,6 +1303,13 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                 return
 
             if first in ("select", "with", "values"):
+                # A second DBeaver window can start Describe while the first
+                # table's Flight stream is still suspended.  Running LIMIT 0
+                # in that same one-query Flight session competes with the old
+                # stream (and could read the old result).  Move the new query
+                # to a fresh session before asking for its schema.
+                if self._session_query_active:
+                    self._replace_flight_session()
                 # Execute the query with LIMIT 0: schema is preserved, but no
                 # rows are materialized and no side effects happen.
                 table = self._execute(
