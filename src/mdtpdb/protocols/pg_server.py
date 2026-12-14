@@ -37,10 +37,10 @@ from mdtpdb.catalog.commands import (
 )
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.catalog.service import CatalogError
-from mdtpdb.core.arrow_align import aligned_reader
+from mdtpdb.core.arrow_align import aligned_reader, aligned_stream_reader
 from mdtpdb.core.password_policy import before_password_change_allowed
 from mdtpdb.core.dml_queue import parse_dml
-from mdtpdb.core.pg_types import normalize_for_pg
+from mdtpdb.core.pg_types import normalize_batch_for_pg, normalize_for_pg, normalize_schema_for_pg
 from mdtpdb.core.pg_settings import settings_query
 from mdtpdb.core.resources import ResourceLimitError, parse_resource_setting
 from mdtpdb.catalog.lock import metadata_actor
@@ -1399,6 +1399,17 @@ class MdtpPostgresConnection(riffq.BaseConnection):
 
     # --- internals --------------------------------------------------------
 
+    def _query_reader(self, sql: str):
+        """Stream a Flight result through PG without materialising it."""
+        with self._lock:
+            self._login()
+            reader = self._client.query_reader(sql)
+        schema = normalize_schema_for_pg(reader.schema)
+        return aligned_stream_reader(
+            schema,
+            (normalize_batch_for_pg(chunk.data) for chunk in reader),
+        )
+
     def _reader(self, sql: str):
         """
         Result as an Arrow stream for riffq.
@@ -1411,12 +1422,12 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         if _is_transaction_control(sql):
             return _empty_reader()
 
-        table = self._execute(sql)
         if _is_plain_dml(sql):
             # Execute for the side effect, but do not expose DuckDB's
             # synthetic row-count result set.
+            self._execute(sql)
             return _empty_reader()
-        return self._arrow_reader(table)
+        return self._query_reader(sql)
 
     def _arrow_reader(self, table: pa.Table):
         """Table -> Arrow stream with aligned buffers (see arrow_align)."""

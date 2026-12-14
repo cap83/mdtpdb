@@ -222,8 +222,8 @@ class MdtpFlightClient:
         self.middleware.session_id = None
         self.middleware.session_token = None
 
-    def query(self, sql: str) -> pa.Table:
-
+    def query_reader(self, sql: str) -> pa.RecordBatchReader:
+        """Open a Flight query stream without reading all batches."""
         info = self.client.get_flight_info(
             flight.FlightDescriptor.for_command(
                 sql.encode()
@@ -232,11 +232,11 @@ class MdtpFlightClient:
 
         endpoint = info.endpoints[0]
 
-        reader = self.client.do_get(
-            endpoint.ticket
-        )
+        return self.client.do_get(endpoint.ticket)
 
-        return reader.read_all()
+    def query(self, sql: str) -> pa.Table:
+
+        return self.query_reader(sql).read_all()
 
     def execute(self, sql: str):
 

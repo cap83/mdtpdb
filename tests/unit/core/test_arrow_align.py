@@ -2,7 +2,11 @@ from decimal import Decimal
 
 import pyarrow as pa
 
-from mdtpdb.core.arrow_align import aligned_reader, align_batch
+from mdtpdb.core.arrow_align import (
+    aligned_reader,
+    aligned_stream_reader,
+    align_batch,
+)
 
 
 def _assert_aligned(batch, width: int):
@@ -57,3 +61,20 @@ def test_aligned_reader_keeps_schema_for_empty_table():
     assert len(batches) == 1
     assert batches[0].num_rows == 0
     assert batches[0].schema.names == ["x"]
+
+
+def test_aligned_stream_reader_is_lazy():
+    schema = pa.schema([("x", pa.int64())])
+    seen = []
+
+    def batches():
+        for value in (1, 2):
+            seen.append(value)
+            yield pa.record_batch({"x": [value]})
+
+    reader = aligned_stream_reader(schema, batches())
+    assert seen == []
+    assert next(reader).column(0).to_pylist() == [1]
+    assert seen == [1]
+    assert next(reader).column(0).to_pylist() == [2]
+    assert list(reader) == []

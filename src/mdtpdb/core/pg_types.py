@@ -232,6 +232,63 @@ def annotate_bit_batch(
     )
 
 
+def normalize_schema_for_pg(schema: pa.Schema) -> pa.Schema:
+    """Return the PG-facing schema after nested/dictionary normalization."""
+    fields = []
+    for field in schema:
+        if pa.types.is_dictionary(field.type):
+            fields.append(field.with_type(pa.string()))
+        elif _needs_json(field.type):
+            fields.append(field.with_type(pa.string()))
+        elif _needs_text_array(field.type):
+            fields.append(field.with_type(pa.list_(pa.string())))
+        else:
+            fields.append(field)
+    return pa.schema(fields)
+
+
+def normalize_batch_for_pg(batch: pa.RecordBatch) -> pa.RecordBatch:
+    """Normalize one batch; unlike normalize_for_pg it never combines chunks."""
+    fields = []
+    arrays = []
+    changed = False
+
+    for field, column in zip(batch.schema, batch.columns):
+        if pa.types.is_dictionary(field.type):
+            values = [
+                None if value is None else str(value)
+                for value in column.to_pylist()
+            ]
+            arrays.append(pa.array(values, pa.string()))
+            fields.append(field.with_type(pa.string()))
+            changed = True
+        elif _needs_json(field.type):
+            values = [
+                _json_value(value, field.type) for value in column.to_pylist()
+            ]
+            arrays.append(pa.array(values, pa.string()))
+            fields.append(field.with_type(pa.string()))
+            changed = True
+        elif _needs_text_array(field.type):
+            element_type = field.type.value_type
+            values = [
+                None
+                if value is None
+                else [_string_value(item, element_type) for item in value]
+                for value in column.to_pylist()
+            ]
+            arrays.append(pa.array(values, pa.list_(pa.string())))
+            fields.append(field.with_type(pa.list_(pa.string())))
+            changed = True
+        else:
+            arrays.append(column)
+            fields.append(field)
+
+    if not changed:
+        return batch
+    return pa.RecordBatch.from_arrays(arrays, schema=pa.schema(fields))
+
+
 def normalize_for_pg(table: pa.Table) -> pa.Table:
     """Replace nested columns with JSON strings that riffq can serialize."""
     arrays = []

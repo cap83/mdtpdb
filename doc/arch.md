@@ -534,6 +534,14 @@ stream pulls from that channel only as the portal consumes rows. The first page
 therefore does not depend on the total result size, and a disconnected client
 stops the producer when the receiver is dropped.
 
+The Python PG frontend follows the same rule: `MdtpFlightClient.query_reader()`
+returns the Flight stream without `read_all()`, and
+`pg_server._reader()` normalizes and aligns one batch at a time
+(`normalize_batch_for_pg`, `aligned_stream_reader`). Previously `_reader()`
+called Flight `query()`, whose `reader.read_all()` materialized the whole table
+before riffq ever saw the first portal page. Both layers must stay lazy; fixing
+only riffq still leaves the server OOM.
+
 The client still has to ask for a page: pgJDBC uses a portal only when
 `autoCommit=false` and `fetchSize>0`. DBeaver defaults to auto-commit on, which
 sends no row limit; see the large-table note in the user guide.

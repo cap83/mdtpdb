@@ -1,6 +1,11 @@
 import pyarrow as pa
 
-from mdtpdb.core.pg_types import materialize_dictionaries, normalize_for_pg
+from mdtpdb.core.pg_types import (
+    materialize_dictionaries,
+    normalize_batch_for_pg,
+    normalize_for_pg,
+    normalize_schema_for_pg,
+)
 
 
 def test_struct_becomes_json():
@@ -149,3 +154,24 @@ def test_json_extension_metadata_survives_normalization():
     result = normalize_for_pg(table)
 
     assert result.schema.field("doc").metadata == field.metadata
+
+
+def test_normalize_batch_for_pg_matches_schema():
+    batch = pa.record_batch(
+        {
+            "st": pa.array(
+                [{"a": 1}], type=pa.struct([("a", pa.int32())])
+            ),
+            "nums": pa.array([[1, 2]], pa.list_(pa.int64())),
+            "id": pa.array([7], pa.int64()),
+        }
+    )
+
+    schema = normalize_schema_for_pg(batch.schema)
+    result = normalize_batch_for_pg(batch)
+
+    assert result.schema == schema
+    assert result.schema.field("st").type == pa.string()
+    assert result.schema.field("nums").type == pa.list_(pa.string())
+    assert result.column("st").to_pylist() == ['{"a": 1}']
+    assert result.column("nums").to_pylist() == [["1", "2"]]

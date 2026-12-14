@@ -72,6 +72,24 @@ def align_batch(batch: pa.RecordBatch) -> pa.RecordBatch:
     return pa.RecordBatch.from_arrays(arrays, schema=batch.schema)
 
 
+def aligned_stream_reader(
+    schema: pa.Schema, batches
+) -> pa.RecordBatchReader:
+    """Align batches lazily, without serialising the whole result to IPC."""
+    def aligned_batches():
+        seen = False
+        for batch in batches:
+            seen = True
+            yield align_batch(batch)
+        if not seen and schema:
+            yield pa.RecordBatch.from_arrays(
+                [pa.array([], type=field.type) for field in schema],
+                schema=schema,
+            )
+
+    return pa.RecordBatchReader.from_batches(schema, aligned_batches())
+
+
 def aligned_reader(table: pa.Table) -> pa.RecordBatchReader:
     """IPC repacking (aligns all buffers) plus wide-type alignment."""
     sink = pa.BufferOutputStream()
