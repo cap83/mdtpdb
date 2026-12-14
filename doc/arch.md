@@ -546,6 +546,12 @@ The client still has to ask for a page: pgJDBC uses a portal only when
 `autoCommit=false` and `fetchSize>0`. DBeaver defaults to auto-commit on, which
 sends no row limit; see the large-table note in the user guide.
 
+DBeaver's scrolling may issue a fresh `Parse`/`Bind` (`max_rows=400`, then
+larger) while the previous portal is still suspended. The PG session therefore
+closes its previous Flight reader and cancels the previous session query before
+starting a new stream; otherwise the one-query session can be left with two
+active reads and the server can exhaust memory.
+
 DBeaver/pgJDBC pages an unnamed portal inside an explicit transaction. The
 stock pgwire `Sync` handler removed that portal after every page; riffq now maps
 `BEGIN` to a transaction start and preserves the unnamed portal while the

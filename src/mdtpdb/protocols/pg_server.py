@@ -714,6 +714,8 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         self._client: Optional[MdtpFlightClient] = None
         self.client_metadata: dict = {}
         self._lock = threading.Lock()
+        self._active_lock = threading.Lock()
+        self._active_reader = None
 
     # --- lifecycle --------------------------------------------------------
 
@@ -1399,16 +1401,44 @@ class MdtpPostgresConnection(riffq.BaseConnection):
 
     # --- internals --------------------------------------------------------
 
+    def _cancel_active_reader(self) -> None:
+        """Stop a suspended Flight stream before a new query on this session."""
+        with self._active_lock:
+            old = self._active_reader
+            self._active_reader = None
+        if old is None:
+            return
+        try:
+            old.close()
+        except Exception:
+            pass
+        client = self._client
+        session_id = self._session_id
+        if client is not None and session_id is not None:
+            try:
+                client.cancel(session_id)
+            except Exception:
+                log.debug("pg: could not cancel previous query", exc_info=True)
+
     def _query_reader(self, sql: str):
         """Stream a Flight result through PG without materialising it."""
+        self._cancel_active_reader()
         with self._lock:
             self._login()
             reader = self._client.query_reader(sql)
+        self._active_reader = reader
         schema = normalize_schema_for_pg(reader.schema)
-        return aligned_stream_reader(
-            schema,
-            (normalize_batch_for_pg(chunk.data) for chunk in reader),
-        )
+
+        def stream_batches():
+            try:
+                for chunk in reader:
+                    yield normalize_batch_for_pg(chunk.data)
+            finally:
+                with self._active_lock:
+                    if self._active_reader is reader:
+                        self._active_reader = None
+
+        return aligned_stream_reader(schema, stream_batches())
 
     def _reader(self, sql: str):
         """
