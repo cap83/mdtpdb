@@ -13,6 +13,7 @@ from mdtpdb.catalog.commands import (
     CreateDatabase,
     CreateTable,
     Drop,
+    PartitionTable,
     TruncateTable,
     parse_command,
 )
@@ -95,6 +96,14 @@ def test_partition_command_parsing():
     drop = parse_command("ALTER TABLE events DROP PARTITION p2026_01")
     assert isinstance(drop, AlterPartition)
     assert drop.action == "drop"
+
+    convert = parse_command(
+        "ALTER TABLE events PARTITION BY RANGE (pickup_datetime) "
+        "INTERVAL '1 month'"
+    )
+    assert isinstance(convert, PartitionTable)
+    assert convert.column == "pickup_datetime"
+    assert convert.interval == "1 month"
 
 
 def test_range_table_routes_and_prunes(catalog):
@@ -357,3 +366,52 @@ def test_drop_partitioned_table_removes_catalog_rows(catalog):
     service.execute(Drop(parts=["events"], kind="table"), database_hint="main")
     assert Metadata.get().get_table("main", "public", "events") is None
     assert con.execute("SELECT count(*) FROM catalog_partition").fetchone()[0] == 0
+
+
+def test_partition_existing_table_in_place(catalog):
+    service, con = catalog
+    import pyarrow as pa
+
+    data = pa.table(
+        {
+            "pickup_datetime": pa.array(
+                [
+                    datetime.datetime(2026, 1, 10),
+                    datetime.datetime(2026, 1, 20),
+                    datetime.datetime(2026, 2, 5),
+                ],
+                type=pa.timestamp("us"),
+            ),
+            "id": pa.array([1, 2, 3], type=pa.int64()),
+        }
+    )
+    service.ingest(
+        ["events"], data, database_hint="main", mode="append", operation_id="op"
+    )
+    service.execute(
+        parse_command(
+            "ALTER TABLE events PARTITION BY RANGE (pickup_datetime) "
+            "INTERVAL '1 month'"
+        ),
+        database_hint="main",
+    )
+    table = Metadata.get().get_table("main", "public", "events")
+    assert table.partition_strategy == "range"
+    assert table.files == []
+    assert {part.name for part in table.partitions} == {"p2026_01", "p2026_02"}
+    assert [part.rows for part in table.partitions] == [2, 1]
+    assert con.execute(
+        rewrite_sql(
+            "SELECT * FROM events ORDER BY id",
+            Metadata.get(),
+            SessionContext(database="main"),
+        )
+    ).fetchall() == [
+        (datetime.datetime(2026, 1, 10), 1),
+        (datetime.datetime(2026, 1, 20), 2),
+        (datetime.datetime(2026, 2, 5), 3),
+    ]
+    assert not any(
+        path.is_file()
+        for path in Path(table.location).glob("*.parquet")
+    )

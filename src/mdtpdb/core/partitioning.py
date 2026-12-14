@@ -7,8 +7,9 @@ Python domain before routing or pruning.
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
+import re
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -241,3 +242,110 @@ def partition_may_match(
         return _range_may_match(partition, data_type, op, value)
     except (TypeError, ValueError):
         return True
+
+
+_INTERVAL = re.compile(
+    r"^\s*(?P<count>\d+)\s+(?P<unit>day|days|month|months|year|years)\s*$",
+    re.IGNORECASE,
+)
+
+
+def parse_interval(text: str) -> tuple[int, str]:
+    """Parse a simple fixed-width partition interval.
+
+    Supported units: day, month, year.  Multiples such as ``3 months`` are
+    accepted; month/year steps are aligned to January of the epoch year 1 for
+    stable boundaries (month 1 is the first bucket).
+    """
+    match = _INTERVAL.match(str(text))
+    if match is None:
+        raise ValueError(
+            "partition interval must look like '1 month', '7 days' or '1 year'"
+        )
+    count = int(match.group("count"))
+    if count <= 0:
+        raise ValueError("partition interval must be positive")
+    unit = match.group("unit").lower().rstrip("s")
+    if unit == "year":
+        return count * 12, "month"
+    if unit == "month":
+        return count, "month"
+    return count, "day"
+
+
+def _as_datetime(value: Any, data_type: str) -> datetime:
+    dtype = type_name(data_type)
+    if dtype in DATE_TYPES:
+        if isinstance(value, datetime):
+            value = value.date()
+        if not isinstance(value, date):
+            value = date.fromisoformat(str(value))
+        return datetime(value.year, value.month, value.day)
+    if isinstance(value, datetime):
+        return value
+    return datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+
+
+def _floor_boundary(value: datetime, count: int, unit: str) -> datetime:
+    if unit == "month":
+        index = value.year * 12 + (value.month - 1)
+        start = index - (index % count)
+        year, month = divmod(start, 12)
+        return datetime(year, month + 1, 1)
+    ordinal = value.toordinal()
+    start = ordinal - ((ordinal - 1) % count)
+    base = date.fromordinal(start)
+    return datetime(base.year, base.month, base.day)
+
+
+def _next_boundary(value: datetime, count: int, unit: str) -> datetime:
+    if unit == "month":
+        index = value.year * 12 + (value.month - 1) + count
+        year, month = divmod(index, 12)
+        return datetime(year, month + 1, 1)
+    return value + timedelta(days=count)
+
+
+def partition_plan(
+    minimum: Any,
+    maximum: Any,
+    data_type: str,
+    interval: str,
+    *,
+    max_partitions: int = 10000,
+) -> list[dict]:
+    """Build catalog partition rows for a date/timestamp range.
+
+    Returns dicts with ``name``, ``label``, ``lower``, ``upper``.  ``label`` is
+    the value written by DuckDB's PARTITION_BY and used to find staging
+    folders.
+    """
+    if minimum is None or maximum is None:
+        return []
+    count, unit = parse_interval(interval)
+    low = _floor_boundary(_as_datetime(minimum, data_type), count, unit)
+    high = _as_datetime(maximum, data_type)
+    result = []
+    current = low
+    while current <= high:
+        next_value = _next_boundary(current, count, unit)
+        if unit == "month":
+            label = current.strftime("%Y-%m")
+            name = f"p{current.strftime('%Y_%m')}"
+        else:
+            label = current.strftime("%Y-%m-%d")
+            name = f"p{current.strftime('%Y_%m_%d')}"
+        result.append(
+            {
+                "name": name,
+                "label": label,
+                "lower": current.isoformat(sep=" ") if isinstance(minimum, datetime) else current.date().isoformat(),
+                "upper": next_value.isoformat(sep=" ") if isinstance(minimum, datetime) else next_value.date().isoformat(),
+            }
+        )
+        if len(result) > max_partitions:
+            raise ValueError(
+                f"partition interval would create more than {max_partitions} partitions"
+            )
+        current = next_value
+    return result

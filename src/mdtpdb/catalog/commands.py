@@ -107,6 +107,16 @@ class DetachTable:
 
 
 @dataclass
+class PartitionTable:
+    """Convert an existing unpartitioned table to range partitions."""
+
+    parts: list[str] = field(default_factory=list)
+    strategy: str = "range"
+    column: str = ""
+    interval: str = ""
+
+
+@dataclass
 class AlterPartition:
     """Catalog-level ADD/DROP/DETACH/TRUNCATE of a range/list partition."""
 
@@ -178,6 +188,7 @@ CatalogCommand = Union[
     TruncateTable,
     DetachTable,
     AlterPartition,
+    PartitionTable,
     Grant,
     AlterDefaultPrivileges,
     AlterOwner,
@@ -464,6 +475,13 @@ _ALTER_SET_SCHEMA = re.compile(
 )
 
 _PARTITION_NAME = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)'
+_ALTER_PARTITION_BY = re.compile(
+    rf"^\s*alter\s+table\s+(?P<name>{_OBJECT_NAME})\s+"
+    r"partition\s+by\s+(?P<strategy>range)\s*\(\s*"
+    r'(?P<column>"[^"]+"|[A-Za-z_][A-Za-z0-9_$]*)\s*\)'
+    r"\s+interval\s+'(?P<interval>[^']+)'\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
 _ALTER_PARTITION = re.compile(
     rf"^\s*alter\s+table\s+(?P<name>{_OBJECT_NAME})\s+"
     rf"(?P<action>add|drop|detach|truncate)\s+partition\s+"
@@ -569,6 +587,18 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
                 for part in move.group("name").split(".")
             ],
             new_schema=_unquote_identifier(move.group("schema")),
+        )
+
+    convert = _ALTER_PARTITION_BY.match(text)
+    if convert is not None:
+        return PartitionTable(
+            parts=[
+                _unquote_identifier(part)
+                for part in convert.group("name").split(".")
+            ],
+            strategy=convert.group("strategy").lower(),
+            column=_unquote_identifier(convert.group("column")),
+            interval=convert.group("interval"),
         )
 
     partition_command = _parse_alter_partition(text)

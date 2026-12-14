@@ -28,6 +28,7 @@ from mdtpdb.catalog.commands import (
     AlterOwner,
     AlterPartition,
     CreateDatabase,
+    PartitionTable,
     CreateSchema,
     CreateTable,
     CreateView,
@@ -59,10 +60,14 @@ from mdtpdb.catalog.metadata import (
 )
 from mdtpdb.core.logger import log
 from mdtpdb.core.partitioning import (
+    DATE_TYPES,
+    TIMESTAMP_TYPES,
     canonical_value,
     find_partition,
     is_supported_type,
     normalize_value,
+    parse_interval,
+    partition_plan,
     type_name,
 )
 from mdtpdb.sql.dialect import MdtpDuckDB
@@ -269,6 +274,10 @@ class CatalogService:
                 return self._alter_partition(
                     command, database_hint, user
                 )
+            if isinstance(command, PartitionTable):
+                return self._partition_table(
+                    command, database_hint, user
+                )
             if isinstance(command, Drop):
                 return self._drop(command, database_hint, user)
             if isinstance(command, Grant):
@@ -470,6 +479,181 @@ class CatalogService:
             mode="append",
         )
         return None
+
+    def _partition_table(
+        self,
+        command: PartitionTable,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        """Rewrite an unpartitioned managed table into monthly/daily partitions.
+
+        The copy is written to a staging directory first.  Only after every
+        partition file is complete is the catalog switched to the partitioned
+        layout; on failure the old flat manifest remains valid.
+        """
+        database, schema, table_name = self._table_scope(
+            command.parts, database_hint
+        )
+        table = _lookup(schema.tables, table_name)
+        if table is None:
+            raise CatalogError(
+                f"table '{schema.name}.{table_name}' does not exist"
+            )
+        self._require_object_owner(user, table, "partition table")
+        if table.partition_strategy:
+            raise CatalogError(
+                f"table '{schema.name}.{table_name}' is already partitioned"
+            )
+        if command.strategy != "range":
+            raise CatalogError("in-place partitioning supports RANGE only")
+        if not table.files:
+            raise CatalogError(
+                "in-place partitioning requires a managed table with files"
+            )
+        if is_s3_uri(str(table.location or "")):
+            raise CatalogError("external S3 tables cannot be repartitioned")
+        column = next(
+            (
+                item
+                for item in table.columns
+                if item.name.lower() == command.column.lower()
+            ),
+            None,
+        )
+        if column is None:
+            raise CatalogError(
+                f"partition column '{command.column}' does not exist"
+            )
+        dtype = type_name(column.data_type)
+        if dtype not in DATE_TYPES | TIMESTAMP_TYPES:
+            raise CatalogError(
+                "in-place RANGE partitioning supports DATE and TIMESTAMP columns"
+            )
+        try:
+            parse_interval(command.interval)
+        except ValueError as exc:
+            raise CatalogError(str(exc)) from exc
+
+        folder = Path(
+            table.location
+            or (Path(database.location) / schema.name / table.name)
+        ).resolve()
+        old_files = list(table.files)
+        source_paths = [folder / name for name in old_files]
+        missing = [str(path) for path in source_paths if not path.is_file()]
+        if missing:
+            raise CatalogError(
+                "table files are missing: " + ", ".join(missing[:3])
+            )
+
+        key_sql = _sql_identifier(column.name)
+        source_list = ", ".join(
+            exp.Literal.string(str(path)).sql(dialect=MdtpDuckDB)
+            for path in source_paths
+        )
+        read_sql = f"read_parquet([{source_list}])"
+        connection = duckdb.connect(":memory:")
+        token = uuid4().hex[:12]
+        staging_parent = folder / f".repartition-{token}"
+        staging = staging_parent / "files"
+        try:
+            minimum, maximum, nulls = connection.execute(
+                f"SELECT min({key_sql}), max({key_sql}), "
+                f"count(*) FILTER (WHERE {key_sql} IS NULL) FROM {read_sql}"
+            ).fetchone()
+            if nulls:
+                raise CatalogError(
+                    "partition key contains NULL values; clean them before "
+                    "partitioning"
+                )
+            try:
+                plan = partition_plan(
+                    minimum,
+                    maximum,
+                    column.data_type,
+                    command.interval,
+                )
+            except ValueError as exc:
+                raise CatalogError(str(exc)) from exc
+
+            staging_parent.mkdir(parents=True, exist_ok=False)
+            new_partitions = []
+            format_sql = (
+                "strftime({key}, '%Y-%m')"
+                if parse_interval(command.interval)[1] == "month"
+                else "strftime({key}, '%Y-%m-%d')"
+            ).format(key=key_sql)
+            if plan:
+                connection.execute(
+                    f"COPY (SELECT *, {format_sql} AS \"__mdp_partition\" "
+                    f"FROM {read_sql}) TO "
+                    f"{exp.Literal.string(str(staging)).sql(dialect=MdtpDuckDB)} "
+                    "(FORMAT PARQUET, PARTITION_BY (__mdp_partition))"
+                )
+                for entry in plan:
+                    partition = PartitionMetadata(
+                        table_id=table.id,
+                        name=entry["name"],
+                        lower=entry["lower"],
+                        upper=entry["upper"],
+                        directory=f"partitions/{entry['name']}",
+                        state="active",
+                    )
+                    partition_folder = folder / partition.directory
+                    partition_folder.mkdir(parents=True, exist_ok=True)
+                    staged_folder = staging / f"__mdp_partition={entry['label']}"
+                    index = 0
+                    if staged_folder.is_dir():
+                        for staged_file in sorted(staged_folder.glob("*.parquet")):
+                            final_name = (
+                                f"part-{token}-{entry['name']}-{index}.parquet"
+                            )
+                            final_path = partition_folder / final_name
+                            temporary = final_path.with_suffix(".parquet.tmp")
+                            export_sql = (
+                                f"SELECT * EXCLUDE (\"__mdp_partition\") "
+                                f"FROM read_parquet("
+                                f"{exp.Literal.string(str(staged_file)).sql(dialect=MdtpDuckDB)})"
+                            )
+                            copied = connection.execute(
+                                f"COPY ({export_sql}) TO "
+                                f"{exp.Literal.string(str(temporary)).sql(dialect=MdtpDuckDB)} "
+                                "(FORMAT PARQUET)"
+                            ).fetchone()
+                            os.replace(temporary, final_path)
+                            partition.files.append(final_name)
+                            partition.rows += int(copied[0]) if copied else 0
+                            partition.file_bytes += final_path.stat().st_size
+                            index += 1
+                    new_partitions.append(partition)
+
+            table.partition_strategy = "range"
+            table.partition_column = column.name
+            table.partition_columns = [column.name]
+            table.files = []
+            for partition in new_partitions:
+                table.add_partition(partition)
+            self._touch(table)
+            self._persist()
+
+            # The flat source files are no longer referenced.  The original
+            # source table (if this table was created as a copy) is untouched;
+            # readers on an older snapshot may still need these files, so only
+            # remove them after the new manifest is published.
+            for path in source_paths:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as exc:
+                    log.warning(
+                        "catalog: cannot remove old table file %s: %s", path, exc
+                    )
+        except Exception:
+            shutil.rmtree(staging_parent, ignore_errors=True)
+            raise
+        finally:
+            connection.close()
+            shutil.rmtree(staging_parent, ignore_errors=True)
 
     def _partition_column_type(self, table, strategy: str) -> str:
         column = next(

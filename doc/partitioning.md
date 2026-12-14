@@ -51,6 +51,22 @@ Partition names are simple SQL identifiers. Range is half-open: `[lower, upper)`
 List values are unique across the table. Only the table owner (or a superuser)
 can change its partitions.
 
+## Partitioning an existing unpartitioned table
+
+A managed unpartitioned table can be converted in place:
+
+```sql
+ALTER TABLE uber.trips
+    PARTITION BY RANGE (pickup_datetime) INTERVAL '1 month';
+```
+
+The operation accepts DATE or TIMESTAMP keys, and `1 month`, `1 day` or
+`1 year` intervals (multiples are accepted, aligned to month/day buckets). It
+writes all partition files into a staging directory first, then switches the
+catalog in one update; only after that are the old flat files removed. The
+operation is blocking and holds the catalog write lock while it runs. Keep an
+independent copy of the source data when converting a valuable table.
+
 ## Read path and pruning
 
 For a partitioned table the rewriter collects the active partitions, applies
