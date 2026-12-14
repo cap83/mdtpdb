@@ -5,7 +5,7 @@ This branch adds the Flight node API used by `aidsql`:
 ```text
 Branch:  ai-methods
 Base:    feature/partitioning
-Commit:  ae024cd
+Commit:  af0f2c7
 Image:   cap83/mdtpdb:dev-ai-methods
 ```
 
@@ -24,7 +24,7 @@ docker pull cap83/mdtpdb:dev-ai-methods
 Published digest:
 
 ```text
-sha256:486a32f88a4c6ec9caba3cb73cbda86183fa438352fd6a0695aaec53d2f48ac0
+sha256:a44e002a75ea7f83ae42756683d4497c97408ee19af2c77575438069ea3f832e
 ```
 
 If the image is not available in the registry, build it from source:
