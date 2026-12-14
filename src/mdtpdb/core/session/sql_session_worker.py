@@ -345,7 +345,7 @@ class SQLSessionWorker:
 
     # --- session status ---------------------------------------------------
 
-    def cancel(self) -> None:
+    def cancel(self, notify: bool = True) -> None:
         """Interrupt the current query, killing the DuckDB child if needed.
 
         DuckDB normally unwinds on ``conn.interrupt()``. A query that is stuck
@@ -360,6 +360,8 @@ class SQLSessionWorker:
         while time.monotonic() < deadline:
             with self._status_lock:
                 if self.state != "running":
+                    # Do not leave a stale cancel event for the next query.
+                    self.cancel_event.clear()
                     return
             time.sleep(CANCEL_POLL_SECONDS)
 
@@ -369,20 +371,24 @@ class SQLSessionWorker:
         )
 
         # Wake a parent waiting for the first result batch with the same
-        # cancellation error PostgreSQL clients expect.
-        fallback = getattr(self, "_fallback_replies", None)
-        if fallback is not None:
-            fallback.put(
-                ("error", "57014: canceling statement due to user request")
-            )
-        elif getattr(self, "ready_queue", None) is not None:
-            # Compatibility with older/custom workers.
-            self.ready_queue.put(
-                ("error", "57014: canceling statement due to user request")
-            )
+        # cancellation error PostgreSQL clients expect. Internal query
+        # replacement sets notify=False so the next query does not consume a
+        # stale 57014 from the previous, discarded portal.
+        if notify:
+            fallback = getattr(self, "_fallback_replies", None)
+            if fallback is not None:
+                fallback.put(
+                    ("error", "57014: canceling statement due to user request")
+                )
+            elif getattr(self, "ready_queue", None) is not None:
+                # Compatibility with older/custom workers.
+                self.ready_queue.put(
+                    ("error", "57014: canceling statement due to user request")
+                )
 
         with self._lifecycle_lock:
             self._stop_process()
+            self.cancel_event.clear()
             with self._status_lock:
                 self.last_query = self.current_query
                 self.state = "idle"

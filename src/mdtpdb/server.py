@@ -961,6 +961,7 @@ class MdtpServer:
         self,
         session_id: str,
         requester: str | None = None,
+        notify: bool = True,
     ) -> dict:
         """Cancel the query running in a session (own query or superuser)."""
         flight_server = getattr(self, "flight_server", None)
@@ -993,7 +994,7 @@ class MdtpServer:
                 "reason": "session is idle",
             }
 
-        worker.cancel()
+        worker.cancel(notify=notify)
 
         return {
             "session_id": session_id,

@@ -546,11 +546,15 @@ The client still has to ask for a page: pgJDBC uses a portal only when
 `autoCommit=false` and `fetchSize>0`. DBeaver defaults to auto-commit on, which
 sends no row limit; see the large-table note in the user guide.
 
-DBeaver's scrolling may issue a fresh `Parse`/`Bind` (`max_rows=400`, then
-larger) while the previous portal is still suspended. The PG session therefore
-closes its previous Flight reader and cancels the previous session query before
-starting a new stream; otherwise the one-query session can be left with two
-active reads and the server can exhaust memory.
+DBeaver's scrolling may issue a fresh `Parse`/`Bind` (`max_rows=200`, `400`,
+`600`, ... while the previous portal is still suspended). For a repeated
+same-SQL stream the PG connection starts the new result in a fresh Flight
+session and retires the old session asynchronously. This avoids the
+timing-dependent cancellation of a suspended DuckDB query on the same
+one-query session; cancelling that query could leave a stale `57014` or a
+missing schema for the next query. A different SQL still cancels the previous
+stream. The tradeoff is that temporary tables/transaction state are not carried
+into a repeated scroll query; normal table browsing has none.
 
 The new statement's `Describe` comes before `Execute`. For the same SQL while a
 stream is active, `_handle_describe()` returns the cached PG schema instead of
