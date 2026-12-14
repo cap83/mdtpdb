@@ -136,7 +136,9 @@ permanent-задачи
 `MDTPDB_DML_QUEUE_SIZE` (по умолчанию 10000); при переполнении новые задачи
 ждут. DML workers — по одному на таблицу; `dml.max_parallel_workers` /
 `MDTPDB_DML_MAX_PARALLEL_WORKERS` задаёт максимум одновременных таблиц
-(по умолчанию 4). INSERT-коалесинг по умолчанию — 64 job и окно 250 мс. `WAIT` ждёт завершения своей задачи; контракт асинхронного DML описан в SQL reference. Для
+(по умолчанию 4). WAL теперь бинарный v2; `dml.group_fsync` /
+`MDTPDB_DML_GROUP_FSYNC` объединяет fsync нескольких enqueue в один барьер
+(по умолчанию выключен). INSERT-коалесинг по умолчанию — 64 job и окно 250 мс. `WAIT` ждёт завершения своей задачи; контракт асинхронного DML описан в SQL reference. Для
 загрузки через DML используйте батчевые INSERT; штатный bulk-путь — Flight.
 
 Значения прав: `SELECT`, `INSERT`, `UPDATE`, `CREATE`, `DELETE`, `CONNECT`,
@@ -354,6 +356,17 @@ Prometheus:
 curl -s -H "Authorization: Bearer change-me" http://127.0.0.1:9090/metrics
 ```
 
+## Формат DML WAL
+
+`data/dml.wal` — бинарный append-only журнал v2. Каждый кадр имеет заголовок
+(`magic`, версия, тип, flags, длина payload, CRC32) и компактный payload.
+`enqueue` содержит operation id, target, пользователя, SQL и время постановки;
+`done` — статус, число строк и ошибку. Старый JSONL не читается: перед
+обновлением старый WAL нужно убрать или архивировать.
+
+`dml.group_fsync: true` (или `MDTPDB_DML_GROUP_FSYNC=1`) объединяет fsync
+нескольких enqueue в один барьер. По умолчанию выключен.
+
 ## Аварийный сброс DML WAL
 
 Если очередь DML «отравлена» или WAL нужно abandon’ить, суперпользователь
@@ -393,6 +406,7 @@ dml:
   insert_batch_jobs: 64
   insert_batch_wait_ms: 250
   max_parallel_workers: 4
+  group_fsync: false
 ```
 
 Ручной запуск (superuser, Flight):

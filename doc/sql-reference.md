@@ -114,7 +114,7 @@ or Arrow Flight `do_put` to make the result permanent.
 
 Use `CREATE TABLE` (or `CREATE TABLE ... AS SELECT`) for a permanent table.
 DML is validated, written to `data/dml.wal`, queued, and executed by one
-parent-side writer:
+ordered worker per table:
 
 ```sql
 CREATE TABLE sales.candle (
@@ -151,10 +151,11 @@ Use `WAIT` or poll `mdp.dml_queue`.
 > creates many small parquet files and is slow. The normal bulk-loading path is
 > Arrow Flight `do_put`, not DML.
 
-Permanent `INSERT`/`UPDATE`/`DELETE` are validated, written to a durable WAL,
-then accepted into a bounded parent-side queue and executed by one writer in
+Permanent `INSERT`/`UPDATE`/`DELETE` are validated, written to a binary v2
+WAL (CRC32 per record), then accepted into a bounded parent-side queue.
+Different tables run on independent workers; one table keeps one worker and
 FIFO order. Consecutive `INSERT` jobs for the same table are coalesced into one
-parquet file. The client receives immediately:
+parquet file. `dml.group_fsync` optionally groups WAL fsyncs. The client receives immediately:
 
 ```text
 status        operation_id       kind      message
@@ -192,8 +193,9 @@ without a queue hop. Permanent DML:
 - requires `INSERT`, `UPDATE` or `DELETE` on the target table;
 - accepts only managed tables with a file manifest; external/S3 tables are
   read-only;
-- writes accepted jobs to `data/dml.wal` (fsync) before returning `queued`;
-  accepted jobs survive a process crash and are replayed at startup;
+- writes accepted jobs to `data/dml.wal` as binary v2 records (CRC32, fsync)
+  before returning `queued`; accepted jobs survive a process crash and are
+  replayed at startup; `dml.group_fsync` can batch fsyncs;
 - exposes queued, failed and completed jobs through `mdp.dml_queue`;
 - does not provide transactions or rollback. `UPDATE`/`DELETE` rewrite only
   the parquet files that contain matching rows, then swap the manifest once;

@@ -112,6 +112,7 @@ dml:
   insert_batch_jobs: 64
   insert_batch_wait_ms: 250
   max_parallel_workers: 4
+  group_fsync: false
 
 metrics:
   enabled: true
@@ -278,7 +279,9 @@ startup. The dispatcher limit is `dml.queue_size` /
 `MDTPDB_DML_QUEUE_SIZE` (default 10000); when it is full, new submissions wait.
 DML workers are per-table; `dml.max_parallel_workers` /
 `MDTPDB_DML_MAX_PARALLEL_WORKERS` caps how many tables execute concurrently
-(default 4). `WAIT` waits for the job to finish; see the
+(default 4). The WAL is binary v2; `dml.group_fsync` /
+`MDTPDB_DML_GROUP_FSYNC` batches concurrent fsyncs into one durability barrier
+(default false). `WAIT` waits for the job to finish; see the
 SQL reference for the asynchronous DML contract.
 
 ### Ownership

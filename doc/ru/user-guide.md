@@ -376,8 +376,10 @@ DELETE FROM public.events WHERE id = 1 WAIT 30;
 `.dml-staging/<operation_id>/` и один раз меняют manifest; это по-прежнему
 операции очереди, а не транзакции.
 Подряд идущие `INSERT` к одной таблице пишутся одним parquet-файлом. Очередь
-пишет принятые задачи в `data/dml.wal` с fsync до ответа `queued`;
-pending-задачи восстанавливаются после падения. Dispatcher ограничен
+пишет принятые задачи в `data/dml.wal` бинарными записями v2 с CRC32 и
+fsync до ответа `queued`; pending-задачи восстанавливаются после падения.
+`dml.group_fsync: true` объединяет fsync нескольких enqueue в один барьер
+(по умолчанию выключен). Dispatcher ограничен
 `dml.queue_size` / `MDTPDB_DML_QUEUE_SIZE` (по умолчанию 10000), а batch INSERT —
 `dml.insert_batch_jobs` / `MDTPDB_DML_INSERT_BATCH_JOBS` (по умолчанию 64) и
 коротким окном `dml.insert_batch_wait_ms` /

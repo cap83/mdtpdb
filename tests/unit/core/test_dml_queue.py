@@ -6,7 +6,9 @@ import threading
 import time
 from pathlib import Path
 
-from mdtpdb.core.dml_queue import DmlQueue, DmlSpec, DmlWal
+import pytest
+
+from mdtpdb.core.dml_queue import DmlQueue, DmlSpec, DmlWal, DmlWalError
 
 
 def _spec(sql: str = "INSERT INTO public.t VALUES (1)") -> DmlSpec:
@@ -249,3 +251,43 @@ def test_max_parallel_workers_caps_table_workers():
     finally:
         release.set()
         dml.stop()
+
+def test_wal_is_binary_v2(tmp_path):
+    wal = DmlWal(tmp_path / "dml.wal")
+    job = DmlQueue(lambda item: 1, wal=wal, maxsize=2).submit(
+        _spec(), "alice"
+    )
+
+    raw = (tmp_path / "dml.wal").read_bytes()
+    assert raw.startswith(b"MDPDML2\x00")
+    assert b"INSERT INTO public.t" in raw
+    assert wal.pending()[0]["operation_id"] == job.operation_id
+
+
+def test_wal_rejects_old_json_format(tmp_path):
+    path = tmp_path / "dml.wal"
+    path.write_text('{"data": {}, "crc": "x"}\n', encoding="utf-8")
+    wal = DmlWal(path)
+    try:
+        with pytest.raises(DmlWalError, match="binary v2 expected"):
+            wal.pending()
+    finally:
+        wal.close()
+
+
+def test_wal_group_fsync_roundtrip(tmp_path):
+    wal = DmlWal(tmp_path / "dml.wal", group_fsync=True)
+    dml = DmlQueue(lambda job: 1, wal=wal, maxsize=10)
+    dml.start()
+    try:
+        jobs = [
+            dml.submit(_spec(f"INSERT INTO public.t VALUES ({index})"), "alice")
+            for index in range(4)
+        ]
+        for job in jobs:
+            assert job.wait(5)
+            assert job.status == "succeeded"
+        assert wal.pending() == []
+    finally:
+        dml.stop()
+        wal.close()

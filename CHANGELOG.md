@@ -18,6 +18,10 @@ Notable changes in each released version. The same notes are published on the
   in parallel while each table remains ordered. `dml.max_parallel_workers` /
   `MDTPDB_DML_MAX_PARALLEL_WORKERS` caps the number of concurrent table workers
   (default 4).
+- DML WAL switched to a binary v2 frame format with a compact payload and
+  CRC32; the old JSONL format is not read. `dml.group_fsync` /
+  `MDTPDB_DML_GROUP_FSYNC` optionally batches concurrent WAL fsyncs into one
+  durability barrier.
 
 ## [0.3.1] — 2026-12-13
 

@@ -35,6 +35,7 @@ dml:
   insert_batch_jobs: 64    # max consecutive INSERTs in one parquet file
   insert_batch_wait_ms: 250 # coalescing window for sequential INSERTs
   max_parallel_workers: 4   # global cap of per-table DML workers
+  group_fsync: false        # batch WAL fsyncs across concurrent enqueues
 
 # User sessions and their resources.
 # A session is created on the first query of a connection.

@@ -215,8 +215,18 @@ class MdtpServer:
             queue_limit = max(1, int(raw_queue_limit))
         except ValueError:
             queue_limit = dml_config.queue_size
+        raw_group_fsync = os.environ.get(
+            "MDTPDB_DML_GROUP_FSYNC",
+            "1" if dml_config.group_fsync else "0",
+        )
+        group_fsync = raw_group_fsync.strip().lower() in (
+            "1",
+            "true",
+            "yes",
+            "on",
+        )
         wal_path = Path(self.config.metadata_db).parent / "dml.wal"
-        self.dml_wal = DmlWal(wal_path)
+        self.dml_wal = DmlWal(wal_path, group_fsync=group_fsync)
         raw_batch_limit = os.environ.get(
             "MDTPDB_DML_INSERT_BATCH_JOBS",
             str(dml_config.insert_batch_jobs),

@@ -3,24 +3,24 @@
 Permanent-table ``INSERT``/``UPDATE``/``DELETE`` cannot be executed in the
 read-only session query path: the parent process owns the catalog and the
 parquet manifest.  The PG frontend validates the statement, puts a typed job
-on this queue and returns immediately.  One parent-side worker executes jobs
-serially so writes to one table cannot interleave.
+on this queue and returns immediately.  Each table gets one ordered worker;
+different tables may run in parallel.
 
-Accepted jobs are appended to a small fsync-backed WAL before they enter the
+Accepted jobs are appended to a binary, fsync-backed WAL before they enter the
 in-memory dispatcher.  The WAL is replayed at startup; the dispatcher itself is
 bounded and blocks new submitters while it is full.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 import os
 import queue
 import re
+import struct
 import threading
 import time
 import uuid
+import zlib
 from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -259,104 +259,390 @@ class DmlWalError(RuntimeError):
 
 
 class DmlWal:
-    """Append-only, fsync-backed ingress log for accepted DML jobs."""
+    """Append-only binary WAL for accepted DML jobs.
 
-    def __init__(self, path: Path) -> None:
+    Record layout (big endian)::
+
+        magic    8s   b"MDPDML2\0"
+        version  B    2
+        type     B    1=enqueue, 2=done
+        flags    H    0
+        length   I    payload length
+        crc32    I    CRC32 of payload
+        payload  ...  compact field encoding
+
+    The format is intentionally not backward compatible with the old JSONL
+    WAL.  A non-v2 file raises DmlWalError instead of being silently ignored.
+    """
+
+    MAGIC = b"MDPDML2\0"
+    VERSION = 2
+    HEADER = struct.Struct(">8sBBHII")
+    TYPE_ENQUEUE = 1
+    TYPE_DONE = 2
+    NULL_U32 = 0xFFFFFFFF
+    GROUP_FSYNC_WINDOW_MS = 5.0
+
+    def __init__(
+        self,
+        path: Path,
+        *,
+        group_fsync: bool = False,
+        group_fsync_window_ms: float | None = None,
+    ) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
+        self._condition = threading.Condition(self._lock)
+        self._group_fsync = bool(group_fsync)
+        self._group_window = max(
+            0.0,
+            (
+                group_fsync_window_ms
+                if group_fsync_window_ms is not None
+                else self.GROUP_FSYNC_WINDOW_MS
+            )
+            / 1000.0,
+        )
+        self._sequence = 0
+        self._durable_sequence = 0
+        self._dirty = False
+        self._closed = False
+        self._fsync_error: Exception | None = None
+        self._flusher: threading.Thread | None = None
         self.path.touch(exist_ok=True)
         try:
             os.chmod(self.path, 0o600)
         except OSError:
             pass
+        if self._group_fsync:
+            self._flusher = threading.Thread(
+                target=self._fsync_loop,
+                name="mdtpdb-dml-wal-fsync",
+                daemon=True,
+            )
+            self._flusher.start()
+
+    # --- payload primitives ------------------------------------------------
+
+    @classmethod
+    def _pack_str(cls, value: str | None) -> bytes:
+        if value is None:
+            return struct.pack(">I", cls.NULL_U32)
+        data = str(value).encode("utf-8")
+        return struct.pack(">I", len(data)) + data
 
     @staticmethod
-    def _crc(data: dict) -> str:
-        encoded = json.dumps(
-            data, sort_keys=True, separators=(",", ":"), ensure_ascii=False
-        ).encode("utf-8")
-        return hashlib.sha256(encoded).hexdigest()
+    def _pack_i64(value: int) -> bytes:
+        return struct.pack(">q", int(value))
 
-    def _append(self, data: dict) -> None:
-        record = {"data": data, "crc": self._crc(data)}
-        line = json.dumps(record, ensure_ascii=False, separators=(",", ":"))
-        with self._lock:
-            with self.path.open("a", encoding="utf-8", newline="\n") as handle:
-                handle.write(line + "\n")
-                handle.flush()
-                os.fsync(handle.fileno())
+    @classmethod
+    def _pack_opt_i64(cls, value: int | None) -> bytes:
+        if value is None:
+            return b"\x00"
+        return b"\x01" + cls._pack_i64(value)
 
-    def append_enqueue(self, job: "DmlJob") -> None:
-        self._append(
-            {
-                "v": 1,
-                "type": "enqueue",
-                "operation_id": job.operation_id,
-                "kind": job.spec.kind,
-                "database": job.spec.database,
-                "schema": job.spec.schema,
-                "table": job.spec.table,
-                "user": job.user,
-                "sql": job.spec.sql,
-                "enqueued_at": job.enqueued_at.isoformat(),
-            }
+    @classmethod
+    def _read_u32(cls, payload: bytes, pos: int) -> tuple[int, int]:
+        if pos + 4 > len(payload):
+            raise DmlWalError("truncated integer in DML WAL payload")
+        return struct.unpack_from(">I", payload, pos)[0], pos + 4
+
+    @classmethod
+    def _read_str(cls, payload: bytes, pos: int) -> tuple[str | None, int]:
+        length, pos = cls._read_u32(payload, pos)
+        if length == cls.NULL_U32:
+            return None, pos
+        end = pos + length
+        if end > len(payload):
+            raise DmlWalError("truncated string in DML WAL payload")
+        return payload[pos:end].decode("utf-8"), end
+
+    @classmethod
+    def _read_i64(cls, payload: bytes, pos: int) -> tuple[int, int]:
+        if pos + 8 > len(payload):
+            raise DmlWalError("truncated int64 in DML WAL payload")
+        return struct.unpack_from(">q", payload, pos)[0], pos + 8
+
+    @classmethod
+    def _read_opt_i64(
+        cls, payload: bytes, pos: int
+    ) -> tuple[int | None, int]:
+        if pos >= len(payload):
+            raise DmlWalError("truncated optional int64 in DML WAL payload")
+        tag = payload[pos]
+        pos += 1
+        if tag == 0:
+            return None, pos
+        if tag != 1:
+            raise DmlWalError("invalid optional int64 tag in DML WAL payload")
+        return cls._read_i64(payload, pos)
+
+    # --- record encoding --------------------------------------------------
+
+    @staticmethod
+    def _to_us(value: datetime | None) -> int | None:
+        if value is None:
+            return None
+        return int(value.timestamp() * 1_000_000)
+
+    @staticmethod
+    def _from_us(value: int) -> str:
+        return datetime.fromtimestamp(
+            value / 1_000_000, timezone.utc
+        ).isoformat()
+
+    @classmethod
+    def _encode_enqueue(cls, job: "DmlJob") -> bytes:
+        return b"".join(
+            (
+                cls._pack_str(job.operation_id),
+                cls._pack_str(job.spec.kind),
+                cls._pack_str(job.spec.database),
+                cls._pack_str(job.spec.schema),
+                cls._pack_str(job.spec.table),
+                cls._pack_str(job.user),
+                cls._pack_str(job.spec.sql),
+                cls._pack_opt_i64(cls._to_us(job.enqueued_at)),
+            )
         )
 
-    def append_done(self, job: "DmlJob") -> None:
-        self._append(
-            {
-                "v": 1,
-                "type": "done",
-                "operation_id": job.operation_id,
-                "status": job.status,
-                "rows_affected": job.rows_affected,
-                "error": job.error,
-                "error_code": job.error_code,
-                "finished_at": (
-                    job.finished_at.isoformat()
-                    if job.finished_at is not None
+    @classmethod
+    def _encode_done(cls, job: "DmlJob") -> bytes:
+        return b"".join(
+            (
+                cls._pack_str(job.operation_id),
+                cls._pack_str(job.status),
+                cls._pack_opt_i64(job.rows_affected),
+                cls._pack_str(job.error),
+                cls._pack_str(job.error_code),
+                cls._pack_opt_i64(cls._to_us(job.finished_at)),
+            )
+        )
+
+    @classmethod
+    def _encode_enqueue_dict(cls, data: dict) -> bytes:
+        return b"".join(
+            (
+                cls._pack_str(data.get("operation_id")),
+                cls._pack_str(data.get("kind")),
+                cls._pack_str(data.get("database")),
+                cls._pack_str(data.get("schema")),
+                cls._pack_str(data.get("table")),
+                cls._pack_str(data.get("user")),
+                cls._pack_str(data.get("sql")),
+                cls._pack_opt_i64(
+                    int(
+                        datetime.fromisoformat(data["enqueued_at"]).timestamp()
+                        * 1_000_000
+                    )
+                    if data.get("enqueued_at")
                     else None
                 ),
-            }
+            )
         )
 
+    @classmethod
+    def _decode_enqueue(cls, payload: bytes) -> dict:
+        pos = 0
+        operation_id, pos = cls._read_str(payload, pos)
+        kind, pos = cls._read_str(payload, pos)
+        database, pos = cls._read_str(payload, pos)
+        schema, pos = cls._read_str(payload, pos)
+        table, pos = cls._read_str(payload, pos)
+        user, pos = cls._read_str(payload, pos)
+        sql, pos = cls._read_str(payload, pos)
+        enqueued_us, pos = cls._read_opt_i64(payload, pos)
+        if pos != len(payload) or not operation_id:
+            raise DmlWalError("invalid enqueue record in DML WAL")
+        return {
+            "v": cls.VERSION,
+            "type": "enqueue",
+            "operation_id": operation_id,
+            "kind": kind,
+            "database": database,
+            "schema": schema,
+            "table": table,
+            "user": user,
+            "sql": sql,
+            "enqueued_at": (
+                cls._from_us(enqueued_us)
+                if enqueued_us is not None
+                else None
+            ),
+        }
+
+    @classmethod
+    def _decode_done(cls, payload: bytes) -> dict:
+        pos = 0
+        operation_id, pos = cls._read_str(payload, pos)
+        status, pos = cls._read_str(payload, pos)
+        rows_affected, pos = cls._read_opt_i64(payload, pos)
+        error, pos = cls._read_str(payload, pos)
+        error_code, pos = cls._read_str(payload, pos)
+        finished_us, pos = cls._read_opt_i64(payload, pos)
+        if pos != len(payload) or not operation_id:
+            raise DmlWalError("invalid done record in DML WAL")
+        return {
+            "v": cls.VERSION,
+            "type": "done",
+            "operation_id": operation_id,
+            "status": status,
+            "rows_affected": rows_affected,
+            "error": error,
+            "error_code": error_code,
+            "finished_at": (
+                cls._from_us(finished_us)
+                if finished_us is not None
+                else None
+            ),
+        }
+
+    @classmethod
+    def _frame(cls, kind: int, payload: bytes) -> bytes:
+        header = cls.HEADER.pack(
+            cls.MAGIC,
+            cls.VERSION,
+            kind,
+            0,
+            len(payload),
+            zlib.crc32(payload) & 0xFFFFFFFF,
+        )
+        return header + payload
+
+    # --- append / durability ----------------------------------------------
+
+    def _append(self, kind: int, payload: bytes) -> None:
+        frame = self._frame(kind, payload)
+        with self._condition:
+            if self._closed:
+                raise DmlWalError("DML WAL is closed")
+            with self.path.open("ab") as handle:
+                handle.write(frame)
+                handle.flush()
+
+            self._sequence += 1
+            sequence = self._sequence
+            if not self._group_fsync:
+                with self.path.open("r+b") as handle:
+                    os.fsync(handle.fileno())
+                self._durable_sequence = sequence
+                return
+
+            self._dirty = True
+            self._condition.notify_all()
+            while self._durable_sequence < sequence:
+                if self._fsync_error is not None:
+                    raise DmlWalError(
+                        f"cannot fsync DML WAL: {self._fsync_error}"
+                    ) from self._fsync_error
+                if self._closed:
+                    raise DmlWalError("DML WAL is closed")
+                self._condition.wait()
+
+    def _fsync_loop(self) -> None:
+        while True:
+            with self._condition:
+                while not self._dirty and not self._closed:
+                    self._condition.wait()
+                if self._closed and not self._dirty:
+                    return
+                deadline = time.monotonic() + self._group_window
+                while self._dirty and not self._closed:
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    self._condition.wait(remaining)
+                target = self._sequence
+                self._dirty = False
+                # Hold the lock through fsync so compact/reset cannot replace
+                # the file between the write and its durability barrier.
+                try:
+                    with self.path.open("r+b") as handle:
+                        handle.flush()
+                        os.fsync(handle.fileno())
+                except Exception as exc:  # surfaced by waiting submitters
+                    self._fsync_error = exc
+                    self._condition.notify_all()
+                    return
+                self._durable_sequence = max(
+                    self._durable_sequence, target
+                )
+                self._condition.notify_all()
+
+    def close(self) -> None:
+        with self._condition:
+            if self._closed:
+                return
+            self._closed = True
+            self._condition.notify_all()
+        if self._flusher is not None:
+            self._flusher.join(timeout=10)
+        if self._dirty:
+            try:
+                with self.path.open("r+b") as handle:
+                    handle.flush()
+                    os.fsync(handle.fileno())
+            except OSError:
+                pass
+
+    def append_enqueue(self, job: "DmlJob") -> None:
+        self._append(self.TYPE_ENQUEUE, self._encode_enqueue(job))
+
+    def append_done(self, job: "DmlJob") -> None:
+        self._append(self.TYPE_DONE, self._encode_done(job))
+
+    # --- reading / recovery ----------------------------------------------
+
     def _pending_unlocked(self) -> list[dict]:
-        if not self.path.exists():
+        if not self.path.exists() or self.path.stat().st_size == 0:
             return []
         pending: dict[str, dict] = {}
-        with self.path.open("r", encoding="utf-8") as handle:
-            for line_number, line in enumerate(handle, 1):
-                line = line.strip()
-                if not line:
-                    continue
-                try:
-                    record = json.loads(line)
-                    data = record["data"]
-                    expected = record["crc"]
-                except (KeyError, TypeError, json.JSONDecodeError) as exc:
+        with self.path.open("rb") as handle:
+            first = handle.read(len(self.MAGIC))
+            if first != self.MAGIC:
+                raise DmlWalError(
+                    f"unsupported DML WAL format at {self.path}; "
+                    "binary v2 expected"
+                )
+            handle.seek(0)
+            while True:
+                header = handle.read(self.HEADER.size)
+                if not header:
+                    break
+                if len(header) != self.HEADER.size:
                     raise DmlWalError(
-                        f"corrupt DML WAL at {self.path}:{line_number}: {exc}"
-                    ) from exc
-                if self._crc(data) != expected:
-                    raise DmlWalError(
-                        f"corrupt DML WAL checksum at "
-                        f"{self.path}:{line_number}"
+                        f"truncated DML WAL header at {self.path}"
                     )
-                operation_id = data.get("operation_id")
-                if not operation_id:
+                magic, version, kind, flags, length, checksum = (
+                    self.HEADER.unpack(header)
+                )
+                if magic != self.MAGIC or version != self.VERSION:
                     raise DmlWalError(
-                        f"corrupt DML WAL record at "
-                        f"{self.path}:{line_number}: no operation_id"
+                        f"unsupported DML WAL record at {self.path}"
                     )
-                if data.get("type") == "enqueue":
-                    pending[operation_id] = data
-                elif data.get("type") == "done":
-                    pending.pop(operation_id, None)
+                if flags != 0:
+                    raise DmlWalError(
+                        f"unsupported DML WAL flags at {self.path}"
+                    )
+                payload = handle.read(length)
+                if len(payload) != length:
+                    raise DmlWalError(
+                        f"truncated DML WAL payload at {self.path}"
+                    )
+                if (zlib.crc32(payload) & 0xFFFFFFFF) != checksum:
+                    raise DmlWalError(
+                        f"corrupt DML WAL checksum at {self.path}"
+                    )
+                if kind == self.TYPE_ENQUEUE:
+                    data = self._decode_enqueue(payload)
+                    pending[data["operation_id"]] = data
+                elif kind == self.TYPE_DONE:
+                    data = self._decode_done(payload)
+                    pending.pop(data["operation_id"], None)
                 else:
                     raise DmlWalError(
-                        f"unknown DML WAL record type at "
-                        f"{self.path}:{line_number}"
+                        f"unknown DML WAL record type at {self.path}"
                     )
         return list(pending.values())
 
@@ -365,11 +651,7 @@ class DmlWal:
             return self._pending_unlocked()
 
     def reset(self) -> Path | None:
-        """Archive the current WAL and start a fresh, empty one.
-
-        The old file is never deleted: it is renamed next to the live WAL so an
-        operator can inspect it after an emergency reset.
-        """
+        """Archive the current WAL and start a fresh, empty one."""
         with self._lock:
             archive = None
             if self.path.exists() and self.path.stat().st_size > 0:
@@ -399,20 +681,18 @@ class DmlWal:
         """Rewrite the WAL with only still-pending enqueue records."""
         with self._lock:
             pending = self._pending_unlocked()
-            if not pending:
-                self.path.write_text("", encoding="utf-8")
-                return
             temp = self.path.with_suffix(self.path.suffix + ".tmp")
-            with temp.open("w", encoding="utf-8", newline="\n") as handle:
+            if not pending:
+                temp.write_bytes(b"")
+                os.replace(temp, self.path)
+                return
+            with temp.open("wb") as handle:
                 for data in pending:
-                    record = {"data": data, "crc": self._crc(data)}
                     handle.write(
-                        json.dumps(
-                            record,
-                            ensure_ascii=False,
-                            separators=(",", ":"),
+                        self._frame(
+                            self.TYPE_ENQUEUE,
+                            self._encode_enqueue_dict(data),
                         )
-                        + "\n"
                     )
                 handle.flush()
                 os.fsync(handle.fileno())
@@ -488,6 +768,8 @@ class DmlQueue:
             self._scheduler_thread.join(timeout=10)
         for worker in list(self._worker_threads):
             worker.join(timeout=10)
+        if self._wal is not None:
+            self._wal.close()
 
     def submit(self, spec: DmlSpec, user: str | None) -> DmlJob:
         with self._reset_lock:

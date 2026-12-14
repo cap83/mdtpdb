@@ -44,6 +44,7 @@ DEFAULT_DML_QUEUE_SIZE = 10000
 DEFAULT_DML_INSERT_BATCH_JOBS = 64
 DEFAULT_DML_INSERT_BATCH_WAIT_MS = 250
 DEFAULT_DML_MAX_PARALLEL_WORKERS = 4
+DEFAULT_DML_GROUP_FSYNC = False
 
 DEFAULT_METRICS_ENABLED = True
 DEFAULT_METRICS_HOST = "127.0.0.1"
@@ -148,6 +149,7 @@ class DmlConfig:
     insert_batch_jobs: int = DEFAULT_DML_INSERT_BATCH_JOBS
     insert_batch_wait_ms: float = DEFAULT_DML_INSERT_BATCH_WAIT_MS
     max_parallel_workers: int = DEFAULT_DML_MAX_PARALLEL_WORKERS
+    group_fsync: bool = DEFAULT_DML_GROUP_FSYNC
 
 
 def _dml_config(data: dict, config_path) -> DmlConfig:
@@ -192,6 +194,13 @@ def _dml_config(data: dict, config_path) -> DmlConfig:
             "must be >= 0"
         )
 
+    group_fsync = raw.get("group_fsync", DEFAULT_DML_GROUP_FSYNC)
+    if not isinstance(group_fsync, bool):
+        raise StartupError(
+            f"Config file '{config_path}': 'dml.group_fsync' "
+            "must be a boolean"
+        )
+
     return DmlConfig(
         queue_size=_int("queue_size", DEFAULT_DML_QUEUE_SIZE, 1),
         insert_batch_jobs=_int(
@@ -201,6 +210,7 @@ def _dml_config(data: dict, config_path) -> DmlConfig:
         max_parallel_workers=_int(
             "max_parallel_workers", DEFAULT_DML_MAX_PARALLEL_WORKERS, 1
         ),
+        group_fsync=group_fsync,
     )
 
 
