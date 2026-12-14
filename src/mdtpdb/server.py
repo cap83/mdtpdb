@@ -233,6 +233,14 @@ class MdtpServer:
             batch_wait_ms = max(0.0, float(raw_batch_wait))
         except ValueError:
             batch_wait_ms = dml_config.insert_batch_wait_ms
+        raw_workers = os.environ.get(
+            "MDTPDB_DML_MAX_PARALLEL_WORKERS",
+            str(dml_config.max_parallel_workers),
+        )
+        try:
+            max_parallel_workers = max(1, int(raw_workers))
+        except ValueError:
+            max_parallel_workers = dml_config.max_parallel_workers
         self.dml_queue = DmlQueue(
             self._execute_dml_job,
             batch_execute=self._execute_insert_batch,
@@ -240,6 +248,7 @@ class MdtpServer:
             insert_batch_wait_ms=batch_wait_ms,
             wal=self.dml_wal,
             maxsize=queue_limit,
+            max_parallel_workers=max_parallel_workers,
         )
         self.dml_queue.start()
         recovered = self.dml_queue.recover(self._recover_dml_spec)

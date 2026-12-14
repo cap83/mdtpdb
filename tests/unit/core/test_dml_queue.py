@@ -180,3 +180,72 @@ def test_reset_archives_pending_wal(tmp_path):
     assert result["archived_path"] is not None
     assert Path(result["archived_path"]).exists()
     assert wal.pending() == []
+
+def _table_spec(table: str, sql: str | None = None) -> DmlSpec:
+    return DmlSpec(
+        kind="insert",
+        sql=sql or f"INSERT INTO public.{table} VALUES (1)",
+        database="main",
+        schema="public",
+        table=table,
+        parts=["main", "public", table],
+    )
+
+
+def test_different_tables_run_in_parallel():
+    release = threading.Event()
+    both = threading.Event()
+    active = set()
+    lock = threading.Lock()
+
+    def execute(job):
+        with lock:
+            active.add(job.spec.table)
+            if len(active) == 2:
+                both.set()
+        release.wait(5)
+        return 1
+
+    dml = DmlQueue(execute, max_parallel_workers=2)
+    dml.start()
+    try:
+        dml.submit(_table_spec("t1"), "alice")
+        dml.submit(_table_spec("t2"), "alice")
+        assert both.wait(2), "different tables should run concurrently"
+    finally:
+        release.set()
+        dml.stop()
+
+
+def test_max_parallel_workers_caps_table_workers():
+    release = threading.Event()
+    first_started = threading.Event()
+    active = 0
+    peak = 0
+    lock = threading.Lock()
+
+    def execute(job):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+            first_started.set()
+        release.wait(5)
+        with lock:
+            active -= 1
+        return 1
+
+    dml = DmlQueue(execute, max_parallel_workers=1)
+    dml.start()
+    try:
+        first = dml.submit(_table_spec("t1"), "alice")
+        assert first_started.wait(2)
+        second = dml.submit(_table_spec("t2"), "alice")
+        time.sleep(0.1)
+        assert peak == 1
+        release.set()
+        assert first.wait(5)
+        assert second.wait(5)
+    finally:
+        release.set()
+        dml.stop()

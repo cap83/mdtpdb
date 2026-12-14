@@ -4,6 +4,7 @@ from mdtpdb.core.config import (
     DEFAULT_COMPACTION_MIN_FILES,
     DEFAULT_DML_INSERT_BATCH_JOBS,
     DEFAULT_DML_INSERT_BATCH_WAIT_MS,
+    DEFAULT_DML_MAX_PARALLEL_WORKERS,
     DEFAULT_DML_QUEUE_SIZE,
     DEFAULT_FLIGHT_PORT,
     DEFAULT_HOST,
@@ -269,6 +270,7 @@ def test_dml_defaults(workdir):
     assert cfg.dml.queue_size == DEFAULT_DML_QUEUE_SIZE
     assert cfg.dml.insert_batch_jobs == DEFAULT_DML_INSERT_BATCH_JOBS
     assert cfg.dml.insert_batch_wait_ms == DEFAULT_DML_INSERT_BATCH_WAIT_MS
+    assert cfg.dml.max_parallel_workers == DEFAULT_DML_MAX_PARALLEL_WORKERS
 
 
 def test_dml_is_parsed(workdir):
@@ -278,13 +280,15 @@ def test_dml_is_parsed(workdir):
             "dml:\n"
             "  queue_size: 200\n"
             "  insert_batch_jobs: 128\n"
-            "  insert_batch_wait_ms: 50\n",
+            "  insert_batch_wait_ms: 50\n"
+            "  max_parallel_workers: 3\n",
         )
     )
 
     assert cfg.dml.queue_size == 200
     assert cfg.dml.insert_batch_jobs == 128
     assert cfg.dml.insert_batch_wait_ms == 50.0
+    assert cfg.dml.max_parallel_workers == 3
 
 
 def test_dml_must_be_mapping(workdir):

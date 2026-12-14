@@ -134,8 +134,9 @@ permanent-задачи
 сохраняются в `data/dml.wal` до ответа `queued`; pending-задачи
 восстанавливаются при старте. Лимит dispatcher’а — `dml.queue_size` /
 `MDTPDB_DML_QUEUE_SIZE` (по умолчанию 10000); при переполнении новые задачи
-ждут. INSERT-коалесинг по умолчанию — 64 job и окно 250 мс. `WAIT` ждёт очередь
-до своей задачи; контракт асинхронного DML описан в SQL reference. Для
+ждут. DML workers — по одному на таблицу; `dml.max_parallel_workers` /
+`MDTPDB_DML_MAX_PARALLEL_WORKERS` задаёт максимум одновременных таблиц
+(по умолчанию 4). INSERT-коалесинг по умолчанию — 64 job и окно 250 мс. `WAIT` ждёт завершения своей задачи; контракт асинхронного DML описан в SQL reference. Для
 загрузки через DML используйте батчевые INSERT; штатный bulk-путь — Flight.
 
 Значения прав: `SELECT`, `INSERT`, `UPDATE`, `CREATE`, `DELETE`, `CONNECT`,
@@ -391,6 +392,7 @@ dml:
   queue_size: 10000
   insert_batch_jobs: 64
   insert_batch_wait_ms: 250
+  max_parallel_workers: 4
 ```
 
 Ручной запуск (superuser, Flight):

@@ -21,7 +21,7 @@ import re
 import threading
 import time
 import uuid
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -420,7 +420,13 @@ class DmlWal:
 
 
 class DmlQueue:
-    """FIFO of validated DML jobs executed by one parent-side worker."""
+    """Per-table DML workers with a global concurrency limit.
+
+    Jobs for one table stay ordered and execute serially; jobs for different
+    tables may execute in parallel.  ``max_parallel_workers`` caps the number
+    of table workers, while ``maxsize`` bounds the number of queued (not
+    currently running) jobs.
+    """
 
     def __init__(
         self,
@@ -432,6 +438,7 @@ class DmlQueue:
         history_limit: int = 500,
         wal: DmlWal | None = None,
         maxsize: int = 100,
+        max_parallel_workers: int = 4,
     ) -> None:
         self._execute = execute
         self._batch_execute = batch_execute
@@ -440,57 +447,82 @@ class DmlQueue:
         self._history_limit = history_limit
         self._wal = wal
         self._maxsize = max(1, maxsize)
-        self._queue: queue.Queue[DmlJob | None] = queue.Queue(
-            maxsize=self._maxsize
-        )
+        self._max_parallel_workers = max(1, max_parallel_workers)
         self._jobs: OrderedDict[str, DmlJob] = OrderedDict()
         self._lock = threading.Lock()
         self._reset_lock = threading.RLock()
+        self._condition = threading.Condition()
         self._accepting = True
         self._generation = 0
-        self._active: list[DmlJob] = []
-        self._active_event = threading.Event()
-        self._active_event.set()
         self._stopped = False
-        self._thread = threading.Thread(
-            target=self._run,
-            name="mdtpdb-dml-worker",
+        self._started = False
+        self._queued_count = 0
+        self._tables: dict[tuple[str, ...], deque[DmlJob]] = {}
+        self._active_keys: set[tuple[str, ...]] = set()
+        self._active_jobs: list[DmlJob] = []
+        self._worker_threads: list[threading.Thread] = []
+        self._scheduler_thread = threading.Thread(
+            target=self._scheduler,
+            name="mdtpdb-dml-scheduler",
             daemon=True,
         )
 
+    @staticmethod
+    def _table_key(spec: DmlSpec) -> tuple[str, ...]:
+        return tuple(part.lower() for part in spec.parts)
+
     def start(self) -> None:
-        self._thread.start()
+        with self._condition:
+            if self._started or self._stopped:
+                return
+            self._started = True
+        self._scheduler_thread.start()
 
     def stop(self) -> None:
-        if self._stopped:
-            return
-        self._stopped = True
-        try:
-            self._queue.put(None, timeout=5)
-        except queue.Full:
-            pass
-        self._thread.join(timeout=10)
+        with self._condition:
+            if self._stopped:
+                return
+            self._stopped = True
+            self._condition.notify_all()
+        if self._started:
+            self._scheduler_thread.join(timeout=10)
+        for worker in list(self._worker_threads):
+            worker.join(timeout=10)
 
     def submit(self, spec: DmlSpec, user: str | None) -> DmlJob:
-        job = DmlJob(
-            operation_id="dml_" + uuid.uuid4().hex[:16],
-            spec=spec,
-            user=user,
-        )
         with self._reset_lock:
             if not self._accepting:
                 raise RewriteError(
                     "DML queue is being reset; retry the statement", "55000"
                 )
+            job = DmlJob(
+                operation_id="dml_" + uuid.uuid4().hex[:16],
+                spec=spec,
+                user=user,
+            )
             job.generation = self._generation
-            with self._lock:
-                self._jobs[job.operation_id] = job
             if self._wal is not None:
                 self._wal.append_enqueue(job)
-        # A full queue blocks here on purpose: the job is already durable in
-        # the WAL, so the client waits for a slot instead of losing it.  Do not
-        # hold the reset lock here: the worker needs it to finish an active job.
-        self._queue.put(job)
+
+        # The WAL record is durable before we wait for an in-memory slot.
+        with self._condition:
+            while self._queued_count >= self._maxsize and not self._stopped:
+                self._condition.wait()
+            if self._stopped or not self._accepting:
+                self._cancel_queued(
+                    job, "canceled by DML WAL reset"
+                )
+                return job
+            if job.generation != self._generation:
+                self._cancel_queued(
+                    job, "canceled by DML WAL reset"
+                )
+                return job
+            with self._lock:
+                self._jobs[job.operation_id] = job
+            self._tables.setdefault(self._table_key(spec), deque()).append(job)
+            self._queued_count += 1
+            self._condition.notify_all()
         return job
 
     def _cancel_queued(self, job: DmlJob, reason: str) -> None:
@@ -500,12 +532,46 @@ class DmlQueue:
         job.finished_at = datetime.now(timezone.utc)
         job.done.set()
 
+    def _scheduler(self) -> None:
+        while True:
+            with self._condition:
+                while True:
+                    if self._stopped:
+                        return
+                    if not self._accepting:
+                        self._condition.wait()
+                        continue
+                    if len(self._active_keys) >= self._max_parallel_workers:
+                        self._condition.wait()
+                        continue
+                    key = next(
+                        (
+                            candidate
+                            for candidate, jobs in self._tables.items()
+                            if jobs and candidate not in self._active_keys
+                        ),
+                        None,
+                    )
+                    if key is None:
+                        self._condition.wait()
+                        continue
+                    self._active_keys.add(key)
+                    worker = threading.Thread(
+                        target=self._table_worker,
+                        args=(key,),
+                        name=f"mdtpdb-dml-{'.'.join(key)}",
+                        daemon=True,
+                    )
+                    self._worker_threads.append(worker)
+                    worker.start()
+                    break
+
     def reset_wal(self, timeout: float = 30.0) -> dict:
         """Discard queued DML and archive the WAL after an operator reset.
 
-        A currently executing DML job is allowed to finish first.  The old WAL
-        is archived rather than deleted; queued jobs are failed and will not be
-        replayed.  New submissions are rejected while the reset is in progress.
+        Running table workers are allowed to finish their current batch;
+        queued jobs in every table queue are failed.  New submissions are
+        rejected while the reset is in progress.
         """
         archived = None
         canceled = 0
@@ -518,29 +584,37 @@ class DmlQueue:
                 )
             self._accepting = False
             self._generation += 1
-            while True:
-                try:
-                    item = self._queue.get_nowait()
-                except queue.Empty:
-                    break
-                if item is None:
-                    continue
-                self._cancel_queued(item, "canceled by DML WAL reset")
-                canceled += 1
-            active = bool(self._active)
+            with self._condition:
+                for jobs in self._tables.values():
+                    while jobs:
+                        item = jobs.popleft()
+                        self._queued_count = max(0, self._queued_count - 1)
+                        self._cancel_queued(
+                            item, "canceled by DML WAL reset"
+                        )
+                        canceled += 1
+                self._condition.notify_all()
 
-        if active and not self._active_event.wait(timeout):
-            with self._reset_lock:
-                self._accepting = True
-            raise RewriteError(
-                "cannot reset DML WAL: a DML job is still running; retry later",
-                "55000",
-            )
+        with self._condition:
+            deadline = time.monotonic() + timeout
+            while self._active_jobs:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    with self._reset_lock:
+                        self._accepting = True
+                    raise RewriteError(
+                        "cannot reset DML WAL: a DML job is still running; "
+                        "retry later",
+                        "55000",
+                    )
+                self._condition.wait(min(remaining, 0.25))
 
         with self._reset_lock:
             if self._wal is not None:
                 archived = self._wal.reset()
             self._accepting = True
+            with self._condition:
+                self._condition.notify_all()
         return {
             "status": "reset",
             "archived_path": str(archived) if archived is not None else None,
@@ -562,11 +636,20 @@ class DmlQueue:
                 )
             except Exception:
                 continue
-            with self._lock:
-                if job.operation_id in self._jobs:
-                    continue
-                self._jobs[job.operation_id] = job
-            self._queue.put(job)
+            with self._condition:
+                while self._queued_count >= self._maxsize and not self._stopped:
+                    self._condition.wait()
+                if self._stopped:
+                    break
+                with self._lock:
+                    if job.operation_id in self._jobs:
+                        continue
+                    self._jobs[job.operation_id] = job
+                self._tables.setdefault(
+                    self._table_key(spec), deque()
+                ).append(job)
+                self._queued_count += 1
+                self._condition.notify_all()
             recovered += 1
         return recovered
 
@@ -591,115 +674,114 @@ class DmlQueue:
                 for job in self._jobs.values()
             )
 
-    def _run(self) -> None:
-        deferred: DmlJob | None = None
-        saw_sentinel = False
-        while True:
-            if deferred is not None:
-                job = deferred
-                deferred = None
-                if job.generation != self._generation:
-                    self._cancel_queued(job, "canceled by DML WAL reset")
-                    continue
-            else:
-                job = self._queue.get()
-                if job is None:
-                    return
-                with self._reset_lock:
-                    if job.generation != self._generation or not self._accepting:
-                        self._cancel_queued(job, "canceled by DML WAL reset")
-                        continue
-                    self._active = [job]
-                    self._active_event.clear()
-
-            batch = [job]
-            if (
-                self._batch_execute is not None
-                and job.spec.kind == "insert"
-            ):
-                batch_deadline = time.monotonic() + self._insert_batch_wait
-                while len(batch) < self._insert_batch_max:
-                    timeout = (
-                        batch_deadline - time.monotonic()
-                        if self._insert_batch_wait > 0
-                        else 0
-                    )
-                    if self._insert_batch_wait > 0 and timeout <= 0:
-                        break
-                    try:
-                        candidate = self._queue.get(
-                            timeout=timeout if self._insert_batch_wait > 0 else 0.000001
-                        )
-                    except queue.Empty:
-                        break
-                    if candidate is None:
-                        saw_sentinel = True
-                        break
-                    if candidate.generation != self._generation:
-                        self._cancel_queued(
-                            candidate, "canceled by DML WAL reset"
-                        )
-                        continue
+    def _table_worker(self, key: tuple[str, ...]) -> None:
+        try:
+            while True:
+                batch: list[DmlJob] = []
+                with self._condition:
+                    jobs = self._tables.get(key)
+                    if not jobs:
+                        return
+                    job = jobs.popleft()
+                    self._queued_count = max(0, self._queued_count - 1)
+                    self._condition.notify_all()
                     if (
-                        candidate.spec.kind == "insert"
-                        and candidate.spec.parts == job.spec.parts
+                        job.generation != self._generation
+                        or not self._accepting
                     ):
-                        batch.append(candidate)
-                    else:
-                        deferred = candidate
-                        break
+                        self._cancel_queued(
+                            job, "canceled by DML WAL reset"
+                        )
+                        continue
 
-            with self._reset_lock:
-                self._active = list(batch)
-                self._active_event.clear()
+                    self._active_jobs.append(job)
+                    batch = [job]
+                    if (
+                        self._batch_execute is not None
+                        and job.spec.kind == "insert"
+                    ):
+                        deadline = time.monotonic() + self._insert_batch_wait
+                        while len(batch) < self._insert_batch_max:
+                            if jobs:
+                                candidate = jobs[0]
+                                if (
+                                    candidate.generation == self._generation
+                                    and candidate.spec.kind == "insert"
+                                    and candidate.spec.parts == job.spec.parts
+                                ):
+                                    jobs.popleft()
+                                    self._queued_count = max(
+                                        0, self._queued_count - 1
+                                    )
+                                    self._condition.notify_all()
+                                    self._active_jobs.append(candidate)
+                                    batch.append(candidate)
+                                    continue
+                                if candidate.spec.kind != "insert":
+                                    break
+                            if self._insert_batch_wait <= 0:
+                                break
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0:
+                                break
+                            self._condition.wait(remaining)
 
-            for item in batch:
-                item.status = "running"
-                item.started_at = datetime.now(timezone.utc)
-            try:
-                if len(batch) > 1 and self._batch_execute is not None:
-                    results = self._batch_execute(batch)
-                    if len(results) != len(batch):
-                        raise RuntimeError("batch executor returned wrong row count")
-                    for item, rows in zip(batch, results):
-                        item.rows_affected = rows
-                        item.status = "succeeded"
-                else:
                     for item in batch:
-                        item.rows_affected = self._execute(item)
-                        item.status = "succeeded"
-            except RewriteError as exc:
+                        item.status = "running"
+                        item.started_at = datetime.now(timezone.utc)
+                self._execute_batch(batch)
+        finally:
+            with self._condition:
+                current = threading.current_thread()
+                if current in self._worker_threads:
+                    self._worker_threads.remove(current)
+                self._active_keys.discard(key)
+                self._condition.notify_all()
+
+    def _execute_batch(self, batch: list[DmlJob]) -> None:
+        try:
+            if len(batch) > 1 and self._batch_execute is not None:
+                results = self._batch_execute(batch)
+                if len(results) != len(batch):
+                    raise RuntimeError("batch executor returned wrong row count")
+                for item, rows in zip(batch, results):
+                    item.rows_affected = rows
+                    item.status = "succeeded"
+            else:
                 for item in batch:
-                    item.status = "failed"
-                    item.error_code = exc.code
-                    item.error = str(exc)
-            except Exception as exc:  # the error is exposed in mdp.dml_queue
-                for item in batch:
-                    item.status = "failed"
-                    item.error_code = "XX000"
-                    item.error = str(exc)
-            finally:
-                finished = datetime.now(timezone.utc)
-                for item in batch:
-                    item.finished_at = finished
-                    if self._wal is not None:
-                        try:
-                            self._wal.append_done(item)
-                        except Exception:
-                            pass
-                    item.done.set()
+                    item.rows_affected = self._execute(item)
+                    item.status = "succeeded"
+        except RewriteError as exc:
+            for item in batch:
+                item.status = "failed"
+                item.error_code = exc.code
+                item.error = str(exc)
+        except Exception as exc:  # the error is exposed in mdp.dml_queue
+            for item in batch:
+                item.status = "failed"
+                item.error_code = "XX000"
+                item.error = str(exc)
+        finally:
+            finished = datetime.now(timezone.utc)
+            for item in batch:
+                item.finished_at = finished
                 if self._wal is not None:
                     try:
-                        self._wal.compact()
+                        self._wal.append_done(item)
                     except Exception:
                         pass
-                self._prune()
-                with self._reset_lock:
-                    self._active = []
-                    self._active_event.set()
-
-            if saw_sentinel and deferred is None:
-                return
+                item.done.set()
+            if self._wal is not None:
+                try:
+                    self._wal.compact()
+                except Exception:
+                    pass
+            self._prune()
+            with self._condition:
+                self._active_jobs = [
+                    item for item in self._active_jobs if item not in batch
+                ]
+                self._condition.notify_all()
 
     def _prune(self) -> None:
         with self._lock:

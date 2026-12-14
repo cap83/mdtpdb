@@ -386,8 +386,11 @@ queue writes accepted jobs to `data/dml.wal` with fsync before returning
 coalescer by `dml.insert_batch_jobs` / `MDTPDB_DML_INSERT_BATCH_JOBS` (default
 64), with a short `dml.insert_batch_wait_ms` /
 `MDTPDB_DML_INSERT_BATCH_WAIT_MS` coalescing window (default 250 ms); when full,
-submitters wait. `WAIT` waits
-for this job's queue turn, not for later jobs. There is still no transaction
+submitters wait. Different tables are processed in parallel by per-table workers;
+`dml.max_parallel_workers` / `MDTPDB_DML_MAX_PARALLEL_WORKERS` caps the number of
+workers (default 4). One table always has exactly one worker, so its jobs stay
+ordered. `WAIT` waits
+for this job to finish, not for later jobs. There is still no transaction
 isolation or rollback.
 
 Fast reset and detach:

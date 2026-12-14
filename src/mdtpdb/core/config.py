@@ -43,6 +43,7 @@ DEFAULT_SESSIONS_DIR = "data/sessions"
 DEFAULT_DML_QUEUE_SIZE = 10000
 DEFAULT_DML_INSERT_BATCH_JOBS = 64
 DEFAULT_DML_INSERT_BATCH_WAIT_MS = 250
+DEFAULT_DML_MAX_PARALLEL_WORKERS = 4
 
 DEFAULT_METRICS_ENABLED = True
 DEFAULT_METRICS_HOST = "127.0.0.1"
@@ -146,6 +147,7 @@ class DmlConfig:
     queue_size: int = DEFAULT_DML_QUEUE_SIZE
     insert_batch_jobs: int = DEFAULT_DML_INSERT_BATCH_JOBS
     insert_batch_wait_ms: float = DEFAULT_DML_INSERT_BATCH_WAIT_MS
+    max_parallel_workers: int = DEFAULT_DML_MAX_PARALLEL_WORKERS
 
 
 def _dml_config(data: dict, config_path) -> DmlConfig:
@@ -196,6 +198,9 @@ def _dml_config(data: dict, config_path) -> DmlConfig:
             "insert_batch_jobs", DEFAULT_DML_INSERT_BATCH_JOBS, 1
         ),
         insert_batch_wait_ms=wait_ms,
+        max_parallel_workers=_int(
+            "max_parallel_workers", DEFAULT_DML_MAX_PARALLEL_WORKERS, 1
+        ),
     )
 
 

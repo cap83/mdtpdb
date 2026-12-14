@@ -198,7 +198,10 @@ without a queue hop. Permanent DML:
 - does not provide transactions or rollback. `UPDATE`/`DELETE` rewrite only
   the parquet files that contain matching rows, then swap the manifest once;
   the old files remain for compaction/readers;
-- `WAIT` waits for the job's queue turn, not for unrelated later jobs.
+- one worker executes jobs for one table; different tables run in parallel.
+  `dml.max_parallel_workers` / `MDTPDB_DML_MAX_PARALLEL_WORKERS` caps the number
+  of concurrent table workers (default 4). A table's jobs remain ordered;
+- `WAIT` waits for this job to finish, not for unrelated tables;
 - the in-memory dispatcher is bounded by `dml.queue_size` /
   `MDTPDB_DML_QUEUE_SIZE` (default 10000);
   when full, new submissions wait instead of losing the job;

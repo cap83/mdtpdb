@@ -14,6 +14,10 @@ Notable changes in each released version. The same notes are published on the
   when a table moves.
 - `mdp.active_queries.progress_percent` exposes DuckDB's query progress
   (0–100, `NULL` when unavailable).
+- Permanent DML now runs one worker per table, so different tables are drained
+  in parallel while each table remains ordered. `dml.max_parallel_workers` /
+  `MDTPDB_DML_MAX_PARALLEL_WORKERS` caps the number of concurrent table workers
+  (default 4).
 
 ## [0.3.1] — 2026-12-13
 
