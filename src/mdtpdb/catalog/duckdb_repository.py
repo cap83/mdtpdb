@@ -155,7 +155,7 @@ CREATE TABLE IF NOT EXISTS {table} (
         where_sep = "\n OR "
 
         return f"""
-INSERT INTO {table}
+INSERT INTO {table} ({", ".join(names)})
 VALUES ({values})
 
 ON CONFLICT(id)

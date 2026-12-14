@@ -229,6 +229,25 @@ DML_QUEUE_SCHEMA = pa.schema(
     ]
 )
 
+TABLE_PARTITIONS_SCHEMA = pa.schema(
+    [
+        ("database_name", pa.string()),
+        ("schema_name", pa.string()),
+        ("table_name", pa.string()),
+        ("partition_name", pa.string()),
+        ("strategy", pa.string()),
+        ("column_name", pa.string()),
+        ("lower_bound", pa.string()),
+        ("upper_bound", pa.string()),
+        ("list_values", pa.string()),
+        ("directory", pa.string()),
+        ("file_count", pa.int64()),
+        ("rows", pa.int64()),
+        ("file_bytes", pa.int64()),
+        ("state", pa.string()),
+    ]
+)
+
 COMPACTION_STATUS_SCHEMA = pa.schema(
     [
         ("enabled", pa.bool_()),
@@ -352,6 +371,7 @@ SYSTEM_TABLES = frozenset(
         "compaction_errors",
         "compaction_files",
         "dml_queue",
+        "table_partitions",
     }
 )
 
@@ -427,6 +447,10 @@ def roles_table(rows: list[dict]) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=ROLES_SCHEMA)
 
 
+def table_partitions_table(rows: list[dict]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=TABLE_PARTITIONS_SCHEMA)
+
+
 def compaction_status_table(rows: list[dict]) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=COMPACTION_STATUS_SCHEMA)
 
@@ -480,6 +504,7 @@ def execute_system_query(
     compaction_error_rows: list[dict] | None = None,
     compaction_file_rows: list[dict] | None = None,
     dml_queue_rows: list[dict] | None = None,
+    table_partition_rows: list[dict] | None = None,
 ) -> pa.Table:
     """Execute a user query against the session snapshot."""
     connection = duckdb.connect(":memory:")
@@ -534,6 +559,10 @@ def execute_system_query(
         )
         connection.register(
             "sys_dml_queue", dml_queue_table(dml_queue_rows or [])
+        )
+        connection.register(
+            "sys_table_partitions",
+            table_partitions_table(table_partition_rows or []),
         )
 
         connection.execute("CREATE SCHEMA IF NOT EXISTS mdp")
@@ -603,6 +632,10 @@ def execute_system_query(
         connection.execute(
             "CREATE OR REPLACE VIEW mdp.dml_queue "
             "AS SELECT * FROM sys_dml_queue"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdp.table_partitions "
+            "AS SELECT * FROM sys_table_partitions"
         )
 
         return connection.execute(sql).to_arrow_table()
