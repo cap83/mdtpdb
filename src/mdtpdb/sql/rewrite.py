@@ -345,6 +345,13 @@ class TableResolver:
         else:
             raise RewriteError(f"invalid table reference: {table.sql()}", "42601")
 
+        # DuckDB owns information_schema/pg_catalog.  Do not interpret those
+        # names as catalog schemas in the selected MDTPDB database.
+        if schema_name.lower() in ("information_schema", "pg_catalog") or (
+            database_name or ""
+        ).lower() in ("information_schema", "pg_catalog"):
+            return None
+
         if not database_name:
             raise RewriteError("no database selected", "3D000")
 

@@ -8,6 +8,8 @@ import pyarrow as pa
 from pyarrow import flight
 
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
+from mdtpdb.catalog.commands import parse_create_table_as
+from mdtpdb.core.sessions_view import is_system_query
 from mdtpdb.core.session.sql_session import SQLSession
 from mdtpdb.core.password_policy import before_password_change_allowed
 from mdtpdb.core.session.sql_session_worker import SQLSessionWorker
@@ -224,6 +226,148 @@ class MdtpFlightServer(flight.FlightServerBase):
             yield flight.Result(json.dumps(result).encode())
             return
 
+        # Catalog-managed partitions.
+        if action.type in ("list_partitions", "add_partition", "drop_partition", "detach_partition"):
+            payload = self._json_payload(action, action.type)
+            worker = self._session_worker(context)
+            payload.setdefault("database", worker.session.current_db)
+            payload.setdefault("schema", worker.session.current_schema)
+            if action.type == "list_partitions":
+                result = self.server.node_list_partitions(
+                    payload, user=worker.session.user
+                )
+            else:
+                partition_action = {
+                    "add_partition": "add",
+                    "drop_partition": "drop",
+                    "detach_partition": "detach",
+                }[action.type]
+                try:
+                    result = self.server.node_partition_command(
+                        payload, partition_action, user=worker.session.user
+                    )
+                except Exception as exc:
+                    raise flight.FlightServerError(str(exc)) from exc
+            yield flight.Result(json.dumps(result).encode())
+            return
+
+        # Flight equivalents of the catalog bootstrap DDL.
+        if action.type in ("ensure_database", "register_folder"):
+            payload = self._json_payload(action, action.type)
+            worker = self._session_worker(context)
+            try:
+                if action.type == "ensure_database":
+                    result = self.server.node_ensure_database(
+                        payload, user=worker.session.user
+                    )
+                else:
+                    payload.setdefault("database", worker.session.current_db)
+                    payload.setdefault("schema", worker.session.current_schema)
+                    result = self.server.node_register_folder(
+                        payload, user=worker.session.user
+                    )
+            except Exception as exc:
+                raise flight.FlightServerError(str(exc)) from exc
+            yield flight.Result(json.dumps(result).encode())
+            return
+
+        # Server-to-server table transfer (source Flight -> this node).
+        if action.type == "copy_table":
+            payload = self._json_payload(action, "copy_table")
+            worker = self._session_worker(context)
+            try:
+                result = self.server.node_copy_table(
+                    payload, user=worker.session.user
+                )
+            except Exception as exc:
+                log.info("flight: copy_table failed: %s", exc)
+                raise flight.FlightServerError(str(exc)) from exc
+            yield flight.Result(json.dumps(result).encode())
+            return
+
+        # Materialize a query into a permanent catalog table (CTAS-like).
+        if action.type == "materialize":
+            payload = self._json_payload(action, "materialize")
+            worker = self._session_worker(context)
+            if self.server.user_must_change_password(worker.session.user):
+                raise flight.FlightServerError(
+                    "password change required before materialize"
+                )
+            try:
+                result = self.server.materialize(
+                    payload,
+                    worker.session.session_id,
+                    user=worker.session.user,
+                )
+            except Exception as exc:
+                log.info("flight: materialize failed: %s", exc)
+                raise flight.FlightServerError(str(exc)) from exc
+            yield flight.Result(json.dumps(result).encode())
+            return
+
+        # Catalog inventory / part metadata / column statistics.
+        if action.type in ("list_tables", "table_parts", "table_stats"):
+            payload = self._json_payload(action, action.type)
+            worker = self._session_worker(context)
+            payload.setdefault("database", worker.session.current_db)
+            if action.type in ("table_parts", "table_stats"):
+                payload.setdefault("schema", worker.session.current_schema)
+            try:
+                if action.type == "list_tables":
+                    result = self.server.node_list_tables(
+                        payload, user=worker.session.user
+                    )
+                elif action.type == "table_parts":
+                    result = self.server.node_table_parts(
+                        payload, user=worker.session.user
+                    )
+                else:
+                    result = self.server.node_table_stats(
+                        payload, user=worker.session.user
+                    )
+            except Exception as exc:
+                log.info("flight: %s failed: %s", action.type, exc)
+                raise flight.FlightServerError(str(exc)) from exc
+            yield flight.Result(json.dumps(result).encode())
+            return
+
+        # Execute a fragment and return fact/progress statistics as JSON.
+        if action.type == "execute_fragment":
+            payload = self._json_payload(action, "execute_fragment")
+            worker = self._session_worker(context)
+            sql = str(payload.get("sql") or "").strip()
+            if not sql:
+                raise flight.FlightServerError(
+                    "execute_fragment requires 'sql'"
+                )
+            query_id = str(uuid.uuid4())
+            started = time.perf_counter()
+            rows = 0
+            bytes_ = 0
+            self.server.assign_session_resources(worker)
+            try:
+                worker.exec_sql(sql)
+                schema, generator = worker.get_schema_and_batches()
+                for batch in generator:
+                    rows += batch.num_rows
+                    bytes_ += batch.nbytes
+                result = {
+                    "query_id": query_id,
+                    "done": True,
+                    "rows": rows,
+                    "bytes": bytes_,
+                    "elapsed_seconds": round(time.perf_counter() - started, 6),
+                    "schema": [
+                        {"name": field.name, "type": str(field.type)}
+                        for field in schema
+                    ],
+                }
+            except Exception as exc:
+                log.info("flight: execute_fragment failed: %s", exc)
+                raise flight.FlightServerError(str(exc)) from exc
+            yield flight.Result(json.dumps(result).encode())
+            return
+
         # CANCEL: stop the query running in a session.
         if action.type == "cancel":
             payload = self._json_payload(action, "cancel")
@@ -337,6 +481,54 @@ class MdtpFlightServer(flight.FlightServerBase):
                 "Copy the catalog to a standalone DuckDB file. Body: JSON {path}",
             ),
             flight.ActionType(
+                "list_partitions",
+                "List catalog partitions. Body: JSON {database?, schema?, table?}",
+            ),
+            flight.ActionType(
+                "add_partition",
+                "Add a partition. Body: JSON {database, schema, table, name, lower, upper | values}",
+            ),
+            flight.ActionType(
+                "drop_partition",
+                "Drop a partition. Body: JSON {database, schema, table, name}",
+            ),
+            flight.ActionType(
+                "detach_partition",
+                "Detach a partition. Body: JSON {database, schema, table, name, target}",
+            ),
+            flight.ActionType(
+                "ensure_database",
+                "Create a database if missing. Body: JSON {name, location?}",
+            ),
+            flight.ActionType(
+                "register_folder",
+                "Register an external parquet folder. Body: JSON {database?, schema?, table, location, tags?}",
+            ),
+            flight.ActionType(
+                "copy_table",
+                "Copy a table from another Flight node. Body: JSON {source_uri, source_user, source_password, source_database, source_schema, source_table, target_database, target_schema, target_table, mode}",
+            ),
+            flight.ActionType(
+                "materialize",
+                "Materialize SQL/CTAS into a table. Body: JSON {database, schema, table, sql, mode}",
+            ),
+            flight.ActionType(
+                "list_tables",
+                "List accessible tables. Body: JSON {database?, schema?}",
+            ),
+            flight.ActionType(
+                "table_parts",
+                "List table files/parts with parquet statistics. Body: JSON {database?, schema?, table?, limit?}",
+            ),
+            flight.ActionType(
+                "table_stats",
+                "Approximate column statistics. Body: JSON {database, schema, table, columns?, sample_rows?}",
+            ),
+            flight.ActionType(
+                "execute_fragment",
+                "Execute SQL and return rows/bytes/elapsed facts. Body: JSON {sql}",
+            ),
+            flight.ActionType(
                 "cancel",
                 "Cancel a running query. Body: JSON {session_id}",
             ),
@@ -372,23 +564,68 @@ class MdtpFlightServer(flight.FlightServerBase):
         metrics = getattr(self.server, "metrics", None)
         started = time.perf_counter()
 
+        total_rows = 0
+        total_bytes = 0
+        result = None
+        batch_count = 0
         try:
-            data = reader.read_all()
-            result = self.server.ingest_table(payload, data, user=user)
+            # Consume the Arrow stream one record batch at a time.  The
+            # previous implementation called reader.read_all() and therefore
+            # held the complete subset in server memory.
+            for chunk in reader:
+                batch = getattr(chunk, "data", chunk)
+                if not isinstance(batch, pa.RecordBatch):
+                    continue
+                table = pa.Table.from_batches([batch])
+                if table.num_rows == 0:
+                    continue
+                batch_payload = dict(payload)
+                if batch_count:
+                    # Only the first batch may overwrite; subsequent batches
+                    # append to the table just created/replaced.
+                    batch_payload["mode"] = "append"
+                result = self.server.ingest_table(
+                    batch_payload, table, user=user
+                )
+                total_rows += table.num_rows
+                total_bytes += table.nbytes
+                batch_count += 1
+
+            if batch_count == 0:
+                schema = getattr(reader, "schema", None)
+                if schema is None or len(schema) == 0:
+                    raise flight.FlightServerError(
+                        "do_put: stream contained no columns"
+                    )
+                result = self.server.ingest_table(
+                    payload,
+                    pa.Table.from_batches([], schema=schema),
+                    user=user,
+                )
+
+            result = dict(result or {})
+            result["rows"] = total_rows
+            result["bytes"] = total_bytes
+            if batch_count:
+                result["files"] = result.get("files") or (
+                    [result["file"]] if result.get("file") else []
+                )
         except Exception as exc:
             if metrics is not None:
                 metrics.ingest_finished(
                     "error", time.perf_counter() - started
                 )
             log.info("flight: ingest failed: %s", exc)
+            if isinstance(exc, flight.FlightServerError):
+                raise
             raise flight.FlightServerError(str(exc)) from exc
 
         if metrics is not None:
             metrics.ingest_finished(
                 "ok",
                 time.perf_counter() - started,
-                rows=int(getattr(data, "num_rows", 0) or 0),
-                bytes_=int(getattr(data, "nbytes", 0) or 0),
+                rows=int(total_rows),
+                bytes_=int(total_bytes),
             )
 
         writer.write(json.dumps(result).encode())
@@ -409,6 +646,48 @@ class MdtpFlightServer(flight.FlightServerBase):
         ):
             raise flight.FlightServerError(
                 "password change required: use ALTER USER current_user WITH PASSWORD"
+            )
+
+        # Flight SQL CTAS: materialize server-side and return an empty result.
+        if parse_create_table_as(sql) is not None:
+            try:
+                self.server.materialize(
+                    {"sql": sql, "database": worker.session.current_db},
+                    worker.session.session_id,
+                    user=worker.session.user,
+                )
+            except Exception as exc:
+                raise flight.FlightServerError(str(exc)) from exc
+            schema = pa.schema([])
+            ticket = str(uuid.uuid4())
+            worker.pending[ticket] = flight.GeneratorStream(
+                schema, iter(())
+            )
+            return flight.FlightInfo(
+                schema,
+                descriptor,
+                [flight.FlightEndpoint(flight.Ticket(ticket.encode()), [])],
+                -1,
+                -1,
+            )
+
+        # mdp.* system views live in the parent process, not in the session DB.
+        if is_system_query(sql):
+            try:
+                table = self.server.system_query(sql, worker.session.user)
+            except Exception as exc:
+                raise flight.FlightServerError(str(exc)) from exc
+            schema = table.schema
+            ticket = str(uuid.uuid4())
+            worker.pending[ticket] = flight.GeneratorStream(
+                schema, iter(table.to_batches())
+            )
+            return flight.FlightInfo(
+                schema,
+                descriptor,
+                [flight.FlightEndpoint(flight.Ticket(ticket.encode()), [])],
+                -1,
+                -1,
             )
 
         # The resource share depends on the number of concurrently running queries.

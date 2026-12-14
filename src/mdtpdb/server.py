@@ -37,6 +37,12 @@ from mdtpdb.catalog.metadata import (
     UserMetadata,
 )
 from mdtpdb.catalog.service import CatalogService
+from mdtpdb.catalog.commands import (
+    AlterPartition,
+    CreateDatabase,
+    RegisterTable,
+    parse_create_table_as,
+)
 from mdtpdb.core.dml_queue import DmlJob, DmlQueue, DmlWal, parse_dml
 from mdtpdb.core.session.reaper import SessionReaper, cleanup_session_storage
 from mdtpdb.core.resources import (
@@ -51,6 +57,11 @@ from mdtpdb.core.sessions_view import (
     referenced_system_tables,
 )
 from mdtpdb.core.host_metrics import HostMetricsSampler
+from mdtpdb.core.node_introspection import (
+    list_tables as introspect_list_tables,
+    table_parts as introspect_table_parts,
+    table_stats as introspect_table_stats,
+)
 from mdtpdb.core.system_views import (
     default_privilege_rows,
     partition_rows,
@@ -626,6 +637,25 @@ class MdtpServer:
             else {}
         )
 
+        resources = self.resources_snapshot()
+        host = self.host_metrics.sample(
+            resources.get("active_sessions", 0),
+            resources.get("active_queries", 0),
+        )
+        sampled_at = host.pop("sampled_at", None)
+        try:
+            disk_free = int(shutil.disk_usage(self.config.default_db_path).free)
+        except OSError:
+            try:
+                disk_free = int(shutil.disk_usage(".").free)
+            except OSError:
+                disk_free = None
+        node = dict(host)
+        node["disk_free_bytes"] = disk_free
+        node["sampled_at"] = (
+            sampled_at.isoformat() if hasattr(sampled_at, "isoformat") else sampled_at
+        )
+
         return {
             "status": "ok",
             "version": __version__,
@@ -636,7 +666,8 @@ class MdtpServer:
             "queries": queries,
             "errors": errors,
             "compaction": compaction,
-            "resources": self.resources_snapshot(),
+            "resources": resources,
+            "node": node,
         }
 
     def metadata_lock_snapshot(self) -> dict:
@@ -1480,6 +1511,338 @@ class MdtpServer:
                 shutil.rmtree(staging, ignore_errors=True)
         finally:
             connection.close()
+
+    def _visible_table_checker(self, user: str | None):
+        checker = PermissionChecker(self.metadata, user)
+
+        def allowed(database, schema, table) -> bool:
+            try:
+                checker.check_select(database, schema, table)
+                return True
+            except RewriteError:
+                return False
+
+        return allowed
+
+    def node_list_tables(
+        self,
+        payload: dict,
+        user: str | None = None,
+    ) -> dict:
+        tables = introspect_list_tables(
+            self.metadata,
+            database=payload.get("database") or None,
+            schema=payload.get("schema") or None,
+            allowed=self._visible_table_checker(user),
+        )
+        return {"tables": tables, "count": len(tables)}
+
+    def node_table_parts(
+        self,
+        payload: dict,
+        user: str | None = None,
+    ) -> dict:
+        parts = introspect_table_parts(
+            self.metadata,
+            database=payload.get("database") or None,
+            schema=payload.get("schema") or None,
+            table=payload.get("table") or None,
+            allowed=self._visible_table_checker(user),
+            limit=int(payload.get("limit") or 1000),
+        )
+        return {"parts": parts, "count": len(parts)}
+
+    def node_table_stats(
+        self,
+        payload: dict,
+        user: str | None = None,
+    ) -> dict:
+        database = payload.get("database")
+        schema = payload.get("schema")
+        table = payload.get("table")
+        if not database or not schema or not table:
+            raise ValueError("table_stats requires database, schema and table")
+        result = introspect_table_stats(
+            self.metadata,
+            database=str(database),
+            schema=str(schema),
+            table=str(table),
+            columns=payload.get("columns") or None,
+            sample_rows=int(payload.get("sample_rows") or 100_000),
+            top_k=int(payload.get("top_k") or 10),
+            allowed=self._visible_table_checker(user),
+        )
+        return result
+
+    def node_list_partitions(
+        self,
+        payload: dict,
+        user: str | None = None,
+    ) -> dict:
+        if self.users_configured() and not self.is_superuser(user):
+            raise PermissionError("list_partitions requires a superuser")
+        rows = partition_rows(self.metadata)
+        database = payload.get("database")
+        schema = payload.get("schema")
+        table = payload.get("table")
+        if database:
+            rows = [r for r in rows if r["database_name"].lower() == str(database).lower()]
+        if schema:
+            rows = [r for r in rows if r["schema_name"].lower() == str(schema).lower()]
+        if table:
+            rows = [r for r in rows if r["table_name"].lower() == str(table).lower()]
+        return {"partitions": rows, "count": len(rows)}
+
+    def node_partition_command(
+        self,
+        payload: dict,
+        action: str,
+        user: str | None = None,
+    ) -> dict:
+        database = payload.get("database") or None
+        schema = payload.get("schema") or DEFAULT_SCHEMA
+        table = payload.get("table")
+        name = payload.get("name")
+        if not table or not name:
+            raise ValueError("partition action requires table and name")
+        if database:
+            parts = [database, schema, table]
+        else:
+            parts = [schema, table]
+        command = AlterPartition(
+            parts=parts,
+            action=action,
+            name=str(name),
+            lower=payload.get("lower"),
+            upper=payload.get("upper"),
+            values=list(payload.get("values") or []) if action == "add" else [],
+            target=payload.get("target"),
+        )
+        self.catalog.execute(command, database, user=user)
+        return {"ok": True, "action": action, "table": table, "partition": name}
+
+    def node_ensure_database(
+        self,
+        payload: dict,
+        user: str | None = None,
+    ) -> dict:
+        name = str(payload.get("name") or "").strip()
+        if not name:
+            raise ValueError("ensure_database requires name")
+        self.catalog.execute(
+            CreateDatabase(
+                name=name,
+                location=payload.get("location") or None,
+                if_not_exists=True,
+            ),
+            None,
+            user=user,
+        )
+        return {"ok": True, "database": name}
+
+    def node_register_folder(
+        self,
+        payload: dict,
+        user: str | None = None,
+    ) -> dict:
+        database = payload.get("database") or None
+        schema = payload.get("schema") or DEFAULT_SCHEMA
+        table = payload.get("table")
+        location = payload.get("location")
+        if not table or not location:
+            raise ValueError("register_folder requires table and location")
+        parts = [database, schema, table] if database else [schema, table]
+        self.catalog.execute(
+            RegisterTable(
+                parts=parts,
+                location=str(location),
+                tags=list(payload.get("tags") or []),
+            ),
+            database,
+            user=user,
+        )
+        return {
+            "ok": True,
+            "database": database,
+            "schema": schema,
+            "table": table,
+            "location": location,
+        }
+
+    def node_copy_table(
+        self,
+        payload: dict,
+        user: str | None = None,
+    ) -> dict:
+        """Stream a table from another Flight node through this server.
+
+        Source credentials are explicit in the request; the destination is
+        this node and the target table is written in streaming batches.
+        """
+        if self.users_configured() and not self.is_superuser(user):
+            raise PermissionError("copy_table requires a superuser")
+        source_uri = str(payload.get("source_uri") or "").strip()
+        source_table = str(payload.get("source_table") or "").strip()
+        target_table = str(payload.get("target_table") or "").strip()
+        if not source_uri or not source_table or not target_table:
+            raise ValueError(
+                "copy_table requires source_uri, source_table and target_table"
+            )
+        source_schema = str(payload.get("source_schema") or "public")
+        source_database = payload.get("source_database") or None
+        sql = payload.get("sql")
+        if not sql:
+            sql = f'SELECT * FROM "{source_schema}"."{source_table}"'
+        requested_mode = str(payload.get("mode") or "create").lower()
+        if requested_mode not in ("create", "overwrite", "append"):
+            raise ValueError("copy_table: invalid mode")
+        target_payload = {
+            "table": target_table,
+            "mode": requested_mode,
+        }
+        for key in ("target_database", "target_schema"):
+            value = payload.get(key)
+            if value:
+                target_payload[
+                    "database" if key == "target_database" else "schema"
+                ] = value
+        if requested_mode == "create":
+            target_parts = (
+                [payload.get("target_database"), payload.get("target_schema"), target_table]
+                if payload.get("target_database") and payload.get("target_schema")
+                else [target_table]
+            )
+            if self.catalog.table_exists(
+                target_parts, payload.get("target_database")
+            ):
+                raise ValueError(
+                    f"target table '{target_table}' already exists"
+                )
+            target_payload["mode"] = "append"
+
+        from mdtpdb.protocols.flight_client import MdtpFlightClient
+
+        source = MdtpFlightClient(
+            source_uri,
+            tls_root_certs=self.flight_tls_root_certs,
+        )
+        total_rows = 0
+        total_bytes = 0
+        touched = 0
+        try:
+            source.login(
+                user=payload.get("source_user") or None,
+                password=payload.get("source_password") or None,
+                database=source_database,
+                schema=source_schema,
+            )
+            reader = source.query_reader(str(sql))
+            for chunk in reader:
+                batch = getattr(chunk, "data", chunk)
+                if not isinstance(batch, pa.RecordBatch) or batch.num_rows == 0:
+                    continue
+                target_payload["mode"] = (
+                    target_payload["mode"] if touched == 0 else "append"
+                )
+                table = pa.Table.from_batches([batch])
+                self.ingest_table(target_payload, table, user=user)
+                total_rows += table.num_rows
+                total_bytes += table.nbytes
+                touched += 1
+        finally:
+            try:
+                source.logout()
+            except Exception:
+                pass
+        return {
+            "source": source_uri,
+            "source_table": source_table,
+            "table": target_table,
+            "rows": total_rows,
+            "bytes": total_bytes,
+            "batches": touched,
+        }
+
+    def materialize(
+        self,
+        payload: dict,
+        session_id: str,
+        user: str | None = None,
+    ) -> dict:
+        """Run a SELECT in a Flight session and write it as a catalog table."""
+        raw_sql = str(payload.get("sql") or "").strip()
+        if not raw_sql:
+            raise ValueError("materialize: 'sql' is required")
+        create_as = parse_create_table_as(raw_sql)
+        if create_as is not None:
+            select_sql = create_as.select_sql
+            parts = list(create_as.parts)
+            database_hint = payload.get("database") or None
+            replace = bool(create_as.replace) or str(
+                payload.get("mode") or "create"
+            ).lower() in ("overwrite", "replace")
+            if_not_exists = bool(create_as.if_not_exists)
+        else:
+            select_sql = raw_sql
+            name = str(payload.get("table") or "").strip()
+            if not name:
+                raise ValueError("materialize: 'table' is required")
+            database = payload.get("database") or None
+            schema = payload.get("schema") or None
+            if database and schema:
+                parts = [database, schema, name]
+            elif schema:
+                parts = [schema, name]
+            else:
+                parts = [name]
+            database_hint = database
+            mode = str(payload.get("mode") or "create").lower()
+            if mode not in ("create", "overwrite", "replace"):
+                raise ValueError(
+                    "materialize: mode must be 'create' or 'overwrite'"
+                )
+            replace = mode in ("overwrite", "replace")
+            if_not_exists = False
+
+        state = self.catalog.begin_promotion(
+            parts,
+            database_hint,
+            user=user,
+            replace=replace,
+            if_not_exists=if_not_exists,
+        )
+        if state.get("skip"):
+            return {
+                "database": state.get("database"),
+                "schema": state.get("schema"),
+                "table": state.get("table"),
+                "skipped": True,
+                "rows": 0,
+                "bytes": 0,
+                "files": [],
+            }
+        try:
+            rows, columns = self.export_session_parquet(
+                session_id,
+                select_sql,
+                state["temp_path"],
+                state["file_path"],
+            )
+            state["rows"] = rows
+            state["columns"] = columns
+            result = self.catalog.finish_promotion(state)
+        except Exception:
+            for key in ("temp_path", "file_path"):
+                try:
+                    Path(state[key]).unlink(missing_ok=True)
+                except (OSError, KeyError):
+                    pass
+            raise
+        file_path = Path(state["file_path"])
+        result = dict(result)
+        result["files"] = [state["file"]]
+        result["bytes"] = file_path.stat().st_size if file_path.exists() else 0
+        return result
 
     def ingest_table(self, payload: dict, data, user: str | None = None) -> dict:
         """Load a table via Flight: parquet + registration in the catalog."""

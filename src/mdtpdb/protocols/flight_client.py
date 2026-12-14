@@ -128,6 +128,214 @@ class MdtpFlightClient:
 
         return json.loads(raw or b"{}")
 
+    def _action_json(self, action_type: str, payload: dict | None = None) -> dict:
+        result = next(
+            self.client.do_action(
+                flight.Action(
+                    action_type,
+                    json.dumps(payload or {}).encode(),
+                )
+            )
+        )
+        return json.loads(result.body.to_pybytes() or b"{}")
+
+    def list_partitions(
+        self,
+        database: str | None = None,
+        schema: str | None = None,
+        table: str | None = None,
+    ) -> dict:
+        payload = {}
+        if database is not None:
+            payload["database"] = database
+        if schema is not None:
+            payload["schema"] = schema
+        if table is not None:
+            payload["table"] = table
+        return self._action_json("list_partitions", payload)
+
+    def add_partition(
+        self,
+        database: str,
+        schema: str,
+        table: str,
+        name: str,
+        *,
+        lower: str | None = None,
+        upper: str | None = None,
+        values: list[str] | None = None,
+    ) -> dict:
+        payload = {
+            "database": database,
+            "schema": schema,
+            "table": table,
+            "name": name,
+        }
+        if values is not None:
+            payload["values"] = list(values)
+        else:
+            payload["lower"] = lower
+            payload["upper"] = upper
+        return self._action_json("add_partition", payload)
+
+    def drop_partition(
+        self,
+        database: str,
+        schema: str,
+        table: str,
+        name: str,
+    ) -> dict:
+        return self._action_json(
+            "drop_partition",
+            {"database": database, "schema": schema, "table": table, "name": name},
+        )
+
+    def detach_partition(
+        self,
+        database: str,
+        schema: str,
+        table: str,
+        name: str,
+        target: str,
+    ) -> dict:
+        return self._action_json(
+            "detach_partition",
+            {
+                "database": database,
+                "schema": schema,
+                "table": table,
+                "name": name,
+                "target": target,
+            },
+        )
+
+    def ensure_database(
+        self,
+        name: str,
+        location: str | None = None,
+    ) -> dict:
+        payload = {"name": name}
+        if location is not None:
+            payload["location"] = location
+        return self._action_json("ensure_database", payload)
+
+    def register_folder(
+        self,
+        table: str,
+        location: str,
+        database: str | None = None,
+        schema: str | None = None,
+        tags: list[str] | None = None,
+    ) -> dict:
+        payload = {"table": table, "location": location}
+        if database is not None:
+            payload["database"] = database
+        if schema is not None:
+            payload["schema"] = schema
+        if tags:
+            payload["tags"] = list(tags)
+        return self._action_json("register_folder", payload)
+
+    def copy_table(
+        self,
+        source_uri: str,
+        source_table: str,
+        target_table: str,
+        *,
+        source_database: str | None = None,
+        source_schema: str = "public",
+        source_user: str | None = None,
+        source_password: str | None = None,
+        target_database: str | None = None,
+        target_schema: str | None = None,
+        mode: str = "create",
+        sql: str | None = None,
+    ) -> dict:
+        payload = {
+            "source_uri": source_uri,
+            "source_table": source_table,
+            "target_table": target_table,
+            "source_schema": source_schema,
+            "mode": mode,
+        }
+        for key, value in {
+            "source_database": source_database,
+            "source_user": source_user,
+            "source_password": source_password,
+            "target_database": target_database,
+            "target_schema": target_schema,
+            "sql": sql,
+        }.items():
+            if value is not None:
+                payload[key] = value
+        return self._action_json("copy_table", payload)
+
+    def materialize(
+        self,
+        sql: str,
+        table: str,
+        database: str | None = None,
+        schema: str | None = None,
+        mode: str = "create",
+    ) -> dict:
+        """Materialize SQL (or a full CTAS) into a catalog table."""
+        payload: dict = {"sql": sql, "table": table, "mode": mode}
+        if database is not None:
+            payload["database"] = database
+        if schema is not None:
+            payload["schema"] = schema
+        return self._action_json("materialize", payload)
+
+    def list_tables(
+        self,
+        database: str | None = None,
+        schema: str | None = None,
+    ) -> dict:
+        payload = {}
+        if database is not None:
+            payload["database"] = database
+        if schema is not None:
+            payload["schema"] = schema
+        return self._action_json("list_tables", payload)
+
+    def table_parts(
+        self,
+        database: str | None = None,
+        schema: str | None = None,
+        table: str | None = None,
+        limit: int = 1000,
+    ) -> dict:
+        payload: dict = {"limit": int(limit)}
+        if database is not None:
+            payload["database"] = database
+        if schema is not None:
+            payload["schema"] = schema
+        if table is not None:
+            payload["table"] = table
+        return self._action_json("table_parts", payload)
+
+    def table_stats(
+        self,
+        database: str,
+        schema: str,
+        table: str,
+        columns: list[str] | None = None,
+        sample_rows: int = 100_000,
+    ) -> dict:
+        payload = {
+            "database": database,
+            "schema": schema,
+            "table": table,
+            "sample_rows": int(sample_rows),
+        }
+        if columns:
+            payload["columns"] = list(columns)
+        return self._action_json("table_stats", payload)
+
+    def execute_fragment(self, sql: str) -> dict:
+        """Execute one fragment and return rows/bytes/elapsed facts."""
+        return self._action_json("execute_fragment", {"sql": sql})
+
     def cancel(self, session_id: str | None = None) -> dict:
         """Cancel a running query (own session by default)."""
         payload = {}

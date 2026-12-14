@@ -2384,6 +2384,10 @@ class CatalogService:
             existing = _lookup(schema.tables, table_name)
 
             if existing is not None:
+                if existing.partition_strategy:
+                    raise CatalogError(
+                        "promotion/materialize into a partitioned table is not supported"
+                    )
                 if if_not_exists:
                     return {
                         "skip": True,

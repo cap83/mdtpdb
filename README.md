@@ -223,6 +223,7 @@ Windows project virtual environment:
 - [Administrator guide](doc/admin-guide.md)
 - [Architecture](doc/arch.md)
 - [Partitioning (experimental)](doc/partitioning.md)
+- [Node API for planners / AI](doc/ai-api.md)
 - [SQL reference](doc/sql-reference.md)
 - [Type compatibility](doc/type-compatibility.md)
 - [Benchmark](doc/benchmark.md)

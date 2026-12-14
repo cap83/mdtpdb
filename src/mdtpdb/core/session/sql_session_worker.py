@@ -555,8 +555,12 @@ class SQLSessionWorker:
             "io": self._io_snapshot(),
         }
 
-    def get_schema_and_generator(self):
+    def get_schema_and_batches(self):
+        """Return (schema, batch iterator) for a started query.
 
+        Consumers that serve Flight need a RecordBatchStream; callers that
+        need facts progress can iterate the Python generator directly.
+        """
         try:
             first = self._recv_reply()
         except Exception:
@@ -571,11 +575,9 @@ class SQLSessionWorker:
 
         if isinstance(first, tuple):
             if first[0] == "empty":
-                # Command without rows: keep the schema for prepared
-                # statements, but return no batches.
                 schema = first[1] if len(first) > 1 else pa.schema([])
                 self.end_query()
-                return schema, flight.GeneratorStream(schema, iter(()))
+                return schema, iter(())
 
             self.end_query()
             raise RuntimeError(first[1])
@@ -602,7 +604,11 @@ class SQLSessionWorker:
             finally:
                 self.end_query()
 
-        return schema, flight.GeneratorStream(schema, generator())
+        return schema, generator()
+
+    def get_schema_and_generator(self):
+        schema, batches = self.get_schema_and_batches()
+        return schema, flight.GeneratorStream(schema, batches)
 
     def exec_sql(self, command):
         with self._lifecycle_lock:
