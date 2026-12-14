@@ -2,12 +2,12 @@
 
 Metadata-Driven Tabular Platform, DuckDB Backend.
 
-> Snapshot: 2026-12-14, branch `main`, version `0.3.1`, environment Windows + Python 3.12.
+> Snapshot: 2026-12-14, branch `main`, version `0.3.2`, environment Windows + Python 3.12.
 > The document describes the **target architecture** (vision) and **what is already
 > implemented** from it. Discrepancies are marked explicitly.
 
 - Repository: `https://github.com/cap83/mdtpdb`
-- Version: `0.3.1`
+- Version: `0.3.2`
 - Stage: **early development**, not for production
 - Environment: `.venv`, Python 3.12.10, Windows
 - Tests: `329 unit tests passed`; SQL integration suite is opt-in.
@@ -1141,7 +1141,9 @@ grants on views, restriction of allowed paths.
 
 - Flight as a protocol between nodes (exchange of catalog snapshots and data);
 - several execution nodes, session routing;
-- replication/cache of the catalog.
+- replication/cache of the catalog;
+- after the 1.0 contract, develop MDTPDB as a cluster node in the new project
+  codenamed **aidsql**.
 
 ---
 
@@ -1174,7 +1176,7 @@ grants on views, restriction of allowed paths.
 
 ## 16. Security review
 
-Date: 2026-12-14 · Version: 0.3.1 + current `main` changes.
+Date: 2026-12-14 · Version: 0.3.2 + current `main` changes.
 
 This is a focused review of the network-facing surface: PostgreSQL wire,
 Arrow Flight, the metrics endpoint, authentication, catalog checks and the

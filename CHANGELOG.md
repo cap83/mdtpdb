@@ -3,7 +3,10 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## [Unreleased]
+## [0.3.2] — 2026-12-14
+
+**Headline:** parallel DML, binary WAL, schema moves, query progress and
+resource-safe DBeaver scrolling.
 
 ### Added
 
@@ -23,6 +26,23 @@ Notable changes in each released version. The same notes are published on the
   `dml.group_fsync` / `MDTPDB_DML_GROUP_FSYNC` (default false) and bounded by
   `group_fsync_window_ms` (5 ms), `group_fsync_max_records` (256) and
   `group_fsync_max_bytes` (8 MiB).
+
+### Changed
+
+- DML WAL is binary v2 with CRC32; the old JSONL WAL is not read.
+
+### Fixed
+
+- PG results are streamed end to end (Flight → PG frontend → riffq → pgwire)
+  instead of being materialised before the first portal page; large table
+  browses no longer exhaust server memory.
+- DBeaver/JDBC portal continuation now keeps the unnamed portal alive inside an
+  explicit transaction (`BEGIN`/`COMMIT` transaction status).
+- DBeaver scroll re-queries use a cached Describe schema and an isolated Flight
+  session for repeated same-SQL reads, avoiding stale cancellation errors and
+  hangs at larger page sizes.
+- User cancellation still returns `57014`; internal query replacement clears
+  stale cancel state.
 
 ## [0.3.1] — 2026-12-13
 

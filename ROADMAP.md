@@ -1,7 +1,7 @@
 # Project Roadmap
 
 **Project name:** TBD — to be chosen  
-**Status:** active, updated 2026-12-13 after `0.3.1`
+**Status:** active, updated 2026-12-14 after `0.3.2`
 **Goal:** a production-usable, single-node analytical database with a PostgreSQL
 frontend, parquet storage and DuckDB execution.
 
@@ -96,6 +96,33 @@ The 0.4/0.5/0.6 items from the 0.3 release record remain unchanged: shared
 write coordinator and leases, CAS retry/exactly-once cleanup, full backup,
 public name, and release engineering are still future work. DML performance
 stays committed to 0.5.
+
+## Release 0.3.2 — shipped (2026-12-14)
+
+**Theme:** parallel DML, binary WAL, schema moves, query progress and
+resource-safe client streaming.
+
+### Delivered in 0.3.2
+
+- Permanent DML: one ordered worker per table; different tables run in
+  parallel under `dml.max_parallel_workers` (default 4).
+- DML WAL binary v2 with compact payload and CRC32; optional group fsync with
+  configurable window, record and byte limits. Old JSONL WAL is not read.
+- `ALTER TABLE` / `ALTER VIEW ... SET SCHEMA`, managed folder moves and
+  dependent-view updates.
+- `mdp.active_queries.progress_percent` from DuckDB query progress.
+- End-to-end lazy Arrow streaming through the PG frontend and riffq; large
+  result sets no longer materialise before the first portal page.
+- DBeaver/JDBC: transaction status, unnamed-portal lifetime, Describe schema
+  cache, isolated fresh Flight sessions for repeated same-SQL scroll queries,
+  and correct explicit Cancel behavior.
+- Documentation and unit coverage updated (331 unit tests).
+
+### Carried forward from 0.3.2
+
+**0.4.0 remains reserved for partitioning and data layout** (Phase 0.4 below),
+together with the shared write coordinator/leases carried over from 0.3. The
+0.3.2 DML/observability/streaming work does not replace that phase.
 
 ## Baseline after 0.3.0
 
@@ -219,7 +246,7 @@ release engineering; see the 0.3 release record above.
 
 ## Phase 0.4 — Partitioning and data layout
 
-**Target:** 6–10 weeks after 0.3  
+**Target:** 6–10 weeks after 0.3.2
 **Theme:** make large analytical tables predictable to store and scan.
 
 ### Partitioning vision
@@ -425,6 +452,16 @@ expensive.
 
 - Full PostgreSQL OLTP, MVCC or PL/pgSQL.
 - Multi-node distributed transactions or shared-nothing clustering.
+
+## After 1.0 — aidsql (codename)
+
+After the 1.0 contract is frozen, the next product direction is to make MDTPDB
+a **cluster node** in a new project with the codename **aidsql**. Work after
+1.0 will focus on node identity and membership, routing, session placement,
+distributed catalog/metadata synchronization, replication and failure
+handling, and sharing the cluster data plane with other nodes. `aidsql` is the
+codename of that follow-on project, not a public rename of MDTPDB; naming is
+still a separate decision.
 
 ## Cross-cutting workstreams
 
