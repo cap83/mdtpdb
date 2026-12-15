@@ -93,6 +93,11 @@ ALTER TABLE uber.trips
 прямого сравнения с ключом. Остальные выражения считаются неизвестными и
 читают все партиции. Динамического pruning по JOIN в MVP нет.
 
+`EXPLAIN` для запроса к партиционированной таблице добавляет строку:
+`explain_key = 'partition_pruning'`, `explain_value` — JSON с выбранными
+именами партиций и их файлами по каждой resolved таблице. Это результат уже
+статического pruning, поэтому пустой выбор отображается явно.
+
 ```sql
 SELECT partition_name, lower_bound, upper_bound, rows, file_count, state
 FROM mdp.table_partitions

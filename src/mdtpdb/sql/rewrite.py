@@ -302,12 +302,14 @@ class TableResolver:
         permissions: PermissionChecker,
         temp_tables: set[str],
         implicit_alias: bool = False,
+        partition_log: list | None = None,
     ) -> None:
         self.metadata = metadata
         self.context = context
         self.permissions = permissions
         self.temp_tables = temp_tables
         self.implicit_alias = implicit_alias
+        self.partition_log = partition_log
 
     def resolve(self, table: exp.Table):
         # PG clients (DBeaver) ask pg_get_keywords() for autocomplete; DuckDB
@@ -387,6 +389,23 @@ class TableResolver:
 
         if table_meta.partition_strategy:
             selected = self._selected_partitions(table_meta, table)
+            if self.partition_log is not None:
+                self.partition_log.append(
+                    {
+                        "database": database.name,
+                        "schema": schema.name,
+                        "table": table_meta.name,
+                        "partitions": [item.name for item in selected],
+                        "files": [
+                            f"{location.rstrip('/\\')}/"
+                            f"{(item.directory or 'partitions/' + item.name).strip('/')}/"
+                            f"{name}"
+                            for item in selected
+                            for name in item.files
+                            if name
+                        ],
+                    }
+                )
             base = location.rstrip("/\\")
             files = [
                 f"{base}/{(partition.directory or 'partitions/' + partition.name).strip('/')}/{name}"
@@ -853,6 +872,7 @@ def rewrite_sql(
     temp_tables=None,
     enforce_permissions: bool = True,
     implicit_alias: bool = False,
+    partition_log: list | None = None,
 ) -> str:
     """
     Rewrite a query against the catalog.
@@ -880,6 +900,7 @@ def rewrite_sql(
             temp_tables=temp,
             enforce_permissions=enforce_permissions,
             implicit_alias=implicit_alias,
+            partition_log=partition_log,
         )
         return f"{explain.group('prefix')} {inner}"
 
@@ -920,7 +941,12 @@ def rewrite_sql(
         else PermissionChecker(metadata, None)
     )
     resolver = TableResolver(
-        metadata, context, permissions, temp, implicit_alias=implicit_alias
+        metadata,
+        context,
+        permissions,
+        temp,
+        implicit_alias=implicit_alias,
+        partition_log=partition_log,
     )
 
     _rewrite_tables(expression, resolver)

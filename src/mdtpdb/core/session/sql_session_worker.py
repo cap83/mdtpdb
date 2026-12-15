@@ -1,5 +1,6 @@
-
+﻿
 from mdtpdb.core.session.sql_session import SQLSession
+import json
 import logging
 import multiprocessing as mp
 from multiprocessing import shared_memory
@@ -905,11 +906,13 @@ class SQLSessionWorker:
                 if metadata is None:
                     raise RewriteError("catalog is not ready", "57P03")
 
+                partition_log: list = []
                 sql = rewrite_sql(
                     command,
                     metadata,
                     context,
                     temp_tables=self._temp_tables(conn),
+                    partition_log=partition_log,
                 )
                 self.query_running.value = 1
                 try:
@@ -981,6 +984,29 @@ class SQLSessionWorker:
                             ts_ns_indices = set()
                             text_indices = set()
                     reader = relation.to_arrow_reader(5000)
+                    if (
+                        partition_log
+                        and command.lstrip().lower().startswith("explain")
+                        and len(reader.schema) == 2
+                    ):
+                        table = reader.read_all()
+                        names = [field.name for field in reader.schema]
+                        diagnostic = pa.Table.from_pylist(
+                            [
+                                {
+                                    names[0]: "partition_pruning",
+                                    names[1]: json.dumps(
+                                        partition_log,
+                                        ensure_ascii=False,
+                                    ),
+                                }
+                            ],
+                            schema=reader.schema,
+                        )
+                        table = pa.concat_tables([table, diagnostic])
+                        reader = pa.RecordBatchReader.from_batches(
+                            table.schema, table.to_batches()
+                        )
                     empty_schema = annotate_json_schema(
                         reader.schema, json_indices
                     )
