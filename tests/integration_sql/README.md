@@ -19,6 +19,10 @@ branch pushes do not start CI.
 - `CREATE`/`DELETE` grants for CTAS and `DROP TABLE`;
 - cross-database permissions;
 - `COMMENT` handling and prepared statements (including CTAS);
+- TEMP vs permanent table resolution: native TEMP DML capabilities, temporary
+  shadowing of unqualified names, schema-qualified catalog access, and
+  permanent DML with qualified targets, subqueries/`USING` and commented
+  `WAIT` statements;
 - roles: `CREATE ROLE`, `GRANT role TO user`, inheritance, default
   privileges, membership revoke, `DROP ROLE`;
 - superuser-only checks (`42501`);
