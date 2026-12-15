@@ -55,6 +55,10 @@ python -m pip download riffq==0.4.1 --no-deps --no-binary=:all: -d .build/riffq
 tar -xzf .build/riffq/riffq-0.4.1.tar.gz -C .build/riffq
 cd .build/riffq/riffq-0.4.1
 patch -p1 < ../../../packaging/riffq/riffq-passthrough.patch
+patch -p1 < ../../../packaging/riffq/riffq-type-compat.patch
+patch -p1 < ../../../packaging/riffq/riffq-user-catalog.patch
+patch -p1 < ../../../packaging/riffq/riffq-streaming.patch
+patch -p1 < ../../../packaging/riffq/riffq-comment-passthrough.patch
 python -m pip wheel . --no-deps -w ../../../dist/wheels
 cd ../../..
 python -m pip install --force-reinstall --no-deps dist/wheels/riffq-0.4.1-*.whl

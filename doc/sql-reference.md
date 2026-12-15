@@ -139,9 +139,11 @@ Use `WAIT` or poll `mdp.dml_queue`.
 - For DBeaver/JDBC single-row writes and tool compatibility: permanent DML
   is supported, but it is a queue.
 - For bulk permanent loads: prefer Arrow Flight `do_put`.
-- Do not give a TEMP table the same name as a catalog table. The server
-  resolves a target that exists in the catalog as permanent DML; keep TEMP
-  names distinct to avoid ambiguity.
+- An unqualified TEMP table shadows a catalog table with the same name for the
+  whole session: `SELECT`, `INSERT`, `UPDATE`, `DELETE` and `DROP` follow the
+  TEMP table. Use a schema-qualified name (`public.orders`, not `orders`) to
+  address the catalog table while the TEMP table exists. Qualified catalog DML
+  takes the permanent queue path.
 
 ### Permanent DML: queue contract
 
@@ -184,7 +186,9 @@ The queue is deliberately an ingestion-compatibility path, not the preferred
 bulk-loading path. For large loads use Arrow Flight (`do_put`): it streams data
 without a queue hop. Permanent DML:
 
-- supports only basic `INSERT VALUES/SELECT`, `UPDATE` and `DELETE`;
+- supports basic `INSERT VALUES/SELECT`, `UPDATE` and `DELETE`; catalog tables
+  referenced in `WHERE` subqueries/`USING` and qualified target columns are
+  rewritten by the catalog rewriter before the per-file worker runs;
 - binds `$n` parameters for permanent DML before queueing (DBeaver/JDBC imports);
 - batches consecutive `INSERT` jobs for one table into one parquet file
   (`dml.insert_batch_jobs`, default 64; `dml.insert_batch_wait_ms`, default

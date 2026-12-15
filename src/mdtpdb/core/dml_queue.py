@@ -175,6 +175,7 @@ def parse_dml(
     metadata: Metadata,
     user: str | None,
     database_hint: str | None = None,
+    temp_tables=None,
 ) -> DmlSpec | None:
     """Parse and validate a basic permanent-table DML statement.
 
@@ -212,6 +213,18 @@ def parse_dml(
     else:
         return None
 
+    if temp_tables:
+        target_node = expression.this
+        if isinstance(target_node, exp.Schema):
+            target_node = target_node.this
+        if isinstance(target_node, exp.Table):
+            candidate = _target_parts(target_node)
+            if len(candidate) == 1 and candidate[0].lower() in {
+                str(name).lower() for name in temp_tables
+            }:
+                # A session TEMP table shadows an unqualified catalog name.
+                return None
+
     target = _validate_target(
         expression, metadata, user, database_hint, kind
     )
@@ -227,6 +240,20 @@ def parse_dml(
             "ON CONFLICT is not supported for permanent DML", "0A000"
         )
     parts, table = target
+
+    if kind == "update" and table.partition_strategy:
+        # Moving a row to another partition is a separate operation in the
+        # partition MVP. Reject key updates explicitly instead of silently
+        # writing a row outside its partition bounds.
+        partition_key = (table.partition_column or "").lower()
+        for assignment in expression.expressions:
+            column = assignment.this
+            if isinstance(column, exp.Column) and column.name.lower() == partition_key:
+                raise RewriteError(
+                    "UPDATE of the partition key is not supported for "
+                    "partitioned tables",
+                    "0A000",
+                )
 
     target_columns: list[str] = []
     source = None

@@ -1,0 +1,42 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -2142,14 +2142,38 @@
+     /// Bypass DataFusion planning for non-catalog user queries.
+     passthrough: bool,
+ }
+ 
++/// Strip leading SQL comments so comment-prefixed user SQL is still routed
++/// to the host (for example DBeaver adds a comment before DML with WAIT).
++fn strip_leading_sql_comments(query: &str) -> &str {
++    let mut text = query.trim_start();
++    loop {
++        if let Some(rest) = text.strip_prefix("--") {
++            text = rest
++                .split_once('\n')
++                .map(|(_, tail)| tail)
++                .unwrap_or("");
++            text = text.trim_start();
++        } else if let Some(rest) = text.strip_prefix("/*") {
++            match rest.find("*/") {
++                Some(index) => {
++                    text = rest[index + 2..].trim_start();
++                }
++                None => return "",
++            }
++        } else {
++            return text;
++        }
++    }
++}
++
+ /// Conservative query classifier for the passthrough path.
+ ///
+ /// Everything that may touch PostgreSQL catalogs or session settings stays on
+ /// DataFusion. User SQL (SELECT/WITH/DML/DDL) goes to the host.
+ fn should_passthrough(query: &str) -> bool {
+-    let q = query.trim_start().to_ascii_lowercase();
++    let q = strip_leading_sql_comments(query).to_ascii_lowercase();
+     if q.is_empty() {
+         return false;
+     }
+     // DBeaver asks pg_get_viewdef(oid, true) while generating DDL. The host

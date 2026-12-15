@@ -137,8 +137,11 @@ SELECT * FROM mdp.dml_queue;  -- только superuser
 - Для одиночных записей из DBeaver/JDBC: permanent DML поддерживается, но это
   очередь.
 - Для массовой загрузки: Arrow Flight `do_put`.
-- Не давайте TEMP-таблице имя, совпадающее с таблицей каталога: сервер
-  разрешает target, существующий в каталоге, как permanent DML.
+- TEMP-таблица с тем же неквалифицированным именем перекрывает таблицу
+  каталога на всю сессию: `SELECT`, `INSERT`, `UPDATE`, `DELETE` и `DROP`
+  работают с TEMP-таблицей. Чтобы обратиться к постоянной таблице при
+  существующей TEMP, используйте имя со схемой (`public.orders`, а не `orders`).
+  Квалифицированный DML идёт через permanent-очередь.
 
 ### Permanent DML: контракт очереди
 
@@ -183,7 +186,9 @@ DELETE FROM sales.orders WHERE id = 1 WAIT 30;
 загрузок используйте Arrow Flight (`do_put`): он передаёт данные потоком без
 лишнего queue-hop. Постоянный DML:
 
-- поддерживает только базовые `INSERT VALUES/SELECT`, `UPDATE`, `DELETE`;
+- поддерживает базовые `INSERT VALUES/SELECT`, `UPDATE`, `DELETE`; таблицы
+  каталога в подзапросах `WHERE`/`USING` и квалифицированные колонки target
+  переписываются каталог-rewriter-ом до запуска worker-а по файлам;
 - связывает `$n`-параметры permanent DML до постановки в очередь (импорт DBeaver/JDBC);
 - подряд идущие `INSERT` к одной таблице пишутся одним parquet-файлом
   (`dml.insert_batch_jobs`, по умолчанию 64; `dml.insert_batch_wait_ms`,

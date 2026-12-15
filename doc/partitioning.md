@@ -94,10 +94,24 @@ partition key and write one parquet file per touched partition. Operation ids
 keep the per-partition files idempotent. A row whose key matches no partition,
 or a NULL key, fails the DML operation.
 
+## UPDATE and DELETE
+
+Permanent `UPDATE` and `DELETE` work on partitioned tables. The nearest `WHERE`
+on the partition key is used to prune partition candidates before any files are
+read; a statement without a partition-key predicate scans all active
+partitions. Matching files are rewritten per partition, then all touched
+partition manifests are swapped with one catalog commit. `mdp.table_partitions`
+reflects the new row and file counts.
+
+Changing the partition key in `UPDATE` is not supported yet: such a statement
+fails with SQLSTATE `0A000` because moving a row between partitions is a
+separate operation. Updates of non-key columns and all supported `DELETE`
+predicates are allowed.
+
 External Hive partitioning and partition overwrite are not implemented yet.
-`UPDATE`/`DELETE` on partitioned tables and `mode=overwrite` ingest are
-rejected explicitly. Background compaction currently skips partitioned tables;
-it does not merge or delete their files.
+`mode=overwrite` ingest is rejected. Background compaction currently skips
+partitioned tables; UPDATE/DELETE remove obsolete files best-effort after the
+manifest swap, but there is no per-partition compaction/GC pass yet.
 
 ## Storage layout
 

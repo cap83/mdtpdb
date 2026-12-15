@@ -2941,6 +2941,104 @@ class CatalogService:
             }
 
     @_synchronized
+    def replace_partition_files(
+        self,
+        parts: list[str],
+        replacements: dict[str, dict],
+        database_hint: str | None = None,
+        user: str | None = None,
+        privilege: str = "UPDATE",
+    ) -> dict:
+        """Atomically swap files/statistics for one or more partitions.
+
+        ``replacements`` maps a partition name to a dict with
+        ``expected_files``, ``new_files``, ``staged_files``, ``rows`` and
+        ``file_bytes``.  Every replacement is validated before any manifest
+        change.  Files are moved under the catalog lock; a failure before the
+        final persist leaves the old manifest valid (new files are orphans).
+        """
+        if not replacements:
+            return {"partitions": {}}
+
+        with self._lock:
+            database, schema, table_name = self._table_scope(parts, database_hint)
+            table = _lookup(schema.tables, table_name)
+            if table is None:
+                raise CatalogError(f"table '{schema.name}.{table_name}' not found")
+            if not table.partition_strategy:
+                raise CatalogError(
+                    "replace_partition_files requires a partitioned table"
+                )
+            self._authorize(user, (privilege,), database, schema, table)
+
+            folder = Path(
+                table.location or (Path(database.location) / schema.name / table_name)
+            )
+            if is_s3_uri(str(folder)):
+                raise CatalogError("external S3 tables are read-only")
+
+            prepared = []
+            for partition_name, item in replacements.items():
+                partition = next(
+                    (
+                        candidate
+                        for candidate in table.partitions
+                        if candidate.name == partition_name
+                    ),
+                    None,
+                )
+                if partition is None:
+                    raise CatalogError(
+                        f"partition '{partition_name}' does not exist"
+                    )
+                expected = list(item.get("expected_files", []))
+                if list(partition.files) != expected:
+                    raise CatalogError(
+                        f"partition '{partition_name}' changed while the DML "
+                        "job was running; retry"
+                    )
+                new_files = list(item.get("new_files", []))
+                staged = dict(item.get("staged_files", {}))
+                prepared.append(
+                    (partition, expected, new_files, staged, item)
+                )
+
+            try:
+                for partition, _expected, _new_files, staged, _item in prepared:
+                    partition_folder = self._partition_folder(
+                        database, schema, table, partition
+                    )
+                    partition_folder.mkdir(parents=True, exist_ok=True)
+                    for name, staged_path in staged.items():
+                        os.replace(staged_path, partition_folder / name)
+                for partition, _expected, new_files, _staged, item in prepared:
+                    partition.files = list(new_files)
+                    partition.rows = int(item.get("rows", 0))
+                    partition.file_bytes = int(item.get("file_bytes", 0))
+                    self._touch(partition)
+                self._touch(table)
+                self._persist()
+            except CatalogError:
+                raise
+            except Exception as exc:
+                raise CatalogError(
+                    f"cannot commit staged partition DML files: {exc}"
+                ) from exc
+
+            return {
+                "database": database.name,
+                "schema": schema.name,
+                "table": table_name,
+                "partitions": {
+                    partition.name: {
+                        "files": list(new_files),
+                        "rows": partition.rows,
+                    }
+                    for partition, _expected, new_files, _staged, _item in prepared
+                },
+            }
+
+    @_synchronized
     def apply_compaction(
         self,
         database: str,

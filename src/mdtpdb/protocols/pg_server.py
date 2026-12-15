@@ -564,6 +564,53 @@ def _is_plain_dml(sql: str) -> bool:
     return bool(_PLAIN_DML.match(text)) and not _RETURNING.search(text)
 
 
+def _temp_table_ddl(sql: str):
+    """Return ("create"|"drop", lowercase name) for unqualified TEMP DDL."""
+    text = _strip_sql_comments(sql).strip().rstrip(";").strip()
+    if not text:
+        return None
+    try:
+        expression = sqlglot.parse_one(text, read=MdtpDuckDB)
+    except Exception:
+        return None
+
+    if isinstance(expression, exp.Create) and (expression.kind or "").upper() == "TABLE":
+        properties = expression.args.get("properties")
+        temporary = bool(
+            properties
+            and any(
+                isinstance(prop, exp.TemporaryProperty)
+                for prop in properties.expressions
+            )
+        )
+        if not temporary:
+            return None
+        target = expression.this
+        if isinstance(target, exp.Schema):
+            target = target.this
+        if (
+            isinstance(target, exp.Table)
+            and target.name
+            and not target.args.get("db")
+            and not target.args.get("catalog")
+        ):
+            return ("create", target.name.lower())
+        return None
+
+    if isinstance(expression, exp.Drop) and (expression.kind or "").upper() == "TABLE":
+        target = expression.this
+        if isinstance(target, exp.Schema):
+            target = target.this
+        if (
+            isinstance(target, exp.Table)
+            and target.name
+            and not target.args.get("db")
+            and not target.args.get("catalog")
+        ):
+            return ("drop", target.name.lower())
+    return None
+
+
 def _is_transaction_control(sql: str) -> bool:
     statement = sql.strip().lower().rstrip(";")
     return any(
@@ -719,6 +766,7 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         self._session_query_active = False
         self._active_sql: Optional[str] = None
         self._active_schema = None
+        self._temp_tables: set[str] = set()
 
     # --- lifecycle --------------------------------------------------------
 
@@ -831,6 +879,9 @@ class MdtpPostgresConnection(riffq.BaseConnection):
     ) -> None:
         log.info("pg: query user=%s sql=%s", self.user, _redact_sql(sql.strip()))
         self.server.record_query()
+        temp_effect = (
+            None if kwargs.get("do_describe") else _temp_table_ddl(sql)
+        )
 
         viewdef = _viewdef_call(sql)
         if viewdef is not None:
@@ -998,6 +1049,14 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self.send_reader(self._arrow_reader(table), callback)
             return
 
+        if (
+            temp_effect is not None
+            and temp_effect[0] == "drop"
+            and temp_effect[1] in self._temp_tables
+        ):
+            self._handle_temp_drop(sql, temp_effect[1], callback)
+            return
+
         try:
             command = parse_command(sql)
         except CommandError as exc:
@@ -1021,7 +1080,10 @@ class MdtpPostgresConnection(riffq.BaseConnection):
         try:
             dml_sql = _bind_sql_params(sql, kwargs.get("query_args"))
             dml_job = self.server.submit_dml(
-                dml_sql, self.user, self.database
+                dml_sql,
+                self.user,
+                self.database,
+                temp_tables=self._temp_tables,
             )
         except RewriteError as exc:
             self.server.record_error()
@@ -1137,6 +1199,8 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             callback(("ERROR", code, message), is_error=True)
             return
 
+        if temp_effect is not None and temp_effect[0] == "create":
+            self._temp_tables.add(temp_effect[1])
         self.send_reader(reader, callback)
 
     def _handle_backup_metadata(
@@ -1241,7 +1305,11 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             return
         try:
             dml_spec = parse_dml(
-                text, self.server.metadata, self.user, self.database
+                text,
+                self.server.metadata,
+                self.user,
+                self.database,
+                temp_tables=self._temp_tables,
             )
             if dml_spec is None and re.search(r"\$\d+", text):
                 dml_spec = parse_dml(
@@ -1249,6 +1317,7 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                     self.server.metadata,
                     self.user,
                     self.database,
+                    temp_tables=self._temp_tables,
                 )
         except RewriteError as exc:
             self.server.record_error()
@@ -1346,6 +1415,17 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             return
 
         self.send_reader(self._arrow_reader(table), callback)
+
+    def _handle_temp_drop(self, sql: str, name: str, callback) -> None:
+        try:
+            reader = self._reader(sql)
+        except Exception as exc:
+            self.server.record_error()
+            code, text = _split_sqlstate(_first_line(exc))
+            callback(("ERROR", code, text), is_error=True)
+            return
+        self._temp_tables.discard(name)
+        self.send_reader(reader, callback)
 
     def _handle_catalog(
         self,

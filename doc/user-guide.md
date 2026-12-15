@@ -375,9 +375,11 @@ Permanent DML returns `queued`; the write happens later in the parent process.
 Use `WAIT` if the next statement must see it, or poll `mdp.dml_queue`
 (superuser only).
 
-**Name resolution:** if the target name exists in the catalog, MDTPDB treats it
-as permanent DML. Keep TEMP table names distinct from catalog table names to
-avoid ambiguity.
+**Name resolution:** an unqualified TEMP table shadows a catalog table with the
+same name for the whole session: `SELECT`, DML and `DROP TABLE` use the TEMP
+table. Use a schema-qualified name (`public.events`) to reach the catalog table
+while the TEMP table exists. Qualified catalog DML goes through the permanent
+queue; DML on the unqualified name stays native in the session.
 
 ### Permanent `INSERT` / `UPDATE` / `DELETE`
 

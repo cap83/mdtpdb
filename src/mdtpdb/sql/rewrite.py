@@ -301,11 +301,13 @@ class TableResolver:
         context: SessionContext,
         permissions: PermissionChecker,
         temp_tables: set[str],
+        implicit_alias: bool = False,
     ) -> None:
         self.metadata = metadata
         self.context = context
         self.permissions = permissions
         self.temp_tables = temp_tables
+        self.implicit_alias = implicit_alias
 
     def resolve(self, table: exp.Table):
         # PG clients (DBeaver) ask pg_get_keywords() for autocomplete; DuckDB
@@ -426,6 +428,10 @@ class TableResolver:
             if _storage_text_type(column.data_type) is not None
         ]
         alias = table.args.get("alias")
+        if alias is None and self.implicit_alias:
+            alias = exp.TableAlias(
+                this=exp.to_identifier(table_meta.name)
+            )
         if not safe_columns:
             return exp.Table(
                 this=function, alias=alias.copy() if alias else None
@@ -447,7 +453,26 @@ class TableResolver:
             alias = exp.TableAlias(this=exp.to_identifier(table_meta.name))
         return exp.Subquery(this=wrapped, alias=alias.copy())
 
-    def _selected_partitions(self, table_meta: TableMetadata, table: exp.Table):
+    def selected_partitions_for_dml(
+        self,
+        table_meta: TableMetadata,
+        statement: exp.Expression,
+    ):
+        """Return partitions that can match an UPDATE/DELETE statement."""
+        target = statement.this
+        if isinstance(target, exp.Schema):
+            target = target.this
+        if not isinstance(target, exp.Table):
+            return list(table_meta.partitions)
+        return self._selected_partitions(table_meta, target, statement=statement)
+
+    def _selected_partitions(
+        self,
+        table_meta: TableMetadata,
+        table: exp.Table,
+        *,
+        statement: exp.Expression | None = None,
+    ):
         partitions = [
             item
             for item in table_meta.partitions
@@ -455,7 +480,7 @@ class TableResolver:
         ]
         if not partitions:
             return partitions
-        select = table.find_ancestor(exp.Select)
+        select = statement if statement is not None else table.find_ancestor(exp.Select)
         if select is None:
             return partitions
         where = select.args.get("where")
@@ -827,6 +852,7 @@ def rewrite_sql(
     context: SessionContext | None = None,
     temp_tables=None,
     enforce_permissions: bool = True,
+    implicit_alias: bool = False,
 ) -> str:
     """
     Rewrite a query against the catalog.
@@ -853,6 +879,7 @@ def rewrite_sql(
             context,
             temp_tables=temp,
             enforce_permissions=enforce_permissions,
+            implicit_alias=implicit_alias,
         )
         return f"{explain.group('prefix')} {inner}"
 
@@ -892,7 +919,9 @@ def rewrite_sql(
         if enforce_permissions
         else PermissionChecker(metadata, None)
     )
-    resolver = TableResolver(metadata, context, permissions, temp)
+    resolver = TableResolver(
+        metadata, context, permissions, temp, implicit_alias=implicit_alias
+    )
 
     _rewrite_tables(expression, resolver)
 
