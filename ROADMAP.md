@@ -483,6 +483,9 @@ promises; promote an item only when a concrete scenario requires it.
 ### Observability
 - Query log (`mdp.query_log`) with redaction and retention.
 - Lightweight profiling, top/slow-query views and OpenTelemetry traces.
+- `EXPLAIN READABLE` (opt-in): convert DuckDB's `EXPLAIN (FORMAT JSON)`
+  physical plan into an indented tree and render selected partitions/files
+  inline; keep standard `EXPLAIN` unchanged.
 
 ### Unique index and UPSERT (post-0.4 candidate)
 - One classic unique index for point lookup, uniqueness enforcement and

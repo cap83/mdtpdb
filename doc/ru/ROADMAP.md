@@ -493,6 +493,9 @@ retention, а агенты распределённых запросов пла�
 ### Наблюдаемость
 - Query log (`mdp.query_log`) с редакцией и retention.
 - Лёгкий profiling, top/slow-query views и OpenTelemetry traces.
+- `EXPLAIN READABLE` (opt-in): преобразование `EXPLAIN (FORMAT JSON)` DuckDB
+  в дерево с отступами и встроенным выводом выбранных партиций/файлов;
+  стандартный `EXPLAIN` не меняется.
 
 ### Уникальный индекс и UPSERT (кандидат после 0.4)
 - Один классический unique index для point lookup, проверки уникальности и
