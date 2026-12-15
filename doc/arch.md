@@ -1143,8 +1143,9 @@ grants on views, restriction of allowed paths.
 - several execution nodes, session routing;
 - replication/cache of the catalog;
 - after the 1.0 contract, two possible forks are open: a time-series/metrics
-  specialization, or an agent-native platform codenamed **ansodp** in which
-  MDTPDB is a cluster node and Flight is the primary agent API.
+  specialization, or the distant agent-native vision codenamed **ansodp**:
+  specialized agents (storage optimization, distributed query execution) manage
+  MDTPDB nodes through a convenient Flight API.
 
 ---
 

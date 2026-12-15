@@ -443,18 +443,22 @@ where required, Prometheus remote-write/OTLP/PromQL compatibility. A separate
 metrics requirements and planning set exists outside this roadmap; promote
 specific items only after benchmarks and a concrete product decision.
 
-### 2. Agent-native data platform (ansodp)
+### 2. Agent-native platform (ansodp) — distant vision
 
-Develop MDTPDB as a cluster node in an agent-native, self-optimizing data
-platform codenamed **ansodp**. Flight becomes the primary API surface for AI
-agents and planners: catalog/table/partition discovery, schema and statistics,
-queries and materialization, streaming ingest, data management, compaction and
-health, plus cluster placement. The API should expose stable typed actions,
-permissions/audit and safe idempotent operations. Work also includes node
-identity and membership, routing, session placement, distributed catalog/
-metadata synchronization, replication and failure handling. `ansodp` is the
-codename of the follow-on project, not a public rename of MDTPDB; naming is
-still a separate decision.
+`ansodp` is envisioned as a set of specialized agents that use MDTPDB nodes as
+their data substrate: storage-optimization agents manage layout, compaction and
+retention, while distributed query agents plan and execute queries across the
+cluster. MDTPDB itself should become maximally convenient to control. Flight
+would be the primary agent API: catalog/table/partition discovery, schema and
+statistics, queries and materialization, streaming ingest, data management,
+compaction and health, cluster placement, stable typed actions,
+permissions/audit and safe idempotent operations. Cluster work also includes
+node identity and membership, routing, session placement, distributed
+catalog/metadata synchronization, replication and failure handling.
+
+This is a **distant vision**, not near-term work. `ansodp` is the codename of
+the follow-on agent platform, not a public rename of MDTPDB; naming is still a
+separate decision.
 
 ## Ideas / cloud of thoughts (not committed)
 
