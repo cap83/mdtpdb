@@ -54,8 +54,7 @@ boundary.
 - Validation: unit/integration tests plus a non-superuser load run (100k
   sequential rows, 80k parallel rows).
 - Windows portable bundle and per-user/all-users installers built (unsigned at
-  that release; self-signed signing shipped in 0.3.4). Public-CA signing and
-  SBOM remain deferred.
+  that release; self-signed signing shipped in 0.3.4).
 
 ### Carried forward from 0.3
 
@@ -67,7 +66,7 @@ boundary.
 | Exactly-once applied ledger and orphan/staging cleanup | 0.4 | WAL replay is at-least-once in a narrow window |
 | Full data backup/restore drill | 0.4 | Metadata-only backup is not enough |
 | Public-name decision and broad rename | 0.6 | Name remains TBD; avoid a half-rename |
-| Public-CA Windows installer signing, SBOM and automated upgrade | 0.6 | Self-signed signing shipped in 0.3.4; public CA and SBOM remain |
+| Automated upgrade test | 0.6 | Release engineering is still incomplete |
 | DML throughput/latency program | 0.5 | See the dedicated 0.5 DML performance section |
 
 ## Release 0.3.1 — shipped (2026-12-13)
@@ -205,8 +204,8 @@ Known gaps that block production use:
    coordinator/lease with compaction and Flight ingest.
 5. No upstream compatibility guarantee for riffq/DataFusion-driven catalog
    behaviour.
-6. Release engineering is incomplete: self-signed (not publicly CA-signed)
-   Windows installers, no reproducible/SBOM/signing policy, no automated
+6. Release engineering is incomplete: Windows installers use a self-signed
+   certificate (manual trust), no reproducible-build policy and no automated
    upgrade test.
 7. Single-node operations are still manual: no Helm chart, no Linux packages,
    no tracing/audit stream, no formal SLO.
@@ -282,10 +281,8 @@ release engineering; see the 0.3 release record above.
 **Release engineering**
 
 - CI must run live integration on Linux and built-artifact tests on Windows.
-- Code-signing path chosen in 0.3.4: self-signed certificate with published
-  public certificate; public-CA signing and a documented trust policy remain
-  open.
-- Produce SBOM and a dependency/license report.
+- Code-signing path chosen in 0.3.4: self-signed certificate with a published
+  public certificate and documented trust instructions.
 - Add a vulnerability/secret scan to CI.
 
 ### Exit criteria
@@ -485,7 +482,7 @@ expensive.
 - Graceful drain; health/readiness; session supervision.
 - OpenTelemetry traces for PG, Flight and session paths.
 - OIDC/LDAP authentication; TLS rotation; row-level-security decision.
-- Public-CA signed release artifacts, SBOM publication and upgrade checks
+- Documented release signing policy and automated upgrade checks
   (self-signed Windows signing is already shipped).
 
 ### Exit criteria
@@ -494,8 +491,8 @@ expensive.
 - DBeaver/DataGrip DDL and data-editing smoke passes.
 - A documented Helm deployment survives rolling restart.
 - OIDC/LDAP is tested with a real provider.
-- Release artifacts use a documented signing policy (public CA or explicit
-  self-signed policy), publish SBOM and pass upgrade checks.
+- Release artifacts use the documented self-signed signing policy and pass
+  upgrade checks.
 
 ## Phase 1.0 — Stable contract
 
@@ -506,7 +503,7 @@ expensive.
   window.
 - Compatibility guarantees for psql/DBeaver/JDBC and the supported type matrix.
 - Production installation, backup/restore and upgrade runbooks.
-- Security review and publicly trusted signed release artifacts.
+- Security review and documented release signing policy.
 - Published performance/SLO targets for a single node.
 - Clear support boundary: what is intentionally not PostgreSQL.
 
@@ -569,8 +566,7 @@ still a separate decision.
 3. Add a full data backup/restore drill with a clean-host restore.
 4. Add partition lifecycle automation and guardrails for active partition/file
    counts.
-5. Add live CI for Windows built artifacts and Linux integration; decide
-   public-CA signing and publish SBOM.
+5. Add live CI for Windows built artifacts and Linux integration.
 6. Run partition scan/ingestion benchmarks and capture the 0.4 baseline; keep
    the DML benchmark program for 0.5.
 
@@ -584,5 +580,5 @@ still a separate decision.
 - no data loss in crash/restart tests;
 - ingestion and query performance tracked release-over-release;
 - DML ack p50/p95 and rows/s tracked for sequential and parallel producers;
-- signed or checksummed artifacts with SBOM;
+- signed or checksummed artifacts;
 - upgrade from previous release tested automatically.

@@ -52,8 +52,7 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
 - Проверка: unit/integration-тесты и non-superuser нагрузка (100k
   последовательно, 80k параллельно).
 - Windows portable bundle и per-user/all-users installers собраны (без подписи
-  в том релизе; самоподписанная подпись появилась в 0.3.4). Публичный CA и
-  SBOM остаются перенесёнными.
+  в том релизе; самоподписанная подпись появилась в 0.3.4).
 
 ### Что переносится из 0.3
 
@@ -65,7 +64,7 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
 | Exactly-once applied ledger и очистка orphan/staging | 0.4 | WAL replay at-least-once в узком окне |
 | Полный backup/restore данных и restore drill | 0.4 | Metadata-only backup недостаточен |
 | Решение по публичному имени и массовый rename | 0.6 | Имя всё ещё TBD; избегаем half-rename |
-| Подпись Windows-инсталляторов публичным CA, SBOM и upgrade-тест | 0.6 | Самоподпись вышла в 0.3.4; CA и SBOM остаются |
+| Автоматический upgrade-тест | 0.6 | Release engineering неполный |
 | Программа производительности DML | 0.5 | См. отдельный раздел 0.5 |
 
 ## Релиз 0.3.1 — выпущен (2026-12-13)
@@ -204,8 +203,8 @@ coordinator/leases и полный backup/restore остаются в 0.4.0.
    compaction и Flight ingest.
 5. Нет гарантий совместимости с upstream riffq/DataFusion для catalog-
    поведения.
-6. Release engineering неполный: Windows-инсталляторы самоподписанные, без
-   публичного CA, нет reproducible/SBOM/signing policy и автоматического
+6. Release engineering неполный: Windows-инсталляторы самоподписанные (доверие
+   задаётся вручную), нет reproducible-build policy и автоматического
    upgrade-теста.
 7. Эксплуатация одного узла ручная: нет Helm/Linux-пакетов, tracing/audit,
    формального SLO.
@@ -290,8 +289,7 @@ coordinator/leases и полный backup/restore остаются в 0.4.0.
 
 - CI: live integration на Linux и тесты собранного артефакта на Windows.
 - В 0.3.4 выбран путь самоподписанного сертификата с публикацией публичной
-  части; публичный CA и документированная trust policy остаются открытыми.
-- Делать SBOM и отчёт по зависимостям/лицензиям.
+  части и документированными trust instructions.
 - Добавить vulnerability/secret scan в CI.
 
 ### Критерии выхода
@@ -494,8 +492,8 @@ INSERT/Flight и permanent UPDATE/DELETE. Фаза 0.4 строится на э�
 - Graceful drain; health/readiness; supervision сессий.
 - OpenTelemetry traces для PG, Flight и session.
 - OIDC/LDAP authentication; TLS rotation; решение по RLS.
-- Релизные артефакты с подписью публичного CA, публикация SBOM и upgrade
-  checks (самоподписанная Windows-подпись уже есть).
+- Документированная signing policy и автоматические upgrade checks
+  (самоподписанная Windows-подпись уже есть).
 
 ### Критерии выхода
 
@@ -503,8 +501,8 @@ INSERT/Flight и permanent UPDATE/DELETE. Фаза 0.4 строится на э�
 - DBeaver/DataGrip DDL и data-editing smoke проходят.
 - Документированный Helm deployment переживает rolling restart.
 - OIDC/LDAP протестирован с реальным провайдером.
-- Релизные артефакты используют документированную signing policy (публичный CA
-  или явная политика для self-signed), публикуют SBOM и проходят upgrade checks.
+- Релизные артефакты используют документированную self-signed signing policy и
+  проходят upgrade checks.
 
 ## Фаза 1.0 — Стабильный контракт
 
@@ -515,7 +513,7 @@ INSERT/Flight и permanent UPDATE/DELETE. Фаза 0.4 строится на э�
   документированный срок.
 - Гарантии совместимости psql/DBeaver/JDBC и поддержанной матрицы типов.
 - Production installation, backup/restore и upgrade runbooks.
-- Security review и подписанные релизные артефакты с публично доверенной подписью.
+- Security review и документированная signing policy для релизных артефактов.
 - Публичные performance/SLO targets для одного узла.
 - Явная граница поддержки: что намеренно не является PostgreSQL.
 
@@ -577,8 +575,7 @@ MDTPDB **нодой кластера** в новом проекте с кодо�
 3. Добавить полный backup/restore drill с восстановлением на чистом хосте.
 4. Добавить автоматизацию lifecycle партиций и guardrails по числу активных
    партиций/файлов.
-5. Добавить live CI для Windows-артефактов и Linux integration; решить вопрос
-   публичного CA и публиковать SBOM.
+5. Добавить live CI для Windows-артефактов и Linux integration.
 6. Провести partition scan/ingestion benchmarks и снять baseline 0.4;
    программу DML benchmark оставить на 0.5.
 
@@ -593,5 +590,5 @@ MDTPDB **нодой кластера** в новом проекте с кодо�
 - ingestion и query performance отслеживаются от релиза к релизу;
 - DML ack p50/p95 и rows/s отслеживаются для последовательных и параллельных
   producer’ов;
-- подписанные или checksummed артефакты с SBOM;
+- подписанные или checksummed артефакты;
 - upgrade с предыдущего релиза тестируется автоматически.
