@@ -1,7 +1,7 @@
 # Roadmap проекта
 
 **Имя проекта:** TBD — нужно придумать  
-**Статус:** активный, обновлён 2026-12-15 после `0.3.4`
+**Статус:** активный, обновлён 2026-12-16 после `0.4.0`
 **Цель:** production-usable аналитическая СУБД для одного узла с PostgreSQL
 frontend, parquet-хранилищем и выполнением в DuckDB.
 
@@ -173,6 +173,38 @@ Per-partition compaction, автоматизация lifecycle партиций 
 dynamic join pruning и другие идеи вынесены в Ideas; общий
 coordinator/leases и backup/restore переходят в 0.5.
 
+## Релиз 0.4.0 — выпущен (2026-12-16)
+
+Кратко: lifecycle партиций, per-partition compaction и безопасность записи.
+
+### Что сделано в 0.4.0
+
+- Декларативный lifecycle для RANGE: `ALTER TABLE ... SET PARTITION INTERVAL`
+  и `SET PARTITION RETENTION`, автосоздание отсутствующих DATE/TIMESTAMP
+  bucket'ов при ingest, retention-удаление после ingest и во время compaction.
+- Per-partition compaction и очистка для фонового и ручного запуска: CAS по
+  manifest, сохранение файлов конкурентных писателей, удаление старых файлов
+  после grace-периода и обновление статистики партиции.
+- Per-partition leases между DML, compaction, retention и DDL партиций:
+  lease-нутые партиции не удаляются retention и не drop/detach/truncate.
+- Видимость: `mdp.table_partitions` показывает interval/retention;
+  `mdp.compaction_tables`/`compaction_files` включают файлы партиций;
+  `EXPLAIN` добавляет строку `partition_pruning` с выбранными партициями и
+  файлами.
+- DBeaver «Show all databases»: запросы `pg_database` отвечаются из живого
+  snapshot каталога, включая unqualified-вариант.
+- 347 unit-тестов, 8 целевых live-тестов и benchmark на 1 млрд строк (36,3 ГБ,
+  60 месячных партиций, ~18,4 мин CTAS + разбиение; см. `doc/benchmark.md`).
+
+### Перенесено из 0.4.0
+
+Фаза 0.5 — надёжность, производительность и хранение: полный backup/restore,
+общий write coordinator/leases, exactly-once cleanup и crash recovery,
+бенчмарки DML/ingestion/query, настройка compaction и хранения.
+HASH/composite-партиции, внешние Hive, partition overwrite, dynamic join
+pruning и остальные идеи остаются в Ideas; unique index/UPSERT — отдельный
+будущий кандидат.
+
 ## База после 0.3.0
 
 Уже работает:
@@ -301,9 +333,9 @@ coordinator/leases и backup/restore переходят в 0.5.
 - Решение о публичном имени записано или явно отложено с owner.
 - CI зелёный на Linux и Windows.
 
-## Фаза 0.4 — Завершение секционирования (критический объём)
+## Фаза 0.4 — Завершение секционирования (выпущено в 0.4.0)
 
-**Ориентир:** следующий релиз после 0.3.4.
+**Статус:** выпущено в 0.4.0; критический объём ниже завершён.
 
 **Тема:** сделать существующее RANGE/LIST-секционирование безопасным и
 эксплуатируемым.
@@ -525,10 +557,10 @@ retention, а агенты распределённых запросов пла�
 1. **Имя:** публичное имя проекта TBD; определить shortlist, критерии и owner.
 2. **Техническое переименование:** когда переименовывать пакет/образ/env, если
    вообще? Не делать половину переименования.
-3. **Секционирование:** RANGE/LIST с одним ключом, статическим pruning и
-   UPDATE/DELETE вышли в 0.3.4; в 0.4 фокус на lifecycle/compaction/safety.
-   HASH, composite-ключи, Hive и dynamic pruning остаются идеями до конкретного
-   сценария.
+3. **Секционирование:** 0.4.0 выпустил lifecycle, per-partition
+   compaction/leases и диагностику pruning для RANGE/LIST. HASH, composite-
+   ключи, Hive, partition overwrite и dynamic pruning остаются идеями до
+   конкретного сценария.
 4. **Целевая нагрузка:** BI/analytics или ещё умеренные OLTP-записи?
 5. **Persistent DML:** решено в 0.3 как copy-on-write per-file; общий
    coordinator и performance tuning относятся к работе 0.5 по надёжности и
@@ -541,17 +573,15 @@ retention, а агенты распределённых запросов пла�
 9. **Security/compliance:** OIDC/LDAP и RLS обязательны для 1.0 или после?
 10. **Стратегия riffq:** fork или upstream type/viewdef fixes и pinning?
 
-## Ближайшие шаги после 0.3.4
+## Ближайшие шаги после 0.4.0
 
-1. Завершить критический объём 0.4: автосоздание/retention партиций,
-   per-partition compaction/очистка, минимальная безопасность записи и
-   видимость EXPLAIN.
-2. Написать design notes для надёжности 0.5: полный backup/restore, общий write
+1. Начать фазу 0.5 «Надёжность»: полный backup/restore, общий write
    coordinator/leases, CAS retry/exactly-once cleanup и crash recovery.
+2. Построить программу бенчмарков DML, ingestion и partitioned-query;
+   настраивать производительность и хранение от baseline 0.4.
 3. Отдельно спроектировать идею unique-index/UPSERT; решать сроки только после
    работ по надёжности/производительности/хранению.
-4. Снять partition scan/ingestion benchmarks и baseline 0.4; программу DML
-   benchmark оставить на 0.5.
+4. Держать Ideas backlog в порядке; брать пункты только под конкретные сценарии.
 
 ## Метрики успеха
 

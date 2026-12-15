@@ -1,7 +1,7 @@
 # Administrator guide
 
 This guide is for the person who runs the MDTPDB process, its storage and its
-network exposure. It describes the current **0.3.4** behaviour; the project is
+network exposure. It describes the current **0.4.0** behaviour; the project is
 still early-stage, so keep the deployment small and keep backups.
 
 Related documents:
@@ -71,12 +71,12 @@ Checklist:
 
 ### Windows
 
-> 0.3.4 Windows installers are signed with a self-signed certificate. Windows
+> 0.4.0 Windows installers are signed with a self-signed certificate. Windows
 > shows an "Unknown publisher" warning until the public certificate is trusted.
 > Verify the published SHA-256 checksums before running.
 
-Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.3.4.exe` for a
-service, `MDTPDB-Setup-0.3.4.exe` for the current user). The server data and
+Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.4.0.exe` for a
+service, `MDTPDB-Setup-0.4.0.exe` for the current user). The server data and
 config live under the installation's data/config directories; the all-users
 installer creates the `MDTPDB` Windows service. Keep the data directory out of
 temporary folders and back it up as a directory.

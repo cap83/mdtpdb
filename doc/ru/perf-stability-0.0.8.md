@@ -1,7 +1,7 @@
 # Тест стабильности — MDTPDB 0.0.8
 
 Дата: 2026-12-06  
-Хост: `192.168.0.147` (24 vCPU, 31 GiB RAM, SSD 466 GB, Docker)
+Хост: `Ryzen 5900X + 32 Gb + SSD + Manjaro linux` (24 vCPU, 31 GiB RAM, SSD 466 GB, Docker)
 
 ## Цель
 
@@ -121,7 +121,7 @@ Join QPS почти не растёт с 4 до 32 читателей, а p95 р
 
 ## Сырые данные
 
-Инстанс и логи остаются на 4070:
+Инстанс и логи остаются на тестовом стенде:
 
 ```
 /home/anton/mdtpdb-perf/results/system.csv

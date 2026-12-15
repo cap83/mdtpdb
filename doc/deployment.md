@@ -1,6 +1,6 @@
 # Deployment
 
-MDTPDB 0.3.4. This page covers running a published container and installing
+MDTPDB 0.4.0. This page covers running a published container and installing
 the Windows build. Building from sources is described in
 [Building from source](building-from-source.md).
 
@@ -171,19 +171,19 @@ The smoke test performs `health`, `login`, `select 42` and `logout`.
 
 ## 2. Windows installer
 
-> **0.3.4 Windows installers are signed with a self-signed certificate.**
+> **0.4.0 Windows installers are signed with a self-signed certificate.**
 > Windows shows an "Unknown publisher" warning until the public certificate
 > is trusted. Verify the published SHA-256 checksums before running.
 
 Installers are attached to the GitHub release:
 
-- [`MDTPDB-Setup-0.3.4.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.3.4/MDTPDB-Setup-0.3.4.exe)
+- [`MDTPDB-Setup-0.4.0.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.4.0/MDTPDB-Setup-0.4.0.exe)
   — per-user installation, no administrator rights;
-- [`MDTPDB-AllUsers-Setup-0.3.4.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.3.4/MDTPDB-AllUsers-Setup-0.3.4.exe)
+- [`MDTPDB-AllUsers-Setup-0.4.0.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.4.0/MDTPDB-AllUsers-Setup-0.4.0.exe)
   — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
 
 Public signing certificate:
-[`MDTPDB-SelfSigned-CodeSigning.cer`](https://github.com/cap83/mdtpdb/releases/download/v0.3.4/MDTPDB-SelfSigned-CodeSigning.cer).
+[`MDTPDB-SelfSigned-CodeSigning.cer`](https://github.com/cap83/mdtpdb/releases/download/v0.4.0/MDTPDB-SelfSigned-CodeSigning.cer).
 
 The installers are signed with a self-signed code-signing certificate; Windows
 shows an "Unknown publisher" warning until the public certificate
@@ -227,7 +227,7 @@ The all-users installer requires administrator rights and:
 Unattended installation example:
 
 ```powershell
-MDTPDB-AllUsers-Setup-0.3.4.exe /VERYSILENT /SUPPRESSMSGBOXES `
+MDTPDB-AllUsers-Setup-0.4.0.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /PGPORT=55432 /FLIGHTPORT=58815 /METRICSPORT=9090
 ```
 

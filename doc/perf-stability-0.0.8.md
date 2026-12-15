@@ -1,7 +1,7 @@
 # Stability test — MDTPDB 0.0.8
 
 Date: 2026-12-06  
-Host: `192.168.0.147` (24 vCPU, 31 GiB RAM, 466 GB SSD, Docker)
+Host: `Ryzen 5900X + 32 Gb + SSD + Manjaro linux` (24 vCPU, 31 GiB RAM, 466 GB SSD, Docker)
 
 ## Goal
 
@@ -129,7 +129,7 @@ sessions before clients see these delays.
 
 ## Raw data
 
-The test instance and raw CSV/metrics remain on the 4070 host:
+The test instance and raw CSV/metrics remain on the test host:
 
 ```
 /home/anton/mdtpdb-perf/results/system.csv

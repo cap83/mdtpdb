@@ -254,7 +254,7 @@ login, загрузка Arrow-таблицы, запросы в Arrow/pandas, п
 `--mode append`/`overwrite`:
 
 ```powershell
-.\.venv\Scripts\python.exe tools\flight_demo.py --uri grpc://192.168.0.195:58815 `
+.\.venv\Scripts\python.exe tools\flight_demo.py --uri grpc://localhost:58815 `
     --user admin --password secret --database demo
 ```
 

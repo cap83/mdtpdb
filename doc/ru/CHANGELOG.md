@@ -3,6 +3,46 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
+## [0.4.0] — 2026-12-16
+
+Кратко: lifecycle партиций, per-partition compaction и безопасность записи.
+
+### Добавлено
+
+- Декларативный lifecycle для RANGE: `ALTER TABLE ... SET PARTITION INTERVAL '1 month'`
+  и `SET PARTITION RETENTION '12 months'`. Отсутствующие DATE/TIMESTAMP bucket'ы
+  создаются автоматически при INSERT/Flight ingest; просроченные активные
+  партиции удаляются после ingest и во время compaction.
+- Per-partition compaction и очистка для фонового и ручного запуска: CAS по
+  manifest, сохранение файлов конкурентных писателей, удаление старых файлов
+  после grace-периода и обновление `rows`/`file_bytes`.
+- Per-partition leases для DML и compaction; retention пропускает lease-нутые
+  партиции, а DROP/DETACH/TRUNCATE PARTITION возвращает ошибку для lease-нутой.
+- `mdp.table_partitions` показывает `partition_interval` и `partition_retention`;
+  `mdp.compaction_tables` и `mdp.compaction_files` включают файлы партиций.
+- `EXPLAIN` добавляет строку `partition_pruning` с выбранными партициями и
+  файлами (JSON) после статического pruning, включая пустой выбор.
+- DBeaver «Show all databases» работает через живой `pg_database`; unqualified
+  и `pg_catalog`-квалифицированный варианты отражают новые базы.
+
+### Исправлено
+
+- In-flight DML/compaction больше не гоняют с retention/drop/truncate той же
+  партиции; файлы защищены leases и manifest CAS.
+- Листинг баз больше не зависит от устаревшего кэшированного catalog context
+  в PostgreSQL frontend.
+
+### Примечания
+
+- Изменение ключа партиции (row movement) по-прежнему отклоняется с `0A000`.
+  HASH/composite-партиции, внешние Hive, partition overwrite и dynamic join
+  pruning остаются идеями; полный write coordinator и backup/restore — в 0.5.
+- Development benchmark: 1 000 000 000 строк, 15 колонок, 60 месячных партиций,
+  36,3 ГБ; CTAS 794 с + разбиение 311 с (~18,4 мин). Детали и warm-тайминги
+  запросов — в `doc/benchmark.md`.
+- Существующие каталоги обновляются на месте; добавляются колонки политик
+  партиций.
+
 ## [0.3.4] — 2026-12-15
 
 Кратко: UPDATE/DELETE по партиционированным таблицам, согласованное

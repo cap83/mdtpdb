@@ -3,6 +3,48 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.4.0] — 2026-12-16
+
+**Headline:** partition lifecycle, per-partition compaction and write safety.
+
+### Added
+
+- Declarative RANGE lifecycle: `ALTER TABLE ... SET PARTITION INTERVAL '1 month'`
+  and `SET PARTITION RETENTION '12 months'`. Missing DATE/TIMESTAMP buckets are
+  created automatically on INSERT/Flight ingest; expired active partitions are
+  pruned after ingest and during compaction.
+- Per-partition compaction and cleanup for background and manual compaction:
+  manifest CAS, preservation of concurrent writer files, grace-period file GC
+  and updated `rows`/`file_bytes`.
+- Per-partition leases for DML and compaction; retention skips leased
+  partitions, while DROP/DETACH/TRUNCATE PARTITION fails while a target is
+  leased.
+- `mdp.table_partitions` exposes `partition_interval` and `partition_retention`;
+  `mdp.compaction_tables` and `mdp.compaction_files` include partition files.
+- `EXPLAIN` appends a `partition_pruning` row with selected partition names and
+  files (JSON) after static pruning, including an empty selection.
+- DBeaver `Show all databases` works through live `pg_database` queries;
+  unqualified and `pg_catalog`-qualified forms both reflect newly created
+  databases.
+
+### Fixed
+
+- In-flight DML/compaction no longer race retention/drop/truncate of the same
+  partition; partition files are protected by leases and manifest CAS.
+- Database listing no longer depends on the stale cached catalog context in
+  the PostgreSQL frontend.
+
+### Notes
+
+- Update of the partition key (row movement) remains rejected with `0A000`.
+  HASH/composite partitions, external Hive, partition overwrite and dynamic join
+  pruning remain ideas; the full write coordinator and backup/restore are in
+  0.5.
+- Development benchmark: 1,000,000,000 rows, 15 columns, 60 monthly partitions,
+  36.3 GB; CTAS 794 s + repartition 311 s (~18.4 min). Details and warm query
+  timings are in `doc/benchmark.md`.
+- Existing catalogs upgrade in place; partition policy columns are added.
+
 ## [0.3.4] — 2026-12-15
 
 **Headline:** partitioned UPDATE/DELETE, consistent TEMP vs permanent table

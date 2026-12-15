@@ -1,11 +1,11 @@
-# Partitioning (0.4, in development)
+# Partitioning (0.4.0)
 
 Partitioning is catalog-managed: the catalog stores the partition specification,
 bounds/list values, and a file manifest for every partition. Directory names are
 never used to infer the partition key.
 
 0.3.4 implemented the first MVP: RANGE and LIST, one partition column, and
-explicitly created partitions. 0.4 adds declarative RANGE lifecycle: automatic
+explicitly created partitions. 0.4.0 adds declarative RANGE lifecycle: automatic
 partition creation and retention.
 
 ## SQL

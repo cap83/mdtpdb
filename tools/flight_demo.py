@@ -7,7 +7,7 @@ port, e.g. with psql or psycopg); Flight itself does not run catalog DDL.
 Run against the test server:
 
     .\\.venv\\Scripts\\python.exe tools\\flight_demo.py ^
-        --uri grpc://192.168.0.195:58815 ^
+        --uri grpc://localhost:58815 ^
         --user admin --password secret --database demo
 
 The table is overwritten by default, so the example can be run repeatedly.

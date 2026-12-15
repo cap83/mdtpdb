@@ -92,9 +92,9 @@ as with 4 connections, while latency grows by 2.2–2.9 times.
 5. The reserve for loading is catalog saving and snapshot publication on every
    append (can be batched) and data transfer by the client.
 
-## Large partitioned dataset (4070, 0.4-dev)
+## Large partitioned dataset (Ryzen 5900X + 32 Gb + SSD + Manjaro linux, 0.4-dev)
 
-Separate manual run on the 4070 development stand, not the Windows 3M-row
+Separate manual run on the Ryzen 5900X + 32 Gb + SSD + Manjaro linux development stand, not the Windows 3M-row
 benchmark above. The server is the 0.3.4 image with a read-only source overlay
 from `feature/partitioning-040`; `mdp_version()` reports `0.3.4`.
 

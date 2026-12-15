@@ -1,7 +1,7 @@
 # Project Roadmap
 
 **Project name:** TBD — to be chosen  
-**Status:** active, updated 2026-12-15 after `0.3.4`
+**Status:** active, updated 2026-12-16 after `0.4.0`
 **Goal:** a production-usable, single-node analytical database with a PostgreSQL
 frontend, parquet storage and DuckDB execution.
 
@@ -174,6 +174,37 @@ write safety are the critical 0.4 scope. Partition overwrite, external Hive,
 dynamic join pruning and other partition ideas are deferred to Ideas; full
 coordinator/leases and backup/restore move to 0.5.
 
+## Release 0.4.0 — shipped (2026-12-16)
+
+**Theme:** partition lifecycle, per-partition compaction and write safety.
+
+### Delivered in 0.4.0
+
+- Declarative RANGE lifecycle: `ALTER TABLE ... SET PARTITION INTERVAL` and
+  `SET PARTITION RETENTION`, automatic creation of missing DATE/TIMESTAMP
+  buckets on ingest, retention pruning after ingest and during compaction.
+- Per-partition compaction and cleanup for background and manual compaction,
+  with a manifest CAS, preservation of concurrent writer files, grace-period
+  GC and updated partition statistics.
+- Per-partition leases between DML, compaction, retention and partition DDL;
+  leased partitions are not pruned and cannot be dropped/detached/truncated.
+- Visibility: `mdp.table_partitions` shows interval/retention policy;
+  `mdp.compaction_tables`/`compaction_files` include partition files; `EXPLAIN`
+  appends a `partition_pruning` row with selected partitions and files.
+- DBeaver `Show all databases`: `pg_database` queries are answered from the
+  live catalog snapshot, including unqualified queries.
+- 347 unit tests, 8 targeted live tests and a 1B-row benchmark (36.3 GB,
+  60 monthly partitions, ~18.4 min CTAS + repartition; see `doc/benchmark.md`).
+
+### Carried forward from 0.4.0
+
+Phase 0.5 focuses on reliability, performance and storage: full backup/restore,
+shared write coordinator/leases, exactly-once cleanup and crash recovery,
+DML/ingestion/query benchmarks, compaction/storage tuning. HASH/composite
+partitions, external Hive, partition overwrite, dynamic join pruning and other
+ideas remain in the Ideas section; the unique-index/UPSERT design is a separate
+future candidate.
+
 ## Baseline after 0.3.0
 
 What already works:
@@ -294,9 +325,9 @@ release engineering; see the 0.3 release record above.
 - The public-name decision is recorded, or explicitly deferred with an owner.
 - CI is green on Linux and Windows.
 
-## Phase 0.4 — Partitioning completion (critical scope)
+## Phase 0.4 — Partitioning completion (shipped in 0.4.0)
 
-**Target:** next milestone after 0.3.4.
+**Status:** shipped in 0.4.0; the critical scope below is complete.
 
 **Theme:** make existing RANGE/LIST partitioning safe and operable.
 
@@ -515,10 +546,10 @@ promises; promote an item only when a concrete scenario requires it.
 1. **Name:** public project name is TBD; decide the shortlist, criteria and owner.
 2. **Technical rename:** when do we rename `mdtpdb` package/image/env, if at
    all? Avoid a half-rename.
-3. **Partitioning:** RANGE/LIST one-key with static pruning and UPDATE/DELETE
-   shipped in 0.3.4; focus 0.4 on lifecycle/compaction/safety. HASH, composite
-   keys, Hive and dynamic pruning remain ideas until a concrete scenario needs
-   them.
+3. **Partitioning:** 0.4.0 shipped lifecycle, per-partition compaction/leases
+   and pruning diagnostics for RANGE/LIST. HASH, composite keys, Hive,
+   partition overwrite and dynamic pruning remain ideas until a concrete
+   scenario needs them.
 4. **Target workload:** BI/analytics only, or moderate OLTP-style writes?
 5. **Persistent DML:** resolved in 0.3 as a copy-on-write per-file path;
    shared coordinator and performance tuning belong to the 0.5 reliability
@@ -532,16 +563,15 @@ promises; promote an item only when a concrete scenario requires it.
 10. **riffq strategy:** keep maintaining a fork, or upstream the type/viewdef
     fixes and pin releases?
 
-## Immediate next steps after 0.3.4
+## Immediate next steps after 0.4.0
 
-1. Finish the critical 0.4 scope: auto-create/retain partitions, per-partition
-   compaction/cleanup, minimal partition write safety and EXPLAIN visibility.
-2. Write design notes for 0.5 reliability: full backup/restore, shared write
+1. Start Phase 0.5 reliability: full backup/restore, shared write
    coordinator/leases, CAS retry/exactly-once cleanup and crash recovery.
+2. Build the DML, ingestion and partitioned-query benchmark program; tune
+   performance and storage using the 0.4 baseline.
 3. Design the unique-index/UPSERT idea separately; decide scheduling only
    after reliability/performance/storage work.
-4. Capture partition scan/ingestion benchmarks and the 0.4 baseline; keep the
-   DML benchmark program for 0.5.
+4. Keep the Ideas backlog triaged; promote items only for concrete scenarios.
 
 ## Success metrics
 
