@@ -1,6 +1,6 @@
 # Развёртывание
 
-MDTPDB 0.3.3. Здесь описаны запуск опубликованного контейнера и установка
+MDTPDB 0.3.4. Здесь описаны запуск опубликованного контейнера и установка
 Windows-сборки. Сборка из исходников — в
 [Сборка из источников](building-from-source.md).
 
@@ -158,17 +158,26 @@ Smoke-тест выполняет `health`, `login`, `select 42` и `logout`.
 
 ## 2. Установщик Windows
 
-> **Установщики Windows 0.3.3 не подписаны.** Перед запуском проверьте
-> опубликованные SHA-256 checksums.
+> **Установщики Windows 0.3.4 подписаны самоподписываемым сертификатом.**
+> Windows покажет «Неизвестный издатель», пока публичный сертификат не добавлен
+> в доверенные. Перед запуском проверьте опубликованные SHA-256 checksums.
 
 Установщики приложены к GitHub release:
 
-- [`MDTPDB-Setup-0.3.3.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.3.3/MDTPDB-Setup-0.3.3.exe)
+- [`MDTPDB-Setup-0.3.4.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.3.4/MDTPDB-Setup-0.3.4.exe)
   — установка для пользователя, без прав администратора;
-- [`MDTPDB-AllUsers-Setup-0.3.3.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.3.3/MDTPDB-AllUsers-Setup-0.3.3.exe)
+- [`MDTPDB-AllUsers-Setup-0.3.4.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.3.4/MDTPDB-AllUsers-Setup-0.3.4.exe)
   — Program Files, ProgramData и служба `MDTPDB`; требуются права UAC.
 
-Установщики не подписаны; Windows SmartScreen может показать предупреждение.
+Публичный сертификат подписи:
+[`MDTPDB-SelfSigned-CodeSigning.cer`](https://github.com/cap83/mdtpdb/releases/download/v0.3.4/MDTPDB-SelfSigned-CodeSigning.cer).
+
+Установщики подписаны самоподписываемым код-сертификатом; Windows покажет
+предупреждение «Неизвестный издатель», пока публичный сертификат
+(`MDTPDB-SelfSigned-CodeSigning.cer`) не добавлен в `Trusted Root Certification
+Authorities` и `Trusted Publishers` текущего пользователя. Самоподписанный
+сертификат подтверждает только владение этим сертификатом и не заменяет
+подпись публично доверенного CA.
 
 ### Установка для пользователя
 
@@ -204,7 +213,7 @@ loopback, поэтому правило firewall для них не добавл
 Тихая установка:
 
 ```powershell
-MDTPDB-AllUsers-Setup-0.3.3.exe /VERYSILENT /SUPPRESSMSGBOXES `
+MDTPDB-AllUsers-Setup-0.3.4.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /PGPORT=55432 /FLIGHTPORT=58815 /METRICSPORT=9090
 ```
 

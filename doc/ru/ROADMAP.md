@@ -1,7 +1,7 @@
 # Roadmap проекта
 
 **Имя проекта:** TBD — нужно придумать  
-**Статус:** активный, обновлён 2026-12-15 после `0.3.3`
+**Статус:** активный, обновлён 2026-12-15 после `0.3.4`
 **Цель:** production-usable аналитическая СУБД для одного узла с PostgreSQL
 frontend, parquet-хранилищем и выполнением в DuckDB.
 
@@ -147,6 +147,30 @@ release engineering — будущая работа. Производитель�
 partition overwrite, внешние Hive-партиции, dynamic join pruning, общий write
 coordinator/leases и backup/restore.
 
+## Релиз 0.3.4 — выпущен (2026-12-15)
+
+**Тема:** DML по партициям, согласованное разрешение TEMP/permanent и
+подписанные Windows-установщики.
+
+### Что сделано в 0.3.4
+
+- Permanent `UPDATE`/`DELETE` для RANGE/LIST-партиций со статическим pruning,
+  перезаписью по партициям, атомарным многопартиционным swap manifest-ов и
+  статистикой.
+- Согласованное перекрытие неквалифицированного TEMP-имени для SELECT/DML/DROP;
+  квалифицированное имя адресует таблицу каталога.
+- Permanent DML с подзапросами/`USING`, квалифицированными target-колонками и
+  `WAIT` после комментария.
+- Windows-установщики подписаны самоподписываемым код-сертификатом (публичный
+  сертификат включён в релиз).
+- 339 unit-тестов и live-наборы temp/permanent, DML, партиций и DBeaver.
+
+### Перенесено из 0.3.4
+
+UPDATE ключа партиции (row movement), per-partition compaction, partition
+overwrite, внешние Hive-партиции, dynamic join pruning, общий write
+coordinator/leases и полный backup/restore остаются в 0.4.0.
+
 ## База после 0.3.0
 
 Уже работает:
@@ -177,8 +201,9 @@ coordinator/leases и backup/restore.
    compaction и Flight ingest.
 5. Нет гарантий совместимости с upstream riffq/DataFusion для catalog-
    поведения.
-6. Release engineering неполный: Windows-инсталляторы без подписи, нет
-   reproducible/SBOM/signing policy, нет автоматического upgrade-теста.
+6. Release engineering неполный: Windows-инсталляторы самоподписанные, без
+   публичного CA, нет reproducible/SBOM/signing policy и автоматического
+   upgrade-теста.
 7. Эксплуатация одного узла ручная: нет Helm/Linux-пакетов, tracing/audit,
    формального SLO.
 
@@ -277,7 +302,7 @@ coordinator/leases и backup/restore.
 
 ## Фаза 0.4 — Секционирование и layout данных
 
-**Ориентир:** 6–10 недель после 0.3.3
+**Ориентир:** 6–10 недель после 0.3.4
 **Тема:** сделать большие аналитические таблицы предсказуемыми для хранения и
 сканирования.
 

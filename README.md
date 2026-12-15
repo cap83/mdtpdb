@@ -12,7 +12,7 @@ per-session DuckDB engine.
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Version: **0.3.3** — stable release series. Versioning is
+Version: **0.3.4** — stable release series. Versioning is
 `MAJOR.MINOR.PATCH`: major = large/breaking changes, minor = new functionality,
 patch = partially implemented functionality or bug fixes
 ([details](doc/versioning.md)).
@@ -192,16 +192,25 @@ A complete INSERT/SELECT example is in the
 
 ### Windows — GitHub Release
 
-> **0.3.3 Windows installers are unsigned.** Verify the published SHA-256
-> checksums before running.
+> **0.3.4 Windows installers are signed with a self-signed code-signing
+> certificate.** Windows shows an "Unknown publisher" warning until the public
+> certificate is trusted. Verify the published SHA-256 checksums before running.
+> The certificate is published as `MDTPDB-SelfSigned-CodeSigning.cer`.
 
 Download the installers from
-[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.3.3):
+[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.3.4):
 
-- [MDTPDB-Setup-0.3.3.exe](https://github.com/cap83/mdtpdb/releases/download/v0.3.3/MDTPDB-Setup-0.3.3.exe)
+- [MDTPDB-Setup-0.3.4.exe](https://github.com/cap83/mdtpdb/releases/download/v0.3.4/MDTPDB-Setup-0.3.4.exe)
   — per-user installation, no administrator rights;
-- [MDTPDB-AllUsers-Setup-0.3.3.exe](https://github.com/cap83/mdtpdb/releases/download/v0.3.3/MDTPDB-AllUsers-Setup-0.3.3.exe)
+- [MDTPDB-AllUsers-Setup-0.3.4.exe](https://github.com/cap83/mdtpdb/releases/download/v0.3.4/MDTPDB-AllUsers-Setup-0.3.4.exe)
   — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
+
+The self-signed signing certificate is
+[MDTPDB-SelfSigned-CodeSigning.cer](https://github.com/cap83/mdtpdb/releases/download/v0.3.4/MDTPDB-SelfSigned-CodeSigning.cer). To trust it on a target
+machine, import it into `Trusted Root Certification Authorities` and
+`Trusted Publishers` for the current user, then verify the installer signature.
+A self-signed certificate proves the file was signed by the holder of that
+certificate; it does not replace a publicly trusted CA certificate.
 
 After installation the server listens on PostgreSQL `5432`, Flight `8815` and
 metrics on `127.0.0.1:9090` (HTTP; HTTPS when TLS is configured). The all-users

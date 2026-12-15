@@ -3,6 +3,42 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.3.4] — 2026-12-15
+
+**Headline:** partitioned UPDATE/DELETE, consistent TEMP vs permanent table
+resolution, and signed Windows installers.
+
+### Added
+
+- Permanent `UPDATE` and `DELETE` on RANGE/LIST partitioned tables: static
+  partition pruning, per-partition file rewrite, atomic manifest swap across
+  touched partitions, and updated `rows`/`file_bytes`.
+- Permanent DML can reference catalog tables in `WHERE` subqueries and `USING`;
+  qualified target columns such as `public.items.id` are preserved.
+- Temporary tables now shadow unqualified catalog names consistently for
+  `SELECT`, DML and `DROP`; schema-qualified names still address the permanent
+  table.
+- Windows installers are signed with a self-signed code-signing certificate;
+  the public certificate (`MDTPDB-SelfSigned-CodeSigning.cer`) is published
+  with the release.
+
+### Fixed
+
+- Permanent DML with a leading SQL comment and `WAIT` no longer falls through to
+  DataFusion and fails with a parser error.
+- `DROP TABLE <name>` now drops the session TEMP table rather than a
+  same-named catalog table.
+- Old partition files are cleaned best-effort after UPDATE/DELETE manifest
+  swaps.
+
+### Notes
+
+- Updating the partition key of a partitioned row is still rejected with
+  `0A000`; row movement is a separate operation. Per-partition compaction and
+  the rest of Phase 0.4 remain future work.
+- Windows installers are self-signed, not CA-signed: Windows shows an
+  "Unknown publisher" warning until the certificate is trusted manually.
+
 ## [0.3.3] — 2026-12-15
 
 **Headline:** experimental catalog-managed RANGE/LIST partitioning and

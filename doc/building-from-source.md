@@ -115,8 +115,8 @@ The script produces:
 
 ```text
 dist\mdtpdb\mdtpdb.exe
-dist\installer\MDTPDB-Setup-0.3.3.exe
-dist\installer\MDTPDB-AllUsers-Setup-0.3.3.exe
+dist\installer\MDTPDB-Setup-0.3.4.exe
+dist\installer\MDTPDB-AllUsers-Setup-0.3.4.exe
 ```
 
 The portable bundle is the `dist\mdtpdb` directory. Installer layout, service

@@ -1,7 +1,7 @@
 # Project Roadmap
 
 **Project name:** TBD — to be chosen  
-**Status:** active, updated 2026-12-15 after `0.3.3`
+**Status:** active, updated 2026-12-15 after `0.3.4`
 **Goal:** a production-usable, single-node analytical database with a PostgreSQL
 frontend, parquet storage and DuckDB execution.
 
@@ -148,6 +148,30 @@ data-layout phase: UPDATE/DELETE on partitioned tables, per-partition
 compaction, partition overwrite, external Hive partitions, dynamic join
 pruning, shared write coordinator/leases and backup/restore.
 
+## Release 0.3.4 — shipped (2026-12-15)
+
+**Theme:** partitioned DML, consistent TEMP/permanent resolution and signed
+Windows installers.
+
+### Delivered in 0.3.4
+
+- Permanent `UPDATE`/`DELETE` on RANGE/LIST partitions with static pruning,
+  per-partition rewrite, atomic multi-partition manifest swap and statistics.
+- Consistent unqualified TEMP shadowing for SELECT/DML/DROP; qualified names
+  target the catalog table.
+- Permanent DML subqueries/`USING`, qualified target columns and
+  comment-prefixed `WAIT` statements.
+- Windows installers signed with an included self-signed code-signing
+  certificate (public certificate published with the release).
+- 339 unit tests plus the temp/permanent, DML, partition and DBeaver live
+  suites.
+
+### Carried forward from 0.3.4
+
+Partition-key UPDATE (row movement), per-partition compaction, partition
+overwrite, external Hive partitions, dynamic join pruning, shared
+write coordinator/leases and full backup/restore remain in 0.4.0.
+
 ## Baseline after 0.3.0
 
 What already works:
@@ -178,8 +202,9 @@ Known gaps that block production use:
    coordinator/lease with compaction and Flight ingest.
 5. No upstream compatibility guarantee for riffq/DataFusion-driven catalog
    behaviour.
-6. Release engineering is incomplete: unsigned Windows installers, no
-   reproducible/SBOM/signing policy, no automated upgrade test.
+6. Release engineering is incomplete: self-signed (not publicly CA-signed)
+   Windows installers, no reproducible/SBOM/signing policy, no automated
+   upgrade test.
 7. Single-node operations are still manual: no Helm chart, no Linux packages,
    no tracing/audit stream, no formal SLO.
 
@@ -270,7 +295,7 @@ release engineering; see the 0.3 release record above.
 
 ## Phase 0.4 — Partitioning and data layout
 
-**Target:** 6–10 weeks after 0.3.3
+**Target:** 6–10 weeks after 0.3.4
 **Theme:** make large analytical tables predictable to store and scan.
 
 ### Partitioning vision
