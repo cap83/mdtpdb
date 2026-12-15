@@ -69,6 +69,7 @@ from mdtpdb.sql.rewrite import (
     PermissionChecker,
     RewriteError,
     SessionContext,
+    TableResolver,
     rewrite_sql,
 )
 from mdtpdb.sql.dialect import MdtpDuckDB
@@ -1351,6 +1352,168 @@ class MdtpServer:
         finally:
             connection.close()
 
+    def _execute_partitioned_dml(self, connection, job: DmlJob, table) -> int:
+        """Rewrite the touched partitions for an UPDATE or DELETE.
+
+        Partition-key updates are rejected in ``parse_dml``; therefore rows
+        stay in their partition and each touched partition can be rewritten
+        independently.  All new files are staged first and one catalog call
+        swaps every affected partition manifest atomically.
+        """
+        spec = job.spec
+        database = self.metadata.databases.get(spec.database)
+        if database is None:
+            database = next(
+                (
+                    candidate
+                    for candidate in self.metadata.databases.values()
+                    if candidate.name.lower() == spec.database.lower()
+                ),
+                None,
+            )
+        if database is None:
+            from mdtpdb.catalog.service import CatalogError
+
+            raise CatalogError(f"database '{spec.database}' does not exist")
+
+        folder = table.location
+        if not folder:
+            folder = str(Path(database.location) / spec.schema / spec.table)
+        folder_path = Path(folder)
+
+        prefix = f"dml-{job.operation_id}-"
+        # DML WAL replay is possible after a crash.  If any output file of
+        # this operation is already in a manifest, it was committed.
+        if any(
+            name.startswith(prefix)
+            for partition in table.partitions
+            for name in partition.files
+        ):
+            return 0
+
+        resolver = TableResolver(
+            self.metadata,
+            SessionContext(user=job.user, database=spec.database),
+            PermissionChecker(self.metadata, job.user),
+            set(),
+        )
+        candidates = resolver.selected_partitions_for_dml(table, spec.expression)
+
+        modified = spec.expression.copy()
+        target = modified.this
+        if isinstance(target, exp.Schema):
+            target = target.this
+        target.set("this", exp.Identifier(this="__dmp_file"))
+        target.set("db", None)
+        target.set("catalog", None)
+        dml_sql = modified.sql(dialect=MdtpDuckDB)
+
+        staging = folder_path / ".dml-staging" / job.operation_id
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True, exist_ok=True)
+        replacements: dict[str, dict] = {}
+        rows_affected = 0
+        try:
+            for partition in candidates:
+                if not partition.files:
+                    continue
+                partition_folder = folder_path / (
+                    partition.directory or f"partitions/{partition.name}"
+                )
+                expected = list(partition.files)
+                new_files: list[str] = []
+                staged: dict[str, Path] = {}
+                deleted = 0
+                changed = False
+                for index, name in enumerate(expected):
+                    source_path = partition_folder / name
+                    connection.execute(
+                        "CREATE OR REPLACE TABLE __dmp_file AS "
+                        f"SELECT * FROM read_parquet("
+                        f"{exp.Literal.string(str(source_path)).sql(dialect=MdtpDuckDB)})"
+                    )
+                    affected = connection.execute(
+                        dml_sql + " RETURNING 1"
+                    ).fetchall()
+                    if not affected:
+                        new_files.append(name)
+                        continue
+                    changed = True
+                    rows_affected += len(affected)
+                    if spec.kind == "delete":
+                        remaining = connection.execute(
+                            "SELECT count(*) FROM __dmp_file"
+                        ).fetchone()[0]
+                        deleted += len(affected)
+                        if remaining == 0:
+                            continue
+                    data = connection.execute(
+                        "SELECT * FROM __dmp_file"
+                    ).fetch_arrow_table()
+                    new_name = f"{prefix}{partition.name}-{index:06d}.parquet"
+                    temporary = staging / (new_name + ".tmp")
+                    staged_path = staging / new_name
+                    pq.write_table(data, temporary)
+                    os.replace(temporary, staged_path)
+                    staged[new_name] = staged_path
+                    new_files.append(new_name)
+
+                if not changed:
+                    continue
+                new_rows = max(0, partition.rows - deleted) if spec.kind == "delete" else partition.rows
+                new_bytes = 0
+                for name in new_files:
+                    final = staged.get(name) or (partition_folder / name)
+                    new_bytes += final.stat().st_size
+                replacements[partition.name] = {
+                    "expected_files": expected,
+                    "new_files": new_files,
+                    "staged_files": staged,
+                    "rows": new_rows,
+                    "file_bytes": new_bytes,
+                    "old_files": [name for name in expected if name not in new_files],
+                }
+
+            if replacements:
+                self.catalog.replace_partition_files(
+                    spec.parts,
+                    replacements,
+                    database_hint=spec.database,
+                    user=job.user,
+                    privilege=spec.kind.upper(),
+                )
+                # Old files are no longer referenced.  Best-effort cleanup;
+                # an open reader can keep a file alive on Windows and failure
+                # here must not invalidate the already committed manifest.
+                for partition_name, item in replacements.items():
+                    partition = next(
+                        (
+                            candidate
+                            for candidate in table.partitions
+                            if candidate.name == partition_name
+                        ),
+                        None,
+                    )
+                    if partition is None:
+                        continue
+                    partition_folder = folder_path / (
+                        partition.directory or f"partitions/{partition.name}"
+                    )
+                    for name in item.get("old_files", []):
+                        if name in item.get("new_files", []):
+                            continue
+                        try:
+                            (partition_folder / name).unlink(missing_ok=True)
+                        except OSError as exc:
+                            log.warning(
+                                "pg: cannot remove old partition file %s: %s",
+                                partition_folder / name,
+                                exc,
+                            )
+            return rows_affected
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
     def _execute_dml_job(self, job: DmlJob) -> int:
         spec = job.spec
         table = self._dml_table(spec.parts)
@@ -1364,12 +1527,7 @@ class MdtpServer:
         connection = duckdb.connect(":memory:")
         try:
             if table.partition_strategy and spec.kind != "insert":
-                from mdtpdb.catalog.service import CatalogError
-
-                raise CatalogError(
-                    f"{spec.kind.upper()} on partitioned tables is not implemented "
-                    "in this branch; use DELETE/INSERT by partition"
-                )
+                return self._execute_partitioned_dml(connection, job, table)
 
             if spec.kind == "insert":
                 rows = self._insert_rows(connection, job, table)

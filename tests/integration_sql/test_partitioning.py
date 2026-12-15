@@ -114,3 +114,135 @@ def test_list_partition_end_to_end(live_server):
         assert conn.execute(
             "SELECT * FROM regions WHERE region = 'eu'"
         ).fetchall() == [("eu", 1)]
+
+def test_partitioned_update_and_delete(live_server):
+    database = _database(live_server)
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        conn.execute(
+            "CREATE TABLE events (event_date DATE, id BIGINT, payload TEXT) "
+            "PARTITION BY RANGE (event_date)"
+        )
+        conn.execute(
+            "ALTER TABLE events ADD PARTITION p2026_01 "
+            "FOR VALUES FROM ('2026-01-01') TO ('2026-02-01')"
+        )
+        conn.execute(
+            "ALTER TABLE events ADD PARTITION p2026_02 "
+            "FOR VALUES FROM ('2026-02-01') TO ('2026-03-01')"
+        )
+        conn.execute(
+            "INSERT INTO events VALUES "
+            "(DATE '2026-01-10', 1, 'a'), "
+            "(DATE '2026-01-10', 2, 'b'), "
+            "(DATE '2026-02-10', 3, 'c') WAIT 5"
+        )
+
+        conn.execute(
+            "UPDATE events SET payload = payload || '-x', id = id + 10 "
+            "WHERE event_date = DATE '2026-01-10' WAIT 5"
+        )
+        assert conn.execute(
+            "SELECT id, payload FROM events ORDER BY id"
+        ).fetchall() == [(3, 'c'), (11, 'a-x'), (12, 'b-x')]
+        assert conn.execute(
+            "SELECT partition_name, rows, file_count "
+            "FROM mdp.table_partitions WHERE table_name = 'events' "
+            "ORDER BY partition_name"
+        ).fetchall() == [("p2026_01", 2, 1), ("p2026_02", 1, 1)]
+
+        with pytest.raises(Exception) as exc:
+            conn.execute(
+                "UPDATE events SET event_date = DATE '2026-02-01' "
+                "WHERE id = 11 WAIT 5"
+            )
+        assert "partition key" in str(exc.value)
+
+        conn.execute("DELETE FROM events WHERE id = 11 WAIT 5")
+        assert conn.execute(
+            "SELECT id FROM events ORDER BY id"
+        ).fetchall() == [(3,), (12,)]
+
+        conn.execute(
+            "DELETE FROM events WHERE event_date = DATE '2026-01-10' WAIT 5"
+        )
+        assert conn.execute(
+            "SELECT id FROM events ORDER BY id"
+        ).fetchall() == [(3,)]
+        assert conn.execute(
+            "SELECT partition_name, rows, file_count "
+            "FROM mdp.table_partitions WHERE table_name = 'events' "
+            "ORDER BY partition_name"
+        ).fetchall() == [("p2026_01", 0, 0), ("p2026_02", 1, 1)]
+
+        # An emptied partition can be loaded again.
+        conn.execute(
+            "INSERT INTO events VALUES (DATE '2026-01-11', 7, 'new') WAIT 5"
+        )
+        assert conn.execute(
+            "SELECT id FROM events ORDER BY id"
+        ).fetchall() == [(3,), (7,)]
+
+
+def test_list_partition_update_and_delete(live_server):
+    database = _database(live_server)
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        conn.execute(
+            "CREATE TABLE regions (region TEXT, id BIGINT) "
+            "PARTITION BY LIST (region)"
+        )
+        conn.execute(
+            "ALTER TABLE regions ADD PARTITION p_eu FOR VALUES IN ('eu', 'uk')"
+        )
+        conn.execute(
+            "ALTER TABLE regions ADD PARTITION p_us FOR VALUES IN ('us')"
+        )
+        conn.execute(
+            "INSERT INTO regions VALUES ('eu', 1), ('uk', 2), ('us', 3) WAIT 5"
+        )
+        conn.execute(
+            "UPDATE regions SET id = id + 100 WHERE region = 'eu' WAIT 5"
+        )
+        assert conn.execute(
+            "SELECT region, id FROM regions ORDER BY id"
+        ).fetchall() == [("uk", 2), ("us", 3), ("eu", 101)]
+        conn.execute("DELETE FROM regions WHERE id = 3 WAIT 5")
+        assert conn.execute(
+            "SELECT region, id FROM regions ORDER BY id"
+        ).fetchall() == [("uk", 2), ("eu", 101)]
+
+
+def test_partitioned_dml_all_partitions(live_server):
+    database = _database(live_server)
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        conn.execute(
+            "CREATE TABLE events (event_date DATE, id BIGINT) "
+            "PARTITION BY RANGE (event_date)"
+        )
+        conn.execute(
+            "ALTER TABLE events ADD PARTITION p2026_01 "
+            "FOR VALUES FROM ('2026-01-01') TO ('2026-02-01')"
+        )
+        conn.execute(
+            "ALTER TABLE events ADD PARTITION p2026_02 "
+            "FOR VALUES FROM ('2026-02-01') TO ('2026-03-01')"
+        )
+        conn.execute(
+            "INSERT INTO events VALUES "
+            "(DATE '2026-01-10', 1), "
+            "(DATE '2026-01-10', 2), "
+            "(DATE '2026-02-10', 3) WAIT 5"
+        )
+        conn.execute("UPDATE events SET id = id + 100 WAIT 5")
+        assert conn.execute(
+            "SELECT id FROM events ORDER BY id"
+        ).fetchall() == [(101,), (102,), (103,)]
+        conn.execute("DELETE FROM events WHERE id >= 0 WAIT 5")
+        assert conn.execute("SELECT id FROM events").fetchall() == []
+        assert conn.execute(
+            "SELECT partition_name, rows, file_count "
+            "FROM mdp.table_partitions WHERE table_name = 'events' "
+            "ORDER BY partition_name"
+        ).fetchall() == [("p2026_01", 0, 0), ("p2026_02", 0, 0)]

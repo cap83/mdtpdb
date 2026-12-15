@@ -228,6 +228,20 @@ def parse_dml(
         )
     parts, table = target
 
+    if kind == "update" and table.partition_strategy:
+        # Moving a row to another partition is a separate operation in the
+        # partition MVP. Reject key updates explicitly instead of silently
+        # writing a row outside its partition bounds.
+        partition_key = (table.partition_column or "").lower()
+        for assignment in expression.expressions:
+            column = assignment.this
+            if isinstance(column, exp.Column) and column.name.lower() == partition_key:
+                raise RewriteError(
+                    "UPDATE of the partition key is not supported for "
+                    "partitioned tables",
+                    "0A000",
+                )
+
     target_columns: list[str] = []
     source = None
     if kind == "insert":

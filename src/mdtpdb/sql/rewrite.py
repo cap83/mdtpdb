@@ -447,7 +447,26 @@ class TableResolver:
             alias = exp.TableAlias(this=exp.to_identifier(table_meta.name))
         return exp.Subquery(this=wrapped, alias=alias.copy())
 
-    def _selected_partitions(self, table_meta: TableMetadata, table: exp.Table):
+    def selected_partitions_for_dml(
+        self,
+        table_meta: TableMetadata,
+        statement: exp.Expression,
+    ):
+        """Return partitions that can match an UPDATE/DELETE statement."""
+        target = statement.this
+        if isinstance(target, exp.Schema):
+            target = target.this
+        if not isinstance(target, exp.Table):
+            return list(table_meta.partitions)
+        return self._selected_partitions(table_meta, target, statement=statement)
+
+    def _selected_partitions(
+        self,
+        table_meta: TableMetadata,
+        table: exp.Table,
+        *,
+        statement: exp.Expression | None = None,
+    ):
         partitions = [
             item
             for item in table_meta.partitions
@@ -455,7 +474,7 @@ class TableResolver:
         ]
         if not partitions:
             return partitions
-        select = table.find_ancestor(exp.Select)
+        select = statement if statement is not None else table.find_ancestor(exp.Select)
         if select is None:
             return partitions
         where = select.args.get("where")
