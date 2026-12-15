@@ -495,3 +495,65 @@ def test_partition_policy_auto_creates_and_retains(catalog):
         Path(table.location) / "partitions" / "p2026_01"
     )
     assert not january.exists()
+
+def test_partition_lease_blocks_prune_and_drop(catalog):
+    service, _ = catalog
+    service.execute(
+        parse_command(
+            "CREATE TABLE lease_events (event_date DATE, id BIGINT) "
+            "PARTITION BY RANGE (event_date)"
+        ),
+        database_hint="main",
+    )
+    service.execute(
+        parse_command(
+            "ALTER TABLE lease_events "
+            "SET PARTITION INTERVAL '1 month'"
+        ),
+        database_hint="main",
+    )
+    service.ingest(
+        ["lease_events"],
+        pa.table(
+            {
+                "event_date": pa.array(
+                    [datetime.date(2026, 1, 10), datetime.date(2026, 2, 10)],
+                    type=pa.date32(),
+                ),
+                "id": [1, 2],
+            }
+        ),
+        database_hint="main",
+    )
+    service.execute(
+        parse_command(
+            "ALTER TABLE lease_events "
+            "SET PARTITION RETENTION '1 month'"
+        ),
+        database_hint="main",
+    )
+    token = service.acquire_partition_lease(
+        "main",
+        "public",
+        "lease_events",
+        "p2026_01",
+        owner="test-dml",
+    )
+    try:
+        assert service.prune_expired_partitions(
+            now=datetime.datetime(2026, 3, 15)
+        )["removed"] == []
+        with pytest.raises(CatalogError):
+            service.execute(
+                parse_command(
+                    "ALTER TABLE lease_events DROP PARTITION p2026_01"
+                ),
+                database_hint="main",
+            )
+    finally:
+        service.release_partition_lease(token)
+
+    removed = service.prune_expired_partitions(
+        now=datetime.datetime(2026, 3, 15)
+    )["removed"]
+    assert [item["partition"] for item in removed] == ["p2026_01"]

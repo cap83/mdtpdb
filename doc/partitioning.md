@@ -63,6 +63,11 @@ older than the retention window; expired partitions are pruned after ingest
 and during compaction runs. `ALTER TABLE ... PARTITION BY ... INTERVAL` on an
 existing table also enables automatic creation for future buckets.
 
+In-flight partition UPDATE/DELETE and compaction acquire per-partition leases.
+Retention skips leased partitions; DROP/DETACH/TRUNCATE PARTITION fails while
+the target is leased. Leases currently live in process memory with a TTL and
+are not part of the catalog.
+
 ## Partitioning an existing unpartitioned table
 
 A managed unpartitioned table can be converted in place:

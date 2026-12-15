@@ -61,6 +61,11 @@ ALTER TABLE events SET PARTITION RETENTION '12 months';
 запусков compaction. `ALTER TABLE ... PARTITION BY ... INTERVAL` для
 существующей таблицы также включает автосоздание будущих bucket’ов.
 
+In-flight UPDATE/DELETE и compaction берут per-partition leases. Retention
+пропускает lease-нутые партиции; DROP/DETACH/TRUNCATE PARTITION завершается
+ошибкой, пока target lease-нут. Leases сейчас живут в памяти процесса с TTL и
+не входят в каталог.
+
 ## Партиционирование существующей непартиционированной таблицы
 
 Managed-таблицу без партиций можно преобразовать на месте:

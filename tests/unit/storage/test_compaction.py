@@ -384,3 +384,27 @@ def test_compaction_views_include_partitions(catalog, workdir):
     ]
     assert len(files) == 4
     assert all("partitions" in row["location"] for row in files)
+
+def test_compaction_skips_leased_partition(catalog, workdir):
+    service, _ = catalog
+    load_partitioned_blocks(service, workdir, blocks=2)
+    token = service.acquire_partition_lease(
+        "db1",
+        DEFAULT_SCHEMA,
+        "events",
+        "p2026_01",
+        owner="test-dml",
+    )
+    try:
+        worker = CompactionWorker(
+            service, Metadata.get, small_config(min_files=2)
+        )
+        stats = worker.run_once()
+    finally:
+        service.release_partition_lease(token)
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    partitions = {part.name: part for part in table.partitions}
+    assert stats["tables_compacted"] == 1
+    assert len(partitions["p2026_01"].files) == 2
+    assert len(partitions["p2026_02"].files) == 1

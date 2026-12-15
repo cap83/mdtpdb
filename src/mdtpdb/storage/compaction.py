@@ -539,16 +539,34 @@ class CompactionWorker(threading.Thread):
                 break
             if not partition.files:
                 continue
-            partition_outcome = self._compact_partition(
-                database,
-                schema,
-                table,
-                partition,
-                connection,
-                force=force,
-                deadline=deadline,
-                respect_dml=respect_dml,
-            )
+            try:
+                with self.catalog.partition_lease(
+                    database.name,
+                    schema.name,
+                    table.name,
+                    partition.name,
+                    owner=f"compaction:{id(self)}",
+                ):
+                    partition_outcome = self._compact_partition(
+                        database,
+                        schema,
+                        table,
+                        partition,
+                        connection,
+                        force=force,
+                        deadline=deadline,
+                        respect_dml=respect_dml,
+                    )
+            except Exception as exc:
+                log.info(
+                    "compaction: skipped leased/unavailable partition %s.%s.%s/%s: %s",
+                    database.name,
+                    schema.name,
+                    table.name,
+                    partition.name,
+                    exc,
+                )
+                continue
             outcome["partitions"].append(partition_outcome)
             outcome["files"] += partition_outcome.get("files", 0)
             if partition_outcome.get("compacted"):

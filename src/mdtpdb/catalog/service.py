@@ -11,6 +11,8 @@ import functools
 import os
 import re
 import shutil
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -140,6 +142,7 @@ class CatalogService:
 
         self._lock = CatalogLock()
         self._duck = duckdb.connect(":memory:")
+        self._partition_leases: dict[tuple, dict] = {}
 
     def lock_snapshot(self) -> dict:
         """Owner/waiters for mdp.sessions diagnostics."""
@@ -684,6 +687,95 @@ class CatalogService:
         )
         return base / (partition.directory or f"partitions/{partition.name}")
 
+    @staticmethod
+    def _partition_lease_key(
+        database: str, schema: str, table: str, partition: str
+    ) -> tuple:
+        return (
+            database.lower(),
+            schema.lower(),
+            table.lower(),
+            partition.lower(),
+        )
+
+    def _purge_partition_leases(self) -> None:
+        now = time.monotonic()
+        for key, lease in list(self._partition_leases.items()):
+            if lease["expires_at"] <= now:
+                self._partition_leases.pop(key, None)
+
+    def _partition_leased(
+        self, database: str, schema: str, table: str, partition: str
+    ) -> bool:
+        self._purge_partition_leases()
+        return self._partition_lease_key(
+            database, schema, table, partition
+        ) in self._partition_leases
+
+    def acquire_partition_lease(
+        self,
+        database: str,
+        schema: str,
+        table: str,
+        partition: str,
+        *,
+        owner: str,
+        ttl_seconds: float = 3600.0,
+    ) -> str:
+        """Reserve a partition for an in-flight rewrite/DML operation."""
+        key = self._partition_lease_key(database, schema, table, partition)
+        with self._lock:
+            self._purge_partition_leases()
+            current = self._partition_leases.get(key)
+            if current is not None and current["owner"] != owner:
+                raise CatalogError(
+                    f"partition '{schema}.{table}/{partition}' is leased by "
+                    f"{current['owner']}"
+                )
+            token = current["token"] if current is not None else uuid4().hex
+            self._partition_leases[key] = {
+                "token": token,
+                "owner": owner,
+                "expires_at": time.monotonic() + ttl_seconds,
+                "database": database,
+                "schema": schema,
+                "table": table,
+                "partition": partition,
+            }
+            return token
+
+    def release_partition_lease(self, token: str | None) -> None:
+        if not token:
+            return
+        with self._lock:
+            for key, lease in list(self._partition_leases.items()):
+                if lease["token"] == token:
+                    self._partition_leases.pop(key, None)
+
+    @contextmanager
+    def partition_lease(
+        self,
+        database: str,
+        schema: str,
+        table: str,
+        partition: str,
+        *,
+        owner: str,
+        ttl_seconds: float = 3600.0,
+    ):
+        token = self.acquire_partition_lease(
+            database,
+            schema,
+            table,
+            partition,
+            owner=owner,
+            ttl_seconds=ttl_seconds,
+        )
+        try:
+            yield token
+        finally:
+            self.release_partition_lease(token)
+
     def _alter_partition(
         self,
         command: AlterPartition,
@@ -803,6 +895,13 @@ class CatalogService:
             raise CatalogError(
                 f"partition '{command.name}' does not exist in "
                 f"'{schema.name}.{table_name}'"
+            )
+        if command.action in ("drop", "detach", "truncate") and self._partition_leased(
+            database.name, schema.name, table.name, current.name
+        ):
+            raise CatalogError(
+                f"partition '{schema.name}.{table_name}/{current.name}' "
+                "is leased by an in-flight operation"
             )
         folder = self._partition_folder(database, schema, table, current)
 
@@ -1036,6 +1135,13 @@ class CatalogService:
                                 partition.state != "active"
                                 or partition.upper is None
                                 or cutoff_value is None
+                            ):
+                                continue
+                            if self._partition_leased(
+                                database.name,
+                                schema.name,
+                                table.name,
+                                partition.name,
                             ):
                                 continue
                             upper = normalize_value(
