@@ -146,9 +146,8 @@ in-place conversion path for existing managed tables.
 
 0.3.3 is the partitioning **MVP**. UPDATE/DELETE on partitioned tables shipped
 in 0.3.4. 0.4.0 still owns the remaining partitioning and data-layout phase:
-partition-key UPDATE/row movement, per-partition compaction, partition
-overwrite, external Hive partitions, dynamic join pruning, shared write
-coordinator/leases and backup/restore.
+per-partition compaction, partition overwrite, external Hive partitions,
+dynamic join pruning, shared write coordinator/leases and backup/restore.
 
 ## Release 0.3.4 — shipped (2026-12-15)
 
@@ -170,9 +169,9 @@ Windows installers.
 
 ### Carried forward from 0.3.4
 
-Partition-key UPDATE (row movement), per-partition compaction, partition
-overwrite, external Hive partitions, dynamic join pruning, shared
-write coordinator/leases and full backup/restore remain in 0.4.0.
+Per-partition compaction, partition overwrite, external Hive partitions,
+dynamic join pruning, shared write coordinator/leases and full backup/restore
+remain in 0.4.0.
 
 ## Baseline after 0.3.0
 
@@ -330,8 +329,7 @@ directory conventions.
   - Only selected partition paths are passed to `read_parquet`.
 - **Write path**
   - Route incoming rows to the target partition (delivered for INSERT/Flight
-    and UPDATE/DELETE that keep the partition key in 0.3.4).
-  - Partition-key UPDATE/row movement between partitions.
+    and UPDATE/DELETE in 0.3.4).
   - Atomic manifest promotion for new files and compaction results.
   - Per-partition compaction; avoid tiny files and unbounded partition count.
   - Backfill and repartition operations with online/offline modes.
@@ -358,8 +356,8 @@ directory conventions.
 
 ### Exit criteria
 
-- Range/list partitioning, UPDATE/DELETE and partition-key row movement work
-  end-to-end through SQL and Flight ingestion.
+- Range/list partitioning and UPDATE/DELETE work end-to-end through SQL and
+  Flight ingestion.
 - Query plans demonstrably read only matching partitions.
 - A full backup restored on a clean host produces the same query results.
 - No unbounded orphan files after repeated write/compaction/partition-drop
@@ -528,7 +526,7 @@ still a separate decision.
 |---|---|---|---|---|---|
 | Types/SQL correctness | close matrix | partitioned scans | — | contract tests | contract |
 | BI/client compatibility | DBeaver/psql/JDBC | — | JDBC metadata | dbt/SQLAlchemy/BI | guarantee |
-| Partitioning | range/list + UPDATE/DELETE (0.3.4) | compaction/lifecycle/row movement | S3/compaction | lifecycle polish | contract |
+| Partitioning | range/list + UPDATE/DELETE (0.3.4) | compaction/lifecycle | S3/compaction | lifecycle polish | contract |
 | Data loading | — | append path | pandas/Polars/Airbyte/Kafka | certification | guarantee |
 | DML performance | correctness path | coordinator/leases | **group commit + benchmarks** | tuning | SLO |
 | Profiling/logging | — | plan stats | query log + profiling | tracing/audit | SLO |
@@ -542,8 +540,8 @@ still a separate decision.
 2. **Technical rename:** when do we rename `mdtpdb` package/image/env, if at
    all? Avoid a half-rename.
 3. **Partitioning:** RANGE/LIST one-key with static pruning and UPDATE/DELETE
-   shipped in 0.3.4; decide the next step: partition-key row movement,
-   hash/composite keys, dynamic pruning or lifecycle automation.
+   shipped in 0.3.4; decide the next step: hash/composite keys, dynamic pruning
+   or lifecycle automation.
 4. **Target workload:** BI/analytics only, or moderate OLTP-style writes?
 5. **Persistent DML:** resolved in 0.3 as a copy-on-write per-file path;
    shared coordinator and performance tuning remain 0.4/0.5 work.
@@ -559,8 +557,8 @@ still a separate decision.
 ## Immediate next steps after 0.3.4
 
 1. Finalize the 0.4 scope: per-partition compaction, retention automation,
-   partition overwrite, partition-key UPDATE/row movement, external Hive
-   partitions, dynamic join pruning and the shared write coordinator/leases.
+   partition overwrite, external Hive partitions, dynamic join pruning and the
+   shared write coordinator/leases.
 2. Design and implement table leases, CAS retry/exactly-once cleanup and
    orphan/staging cleanup for DML/CTAS/Flight/compaction.
 3. Add a full data backup/restore drill with a clean-host restore.

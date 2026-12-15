@@ -144,10 +144,9 @@ layout по-прежнему относятся к 0.4.0.
 ### Перенесено из 0.3.3
 
 0.3.3 — это **MVP** секционирования. `UPDATE`/`DELETE` по партиционированным
-таблицам вышли в 0.3.4. Оставшаяся фаза 0.4.0 по-прежнему включает UPDATE
-ключа партиции/row movement, per-partition compaction, partition overwrite,
-внешние Hive-партиции, dynamic join pruning, общий write coordinator/leases и
-backup/restore.
+таблицам вышли в 0.3.4. Оставшаяся фаза 0.4.0 по-прежнему включает
+per-partition compaction, partition overwrite, внешние Hive-партиции, dynamic
+join pruning, общий write coordinator/leases и backup/restore.
 
 ## Релиз 0.3.4 — выпущен (2026-12-15)
 
@@ -169,9 +168,9 @@ backup/restore.
 
 ### Перенесено из 0.3.4
 
-UPDATE ключа партиции (row movement), per-partition compaction, partition
-overwrite, внешние Hive-партиции, dynamic join pruning, общий write
-coordinator/leases и полный backup/restore остаются в 0.4.0.
+Per-partition compaction, partition overwrite, внешние Hive-партиции, dynamic
+join pruning, общий write coordinator/leases и полный backup/restore остаются
+в 0.4.0.
 
 ## База после 0.3.0
 
@@ -337,8 +336,7 @@ INSERT/Flight и permanent UPDATE/DELETE. Фаза 0.4 строится на э�
   - В `read_parquet` передаются только выбранные пути.
 - **Write path**
   - Маршрутизация входящих строк в целевую партицию (сделано для
-    INSERT/Flight и UPDATE/DELETE без смены ключа в 0.3.4).
-  - UPDATE ключа партиции/row movement между партициями.
+    INSERT/Flight и UPDATE/DELETE в 0.3.4).
   - Атомарное продвижение manifest для новых файлов и compaction.
   - Compaction по партициям; не допускать tiny files и неограниченного роста
     числа партиций.
@@ -366,8 +364,8 @@ INSERT/Flight и permanent UPDATE/DELETE. Фаза 0.4 строится на э�
 
 ### Критерии выхода
 
-- Range/list partitioning, UPDATE/DELETE и row movement при смене ключа
-  работают end-to-end через SQL и Flight ingestion.
+- Range/list partitioning и UPDATE/DELETE работают end-to-end через SQL и
+  Flight ingestion.
 - Планы запросов демонстрируют чтение только подходящих партиций.
 - Полный backup, восстановленный на чистом хосте, даёт те же результаты.
 - Нет неограниченных orphan-файлов после повторных write/compaction/drop
@@ -538,7 +536,7 @@ MDTPDB **нодой кластера** в новом проекте с кодо�
 |---|---|---|---|---|---|
 | Типы/SQL correctness | закрыть матрицу | partitioned scans | — | contract tests | контракт |
 | BI/client compatibility | DBeaver/psql/JDBC | — | JDBC metadata | dbt/SQLAlchemy/BI | гарантия |
-| Partitioning | range/list + UPDATE/DELETE (0.3.4) | compaction/lifecycle/row movement | S3/compaction | lifecycle polish | контракт |
+| Partitioning | range/list + UPDATE/DELETE (0.3.4) | compaction/lifecycle | S3/compaction | lifecycle polish | контракт |
 | Data loading | — | append path | pandas/Polars/Airbyte/Kafka | certification | гарантия |
 | DML performance | correctness path | coordinator/leases | **group commit + benchmarks** | tuning | SLO |
 | Profiling/logging | — | plan stats | query log + profiling | tracing/audit | SLO |
@@ -552,8 +550,8 @@ MDTPDB **нодой кластера** в новом проекте с кодо�
 2. **Техническое переименование:** когда переименовывать пакет/образ/env, если
    вообще? Не делать половину переименования.
 3. **Секционирование:** RANGE/LIST с одним ключом, статическим pruning и
-   UPDATE/DELETE вышли в 0.3.4; решить следующий шаг: row movement при смене
-   ключа, hash/composite-ключи, dynamic pruning или lifecycle-автоматизация.
+   UPDATE/DELETE вышли в 0.3.4; решить следующий шаг: hash/composite-ключи,
+   dynamic pruning или lifecycle-автоматизация.
 4. **Целевая нагрузка:** BI/analytics или ещё умеренные OLTP-записи?
 5. **Persistent DML:** решено в 0.3 как copy-on-write per-file;
    общий coordinator и performance tuning остаются на 0.4/0.5.
@@ -568,8 +566,8 @@ MDTPDB **нодой кластера** в новом проекте с кодо�
 ## Ближайшие шаги после 0.3.4
 
 1. Зафиксировать scope 0.4: per-partition compaction, автоматизация retention,
-   partition overwrite, UPDATE ключа партиции/row movement, внешние
-   Hive-партиции, dynamic join pruning и общий write coordinator/leases.
+   partition overwrite, внешние Hive-партиции, dynamic join pruning и общий
+   write coordinator/leases.
 2. Спроектировать и внедрить table leases, CAS retry/exactly-once cleanup и
    очистку orphan/staging для DML/CTAS/Flight/compaction.
 3. Добавить полный backup/restore drill с восстановлением на чистом хосте.
