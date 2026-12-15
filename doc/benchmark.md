@@ -92,6 +92,54 @@ as with 4 connections, while latency grows by 2.2–2.9 times.
 5. The reserve for loading is catalog saving and snapshot publication on every
    append (can be batched) and data transfer by the client.
 
+## Large partitioned dataset (4070, 0.4-dev)
+
+Separate manual run on the 4070 development stand, not the Windows 3M-row
+benchmark above. The server is the 0.3.4 image with a read-only source overlay
+from `feature/partitioning-040`; `mdp_version()` reports `0.3.4`.
+
+**Stand:** 24 CPU, 31.2 GiB RAM, 466 GiB disk; container sessions use 4 threads
+and 5 GiB each.
+
+**Data:** `events_facts` has 1,000,000,000 rows and 15 columns (`BIGINT`,
+`TIMESTAMP`, `DATE`, `VARCHAR`, `DOUBLE`, `INTEGER`, `BOOLEAN`,
+`DECIMAL(10,2)`). It is RANGE-partitioned by `event_date` into 60 monthly
+partitions (`2022-01`..`2026-12`), one parquet file per partition, total
+36,310,239,782 bytes (36.3 GB, about 605 MB per partition). Additional tables:
+`users_dim` 5M rows, `products_dim` 1M rows, and `events_probe` 5M rows
+(one partition, five files).
+
+### Loading
+
+| Operation | Rows | Time | Throughput |
+|---|---:|---:|---:|
+| Flight 1M-row batch (generate + `do_put`) | 1M | ~5.4 s | ~185k rows/s |
+| Server-side flat CTAS | 1B | 794.4 s | 1.26M rows/s |
+| In-place monthly repartition | 1B | 311.2 s | 3.21M rows/s |
+| CTAS + repartition | 1B | 1105.6 s (~18.4 min) | ~905k rows/s |
+
+A 10M-row check took 7.94 s for CTAS plus 2.40 s for repartitioning. The
+`users_dim` 5M CTAS took 4.42 s; the `products_dim` 1M CTAS took 0.52 s.
+Extrapolating the Flight rate to 1B gives about 1.5 h, which is why the
+server-side CTAS path was used for the large table.
+
+### Queries
+
+Single session, warmed OS cache, one warm-up run followed by the median of
+three measurements; no concurrent load.
+
+| Query | Rows matched | First run | Warm median |
+|---|---:|---:|---:|
+| `count(*)` for one day | 604,800 | 0.650 s | 0.012 s |
+| `count(*)` for one month | 16,666,666 | 0.069 s | 0.051 s |
+| `count(*)` for the whole table | 1,000,000,000 | 0.085 s | 0.092 s |
+| one-day JOIN with `users_dim`, grouped by country | 604,800 | — | 0.046 s |
+
+`count(*)` benefits from parquet metadata. The day filter prunes to one
+partition (`EXPLAIN` reports `p2023_06` and one file). The numbers are
+indicative rather than a guarantee; re-run on the target hardware and data
+layout.
+
 ## Reproduction
 
 ```powershell

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime
+import json
 import os
 import uuid
 
@@ -10,7 +11,9 @@ import pytest
 
 psycopg = pytest.importorskip("psycopg")
 
-from live_server import LiveServer
+from mdtpdb.protocols.flight_client import MdtpFlightClient
+
+from live_server import ADMIN_PASSWORD, LiveServer
 
 pytestmark = pytest.mark.integration
 
@@ -246,3 +249,103 @@ def test_partitioned_dml_all_partitions(live_server):
             "FROM mdp.table_partitions WHERE table_name = 'events' "
             "ORDER BY partition_name"
         ).fetchall() == [("p2026_01", 0, 0), ("p2026_02", 0, 0)]
+
+def test_partitioned_compaction_via_flight(live_server):
+    database = _database(live_server)
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        conn.execute(
+            "CREATE TABLE events (event_date DATE, id BIGINT) "
+            "PARTITION BY RANGE (event_date)"
+        )
+        conn.execute(
+            "ALTER TABLE events ADD PARTITION p2026_01 "
+            "FOR VALUES FROM ('2026-01-01') TO ('2026-02-01')"
+        )
+        conn.execute(
+            "ALTER TABLE events ADD PARTITION p2026_02 "
+            "FOR VALUES FROM ('2026-02-01') TO ('2026-03-01')"
+        )
+        conn.execute(
+            "INSERT INTO events VALUES "
+            "(DATE '2026-01-10', 1), (DATE '2026-02-10', 2) WAIT 5"
+        )
+        conn.execute(
+            "INSERT INTO events VALUES "
+            "(DATE '2026-01-11', 3), (DATE '2026-02-11', 4) WAIT 5"
+        )
+        assert conn.execute(
+            "SELECT partition_name, rows, file_count "
+            "FROM mdp.table_partitions WHERE table_name = 'events' "
+            "ORDER BY partition_name"
+        ).fetchall() == [("p2026_01", 2, 2), ("p2026_02", 2, 2)]
+
+    client = MdtpFlightClient(live_server.flight_uri)
+    try:
+        client.login(user="admin", password=ADMIN_PASSWORD)
+        result = client.compact(database=database, table="events")
+        assert result["compacted"] == 1
+    finally:
+        client.logout()
+
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        assert conn.execute(
+            "SELECT partition_name, rows, file_count "
+            "FROM mdp.table_partitions WHERE table_name = 'events' "
+            "ORDER BY partition_name"
+        ).fetchall() == [("p2026_01", 2, 1), ("p2026_02", 2, 1)]
+        assert conn.execute(
+            "SELECT count(*) FROM events"
+        ).fetchone()[0] == 4
+
+def test_explain_shows_selected_partitions(live_server):
+    database = _database(live_server)
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        conn.execute(
+            "CREATE TABLE events (event_date DATE, id BIGINT) "
+            "PARTITION BY RANGE (event_date)"
+        )
+        conn.execute(
+            "ALTER TABLE events ADD PARTITION p2026_01 "
+            "FOR VALUES FROM ('2026-01-01') TO ('2026-02-01')"
+        )
+        conn.execute(
+            "ALTER TABLE events ADD PARTITION p2026_02 "
+            "FOR VALUES FROM ('2026-02-01') TO ('2026-03-01')"
+        )
+        conn.execute(
+            "INSERT INTO events VALUES "
+            "(DATE '2026-01-10', 1), (DATE '2026-02-10', 2) WAIT 5"
+        )
+        rows = conn.execute(
+            "EXPLAIN SELECT * FROM events "
+            "WHERE event_date = DATE '2026-01-10'"
+        ).fetchall()
+        diagnostic = [
+            json.loads(row[1])
+            for row in rows
+            if row[0] == "partition_pruning"
+        ]
+        assert diagnostic
+        event = next(
+            item for item in diagnostic[0] if item["table"] == "events"
+        )
+        assert event["partitions"] == ["p2026_01"]
+        assert len(event["files"]) == 1
+
+        none_rows = conn.execute(
+            "EXPLAIN SELECT * FROM events "
+            "WHERE event_date = DATE '2030-01-01'"
+        ).fetchall()
+        none_diagnostic = [
+            json.loads(row[1])
+            for row in none_rows
+            if row[0] == "partition_pruning"
+        ]
+        event = next(
+            item for item in none_diagnostic[0] if item["table"] == "events"
+        )
+        assert event["partitions"] == []
+        assert event["files"] == []

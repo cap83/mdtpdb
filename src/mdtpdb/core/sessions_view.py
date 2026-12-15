@@ -245,6 +245,8 @@ TABLE_PARTITIONS_SCHEMA = pa.schema(
         ("rows", pa.int64()),
         ("file_bytes", pa.int64()),
         ("state", pa.string()),
+        ("partition_interval", pa.string()),
+        ("partition_retention", pa.string()),
     ]
 )
 

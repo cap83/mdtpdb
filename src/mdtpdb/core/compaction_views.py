@@ -17,6 +17,21 @@ def _dt(value):
     return datetime.fromtimestamp(value, timezone.utc)
 
 
+def _file_groups(table, folder: Path) -> list[tuple[Path, set[str]]]:
+    """Table/partition folders and their manifests."""
+    if getattr(table, "partition_strategy", None):
+        return [
+            (
+                folder
+                / (part.directory or f"partitions/{part.name}"),
+                set(part.files or []),
+            )
+            for part in (getattr(table, "partitions", None) or [])
+            if getattr(part, "state", "active") == "active"
+        ]
+    return [(folder, set(table.files or []))]
+
+
 def status_row(worker) -> dict:
     status = worker.status_snapshot()
     config = status["config"]
@@ -90,36 +105,56 @@ def table_rows(metadata, worker) -> list[dict]:
                     continue
 
                 folder = Path(location)
-                manifest = set(table.files)
                 files = []
-                if folder.is_dir():
-                    for path in folder.glob("*.parquet"):
-                        try:
-                            stat = path.stat()
-                        except OSError:
-                            continue
-                        files.append((path, stat.st_size, stat.st_mtime))
+                group_small_counts = []
+                for group_folder, manifest in _file_groups(table, folder):
+                    group_files = []
+                    if group_folder.is_dir():
+                        for path in group_folder.glob("*.parquet"):
+                            try:
+                                stat = path.stat()
+                            except OSError:
+                                continue
+                            group_files.append(
+                                (
+                                    path,
+                                    stat.st_size,
+                                    stat.st_mtime,
+                                    path.name in manifest,
+                                )
+                            )
+                    files.extend(group_files)
+                    group_small_counts.append(
+                        sum(
+                            1
+                            for _path, size, _mtime, _manifest in group_files
+                            if size < config.min_file_size_bytes
+                        )
+                    )
 
-                total = sum(size for _, size, _ in files)
+                total = sum(size for _path, size, _mtime, _manifest in files)
                 small = [
                     (path, size, mtime)
-                    for path, size, mtime in files
+                    for path, size, mtime, _manifest in files
                     if size < config.min_file_size_bytes
                 ]
                 candidates = [
                     (path, size, mtime)
-                    for path, size, mtime in files
+                    for path, size, mtime, _manifest in files
                     if size < config.target_file_size_bytes
                 ]
                 pending = [
                     (path, size, mtime)
-                    for path, size, mtime in files
-                    if path.name not in manifest
+                    for path, size, mtime, manifest in files
+                    if not manifest
                 ]
                 result = results.get(
                     (database.name, schema.name, table.name), {}
                 )
-                eligible = len(small) >= config.min_files
+                eligible = any(
+                    count >= config.min_files
+                    for count in group_small_counts
+                )
                 reason = "ready" if eligible else (
                     "no_files" if not files else "below_min_files"
                 )
@@ -178,40 +213,45 @@ def file_rows(metadata, worker) -> list[dict]:
                 if is_s3_uri(location):
                     continue
                 folder = Path(location)
-                if not folder.is_dir():
-                    continue
-                manifest = set(table.files)
-                for path in folder.glob("*.parquet"):
-                    try:
-                        stat = path.stat()
-                    except OSError:
+                for group_folder, manifest in _file_groups(table, folder):
+                    if not group_folder.is_dir():
                         continue
-                    in_manifest = path.name in manifest
-                    eligible = (
-                        None
-                        if in_manifest
-                        else datetime.fromtimestamp(
-                            stat.st_mtime + config.grace_seconds, timezone.utc
+                    for path in group_folder.glob("*.parquet"):
+                        try:
+                            stat = path.stat()
+                        except OSError:
+                            continue
+                        in_manifest = path.name in manifest
+                        eligible = (
+                            None
+                            if in_manifest
+                            else datetime.fromtimestamp(
+                                stat.st_mtime + config.grace_seconds,
+                                timezone.utc,
+                            )
                         )
-                    )
-                    rows.append(
-                        {
-                            "database_name": database.name,
-                            "schema_name": schema.name,
-                            "table_name": table.name,
-                            "file_name": path.name,
-                            "size_bytes": stat.st_size,
-                            "state": "manifest" if in_manifest else "pending_delete",
-                            "age_seconds": max(0.0, now - stat.st_mtime),
-                            "removed_from_manifest_at": (
-                                None
-                                if in_manifest
-                                else datetime.fromtimestamp(
-                                    stat.st_mtime, timezone.utc
-                                )
-                            ),
-                            "eligible_for_delete_at": eligible,
-                            "location": location,
-                        }
-                    )
+                        rows.append(
+                            {
+                                "database_name": database.name,
+                                "schema_name": schema.name,
+                                "table_name": table.name,
+                                "file_name": path.name,
+                                "size_bytes": stat.st_size,
+                                "state": (
+                                    "manifest"
+                                    if in_manifest
+                                    else "pending_delete"
+                                ),
+                                "age_seconds": max(0.0, now - stat.st_mtime),
+                                "removed_from_manifest_at": (
+                                    None
+                                    if in_manifest
+                                    else datetime.fromtimestamp(
+                                        stat.st_mtime, timezone.utc
+                                    )
+                                ),
+                                "eligible_for_delete_at": eligible,
+                                "location": str(group_folder),
+                            }
+                        )
     return rows

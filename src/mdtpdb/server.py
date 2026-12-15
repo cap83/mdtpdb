@@ -1453,7 +1453,19 @@ class MdtpServer:
         staging.mkdir(parents=True, exist_ok=True)
         replacements: dict[str, dict] = {}
         rows_affected = 0
+        lease_tokens: list[str] = []
         try:
+            for partition in sorted(candidates, key=lambda item: item.name):
+                if partition.files:
+                    lease_tokens.append(
+                        self.catalog.acquire_partition_lease(
+                            spec.database,
+                            spec.schema,
+                            spec.table,
+                            partition.name,
+                            owner=f"dml:{job.operation_id}",
+                        )
+                    )
             for partition in candidates:
                 if not partition.files:
                     continue
@@ -1552,6 +1564,8 @@ class MdtpServer:
                             )
             return rows_affected
         finally:
+            for token in lease_tokens:
+                self.catalog.release_partition_lease(token)
             shutil.rmtree(staging, ignore_errors=True)
 
     def _execute_dml_job(self, job: DmlJob) -> int:

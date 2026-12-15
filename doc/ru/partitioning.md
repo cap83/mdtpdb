@@ -1,11 +1,12 @@
-# Секционирование (экспериментально, 0.3.4)
+# Секционирование (0.4, в разработке)
 
 Секционирование управляется каталогом: в каталоге хранятся спецификация
 партиций, границы/значения и manifest файлов каждой партиции. Имена директорий
 не используются для вывода ключа партиционирования.
 
-В 0.3.4 реализован первый MVP: RANGE и LIST, один ключ и только явно
-созданные партиции.
+В 0.3.4 реализован первый MVP: RANGE и LIST, один ключ и явно созданные
+партиции. 0.4 добавляет декларативный lifecycle для RANGE: автосоздание
+партиций и retention.
 
 ## SQL
 
@@ -43,11 +44,27 @@ ALTER TABLE events DROP PARTITION p2026_03;
 ALTER TABLE events DETACH PARTITION p2026_01 TO '<abs path>';
 ALTER TABLE events TRUNCATE PARTITION p2026_01;
 TRUNCATE TABLE events;
+
+-- Декларативный lifecycle (RANGE, DATE/TIMESTAMP-ключ):
+ALTER TABLE events SET PARTITION INTERVAL '1 month';
+ALTER TABLE events SET PARTITION RETENTION '12 months';
 ```
 
 Имена партиций — простые SQL-идентификаторы. RANGE полуоткрытый:
 `[lower, upper)`. Значения LIST не повторяются. Менять партиции может владелец
 таблицы или superuser.
+
+`SET PARTITION INTERVAL` включает автосоздание подходящей RANGE-партиции,
+когда INSERT/Flight ingest встречает отсутствующий bucket по DATE/TIMESTAMP.
+`SET PARTITION RETENTION` удаляет активные RANGE-партиции, у которых upper
+старше окна retention; просроченные партиции удаляются после ingest и во время
+запусков compaction. `ALTER TABLE ... PARTITION BY ... INTERVAL` для
+существующей таблицы также включает автосоздание будущих bucket’ов.
+
+In-flight UPDATE/DELETE и compaction берут per-partition leases. Retention
+пропускает lease-нутые партиции; DROP/DETACH/TRUNCATE PARTITION завершается
+ошибкой, пока target lease-нут. Leases сейчас живут в памяти процесса с TTL и
+не входят в каталог.
 
 ## Партиционирование существующей непартиционированной таблицы
 
@@ -76,6 +93,11 @@ ALTER TABLE uber.trips
 прямого сравнения с ключом. Остальные выражения считаются неизвестными и
 читают все партиции. Динамического pruning по JOIN в MVP нет.
 
+`EXPLAIN` для запроса к партиционированной таблице добавляет строку:
+`explain_key = 'partition_pruning'`, `explain_value` — JSON с выбранными
+именами партиций и их файлами по каждой resolved таблице. Это результат уже
+статического pruning, поэтому пустой выбор отображается явно.
+
 ```sql
 SELECT partition_name, lower_bound, upper_bound, rows, file_count, state
 FROM mdp.table_partitions
@@ -103,9 +125,12 @@ rows/file counts.
 операция. Обновление неключевых колонок и поддерживаемые `DELETE` разрешены.
 
 Hive-таблицы и partition overwrite пока не реализованы. `mode=overwrite`
-отклоняется. Background compaction пока пропускает партиционированные таблицы;
-UPDATE/DELETE удаляют устаревшие файлы best-effort после переключения manifest,
-но отдельного per-partition compaction/GC пока нет.
+отклоняется. Background и manual compaction независимо объединяют мелкие файлы
+внутри каждой активной партиции через per-partition manifest CAS; устаревшие
+файлы удаляются после настроенного grace-периода. UPDATE/DELETE также удаляют
+устаревшие файлы best-effort после переключения manifest. Автоматический
+lifecycle применяется только к RANGE на DATE/TIMESTAMP; LIST остаётся явным.
+Для файлов удалённых партиций retention сейчас не использует grace-период.
 
 ## Расположение
 

@@ -7,6 +7,7 @@ Python domain before routing or pruning.
 
 from __future__ import annotations
 
+import calendar
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 import re
@@ -304,6 +305,19 @@ def _next_boundary(value: datetime, count: int, unit: str) -> datetime:
         year, month = divmod(index, 12)
         return datetime(year, month + 1, 1)
     return value + timedelta(days=count)
+
+
+def retention_cutoff(interval: str, now: datetime | None = None) -> datetime:
+    """Return the oldest boundary retained by a retention interval."""
+    count, unit = parse_interval(interval)
+    current = now or datetime.now()
+    if unit == "month":
+        index = current.year * 12 + (current.month - 1) - count
+        year, month = divmod(index, 12)
+        month += 1
+        day = min(current.day, calendar.monthrange(year, month)[1])
+        return current.replace(year=year, month=month, day=day)
+    return current - timedelta(days=count)
 
 
 def partition_plan(
