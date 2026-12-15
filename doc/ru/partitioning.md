@@ -103,9 +103,10 @@ rows/file counts.
 операция. Обновление неключевых колонок и поддерживаемые `DELETE` разрешены.
 
 Hive-таблицы и partition overwrite пока не реализованы. `mode=overwrite`
-отклоняется. Background compaction пока пропускает партиционированные таблицы;
-UPDATE/DELETE удаляют устаревшие файлы best-effort после переключения manifest,
-но отдельного per-partition compaction/GC пока нет.
+отклоняется. Background и manual compaction независимо объединяют мелкие файлы
+внутри каждой активной партиции через per-partition manifest CAS; устаревшие
+файлы удаляются после настроенного grace-периода. UPDATE/DELETE также удаляют
+устаревшие файлы best-effort после переключения manifest.
 
 ## Расположение
 

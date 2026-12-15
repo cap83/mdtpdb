@@ -13,6 +13,10 @@ Read-side atomicity is provided by the `TableMetadata.files` manifest:
 3. old files are deleted only afterwards and with a `grace_seconds` delay
    (a query started on the old snapshot still has time to finish).
 
+Partitioned tables compact each active partition independently. The
+partition manifest is swapped with a CAS-style check, so concurrent DML or
+ingest files are preserved; old files are removed after the grace period.
+
 External tables without a manifest (registered from a ready dataset) are not
 compacted: the whole folder is read for them, and swapping a file set would
 not be atomic.
@@ -251,7 +255,7 @@ class CompactionWorker(threading.Thread):
                             if self._dml_deferred():
                                 deferred = True
                                 break
-                            if not table.files:
+                            if not table.files and not table.partition_strategy:
                                 continue
                             scanned += 1
                             with self._stats_lock:
@@ -389,7 +393,7 @@ class CompactionWorker(threading.Thread):
                     if self._stop.is_set() or self._timed_out(deadline):
                         stopped_early = True
                         break
-                    if not table_obj.files:
+                    if not table_obj.files and not table_obj.partition_strategy:
                         continue
 
                     scanned += 1
@@ -479,6 +483,298 @@ class CompactionWorker(threading.Thread):
 
     # --- details ----------------------------------------------------------
 
+    def _compact_partitioned_table(
+        self,
+        database,
+        schema,
+        table,
+        connection,
+        force: bool = False,
+        deadline: float | None = None,
+        respect_dml: bool = False,
+    ) -> dict:
+        """Compact every active partition of a partitioned table."""
+        outcome = {
+            "database": database.name,
+            "schema": schema.name,
+            "table": table.name,
+            "compacted": False,
+            "files": 0,
+            "merged_from": 0,
+            "merged_to": 0,
+            "bytes_before": 0,
+            "bytes_after": 0,
+            "timeout": False,
+            "deferred": False,
+            "partitions": [],
+        }
+        if is_s3_uri(table.location):
+            return outcome
+
+        base = Path(
+            table.location
+            or f"{database.location}/{schema.name}/{table.name}"
+        )
+        if not base.is_dir():
+            return outcome
+
+        for partition in list(table.partitions):
+            if getattr(partition, "state", "active") != "active":
+                continue
+            if self._stop.is_set() or self._timed_out(deadline):
+                outcome["timeout"] = True
+                break
+            if respect_dml and self._dml_deferred():
+                outcome["deferred"] = True
+                break
+            if not partition.files:
+                continue
+            partition_outcome = self._compact_partition(
+                database,
+                schema,
+                table,
+                partition,
+                connection,
+                force=force,
+                deadline=deadline,
+                respect_dml=respect_dml,
+            )
+            outcome["partitions"].append(partition_outcome)
+            outcome["files"] += partition_outcome.get("files", 0)
+            if partition_outcome.get("compacted"):
+                outcome["compacted"] = True
+                outcome["merged_from"] += partition_outcome.get("merged_from", 0)
+                outcome["merged_to"] += partition_outcome.get("merged_to", 0)
+                outcome["bytes_before"] += partition_outcome.get("bytes_before", 0)
+                outcome["bytes_after"] += partition_outcome.get("bytes_after", 0)
+            if partition_outcome.get("timeout"):
+                outcome["timeout"] = True
+            if partition_outcome.get("deferred"):
+                outcome["deferred"] = True
+            if outcome["timeout"] or outcome["deferred"]:
+                break
+
+        if outcome["compacted"]:
+            with self._stats_lock:
+                self.stats["files_removed"] += outcome["merged_from"]
+                self.stats["files_added"] += outcome["merged_to"]
+                self.stats["tables_compacted"] += 1
+                self._table_results[
+                    (database.name, schema.name, table.name)
+                ] = {
+                    **outcome,
+                    "last_attempt_at": time.time(),
+                    "last_status": "ok",
+                }
+            log.info(
+                "compaction: %s.%s.%s partitioned table merged %d file(s) "
+                "into %d across %d partition(s)",
+                database.name,
+                schema.name,
+                table.name,
+                outcome["merged_from"],
+                outcome["merged_to"],
+                sum(
+                    1
+                    for item in outcome["partitions"]
+                    if item.get("compacted")
+                ),
+            )
+        return outcome
+
+    def _compact_partition(
+        self,
+        database,
+        schema,
+        table,
+        partition,
+        connection,
+        force: bool = False,
+        deadline: float | None = None,
+        respect_dml: bool = False,
+    ) -> dict:
+        outcome = {
+            "database": database.name,
+            "schema": schema.name,
+            "table": table.name,
+            "partition": partition.name,
+            "compacted": False,
+            "files": len(partition.files),
+            "merged_from": 0,
+            "merged_to": 0,
+            "bytes_before": 0,
+            "bytes_after": 0,
+            "timeout": False,
+            "deferred": False,
+        }
+        base = Path(
+            table.location
+            or f"{database.location}/{schema.name}/{table.name}"
+        )
+        folder = base / (
+            partition.directory or f"partitions/{partition.name}"
+        )
+        if not folder.is_dir():
+            return outcome
+
+        files = [
+            name for name in partition.files if (folder / name).is_file()
+        ]
+        outcome["files"] = len(files)
+        if not files:
+            return outcome
+
+        sizes = {name: (folder / name).stat().st_size for name in files}
+        self._gc(folder, set(partition.files))
+
+        if force:
+            candidates = [
+                name
+                for name in files
+                if sizes[name] < self.config.target_file_size_bytes
+            ]
+            minimum = 2
+        else:
+            candidates = [
+                name
+                for name in files
+                if sizes[name] < self.config.min_file_size_bytes
+            ]
+            minimum = self.config.min_files
+
+        if len(candidates) < minimum:
+            return outcome
+
+        batches = self._batches(candidates, sizes)
+        merged_from: list[str] = []
+        merged_to: list[str] = []
+        for batch in batches:
+            if len(batch) < 2:
+                continue
+            if respect_dml and self._dml_deferred():
+                outcome["deferred"] = True
+                break
+            if self._stop.is_set() or self._timed_out(deadline):
+                outcome["timeout"] = True
+                break
+
+            out_name = f"merged-{uuid4().hex[:12]}.parquet"
+            out_path = folder / out_name
+            interrupted = threading.Event()
+            timer = None
+
+            def interrupt_merge() -> None:
+                interrupted.set()
+                try:
+                    connection.interrupt()
+                except Exception:
+                    pass
+
+            if self.config.max_batch_seconds > 0:
+                timer = threading.Timer(
+                    self.config.max_batch_seconds, interrupt_merge
+                )
+                timer.daemon = True
+                timer.start()
+            try:
+                connection.execute(
+                    "COPY (SELECT * FROM read_parquet([{}])) "
+                    "TO {} (FORMAT parquet)".format(
+                        ", ".join(
+                            _quote(str(folder / name)) for name in batch
+                        ),
+                        _quote(str(out_path)),
+                    )
+                )
+            except Exception as exc:
+                out_path.unlink(missing_ok=True)
+                if interrupted.is_set():
+                    outcome["timeout"] = True
+                    log.info(
+                        "compaction: partition merge timed out for %s.%s.%s/%s",
+                        database.name,
+                        schema.name,
+                        table.name,
+                        partition.name,
+                    )
+                    break
+                log.warning(
+                    "compaction: partition merge failed for %s: %s",
+                    folder,
+                    exc,
+                )
+                with self._stats_lock:
+                    current_run = self._current.get("run_id", "current")
+                self._record_error(
+                    current_run,
+                    database.name,
+                    schema.name,
+                    table.name,
+                    "merge",
+                    exc,
+                )
+                continue
+            finally:
+                if timer is not None:
+                    timer.cancel()
+
+            merged_from.extend(batch)
+            merged_to.append(out_name)
+            if self._timed_out(deadline):
+                outcome["timeout"] = True
+                break
+
+        if respect_dml and self._dml_deferred():
+            outcome["deferred"] = True
+
+        if not merged_to:
+            return outcome
+
+        applied = self.catalog.apply_partition_compaction(
+            database.name,
+            schema.name,
+            table.name,
+            partition.name,
+            merged_from,
+            merged_to,
+        )
+        if not applied:
+            for name in merged_to:
+                (folder / name).unlink(missing_ok=True)
+            log.info(
+                "compaction: %s.%s.%s/%s changed during merge, skipped",
+                database.name,
+                schema.name,
+                table.name,
+                partition.name,
+            )
+            return outcome
+
+        referenced = set(merged_to) | {
+            name for name in partition.files if name not in set(merged_from)
+        }
+        removed = self._gc(folder, referenced)
+        outcome.update(
+            compacted=True,
+            merged_from=len(merged_from),
+            merged_to=len(merged_to),
+            bytes_before=sum(sizes[name] for name in merged_from),
+            bytes_after=sum(
+                (folder / name).stat().st_size for name in merged_to
+            ),
+        )
+        log.info(
+            "compaction: %s.%s.%s/%s merged %d file(s) into %d, removed %d old",
+            database.name,
+            schema.name,
+            table.name,
+            partition.name,
+            len(merged_from),
+            len(merged_to),
+            removed,
+        )
+        return outcome
+
     def _compact_table(
         self,
         database,
@@ -489,6 +785,16 @@ class CompactionWorker(threading.Thread):
         deadline: float | None = None,
         respect_dml: bool = False,
     ) -> dict:
+        if table.partition_strategy:
+            return self._compact_partitioned_table(
+                database,
+                schema,
+                table,
+                connection,
+                force=force,
+                deadline=deadline,
+                respect_dml=respect_dml,
+            )
         outcome = {
             "database": database.name,
             "schema": schema.name,

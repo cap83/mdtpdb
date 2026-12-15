@@ -109,9 +109,10 @@ separate operation. Updates of non-key columns and all supported `DELETE`
 predicates are allowed.
 
 External Hive partitioning and partition overwrite are not implemented yet.
-`mode=overwrite` ingest is rejected. Background compaction currently skips
-partitioned tables; UPDATE/DELETE remove obsolete files best-effort after the
-manifest swap, but there is no per-partition compaction/GC pass yet.
+`mode=overwrite` ingest is rejected. Background and manual compaction merge
+small files independently inside each active partition through a per-partition
+manifest CAS; old files are removed after the configured grace period.
+UPDATE/DELETE also remove obsolete files best-effort after the manifest swap.
 
 ## Storage layout
 

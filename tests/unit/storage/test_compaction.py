@@ -1,10 +1,11 @@
+from datetime import date
 from pathlib import Path
 
 import duckdb
 import pyarrow as pa
 import pytest
 
-from mdtpdb.catalog.commands import CreateDatabase
+from mdtpdb.catalog.commands import CreateDatabase, parse_command
 from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA, Metadata
 from mdtpdb.catalog.service import CatalogService
@@ -254,3 +255,111 @@ def test_background_compaction_defers_while_dml_pending(catalog, workdir):
     assert status["deferred_runs"] == 1
     assert status["last_defer_reason"] == "permanent DML queue is not empty"
     assert table.files == before
+
+def load_partitioned_blocks(service, workdir, blocks: int = 3):
+    service.execute(
+        CreateDatabase(name="db1", location=str(workdir / "db1"))
+    )
+    service.execute(
+        parse_command(
+            "CREATE TABLE events (event_date DATE, id BIGINT) "
+            "PARTITION BY RANGE (event_date)"
+        ),
+        database_hint="db1",
+    )
+    for name, lower, upper in (
+        ("p2026_01", "2026-01-01", "2026-02-01"),
+        ("p2026_02", "2026-02-01", "2026-03-01"),
+    ):
+        service.execute(
+            parse_command(
+                f"ALTER TABLE events ADD PARTITION {name} "
+                f"FOR VALUES FROM ('{lower}') TO ('{upper}')"
+            ),
+            database_hint="db1",
+        )
+
+    for block in range(blocks):
+        for month, partition in ((1, "p2026_01"), (2, "p2026_02")):
+            service.ingest(
+                ["events"],
+                pa.table(
+                    {
+                        "event_date": pa.array(
+                            [date(2026, month, 10)] * 2, type=pa.date32()
+                        ),
+                        "id": [
+                            block * 2,
+                            block * 2 + 1,
+                        ],
+                    }
+                ),
+                database_hint="db1",
+                mode="append",
+                operation_id=f"{partition}-{block}",
+            )
+
+
+def test_compaction_merges_each_partition(catalog, workdir):
+    service, _ = catalog
+    load_partitioned_blocks(service, workdir, blocks=3)
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    assert len(table.files) == 0
+    assert len(table.partitions) == 2
+    assert all(len(part.files) == 3 for part in table.partitions)
+    folders = {
+        part.name: Path(table.location)
+        / (part.directory or f"partitions/{part.name}")
+        for part in table.partitions
+    }
+    assert all(count_rows(folder) == 6 for folder in folders.values())
+
+    worker = CompactionWorker(
+        service, Metadata.get, small_config(min_files=2)
+    )
+    stats = worker.run_once()
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    assert stats["tables_compacted"] == 1
+    assert stats["files_removed"] == 6
+    assert stats["files_added"] == 2
+    for partition in table.partitions:
+        assert len(partition.files) == 1
+        assert partition.files[0].startswith("merged-")
+        assert partition.rows == 6
+        folder = folders[partition.name]
+        assert count_rows(folder) == 6
+        assert partition.file_bytes == (folder / partition.files[0]).stat().st_size
+        assert list(folder.glob("*.parquet")) == [
+            folder / partition.files[0]
+        ]
+
+
+def test_manual_compact_partitioned_table(catalog, workdir):
+    service, _ = catalog
+    load_partitioned_blocks(service, workdir, blocks=2)
+
+    worker = CompactionWorker(service, Metadata.get, small_config())
+    result = worker.compact(table="events")
+
+    assert result["compacted"] == 1
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    assert all(len(part.files) == 1 for part in table.partitions)
+    assert all(part.files[0].startswith("merged-") for part in table.partitions)
+
+
+def test_apply_partition_compaction_rejects_missing_source(catalog, workdir):
+    service, _ = catalog
+    load_partitioned_blocks(service, workdir, blocks=2)
+
+    applied = service.apply_partition_compaction(
+        "db1",
+        DEFAULT_SCHEMA,
+        "events",
+        "p2026_01",
+        ["missing.parquet"],
+        ["merged-x.parquet"],
+    )
+
+    assert applied is False

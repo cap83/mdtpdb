@@ -3076,6 +3076,60 @@ class CatalogService:
             self._persist()
             return True
 
+    def apply_partition_compaction(
+        self,
+        database: str,
+        schema: str,
+        table: str,
+        partition_name: str,
+        merged_from: list[str],
+        merged_to: list[str],
+    ) -> bool:
+        """Atomically replace files of one partition after compaction.
+
+        The operation is a manifest CAS: it fails when any source file has
+        already been replaced by DML, another compaction or a partition drop.
+        New files from concurrent writers are preserved.
+        """
+        with self._lock:
+            metadata = Metadata.get()
+            db = _lookup(metadata.databases, database)
+            schema_obj = _lookup(db.schemas, schema) if db else None
+            table_obj = _lookup(schema_obj.tables, table) if schema_obj else None
+            if table_obj is None or not table_obj.partition_strategy:
+                return False
+            partition = next(
+                (
+                    item
+                    for item in table_obj.partitions
+                    if item.name == partition_name
+                ),
+                None,
+            )
+            if partition is None:
+                return False
+            current = list(partition.files)
+            replaced = set(merged_from)
+            if not replaced.issubset(current):
+                return False
+            partition.files = [
+                name for name in current if name not in replaced
+            ] + list(merged_to)
+            try:
+                folder = self._partition_folder(
+                    db, schema_obj, table_obj, partition
+                )
+                partition.file_bytes = sum(
+                    (folder / name).stat().st_size
+                    for name in partition.files
+                )
+            except OSError:
+                pass
+            self._touch(partition)
+            self._touch(table_obj)
+            self._persist()
+            return True
+
     def _table_scope(self, parts: list[str], database_hint: str | None):
         """[db.][schema.]table -> (database, schema, table_name)."""
         md = Metadata.get()
