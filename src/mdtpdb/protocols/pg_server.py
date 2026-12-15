@@ -22,6 +22,7 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Callable, Optional
 
+import duckdb
 import pyarrow as pa
 import riffq
 import sqlglot
@@ -944,6 +945,10 @@ class MdtpPostgresConnection(riffq.BaseConnection):
             self.send_reader(_empty_reader(), callback)
             return
 
+        if _pg_database_only_query(sql):
+            self._handle_pg_database(sql, callback)
+            return
+
         settings = settings_query(sql)
         if settings is not None:
             if kwargs.get("do_describe"):
@@ -1786,6 +1791,21 @@ class MdtpPostgresConnection(riffq.BaseConnection):
 
         self.send_reader(self._arrow_reader(table), callback)
 
+    def _handle_pg_database(self, sql: str, callback) -> None:
+        metadata = self.server.snapshot()
+        table = _pg_database_table(metadata)
+        connection = duckdb.connect(":memory:")
+        try:
+            connection.register("pg_database", table)
+            # DuckDB does not allow user objects in its internal pg_catalog
+            # schema; the only relation in this diagnostic query is the
+            # catalog table, so dropping the qualifier is equivalent.
+            query = re.sub(r"\bpg_catalog\.", "", sql, flags=re.IGNORECASE)
+            result = connection.execute(query).to_arrow_table()
+        finally:
+            connection.close()
+        self.send_reader(self._arrow_reader(result), callback)
+
     def _handle_raw_query(self, sql: str, callback) -> None:
         """Execute SQL in the session, bypassing the DataFusion parser."""
         if not sql.strip():
@@ -2388,6 +2408,75 @@ def _view_column_rows(
                     break
         result.append((name, data_type, nullable))
     return result
+
+
+_PG_DATABASE_SCHEMA = pa.schema(
+    [
+        ("oid", pa.int64()),
+        ("datname", pa.string()),
+        ("datdba", pa.int64()),
+        ("encoding", pa.int64()),
+        ("datcollate", pa.string()),
+        ("datctype", pa.string()),
+        ("datistemplate", pa.bool_()),
+        ("datallowconn", pa.bool_()),
+        ("datconnlimit", pa.int64()),
+        ("datlastsysoid", pa.int64()),
+        ("datfrozenxid", pa.int64()),
+        ("datminmxid", pa.int64()),
+        ("dattablespace", pa.int64()),
+        ("datacl", pa.string()),
+    ]
+)
+
+
+def _pg_database_only_query(sql: str) -> bool:
+    """True for a SELECT whose only relation is pg_database.
+
+    This is the query DBeaver uses when "Show all databases" is enabled.
+    Serving it from the live snapshot avoids both unqualified pg_catalog
+    resolution and riffq's cached catalog context.
+    """
+    try:
+        expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
+    except Exception:
+        return False
+    if not isinstance(expression, exp.Select):
+        return False
+    tables = list(expression.find_all(exp.Table))
+    if len(tables) != 1:
+        return False
+    table = tables[0]
+    db = table.args.get("db")
+    schema = (db.name if db is not None else "").lower()
+    return (
+        table.name.lower() == "pg_database"
+        and schema in ("", "pg_catalog")
+    )
+
+
+def _pg_database_table(metadata) -> pa.Table:
+    rows = []
+    for database in (metadata.databases.values() if metadata else []):
+        rows.append(
+            {
+                "oid": int(database.oid),
+                "datname": database.name,
+                "datdba": int(database.owner_oid or 0),
+                "encoding": 6,
+                "datcollate": "C",
+                "datctype": "C",
+                "datistemplate": False,
+                "datallowconn": True,
+                "datconnlimit": -1,
+                "datlastsysoid": 0,
+                "datfrozenxid": 0,
+                "datminmxid": 0,
+                "dattablespace": 1663,
+                "datacl": None,
+            }
+        )
+    return pa.Table.from_pylist(rows, schema=_PG_DATABASE_SCHEMA)
 
 
 class _PgCatalogSource:

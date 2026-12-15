@@ -349,3 +349,20 @@ def test_type_compat_time_interval_and_ubigint(live_server):
     uint_cursor = query("18446744073709551615::UBIGINT")
     assert uint_cursor.description[0].type_code == 1700
     assert uint_cursor.fetchone()[0] == Decimal("18446744073709551615")
+
+def test_pg_database_listing_reflects_new_database(live_server):
+    admin = live_server.connect_admin()
+    db = _new_database(live_server, admin)
+    admin.close()
+
+    with live_server.connect(database="main") as conn:
+        rows = conn.execute(
+            "SELECT datname FROM pg_database "
+            "WHERE datallowconn ORDER BY 1"
+        ).fetchall()
+        assert (db,) in rows
+        qualified = conn.execute(
+            "SELECT datname FROM pg_catalog.pg_database ORDER BY 1"
+        ).fetchall()
+        assert (db,) in qualified
+
