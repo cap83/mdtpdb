@@ -429,14 +429,31 @@ streaming/COPY ingestion, the global write coordinator and full backup/restore.
 - Full PostgreSQL OLTP, MVCC or PL/pgSQL.
 - Multi-node distributed transactions or shared-nothing clustering.
 
-## After 1.0 — ansodp (codename)
+## After 1.0 — two product forks
 
-After the 1.0 contract is frozen, the next product direction is to make MDTPDB
-a **cluster node** in a new project with the codename **ansodp**. Work after
-1.0 will focus on node identity and membership, routing, session placement,
-distributed catalog/metadata synchronization, replication and failure
-handling, and sharing the cluster data plane with other nodes. `ansodp` is the
-codename of that follow-on project, not a public rename of MDTPDB; naming is
+After the 1.0 contract is frozen, two long-term product directions are open.
+They are not mutually exclusive and are not commitments yet.
+
+### 1. Time-series / metrics competitor
+
+Develop MDTPDB as a high-volume time-series and metrics store: time-based RANGE
+partitioning, retention and rollup/downsampling policies, label-aware
+filtering/indexes, high-throughput streaming ingestion, SQL analytics and,
+where required, Prometheus remote-write/OTLP/PromQL compatibility. A separate
+metrics requirements and planning set exists outside this roadmap; promote
+specific items only after benchmarks and a concrete product decision.
+
+### 2. Agent-native data platform (ansodp)
+
+Develop MDTPDB as a cluster node in an agent-native, self-optimizing data
+platform codenamed **ansodp**. Flight becomes the primary API surface for AI
+agents and planners: catalog/table/partition discovery, schema and statistics,
+queries and materialization, streaming ingest, data management, compaction and
+health, plus cluster placement. The API should expose stable typed actions,
+permissions/audit and safe idempotent operations. Work also includes node
+identity and membership, routing, session placement, distributed catalog/
+metadata synchronization, replication and failure handling. `ansodp` is the
+codename of the follow-on project, not a public rename of MDTPDB; naming is
 still a separate decision.
 
 ## Ideas / cloud of thoughts (not committed)

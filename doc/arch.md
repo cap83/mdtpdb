@@ -1142,8 +1142,9 @@ grants on views, restriction of allowed paths.
 - Flight as a protocol between nodes (exchange of catalog snapshots and data);
 - several execution nodes, session routing;
 - replication/cache of the catalog;
-- after the 1.0 contract, develop MDTPDB as a cluster node in the new project
-  codenamed **ansodp**.
+- after the 1.0 contract, two possible forks are open: a time-series/metrics
+  specialization, or an agent-native platform codenamed **ansodp** in which
+  MDTPDB is a cluster node and Flight is the primary agent API.
 
 ---
 
