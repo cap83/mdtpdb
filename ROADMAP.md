@@ -60,11 +60,11 @@ boundary.
 
 | Item | Moved to | Reason |
 |---|---|---|
-| Shared write coordinator for DML, CTAS, Flight ingest and compaction | 0.4 | DML queue is still independent from compaction |
-| Table lease / GC safety during long DML | 0.4 | Compaction can still race a rewrite |
-| Automatic retry on manifest CAS failure | 0.4 | A concurrent manifest change can fail a DML job |
-| Exactly-once applied ledger and orphan/staging cleanup | 0.4 | WAL replay is at-least-once in a narrow window |
-| Full data backup/restore drill | 0.4 | Metadata-only backup is not enough |
+| Shared write coordinator for DML, CTAS, Flight ingest and compaction | 0.5 | DML queue is still independent from compaction |
+| Table lease / GC safety during long DML | 0.5 | Compaction can still race a rewrite |
+| Automatic retry on manifest CAS failure | 0.5 | A concurrent manifest change can fail a DML job |
+| Exactly-once applied ledger and orphan/staging cleanup | 0.5 | WAL replay is at-least-once in a narrow window |
+| Full data backup/restore drill | 0.5 | Metadata-only backup is not enough |
 | Public-name decision and broad rename | 0.6 | Name remains TBD; avoid a half-rename |
 | Automated upgrade test | 0.6 | Release engineering is still incomplete |
 | DML throughput/latency program | 0.5 | See the dedicated 0.5 DML performance section |
@@ -92,10 +92,9 @@ primitives.
 
 ### Carried forward from 0.3.1
 
-The 0.4/0.5/0.6 items from the 0.3 release record remain unchanged: shared
-write coordinator and leases, CAS retry/exactly-once cleanup, full backup,
-public name, and release engineering are still future work. DML performance
-stays committed to 0.5.
+The later items from the 0.3 release record remain future work: shared write
+coordinator and leases, CAS retry/exactly-once cleanup, full backup, public
+name, and release engineering. DML performance stays committed to 0.5.
 
 ## Release 0.3.2 — shipped (2026-12-14)
 
@@ -122,8 +121,8 @@ resource-safe client streaming.
 
 **0.4.0 remains reserved for the remaining partitioning and data-layout
 work** (Phase 0.4 below). 0.3.3/0.3.4 shipped the partitioning MVP and
-UPDATE/DELETE; the shared write coordinator/leases carried over from 0.3 and
-the remaining layout work still belong to 0.4.0.
+UPDATE/DELETE; the shared write coordinator/leases moved to reliability work
+in 0.5, while the critical partition lifecycle/compaction/safety work is 0.4.
 
 ## Release 0.3.3 — shipped (2026-12-15)
 
@@ -145,9 +144,10 @@ in-place conversion path for existing managed tables.
 ### Carried forward from 0.3.3
 
 0.3.3 is the partitioning **MVP**. UPDATE/DELETE on partitioned tables shipped
-in 0.3.4. 0.4.0 still owns the remaining partitioning and data-layout phase:
-per-partition compaction, partition overwrite, external Hive partitions,
-dynamic join pruning, shared write coordinator/leases and backup/restore.
+in 0.3.4. Phase 0.4 covers the critical remainder: partition lifecycle
+automation, per-partition compaction/cleanup, minimal partition write safety
+and pruning visibility. Other partition ideas and the full reliability work
+are tracked separately below.
 
 ## Release 0.3.4 — shipped (2026-12-15)
 
@@ -169,9 +169,10 @@ Windows installers.
 
 ### Carried forward from 0.3.4
 
-Per-partition compaction, partition overwrite, external Hive partitions,
-dynamic join pruning, shared write coordinator/leases and full backup/restore
-remain in 0.4.0.
+Per-partition compaction, partition lifecycle automation and minimal partition
+write safety are the critical 0.4 scope. Partition overwrite, external Hive,
+dynamic join pruning and other partition ideas are deferred to Ideas; full
+coordinator/leases and backup/restore move to 0.5.
 
 ## Baseline after 0.3.0
 
@@ -293,170 +294,88 @@ release engineering; see the 0.3 release record above.
 - The public-name decision is recorded, or explicitly deferred with an owner.
 - CI is green on Linux and Windows.
 
-## Phase 0.4 — Partitioning and data layout
+## Phase 0.4 — Partitioning completion (critical scope)
 
-**Target:** 6–10 weeks after 0.3.4
-**Theme:** make large analytical tables predictable to store and scan.
+**Target:** next milestone after 0.3.4.
 
-**Already delivered in 0.3.3/0.3.4:** catalog-managed RANGE/LIST partitioning
-with one key, explicit partitions, static pruning, INSERT/Flight append routing
-and permanent UPDATE/DELETE. Phase 0.4 builds on that baseline.
+**Theme:** make existing RANGE/LIST partitioning safe and operable.
 
-### Partitioning vision
+**Already delivered:** catalog-managed RANGE/LIST with one key, explicit
+partitions, static pruning, INSERT/Flight routing and permanent UPDATE/DELETE.
 
-The project should use **explicit, catalog-aware partitioning**, not rely only on
-directory conventions.
+### Critical scope
 
-- **Partition specification**
-  - `PARTITION BY RANGE`, `LIST` and `HASH` (at least range + list in the first
-    iteration).
-  - `PARTITION BY` on one or more columns; date/timestamp and low-cardinality
-    dimensions are the primary targets.
-  - Partition metadata is stored in the catalog: column, transform, bounds/list,
-    manifest location and statistics.
-- **Storage layout**
-  - Internal layout: one directory per partition, one or more parquet files,
-    manifest per partition.
-  - External Hive-style layouts remain supported; a table can be registered
-    over an existing partitioned dataset.
-  - Partition values are visible in `mdp.table_partitions` and used by the
-    rewriter.
-- **Pruning**
-  - Static pruning from query predicates and partition bounds.
-  - Dynamic pruning for joins where the partition key is constrained.
-  - `EXPLAIN` and query profiling must show which partitions were selected and
-    how many files were skipped.
-  - Only selected partition paths are passed to `read_parquet`.
-- **Write path**
-  - Route incoming rows to the target partition (delivered for INSERT/Flight
-    and UPDATE/DELETE in 0.3.4).
-  - Atomic manifest promotion for new files and compaction results.
-  - Per-partition compaction; avoid tiny files and unbounded partition count.
-  - Backfill and repartition operations with online/offline modes.
-- **Lifecycle**
-  - `ALTER TABLE ... ADD/DROP/DETACH PARTITION` semantics at the catalog level.
-  - Retention policies by age or partition value.
-  - Safe `DROP PARTITION` without touching unrelated manifests.
-- **Limits and guardrails**
-  - Document recommended partition counts (target: 10³–10⁴ active partitions).
-  - Warn on high-cardinality keys and too-small target files.
-  - Partitioning does not replace compaction or clustering.
-
-### Also in 0.4
-
-- Shared write coordinator and table leases across DML, CTAS, Flight ingest and
-  compaction; no GC of files used by an in-flight rewrite.
-- Automatic retry on manifest CAS conflicts and an applied-operation ledger for
-  exactly-once replay; staging/orphan cleanup after crashes.
-- `COPY` append / higher-throughput ingestion path (needed to feed partitions).
-- Atomic manifest/promotion and crash recovery.
-- Full backup/restore of catalog + parquet + manifests; restore drill.
-- Compaction after writes/deletes; orphan-file cleanup.
-- Performance baseline for ingestion, partitioned scans and concurrent sessions.
+- **Partition lifecycle automation**
+  - auto-create future RANGE partitions from a declared interval policy
+    (day/month/year; explicit partitions remain supported);
+  - retention by age or partition bounds and safe partition drop;
+  - guardrails/warnings for active partition/file counts and too-small files.
+- **Per-partition compaction and cleanup**
+  - merge small files inside a partition to a target size;
+  - remove files made obsolete by UPDATE/DELETE/compaction; no full-table scan;
+  - orphan/staging cleanup after crashes.
+- **Partition write safety**
+  - minimal table/partition coordination (lease or equivalent) between DML,
+    Flight ingest, compaction and partition DDL;
+  - CAS retries and crash-safe manifest promotion; never GC files used by an
+    in-flight rewrite.
+- **Partition visibility**
+  - EXPLAIN/diagnostics show selected partitions/files; static pruning remains
+    covered by regression tests.
 
 ### Exit criteria
 
-- Range/list partitioning and UPDATE/DELETE work end-to-end through SQL and
-  Flight ingestion.
-- Query plans demonstrably read only matching partitions.
-- A full backup restored on a clean host produces the same query results.
-- No unbounded orphan files after repeated write/compaction/partition-drop
-  cycles.
+- New time ranges are created automatically and old partitions can be retired
+  by policy.
+- Repeated write/update/delete/compaction stabilizes file counts and leaves no
+  unbounded orphan files.
+- Concurrent DML/Flight ingest/compaction and crash-recovery tests pass.
+- RANGE/LIST, UPDATE/DELETE and static pruning remain tested.
 
-## Phase 0.5 — Connectors, profiling and query log
+**Deferred to Ideas / Phase 0.5:** HASH or composite partitions, external Hive
+partitions, partition overwrite, dynamic join pruning, backfill/repartition,
+streaming/COPY ingestion, the global write coordinator and full backup/restore.
 
-**Target:** 8–12 weeks after 0.4  
-**Theme:** make loading data easy and make the database observable.
+## Phase 0.5 — Reliability, performance and storage
 
-### DML performance (committed)
+**Target:** after 0.4.
 
-0.3 proved the correctness path, not the performance path. In 0.5 we will make
-DML a first-class write path:
+**Theme:** make the system trustworthy under failure/load and efficient to store.
 
-- **group commit WAL** so one `fsync` acknowledges a group of enqueued jobs;
-- remove WAL compaction from the per-job hot path;
-- measure and tune the INSERT coalescing window and batch limits for both
-  sequential and parallel producers;
-- client-side/pipelined submit examples so a single producer can form batches;
-- a repeatable DML benchmark: sequential and 2/8/32 producer runs, ack
-  p50/p95, rows/s, queue saturation, WAL sync count and crash-replay checks;
-- publish before/after numbers on documented reference hardware. We will not
-  promise absolute latency or throughput before that baseline exists, but DML
-  performance is explicitly a 0.5 deliverable, not an open-ended aspiration.
+### Reliability
 
-Acceptance for this item:
+- Full backup/restore of catalog + parquet + manifests, with a clean-host
+  restore drill and documented RPO/RTO.
+- Shared write coordinator and table leases across DML, CTAS, Flight ingest,
+  compaction and partition DDL; no GC of files used by an in-flight rewrite.
+- CAS retry, applied-operation ledger/exactly-once replay, staging/orphan
+  cleanup and crash recovery.
+- Concurrency/fault-injection tests and recovery diagnostics.
 
-- parallel producers no longer pay one fsync per job;
-- sequential and parallel benchmark results are checked into docs;
-- no regression in WAL durability or replay correctness;
-- queue backpressure is bounded and observable.
+### Performance
 
-### Data-loading tools and connectors
+- DML performance: group-commit WAL, INSERT coalescing tuning, sequential and
+  parallel producer benchmarks (ack p50/p95, rows/s, WAL syncs, crash replay).
+- Ingestion performance: streaming/micro-batch `do_put`, `COPY` append,
+  backpressure and bounded memory.
+- Query performance: partition pruning/EXPLAIN, partitioned scan/aggregation
+  benchmarks, query timeouts and session limits.
 
-First-class paths, in priority order:
+### Storage
 
-1. **Python**
-   - `mdtpdb` Python client with `pandas.DataFrame`, Polars `DataFrame` and
-     `pyarrow.Table` ingestion over Arrow Flight.
-   - Examples for pandas, Polars, PyArrow and plain Python iterators.
-2. **CLI**
-   - `mdtpdb load` / `mdtpdb query` / `mdtpdb status` for local and CI use.
-3. **Airbyte**
-   - Destination connector that batches records into Arrow and uses `do_put`.
-4. **Kafka Connect**
-   - Sink connector with schema handling, batching and at-least-once delivery.
-5. **dbt**
-   - Adapter or documented dbt-postgres profile; materializations limited to
-     views/tables until write semantics are stable.
-6. **JDBC/ODBC and BI**
-   - JDBC metadata polish; ODBC decision after JDBC is stable.
-7. **Arrow Flight ecosystem**
-   - Documented `do_put` schema, batching, compression and error contract for
-     custom producers.
-
-Acceptance:
-
-- end-to-end examples for pandas/Polars/PyArrow, Airbyte and Kafka;
-- connector retries and partial-batch failure tests;
-- no silent type coercion at ingestion; rejected rows are reported.
-
-### Profiling and query log
-
-Add a query log and lightweight profiling that are useful before they are
-expensive.
-
-- **Query log** (`mdp.query_log`; SQL naming is fixed by the `mdp_*` namespace):
-  - query id, session id, user, database, schema, application/client;
-  - start/end time, duration, status, SQLSTATE, error class;
-  - rows returned, bytes read, bytes written, peak memory;
-  - submitted SQL with **literal redaction**; optional full SQL behind a
-    superuser setting;
-  - plan summary and selected partitions/files;
-  - retention, max rows/bytes, sampling and slow-query threshold.
-- **Profiling**
-  - phase breakdown: parse, rewrite, metadata lookup, execute, fetch;
-  - DuckDB `EXPLAIN ANALYZE` / profiling capture on demand;
-  - table and column statistics for UI and optimizer hints;
-  - top queries by time, bytes, errors and concurrency;
-  - optional OpenTelemetry spans alongside the SQL log.
-- **Safety**
-  - query log is access-controlled; no passwords or secrets;
-  - redaction tests for literals, connection strings and tokens;
-  - profiling overhead is bounded and can be disabled.
-
-### Also in 0.5
-
-- S3/object-store paths and retention for partitioned tables.
-- Compaction automation and orphan cleanup.
-- Basic audit trail for DDL/grants/backups.
+- Compaction tuning, target file sizes, clustering/sorting for better zone maps,
+  compression and layout.
+- S3/object-store paths and storage tiering when needed.
+- Orphan cleanup and storage accounting.
 
 ### Exit criteria
 
-- A user can load from pandas/Polars/PyArrow and at least one external tool.
-- Query log survives restart and does not block query execution.
-- Slow-query and top-query views work without scanning the full log.
-- Literal/secret redaction is tested.
-- Profiling can be enabled for one query/session without global overhead.
+- A full restore on a clean host returns identical results.
+- Concurrent writes/compaction/DDL do not lose updates or produce unbounded
+  orphan files.
+- DML, ingestion and partitioned-scan benchmarks are checked in for documented
+  reference hardware.
+- Storage/file-count targets and bounded ingestion memory are demonstrated.
 
 ## Phase 0.6 — Data-tool compatibility and operations
 
@@ -472,7 +391,6 @@ expensive.
   procedures, DDL generation.
 - BI tools: Metabase, Superset, Grafana SQL datasource, Tableau/Power BI
   connection guides.
-- Airbyte/Kafka connectors promoted from experimental to supported.
 
 ### Operations and security
 
@@ -482,6 +400,7 @@ expensive.
 - OIDC/LDAP authentication; TLS rotation; row-level-security decision.
 - Documented release signing policy and automated upgrade checks
   (self-signed Windows signing is already shipped).
+- Basic audit trail for DDL, grants and backups.
 
 ### Exit criteria
 
@@ -520,17 +439,50 @@ handling, and sharing the cluster data plane with other nodes. `ansodp` is the
 codename of that follow-on project, not a public rename of MDTPDB; naming is
 still a separate decision.
 
+## Ideas / cloud of thoughts (not committed)
+
+Candidate directions live outside the current release sequence. They are not
+promises; promote an item only when a concrete scenario requires it.
+
+### Partitioning
+- HASH partitioning and composite partition keys. HASH is useful for
+  high-cardinality sharding; LIST/RANGE cover most current scenarios.
+- External Hive-style partitions.
+- Partition overwrite / atomic full-partition refresh.
+- Dynamic join pruning.
+- Backfill/repartition with online/offline modes.
+
+### Data loading and integrations
+- Python client for pandas/Polars/PyArrow and CLI loader
+  (`mdtpdb load/query/status`).
+- Airbyte and Kafka Connect destinations.
+- Documented Arrow Flight producer contract (schema, batching, compression,
+  errors) and connector ecosystem.
+
+### Observability
+- Query log (`mdp.query_log`) with redaction and retention.
+- Lightweight profiling, top/slow-query views and OpenTelemetry traces.
+
+### Unique index and UPSERT (post-0.4 candidate)
+- One classic unique index for point lookup, uniqueness enforcement and
+  UPSERT/ON CONFLICT.
+- Requires a design for sidecar index storage, cross-file/partition
+  uniqueness, atomic coupling to manifests, concurrent writers, UPDATE/DELETE/
+  Flight ingest behavior, crash recovery, compaction/GC and index backfill.
+- Goal: fast point lookup and idempotent upsert; schedule only after the
+  reliability/performance/storage work, subject to a dedicated design.
+
 ## Cross-cutting workstreams
 
 | Workstream | 0.3 | 0.4 | 0.5 | 0.6 | 1.0 |
 |---|---|---|---|---|---|
 | Types/SQL correctness | close matrix | partitioned scans | — | contract tests | contract |
 | BI/client compatibility | DBeaver/psql/JDBC | — | JDBC metadata | dbt/SQLAlchemy/BI | guarantee |
-| Partitioning | range/list + UPDATE/DELETE (0.3.4) | compaction/lifecycle | S3/compaction | lifecycle polish | contract |
-| Data loading | — | append path | pandas/Polars/Airbyte/Kafka | certification | guarantee |
-| DML performance | correctness path | coordinator/leases | **group commit + benchmarks** | tuning | SLO |
-| Profiling/logging | — | plan stats | query log + profiling | tracing/audit | SLO |
-| Durability | metadata smoke | full backup/restore | retention | rolling restart | runbooks |
+| Partitioning | range/list + UPDATE/DELETE (0.3.4) | compaction/lifecycle/safety | storage optimization | — | contract |
+| Data loading | — | partition append | streaming/COPY performance | Python/CLI/connectors (ideas) | guarantee |
+| DML performance | correctness path | minimal partition safety | **group commit + benchmarks** | tuning | SLO |
+| Profiling/logging | — | partition pruning diagnostics | benchmarks/EXPLAIN | query log/profiling (ideas) | SLO |
+| Durability | metadata smoke | compaction/lifecycle safety | full backup/restore | rolling restart | runbooks |
 | Security | scans/self-signed signing | partition isolation | audit | OIDC/LDAP/RLS | audit |
 | Naming | name decision (TBD) | — | — | — | stable brand |
 
@@ -540,11 +492,13 @@ still a separate decision.
 2. **Technical rename:** when do we rename `mdtpdb` package/image/env, if at
    all? Avoid a half-rename.
 3. **Partitioning:** RANGE/LIST one-key with static pruning and UPDATE/DELETE
-   shipped in 0.3.4; decide the next step: hash/composite keys, dynamic pruning
-   or lifecycle automation.
+   shipped in 0.3.4; focus 0.4 on lifecycle/compaction/safety. HASH, composite
+   keys, Hive and dynamic pruning remain ideas until a concrete scenario needs
+   them.
 4. **Target workload:** BI/analytics only, or moderate OLTP-style writes?
 5. **Persistent DML:** resolved in 0.3 as a copy-on-write per-file path;
-   shared coordinator and performance tuning remain 0.4/0.5 work.
+   shared coordinator and performance tuning belong to the 0.5 reliability
+   and performance work.
 6. **Transaction contract:** resolved as an explicitly documented no-op for
    DBeaver/JDBC compatibility; no isolation or rollback.
 7. **Distribution:** confirm single-node is the 1.0 boundary.
@@ -556,17 +510,14 @@ still a separate decision.
 
 ## Immediate next steps after 0.3.4
 
-1. Finalize the 0.4 scope: per-partition compaction, retention automation,
-   partition overwrite, external Hive partitions, dynamic join pruning and the
-   shared write coordinator/leases.
-2. Design and implement table leases, CAS retry/exactly-once cleanup and
-   orphan/staging cleanup for DML/CTAS/Flight/compaction.
-3. Add a full data backup/restore drill with a clean-host restore.
-4. Add partition lifecycle automation and guardrails for active partition/file
-   counts.
-5. Add live CI for Windows built artifacts and Linux integration.
-6. Run partition scan/ingestion benchmarks and capture the 0.4 baseline; keep
-   the DML benchmark program for 0.5.
+1. Finish the critical 0.4 scope: auto-create/retain partitions, per-partition
+   compaction/cleanup, minimal partition write safety and EXPLAIN visibility.
+2. Write design notes for 0.5 reliability: full backup/restore, shared write
+   coordinator/leases, CAS retry/exactly-once cleanup and crash recovery.
+3. Design the unique-index/UPSERT idea separately; decide scheduling only
+   after reliability/performance/storage work.
+4. Capture partition scan/ingestion benchmarks and the 0.4 baseline; keep the
+   DML benchmark program for 0.5.
 
 ## Success metrics
 

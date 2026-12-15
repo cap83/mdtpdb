@@ -58,11 +58,11 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
 
 | Пункт | Куда | Причина |
 |---|---|---|
-| Общий write coordinator для DML, CTAS, Flight ingest и compaction | 0.4 | Очередь DML пока не связана с compaction |
-| Table lease / GC safety во время длинного DML | 0.4 | Compaction всё ещё может гонять с rewrite |
-| Автоматический retry при manifest CAS conflict | 0.4 | Конкурентное изменение manifest может уронить job |
-| Exactly-once applied ledger и очистка orphan/staging | 0.4 | WAL replay at-least-once в узком окне |
-| Полный backup/restore данных и restore drill | 0.4 | Metadata-only backup недостаточен |
+| Общий write coordinator для DML, CTAS, Flight ingest и compaction | 0.5 | Очередь DML пока не связана с compaction |
+| Table lease / GC safety во время длинного DML | 0.5 | Compaction всё ещё может гонять с rewrite |
+| Автоматический retry при manifest CAS conflict | 0.5 | Конкурентное изменение manifest может уронить job |
+| Exactly-once applied ledger и очистка orphan/staging | 0.5 | WAL replay at-least-once в узком окне |
+| Полный backup/restore данных и restore drill | 0.5 | Metadata-only backup недостаточен |
 | Решение по публичному имени и массовый rename | 0.6 | Имя всё ещё TBD; избегаем half-rename |
 | Автоматический upgrade-тест | 0.6 | Release engineering неполный |
 | Программа производительности DML | 0.5 | См. отдельный раздел 0.5 |
@@ -90,10 +90,9 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
 
 ### Перенесено из 0.3.1
 
-Пункты 0.4/0.5/0.6 из записи 0.3 остаются в силе: общий write coordinator и
-leases, CAS retry/exactly-once cleanup, полный backup, публичное имя и
-release engineering — будущая работа. Производительность DML остаётся
-обязательством 0.5.
+Более поздние пункты из записи 0.3 остаются будущей работой: общий write
+coordinator и leases, CAS retry/exactly-once cleanup, полный backup, публичное
+имя и release engineering. Производительность DML остаётся обязательством 0.5.
 
 ## Релиз 0.3.2 — выпущен (2026-12-14)
 
@@ -120,8 +119,8 @@ release engineering — будущая работа. Производитель�
 
 **0.4.0 остаётся зарезервированным под оставшиеся работы по партиционированию
 и layout данных** (фаза 0.4 ниже). 0.3.3/0.3.4 выпустили MVP партиционирования
-и UPDATE/DELETE; общий write coordinator/leases из 0.3 и оставшиеся работы по
-layout по-прежнему относятся к 0.4.0.
+и UPDATE/DELETE; общий write coordinator/leases перешёл в работу по надёжности
+в 0.5, а критический lifecycle/compaction/safety-объём партиций — в 0.4.
 
 ## Релиз 0.3.3 — выпущен (2026-12-15)
 
@@ -144,9 +143,10 @@ layout по-прежнему относятся к 0.4.0.
 ### Перенесено из 0.3.3
 
 0.3.3 — это **MVP** секционирования. `UPDATE`/`DELETE` по партиционированным
-таблицам вышли в 0.3.4. Оставшаяся фаза 0.4.0 по-прежнему включает
-per-partition compaction, partition overwrite, внешние Hive-партиции, dynamic
-join pruning, общий write coordinator/leases и backup/restore.
+таблицам вышли в 0.3.4. Фаза 0.4 покрывает критический остаток: автоматизацию
+lifecycle партиций, per-partition compaction/очистку, минимальную безопасность
+записи в партиции и видимость pruning. Остальные идеи и полная работа по
+надёжности вынесены отдельно.
 
 ## Релиз 0.3.4 — выпущен (2026-12-15)
 
@@ -168,9 +168,10 @@ join pruning, общий write coordinator/leases и backup/restore.
 
 ### Перенесено из 0.3.4
 
-Per-partition compaction, partition overwrite, внешние Hive-партиции, dynamic
-join pruning, общий write coordinator/leases и полный backup/restore остаются
-в 0.4.0.
+Per-partition compaction, автоматизация lifecycle партиций и минимальная
+безопасность записи — критический объём 0.4. Partition overwrite, внешние Hive,
+dynamic join pruning и другие идеи вынесены в Ideas; общий
+coordinator/leases и backup/restore переходят в 0.5.
 
 ## База после 0.3.0
 
@@ -300,174 +301,92 @@ join pruning, общий write coordinator/leases и полный backup/restore
 - Решение о публичном имени записано или явно отложено с owner.
 - CI зелёный на Linux и Windows.
 
-## Фаза 0.4 — Секционирование и layout данных
+## Фаза 0.4 — Завершение секционирования (критический объём)
 
-**Ориентир:** 6–10 недель после 0.3.4
-**Тема:** сделать большие аналитические таблицы предсказуемыми для хранения и
-сканирования.
+**Ориентир:** следующий релиз после 0.3.4.
 
-**Уже сделано в 0.3.3/0.3.4:** управляемые каталогом RANGE/LIST-партиции с
-одним ключом, явные партиции, статический pruning, маршрутизация
-INSERT/Flight и permanent UPDATE/DELETE. Фаза 0.4 строится на этой базе.
+**Тема:** сделать существующее RANGE/LIST-секционирование безопасным и
+эксплуатируемым.
 
-### Видение секционирования
+**Уже сделано:** управляемые каталогом RANGE/LIST-партиции с одним ключом,
+явные партиции, статический pruning, маршрутизация INSERT/Flight и permanent
+UPDATE/DELETE.
 
-Проект должен использовать **явное секционирование на уровне каталога**, а не
-только соглашение о каталогах.
+### Критический объём
 
-- **Спецификация партиций**
-  - `PARTITION BY RANGE`, `LIST` и `HASH` (в первой итерации минимум range +
-    list).
-  - `PARTITION BY` по одной или нескольким колонкам; основные цели — дата/время
-    и низкокардинальные измерения.
-  - Метаданные партиции в каталоге: колонка, transform, bounds/list, manifest и
-    статистика.
-- **Layout хранения**
-  - Внутренний layout: отдельный каталог на партицию, один или несколько
-    parquet-файлов, manifest на партицию.
-  - Внешние Hive-layout остаются поддержанными; таблицу можно
-    зарегистрировать поверх существующего partitioned dataset.
-  - Значения партиций видны в `mdp.table_partitions` и используются rewriter’ом.
-- **Pruning**
-  - Статический pruning по предикатам и bounds партиций.
-  - Динамический pruning для joins, где ограничен partition key.
-  - `EXPLAIN` и profiling показывают, какие партиции выбраны и сколько файлов
-    пропущено.
-  - В `read_parquet` передаются только выбранные пути.
-- **Write path**
-  - Маршрутизация входящих строк в целевую партицию (сделано для
-    INSERT/Flight и UPDATE/DELETE в 0.3.4).
-  - Атомарное продвижение manifest для новых файлов и compaction.
-  - Compaction по партициям; не допускать tiny files и неограниченного роста
-    числа партиций.
-  - Backfill и repartition с online/offline режимами.
-- **Lifecycle**
-  - Семантика `ALTER TABLE ... ADD/DROP/DETACH PARTITION` на уровне каталога.
-  - Retention по возрасту или значению партиции.
-  - Безопасный `DROP PARTITION` без затрагивания чужих manifest.
-- **Ограничения и guardrails**
-  - Документировать рекомендуемое число партиций (ориентир: 10³–10⁴ активных).
-  - Предупреждать о high-cardinality ключах и слишком маленьких target-файлах.
-  - Секционирование не заменяет compaction и clustering.
-
-### Также в 0.4
-
-- Общий write coordinator и table leases для DML, CTAS, Flight ingest и
-  compaction; никакого GC файлов, используемых незавершённым rewrite.
-- Автоматический retry при manifest CAS conflict и applied-operation ledger для
-  exactly-once replay; очистка staging/orphan после падений.
-- `COPY` append / более быстрый ingestion (нужно для загрузки в партиции).
-- Атомарный manifest/promotion и crash recovery.
-- Полный backup/restore каталога + parquet + manifests; restore drill.
-- Compaction после write/delete; очистка orphan-файлов.
-- Performance baseline для ingestion, partitioned scans и concurrent sessions.
+- **Автоматизация lifecycle партиций**
+  - автосоздание будущих RANGE-партиций по объявленной политике интервалов
+    (день/месяц/год; явные партиции остаются);
+  - retention по возрасту или границам партиции и безопасный drop;
+  - guardrails/предупреждения по числу активных партиций/файлов и tiny files.
+- **Compaction и очистка по партициям**
+  - объединение мелких файлов внутри партиции до целевого размера;
+  - удаление файлов, устаревших после UPDATE/DELETE/compaction; без полного
+    сканирования таблицы;
+  - очистка orphan/staging после падений.
+- **Безопасность записи в партиции**
+  - минимальная координация таблицы/партиции (lease или эквивалент) между DML,
+    Flight ingest, compaction и DDL партиций;
+  - CAS retry и crash-safe продвижение manifest; никакого GC файлов
+    незавершённого rewrite.
+- **Видимость выбора партиций**
+  - EXPLAIN/диагностика показывают выбранные партиции/файлы; статический pruning
+    остаётся под регрессионными тестами.
 
 ### Критерии выхода
 
-- Range/list partitioning и UPDATE/DELETE работают end-to-end через SQL и
-  Flight ingestion.
-- Планы запросов демонстрируют чтение только подходящих партиций.
-- Полный backup, восстановленный на чистом хосте, даёт те же результаты.
-- Нет неограниченных orphan-файлов после повторных write/compaction/drop
-  partition.
+- Новые интервалы создаются автоматически, старые партиции удаляются по политике.
+- Повторные write/update/delete/compaction стабилизируют число файлов и не
+  оставляют неограниченных orphan-файлов.
+- Проходят тесты конкурентных DML/Flight ingest/compaction и crash-recovery.
+- RANGE/LIST, UPDATE/DELETE и статический pruning остаются покрытыми тестами.
 
-## Фаза 0.5 — Коннекторы, профайлинг и query log
+**Отложено в Ideas / фазу 0.5:** HASH или composite-партиции, внешние
+Hive-партиции, partition overwrite, dynamic join pruning, backfill/repartition,
+streaming/COPY ingestion, общий write coordinator и полный backup/restore.
 
-**Ориентир:** 8–12 недель после 0.4  
-**Тема:** упростить загрузку данных и сделать СУБД наблюдаемой.
+## Фаза 0.5 — Надёжность, производительность и хранение
 
-### Производительность DML (обязательство)
+**Ориентир:** после 0.4.
 
-0.3 доказала корректность, но не производительность. В 0.5 делаем DML
-полноценным write path:
+**Тема:** сделать систему надёжной под нагрузкой/отказами и эффективной по
+хранению.
 
-- **group commit WAL**, чтобы один `fsync` подтверждал группу enqueue-задач;
-- убрать WAL compaction из горячего пути каждого job;
-- измерить и настроить окно INSERT-коалесинга и лимиты batch для
-  последовательных и параллельных producer’ов;
-- примеры client-side/pipelined submit, чтобы одиночный producer мог
-  формировать batch;
-- воспроизводимый DML-benchmark: последовательно и 2/8/32 producer’а, ack
-  p50/p95, rows/s, насыщение очереди, число WAL sync и crash-replay;
-- опубликовать before/after на документированном reference hardware. Абсолютные
-  latency/throughput не обещаем до baseline, но производительность DML —
-  явный deliverable 0.5, а не открытое пожелание.
+### Надёжность
 
-Критерии:
+- Полный backup/restore каталога + parquet + manifest-ов, restore drill на
+  чистом хосте и документированные RPO/RTO.
+- Общий write coordinator и table leases для DML, CTAS, Flight ingest,
+  compaction и DDL партиций; никакого GC файлов незавершённого rewrite.
+- CAS retry, applied-operation ledger/exactly-once replay, очистка
+  orphan/staging и crash recovery.
+- Тесты конкурентности/fault injection и диагностика восстановления.
 
-- параллельные producer’ы больше не платят один fsync на job;
-- результаты последовательного и параллельного benchmark’а лежат в docs;
-- нет регрессии durability и replay correctness;
-- backpressure очереди ограничен и наблюдаем.
+### Производительность
 
-### Инструменты загрузки и коннекторы
+- DML performance: group-commit WAL, настройка coalescing INSERT, бенчмарки
+  последовательных и параллельных producer’ов (ack p50/p95, rows/s, WAL sync,
+  crash replay).
+- Ingestion performance: streaming/micro-batch `do_put`, `COPY` append,
+  backpressure и ограниченная память.
+- Query performance: partition pruning/EXPLAIN, бенчмарки partitioned
+  scan/aggregation, query timeouts и лимиты сессий.
 
-Приоритетные пути:
+### Хранение
 
-1. **Python**
-   - клиент `mdtpdb` с загрузкой `pandas.DataFrame`, Polars `DataFrame` и
-     `pyarrow.Table` через Arrow Flight;
-   - примеры для pandas, Polars, PyArrow и обычных Python-итераторов.
-2. **CLI**
-   - `mdtpdb load` / `mdtpdb query` / `mdtpdb status` для локального
-     использования и CI.
-3. **Airbyte**
-   - destination connector: батчи в Arrow и `do_put`.
-4. **Kafka Connect**
-   - sink connector со schema handling, batching и at-least-once delivery.
-5. **dbt**
-   - adapter или документированный dbt-postgres profile; materializations
-     ограничены view/table до стабилизации write semantics.
-6. **JDBC/ODBC и BI**
-   - полировка JDBC metadata; решение по ODBC после стабилизации JDBC.
-7. **Arrow Flight ecosystem**
-   - документированные `do_put` schema, batching, compression и error contract
-     для собственных producers.
-
-Критерии:
-
-- end-to-end примеры для pandas/Polars/PyArrow, Airbyte и Kafka;
-- тесты retry и partial-batch failure;
-- никакого тихого coercion при ingestion; отклонённые строки репортятся.
-
-### Профайлинг и query log
-
-Добавить query log и лёгкий profiling, полезные до того, как они станут
-дорогими.
-
-- **Query log** (`mdp.query_log`; SQL-имя фиксируется namespace `mdp_*`):
-  - query id, session id, user, database, schema, application/client;
-  - start/end, duration, status, SQLSTATE, error class;
-  - rows returned, bytes read, bytes written, peak memory;
-  - отправленный SQL с **редакцией литералов**; полный SQL — только по
-    superuser-настройке;
-  - plan summary и выбранные партиции/файлы;
-  - retention, max rows/bytes, sampling и slow-query threshold.
-- **Профайлинг**
-  - разбивка по фазам: parse, rewrite, metadata lookup, execute, fetch;
-  - DuckDB `EXPLAIN ANALYZE` / profiling по запросу;
-  - статистика таблиц и колонок для UI и optimizer hints;
-  - top queries по времени, bytes, errors и concurrency;
-  - опционально OpenTelemetry spans вместе с SQL log.
-- **Безопасность**
-  - query log с access control; без паролей и секретов;
-  - тесты редакции литералов, connection strings и токенов;
-  - overhead profiling ограничен и отключается.
-
-### Также в 0.5
-
-- S3/object-store и retention для partitioned tables.
-- Автоматизация compaction и orphan cleanup.
-- Базовый audit trail для DDL/grants/backups.
+- Настройка compaction, целевые размеры файлов, clustering/sorting для лучших
+  zone maps, compression и layout.
+- S3/object-store и tiering по мере необходимости.
+- Очистка orphan-файлов и учёт хранения.
 
 ### Критерии выхода
 
-- Пользователь грузит из pandas/Polars/PyArrow и хотя бы одного внешнего
-  инструмента.
-- Query log переживает рестарт и не блокирует выполнение запросов.
-- Slow-query и top-query view работают без полного сканирования лога.
-- Редакция литералов/секретов протестирована.
-- Profiling включается для запроса/сессии без глобального overhead.
+- Полное восстановление на чистом хосте даёт те же результаты.
+- Конкурентные записи/compaction/DDL не теряют обновления и не создают
+  неограниченных orphan-файлов.
+- Бенчмарки DML, ingestion и partitioned scan зафиксированы на документированном
+  референсном железе.
+- Цели по размеру/числу файлов и ограниченной памяти ingestion доказаны.
 
 ## Фаза 0.6 — Совместимость с data-инструментами и эксплуатация
 
@@ -482,7 +401,6 @@ INSERT/Flight и permanent UPDATE/DELETE. Фаза 0.4 строится на э�
 - SQLAlchemy dialect: reflection, transactions и bulk inserts.
 - JDBC metadata и DBeaver/DataGrip: схемы, view, колонки, procedures, DDL.
 - BI: Metabase, Superset, Grafana SQL datasource, Tableau/Power BI guides.
-- Airbyte/Kafka connectors из experimental в supported.
 
 ### Эксплуатация и безопасность
 
@@ -492,6 +410,7 @@ INSERT/Flight и permanent UPDATE/DELETE. Фаза 0.4 строится на э�
 - OIDC/LDAP authentication; TLS rotation; решение по RLS.
 - Документированная signing policy и автоматические upgrade checks
   (самоподписанная Windows-подпись уже есть).
+- Базовый audit trail для DDL, grants и backup.
 
 ### Критерии выхода
 
@@ -530,16 +449,48 @@ MDTPDB **нодой кластера** в новом проекте с кодо�
 кодовое имя этого следующего проекта, а не публичное переименование MDTPDB;
 решение об имени остаётся отдельным.
 
+## Идеи / облако мыслей (не обязательства)
+
+Направления вне текущей последовательности релизов. Это не обещания: брать в
+работу только при конкретном сценарии.
+
+### Секционирование
+- HASH-секционирование и composite-ключи. HASH полезен для распределения
+  high-cardinality значений; LIST/RANGE покрывают большинство текущих сценариев.
+- Внешние Hive-партиции.
+- Partition overwrite / атомарная полная перезагрузка партиции.
+- Dynamic join pruning.
+- Backfill/repartition с online/offline режимами.
+
+### Загрузка данных и интеграции
+- Python-клиент для pandas/Polars/PyArrow и CLI (`mdtpdb load/query/status`).
+- Airbyte и Kafka Connect destinations.
+- Документированный контракт Arrow Flight producer’ов (schema, batching,
+  compression, ошибки) и экосистема коннекторов.
+
+### Наблюдаемость
+- Query log (`mdp.query_log`) с редакцией и retention.
+- Лёгкий profiling, top/slow-query views и OpenTelemetry traces.
+
+### Уникальный индекс и UPSERT (кандидат после 0.4)
+- Один классический unique index для point lookup, проверки уникальности и
+  UPSERT/ON CONFLICT.
+- Нужен дизайн sidecar-хранилища индекса, уникальности между файлами/партициями,
+  атомарной связки с manifest-ами, конкурентных записей, поведения UPDATE/DELETE/
+  Flight ingest, crash recovery, compaction/GC и backfill индекса.
+- Цель: быстрый point lookup и идемпотентный upsert; планировать только после
+  работы по надёжности/производительности/хранению и после отдельного дизайна.
+
 ## Сквозные направления
 
 | Направление | 0.3 | 0.4 | 0.5 | 0.6 | 1.0 |
 |---|---|---|---|---|---|
 | Типы/SQL correctness | закрыть матрицу | partitioned scans | — | contract tests | контракт |
 | BI/client compatibility | DBeaver/psql/JDBC | — | JDBC metadata | dbt/SQLAlchemy/BI | гарантия |
-| Partitioning | range/list + UPDATE/DELETE (0.3.4) | compaction/lifecycle | S3/compaction | lifecycle polish | контракт |
-| Data loading | — | append path | pandas/Polars/Airbyte/Kafka | certification | гарантия |
-| DML performance | correctness path | coordinator/leases | **group commit + benchmarks** | tuning | SLO |
-| Profiling/logging | — | plan stats | query log + profiling | tracing/audit | SLO |
+| Partitioning | range/list + UPDATE/DELETE (0.3.4) | compaction/lifecycle/safety | storage optimization | — | контракт |
+| Data loading | — | partition append | streaming/COPY performance | Python/CLI/connectors (ideas) | гарантия |
+| DML performance | correctness path | minimal partition safety | **group commit + benchmarks** | tuning | SLO |
+| Profiling/logging | — | partition pruning diagnostics | benchmarks/EXPLAIN | query log/profiling (ideas) | SLO |
 | Durability | metadata smoke | полный backup/restore | retention | rolling restart | runbooks |
 | Security | scans/self-signed signing | partition isolation | audit | OIDC/LDAP/RLS | audit |
 | Naming | решение по имени (TBD) | — | — | — | stable brand |
@@ -550,11 +501,13 @@ MDTPDB **нодой кластера** в новом проекте с кодо�
 2. **Техническое переименование:** когда переименовывать пакет/образ/env, если
    вообще? Не делать половину переименования.
 3. **Секционирование:** RANGE/LIST с одним ключом, статическим pruning и
-   UPDATE/DELETE вышли в 0.3.4; решить следующий шаг: hash/composite-ключи,
-   dynamic pruning или lifecycle-автоматизация.
+   UPDATE/DELETE вышли в 0.3.4; в 0.4 фокус на lifecycle/compaction/safety.
+   HASH, composite-ключи, Hive и dynamic pruning остаются идеями до конкретного
+   сценария.
 4. **Целевая нагрузка:** BI/analytics или ещё умеренные OLTP-записи?
-5. **Persistent DML:** решено в 0.3 как copy-on-write per-file;
-   общий coordinator и performance tuning остаются на 0.4/0.5.
+5. **Persistent DML:** решено в 0.3 как copy-on-write per-file; общий
+   coordinator и performance tuning относятся к работе 0.5 по надёжности и
+   производительности.
 6. **Контракт транзакций:** решено — no-op ради совместимости с UI-клиентами;
    изоляции и отката нет, это явно документируется.
 7. **Распределённость:** подтверждаем single-node как границу 1.0?
@@ -565,17 +518,15 @@ MDTPDB **нодой кластера** в новом проекте с кодо�
 
 ## Ближайшие шаги после 0.3.4
 
-1. Зафиксировать scope 0.4: per-partition compaction, автоматизация retention,
-   partition overwrite, внешние Hive-партиции, dynamic join pruning и общий
-   write coordinator/leases.
-2. Спроектировать и внедрить table leases, CAS retry/exactly-once cleanup и
-   очистку orphan/staging для DML/CTAS/Flight/compaction.
-3. Добавить полный backup/restore drill с восстановлением на чистом хосте.
-4. Добавить автоматизацию lifecycle партиций и guardrails по числу активных
-   партиций/файлов.
-5. Добавить live CI для Windows-артефактов и Linux integration.
-6. Провести partition scan/ingestion benchmarks и снять baseline 0.4;
-   программу DML benchmark оставить на 0.5.
+1. Завершить критический объём 0.4: автосоздание/retention партиций,
+   per-partition compaction/очистка, минимальная безопасность записи и
+   видимость EXPLAIN.
+2. Написать design notes для надёжности 0.5: полный backup/restore, общий write
+   coordinator/leases, CAS retry/exactly-once cleanup и crash recovery.
+3. Отдельно спроектировать идею unique-index/UPSERT; решать сроки только после
+   работ по надёжности/производительности/хранению.
+4. Снять partition scan/ingestion benchmarks и baseline 0.4; программу DML
+   benchmark оставить на 0.5.
 
 ## Метрики успеха
 
