@@ -117,6 +117,15 @@ class PartitionTable:
 
 
 @dataclass
+class AlterPartitionPolicy:
+    """Set declarative RANGE interval/retention policy."""
+
+    parts: list[str] = field(default_factory=list)
+    interval: Optional[str] = None
+    retention: Optional[str] = None
+
+
+@dataclass
 class AlterPartition:
     """Catalog-level ADD/DROP/DETACH/TRUNCATE of a range/list partition."""
 
@@ -482,6 +491,11 @@ _ALTER_PARTITION_BY = re.compile(
     r"\s+interval\s+'(?P<interval>[^']+)'\s*;?\s*$",
     re.IGNORECASE | re.DOTALL,
 )
+_ALTER_PARTITION_POLICY = re.compile(
+    rf"^\s*alter\s+table\s+(?P<name>{_OBJECT_NAME})\s+set\s+partition\s+"
+    r"(?P<kind>interval|retention)\s+'(?P<value>[^']+)'\s*;?\s*$",
+    re.IGNORECASE,
+)
 _ALTER_PARTITION = re.compile(
     rf"^\s*alter\s+table\s+(?P<name>{_OBJECT_NAME})\s+"
     rf"(?P<action>add|drop|detach|truncate)\s+partition\s+"
@@ -599,6 +613,25 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
             strategy=convert.group("strategy").lower(),
             column=_unquote_identifier(convert.group("column")),
             interval=convert.group("interval"),
+        )
+
+    policy = _ALTER_PARTITION_POLICY.match(text)
+    if policy is not None:
+        return AlterPartitionPolicy(
+            parts=[
+                _unquote_identifier(part)
+                for part in policy.group("name").split(".")
+            ],
+            interval=(
+                policy.group("value")
+                if policy.group("kind").lower() == "interval"
+                else None
+            ),
+            retention=(
+                policy.group("value")
+                if policy.group("kind").lower() == "retention"
+                else None
+            ),
         )
 
     partition_command = _parse_alter_partition(text)

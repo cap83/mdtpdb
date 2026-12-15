@@ -10,6 +10,7 @@ import pytest
 from mdtpdb.catalog.commands import (
     AlterObjectSchema,
     AlterPartition,
+    AlterPartitionPolicy,
     CreateDatabase,
     CreateTable,
     Drop,
@@ -415,3 +416,82 @@ def test_partition_existing_table_in_place(catalog):
         path.is_file()
         for path in Path(table.location).glob("*.parquet")
     )
+
+def test_partition_policy_parsing():
+    interval = parse_command(
+        "ALTER TABLE events SET PARTITION INTERVAL '1 month'"
+    )
+    retention = parse_command(
+        "ALTER TABLE events SET PARTITION RETENTION '12 months'"
+    )
+    assert isinstance(interval, AlterPartitionPolicy)
+    assert interval.interval == "1 month"
+    assert interval.retention is None
+    assert isinstance(retention, AlterPartitionPolicy)
+    assert retention.retention == "12 months"
+    assert retention.interval is None
+
+
+def test_partition_policy_auto_creates_and_retains(catalog):
+    service, _ = catalog
+    service.execute(
+        parse_command(
+            "CREATE TABLE auto_events (event_date DATE, id BIGINT) "
+            "PARTITION BY RANGE (event_date)"
+        ),
+        database_hint="main",
+    )
+    service.execute(
+        parse_command(
+            "ALTER TABLE auto_events SET PARTITION INTERVAL '1 month'"
+        ),
+        database_hint="main",
+    )
+    data = pa.table(
+        {
+            "event_date": pa.array(
+                [
+                    datetime.date(2026, 1, 10),
+                    datetime.date(2026, 2, 10),
+                    datetime.date(2026, 3, 10),
+                ],
+                type=pa.date32(),
+            ),
+            "id": [1, 2, 3],
+        }
+    )
+    service.ingest(
+        ["auto_events"], data, database_hint="main", operation_id="auto-1"
+    )
+
+    table = Metadata.get().get_table("main", "public", "auto_events")
+    assert table.partition_interval == "1 month"
+    assert [part.name for part in table.partitions] == [
+        "p2026_01",
+        "p2026_02",
+        "p2026_03",
+    ]
+    assert [part.rows for part in table.partitions] == [1, 1, 1]
+    assert table.partitions[0].lower == "2026-01-01"
+    assert table.partitions[0].upper == "2026-02-01"
+
+    service.execute(
+        parse_command(
+            "ALTER TABLE auto_events SET PARTITION RETENTION '1 month'"
+        ),
+        database_hint="main",
+    )
+    removed = service.prune_expired_partitions(
+        now=datetime.datetime(2026, 3, 15)
+    )["removed"]
+    assert [item["partition"] for item in removed] == ["p2026_01"]
+
+    table = Metadata.get().get_table("main", "public", "auto_events")
+    assert [part.name for part in table.partitions] == [
+        "p2026_02",
+        "p2026_03",
+    ]
+    january = (
+        Path(table.location) / "partitions" / "p2026_01"
+    )
+    assert not january.exists()

@@ -27,6 +27,7 @@ from mdtpdb.catalog.commands import (
     AlterObjectSchema,
     AlterOwner,
     AlterPartition,
+    AlterPartitionPolicy,
     CreateDatabase,
     PartitionTable,
     CreateSchema,
@@ -68,6 +69,7 @@ from mdtpdb.core.partitioning import (
     normalize_value,
     parse_interval,
     partition_plan,
+    retention_cutoff,
     type_name,
 )
 from mdtpdb.sql.dialect import MdtpDuckDB
@@ -272,6 +274,10 @@ class CatalogService:
                 )
             if isinstance(command, AlterPartition):
                 return self._alter_partition(
+                    command, database_hint, user
+                )
+            if isinstance(command, AlterPartitionPolicy):
+                return self._alter_partition_policy(
                     command, database_hint, user
                 )
             if isinstance(command, PartitionTable):
@@ -534,6 +540,7 @@ class CatalogService:
             parse_interval(command.interval)
         except ValueError as exc:
             raise CatalogError(str(exc)) from exc
+        table.partition_interval = command.interval
 
         folder = Path(
             table.location
@@ -860,6 +867,216 @@ class CatalogService:
             return None
 
         raise CatalogError(f"unsupported partition action '{command.action}'")
+
+    def _alter_partition_policy(
+        self,
+        command: AlterPartitionPolicy,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        database, schema, table_name = self._table_scope(
+            command.parts, database_hint
+        )
+        table = _lookup(schema.tables, table_name)
+        if table is None:
+            raise CatalogError(
+                f"table '{schema.name}.{table_name}' does not exist"
+            )
+        self._require_object_owner(user, table, "partition policy")
+        if not table.partition_strategy:
+            raise CatalogError(
+                f"table '{schema.name}.{table_name}' is not partitioned"
+            )
+        if table.partition_strategy != "range":
+            raise CatalogError(
+                "partition interval/retention policy supports RANGE only"
+            )
+        data_type = self._partition_column_type(
+            table, table.partition_strategy
+        )
+        if type_name(data_type) not in DATE_TYPES | TIMESTAMP_TYPES:
+            raise CatalogError(
+                "partition interval/retention policy supports DATE and "
+                "TIMESTAMP columns"
+            )
+        if command.interval is not None:
+            try:
+                parse_interval(command.interval)
+            except ValueError as exc:
+                raise CatalogError(str(exc)) from exc
+            table.partition_interval = command.interval
+        if command.retention is not None:
+            try:
+                parse_interval(command.retention)
+            except ValueError as exc:
+                raise CatalogError(str(exc)) from exc
+            table.partition_retention = command.retention
+        self._touch(table)
+        self._persist()
+        return None
+
+    def _auto_create_partition(
+        self,
+        table,
+        database,
+        schema,
+        data_type: str,
+        value,
+    ):
+        if (
+            table.partition_strategy != "range"
+            or not table.partition_interval
+            or type_name(data_type) not in DATE_TYPES | TIMESTAMP_TYPES
+        ):
+            return None
+        entries = partition_plan(
+            value,
+            value,
+            data_type,
+            table.partition_interval,
+            max_partitions=1,
+        )
+        if not entries:
+            return None
+        entry = entries[0]
+        existing = next(
+            (
+                item
+                for item in table.partitions
+                if item.name.lower() == entry["name"].lower()
+            ),
+            None,
+        )
+        if existing is not None:
+            return existing if existing.state == "active" else None
+        try:
+            low = normalize_value(entry["lower"], data_type)
+            high = normalize_value(entry["upper"], data_type)
+        except (TypeError, ValueError) as exc:
+            raise CatalogError(
+                f"invalid auto-partition bounds: {exc}"
+            ) from exc
+        if low is None or high is None:
+            return None
+        for other in table.partitions:
+            if other.state != "active":
+                continue
+            other_low = normalize_value(other.lower, data_type)
+            other_high = normalize_value(other.upper, data_type)
+            if other_low is None or other_high is None:
+                continue
+            if not (high <= other_low or other_high <= low):
+                raise CatalogError(
+                    f"auto partition '{entry['name']}' overlaps "
+                    f"partition '{other.name}'"
+                )
+        partition = PartitionMetadata(
+            table_id=table.id,
+            name=entry["name"],
+            directory=f"partitions/{entry['name']}",
+            state="active",
+            lower=canonical_value(entry["lower"], data_type),
+            upper=canonical_value(entry["upper"], data_type),
+        )
+        table.add_partition(partition)
+        folder = self._partition_folder(database, schema, table, partition)
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            table.partitions.remove(partition)
+            raise CatalogError(
+                f"cannot create partition folder '{folder}': {exc}"
+            ) from exc
+        self._touch(table)
+        self._persist()
+        log.info(
+            "catalog: auto-created partition %s for %s.%s",
+            partition.name,
+            schema.name,
+            table.name,
+        )
+        return partition
+
+    def prune_expired_partitions(self, now=None) -> dict:
+        """Drop RANGE partitions older than their table's retention policy."""
+        removed: list[dict] = []
+        with self._lock:
+            metadata = Metadata.get()
+            for database in list(metadata.databases.values()):
+                for schema in list(database.schemas.values()):
+                    for table in list(schema.tables.values()):
+                        if (
+                            table.partition_strategy != "range"
+                            or not table.partition_retention
+                        ):
+                            continue
+                        data_type = self._partition_column_type(
+                            table, table.partition_strategy
+                        )
+                        try:
+                            cutoff = retention_cutoff(
+                                table.partition_retention, now
+                            )
+                            if type_name(data_type) in DATE_TYPES:
+                                cutoff_value = cutoff.date()
+                            else:
+                                cutoff_value = normalize_value(
+                                    cutoff.isoformat(), data_type
+                                )
+                        except (TypeError, ValueError):
+                            log.warning(
+                                "catalog: invalid retention policy on %s.%s",
+                                schema.name,
+                                table.name,
+                            )
+                            continue
+                        expired = []
+                        for partition in list(table.partitions):
+                            if (
+                                partition.state != "active"
+                                or partition.upper is None
+                                or cutoff_value is None
+                            ):
+                                continue
+                            upper = normalize_value(
+                                partition.upper, data_type
+                            )
+                            if upper is None:
+                                continue
+                            try:
+                                if upper <= cutoff_value:
+                                    expired.append(partition)
+                            except TypeError:
+                                continue
+                        if not expired:
+                            continue
+                        for partition in expired:
+                            folder = self._partition_folder(
+                                database, schema, table, partition
+                            )
+                            if folder.is_dir():
+                                try:
+                                    shutil.rmtree(folder)
+                                except OSError as exc:
+                                    log.warning(
+                                        "catalog: cannot remove expired "
+                                        "partition folder %s: %s",
+                                        folder,
+                                        exc,
+                                    )
+                            table.partitions.remove(partition)
+                            self._remove_entity(partition)
+                            removed.append(
+                                {
+                                    "database": database.name,
+                                    "schema": schema.name,
+                                    "table": table.name,
+                                    "partition": partition.name,
+                                }
+                            )
+                        self._touch(table)
+                        self._persist()
+        return {"removed": removed}
 
     def _register_table(
         self,
@@ -2589,6 +2806,14 @@ class CatalogService:
                 value,
             )
             if partition is None:
+                partition = self._auto_create_partition(
+                    table,
+                    database,
+                    schema,
+                    data_type,
+                    value,
+                )
+            if partition is None:
                 raise CatalogError(
                     f"no partition for {key}={canonical}"
                 )
@@ -2647,6 +2872,8 @@ class CatalogService:
 
         self._touch(table)
         self._persist()
+        if table.partition_retention:
+            self.prune_expired_partitions()
         return {
             "database": database.name,
             "schema": schema.name,

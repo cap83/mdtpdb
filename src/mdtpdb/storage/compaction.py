@@ -120,6 +120,15 @@ class CompactionWorker(threading.Thread):
     def stop(self) -> None:
         self._stop.set()
 
+    def _prune_expired_partitions(self) -> None:
+        prune = getattr(self.catalog, "prune_expired_partitions", None)
+        if prune is None:
+            return
+        try:
+            prune()
+        except Exception:
+            log.warning("compaction: partition retention failed", exc_info=True)
+
     def _deadline(self) -> float | None:
         seconds = int(self.config.max_run_seconds or 0)
         if seconds <= 0:
@@ -236,6 +245,7 @@ class CompactionWorker(threading.Thread):
             self._current = {"run_id": run_id, "phase": "scan"}
 
         with self._run_lock:
+            self._prune_expired_partitions()
             metadata = self.snapshot()
             if metadata is None:
                 with self._stats_lock:

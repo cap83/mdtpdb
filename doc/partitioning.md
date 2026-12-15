@@ -1,11 +1,12 @@
-# Partitioning (experimental, 0.3.4)
+# Partitioning (0.4, in development)
 
 Partitioning is catalog-managed: the catalog stores the partition specification,
 bounds/list values, and a file manifest for every partition. Directory names are
 never used to infer the partition key.
 
-0.3.4 implements the first MVP: RANGE and LIST, one partition column, and
-explicitly created partitions.
+0.3.4 implemented the first MVP: RANGE and LIST, one partition column, and
+explicitly created partitions. 0.4 adds declarative RANGE lifecycle: automatic
+partition creation and retention.
 
 ## SQL
 
@@ -45,11 +46,22 @@ ALTER TABLE events DROP PARTITION p2026_03;
 ALTER TABLE events DETACH PARTITION p2026_01 TO '<absolute path>';
 ALTER TABLE events TRUNCATE PARTITION p2026_01;
 TRUNCATE TABLE events;
+
+-- Declarative lifecycle (RANGE, DATE/TIMESTAMP keys):
+ALTER TABLE events SET PARTITION INTERVAL '1 month';
+ALTER TABLE events SET PARTITION RETENTION '12 months';
 ```
 
 Partition names are simple SQL identifiers. Range is half-open: `[lower, upper)`.
 List values are unique across the table. Only the table owner (or a superuser)
 can change its partitions.
+
+`SET PARTITION INTERVAL` enables automatic creation of a matching RANGE
+partition when INSERT/Flight ingest sees a missing date/timestamp bucket.
+`SET PARTITION RETENTION` drops active RANGE partitions whose upper bound is
+older than the retention window; expired partitions are pruned after ingest
+and during compaction runs. `ALTER TABLE ... PARTITION BY ... INTERVAL` on an
+existing table also enables automatic creation for future buckets.
 
 ## Partitioning an existing unpartitioned table
 
@@ -113,6 +125,9 @@ External Hive partitioning and partition overwrite are not implemented yet.
 small files independently inside each active partition through a per-partition
 manifest CAS; old files are removed after the configured grace period.
 UPDATE/DELETE also remove obsolete files best-effort after the manifest swap.
+Automatic lifecycle applies only to RANGE partitions on DATE/TIMESTAMP keys;
+LIST partitions stay explicitly managed. Retention currently has no grace
+period for files of dropped partitions.
 
 ## Storage layout
 

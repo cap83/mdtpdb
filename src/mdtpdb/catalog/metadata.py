@@ -270,6 +270,9 @@ class TableMetadata(MetadataEntity):
     # this explicit spec.
     partition_strategy: Optional[str] = None
     partition_column: Optional[str] = None
+    # Declarative lifecycle policy for managed RANGE partitions.
+    partition_interval: Optional[str] = None
+    partition_retention: Optional[str] = None
     tags: list[str] = field(
         default_factory=list, metadata={"storage": "json"}
     )
