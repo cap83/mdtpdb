@@ -1143,7 +1143,7 @@ grants on views, restriction of allowed paths.
 - several execution nodes, session routing;
 - replication/cache of the catalog;
 - after the 1.0 contract, develop MDTPDB as a cluster node in the new project
-  codenamed **aidsql**.
+  codenamed **ansodp**.
 
 ---
 

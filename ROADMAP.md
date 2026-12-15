@@ -53,8 +53,9 @@ boundary.
   DBeaver the only tested UI), WAL recovery and load-test report.
 - Validation: unit/integration tests plus a non-superuser load run (100k
   sequential rows, 80k parallel rows).
-- Windows portable bundle and per-user/all-users installers built (unsigned);
-  code signing and SBOM remain deferred.
+- Windows portable bundle and per-user/all-users installers built (unsigned at
+  that release; self-signed signing shipped in 0.3.4). Public-CA signing and
+  SBOM remain deferred.
 
 ### Carried forward from 0.3
 
@@ -66,7 +67,7 @@ boundary.
 | Exactly-once applied ledger and orphan/staging cleanup | 0.4 | WAL replay is at-least-once in a narrow window |
 | Full data backup/restore drill | 0.4 | Metadata-only backup is not enough |
 | Public-name decision and broad rename | 0.6 | Name remains TBD; avoid a half-rename |
-| Windows installer signing, SBOM and automated upgrade | 0.6 | Release engineering is still incomplete |
+| Public-CA Windows installer signing, SBOM and automated upgrade | 0.6 | Self-signed signing shipped in 0.3.4; public CA and SBOM remain |
 | DML throughput/latency program | 0.5 | See the dedicated 0.5 DML performance section |
 
 ## Release 0.3.1 — shipped (2026-12-13)
@@ -120,9 +121,10 @@ resource-safe client streaming.
 
 ### Carried forward from 0.3.2
 
-**0.4.0 remains reserved for partitioning and data layout** (Phase 0.4 below),
-together with the shared write coordinator/leases carried over from 0.3. The
-0.3.2 DML/observability/streaming work does not replace that phase.
+**0.4.0 remains reserved for the remaining partitioning and data-layout
+work** (Phase 0.4 below). 0.3.3/0.3.4 shipped the partitioning MVP and
+UPDATE/DELETE; the shared write coordinator/leases carried over from 0.3 and
+the remaining layout work still belong to 0.4.0.
 
 ## Release 0.3.3 — shipped (2026-12-15)
 
@@ -143,10 +145,11 @@ in-place conversion path for existing managed tables.
 
 ### Carried forward from 0.3.3
 
-0.3.3 is the partitioning **MVP**. 0.4.0 still owns the full partitioning and
-data-layout phase: UPDATE/DELETE on partitioned tables, per-partition
-compaction, partition overwrite, external Hive partitions, dynamic join
-pruning, shared write coordinator/leases and backup/restore.
+0.3.3 is the partitioning **MVP**. UPDATE/DELETE on partitioned tables shipped
+in 0.3.4. 0.4.0 still owns the remaining partitioning and data-layout phase:
+partition-key UPDATE/row movement, per-partition compaction, partition
+overwrite, external Hive partitions, dynamic join pruning, shared write
+coordinator/leases and backup/restore.
 
 ## Release 0.3.4 — shipped (2026-12-15)
 
@@ -279,8 +282,9 @@ release engineering; see the 0.3 release record above.
 **Release engineering**
 
 - CI must run live integration on Linux and built-artifact tests on Windows.
-- Decide code-signing path for Windows installers; if no certificate is
-  available, document the SmartScreen warning and publish checksums.
+- Code-signing path chosen in 0.3.4: self-signed certificate with published
+  public certificate; public-CA signing and a documented trust policy remain
+  open.
 - Produce SBOM and a dependency/license report.
 - Add a vulnerability/secret scan to CI.
 
@@ -297,6 +301,10 @@ release engineering; see the 0.3 release record above.
 
 **Target:** 6–10 weeks after 0.3.4
 **Theme:** make large analytical tables predictable to store and scan.
+
+**Already delivered in 0.3.3/0.3.4:** catalog-managed RANGE/LIST partitioning
+with one key, explicit partitions, static pruning, INSERT/Flight append routing
+and permanent UPDATE/DELETE. Phase 0.4 builds on that baseline.
 
 ### Partitioning vision
 
@@ -324,7 +332,9 @@ directory conventions.
     how many files were skipped.
   - Only selected partition paths are passed to `read_parquet`.
 - **Write path**
-  - Route incoming rows to the target partition.
+  - Route incoming rows to the target partition (delivered for INSERT/Flight
+    and UPDATE/DELETE that keep the partition key in 0.3.4).
+  - Partition-key UPDATE/row movement between partitions.
   - Atomic manifest promotion for new files and compaction results.
   - Per-partition compaction; avoid tiny files and unbounded partition count.
   - Backfill and repartition operations with online/offline modes.
@@ -351,7 +361,8 @@ directory conventions.
 
 ### Exit criteria
 
-- Range/list partitioning works end-to-end through SQL and Flight ingestion.
+- Range/list partitioning, UPDATE/DELETE and partition-key row movement work
+  end-to-end through SQL and Flight ingestion.
 - Query plans demonstrably read only matching partitions.
 - A full backup restored on a clean host produces the same query results.
 - No unbounded orphan files after repeated write/compaction/partition-drop
@@ -474,7 +485,8 @@ expensive.
 - Graceful drain; health/readiness; session supervision.
 - OpenTelemetry traces for PG, Flight and session paths.
 - OIDC/LDAP authentication; TLS rotation; row-level-security decision.
-- Signed release artifacts, SBOM publication and upgrade checks.
+- Public-CA signed release artifacts, SBOM publication and upgrade checks
+  (self-signed Windows signing is already shipped).
 
 ### Exit criteria
 
@@ -482,7 +494,8 @@ expensive.
 - DBeaver/DataGrip DDL and data-editing smoke passes.
 - A documented Helm deployment survives rolling restart.
 - OIDC/LDAP is tested with a real provider.
-- Release artifacts are signed or explicitly documented as unsigned.
+- Release artifacts use a documented signing policy (public CA or explicit
+  self-signed policy), publish SBOM and pass upgrade checks.
 
 ## Phase 1.0 — Stable contract
 
@@ -493,7 +506,7 @@ expensive.
   window.
 - Compatibility guarantees for psql/DBeaver/JDBC and the supported type matrix.
 - Production installation, backup/restore and upgrade runbooks.
-- Security review and signed release artifacts.
+- Security review and publicly trusted signed release artifacts.
 - Published performance/SLO targets for a single node.
 - Clear support boundary: what is intentionally not PostgreSQL.
 
@@ -502,13 +515,13 @@ expensive.
 - Full PostgreSQL OLTP, MVCC or PL/pgSQL.
 - Multi-node distributed transactions or shared-nothing clustering.
 
-## After 1.0 — aidsql (codename)
+## After 1.0 — ansodp (codename)
 
 After the 1.0 contract is frozen, the next product direction is to make MDTPDB
-a **cluster node** in a new project with the codename **aidsql**. Work after
+a **cluster node** in a new project with the codename **ansodp**. Work after
 1.0 will focus on node identity and membership, routing, session placement,
 distributed catalog/metadata synchronization, replication and failure
-handling, and sharing the cluster data plane with other nodes. `aidsql` is the
+handling, and sharing the cluster data plane with other nodes. `ansodp` is the
 codename of that follow-on project, not a public rename of MDTPDB; naming is
 still a separate decision.
 
@@ -518,12 +531,12 @@ still a separate decision.
 |---|---|---|---|---|---|
 | Types/SQL correctness | close matrix | partitioned scans | — | contract tests | contract |
 | BI/client compatibility | DBeaver/psql/JDBC | — | JDBC metadata | dbt/SQLAlchemy/BI | guarantee |
-| Partitioning | — | range/list + pruning | S3/compaction | lifecycle polish | contract |
+| Partitioning | range/list + UPDATE/DELETE (0.3.4) | compaction/lifecycle/row movement | S3/compaction | lifecycle polish | contract |
 | Data loading | — | append path | pandas/Polars/Airbyte/Kafka | certification | guarantee |
 | DML performance | correctness path | coordinator/leases | **group commit + benchmarks** | tuning | SLO |
 | Profiling/logging | — | plan stats | query log + profiling | tracing/audit | SLO |
 | Durability | metadata smoke | full backup/restore | retention | rolling restart | runbooks |
-| Security | scans/signing decision | partition isolation | audit | OIDC/LDAP/RLS | audit |
+| Security | scans/self-signed signing | partition isolation | audit | OIDC/LDAP/RLS | audit |
 | Naming | name decision (TBD) | — | — | — | stable brand |
 
 ## Open decisions
@@ -531,7 +544,9 @@ still a separate decision.
 1. **Name:** public project name is TBD; decide the shortlist, criteria and owner.
 2. **Technical rename:** when do we rename `mdtpdb` package/image/env, if at
    all? Avoid a half-rename.
-3. **Partitioning:** which first types — range/list only, or hash too?
+3. **Partitioning:** RANGE/LIST one-key with static pruning and UPDATE/DELETE
+   shipped in 0.3.4; decide the next step: partition-key row movement,
+   hash/composite keys, dynamic pruning or lifecycle automation.
 4. **Target workload:** BI/analytics only, or moderate OLTP-style writes?
 5. **Persistent DML:** resolved in 0.3 as a copy-on-write per-file path;
    shared coordinator and performance tuning remain 0.4/0.5 work.
@@ -544,18 +559,20 @@ still a separate decision.
 10. **riffq strategy:** keep maintaining a fork, or upstream the type/viewdef
     fixes and pin releases?
 
-## Immediate next two weeks
+## Immediate next steps after 0.3.4
 
-1. Approve or edit this roadmap; assign owners.
-2. Choose or explicitly defer the public name; write a naming brief with
-   trademark/domain/package checks.
-3. Create the remaining type compatibility matrix and failing tests.
-4. Design the shared write coordinator and table lease for DML/CTAS/Flight/
-   compaction; implement orphan/staging cleanup and CAS retry.
-5. Add live CI for Windows built artifacts and Linux integration.
-6. Write the partitioning design note: metadata model, pruning, write routing,
-   compaction, DDL.
-7. Start the DML benchmark harness and capture a 0.3 baseline for 0.5.
+1. Finalize the 0.4 scope: per-partition compaction, retention automation,
+   partition overwrite, partition-key UPDATE/row movement, external Hive
+   partitions, dynamic join pruning and the shared write coordinator/leases.
+2. Design and implement table leases, CAS retry/exactly-once cleanup and
+   orphan/staging cleanup for DML/CTAS/Flight/compaction.
+3. Add a full data backup/restore drill with a clean-host restore.
+4. Add partition lifecycle automation and guardrails for active partition/file
+   counts.
+5. Add live CI for Windows built artifacts and Linux integration; decide
+   public-CA signing and publish SBOM.
+6. Run partition scan/ingestion benchmarks and capture the 0.4 baseline; keep
+   the DML benchmark program for 0.5.
 
 ## Success metrics
 

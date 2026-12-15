@@ -51,8 +51,9 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
   DBeaver — единственный тестируемый UI), восстановление WAL и отчёт по нагрузке.
 - Проверка: unit/integration-тесты и non-superuser нагрузка (100k
   последовательно, 80k параллельно).
-- Windows portable bundle и per-user/all-users installers собраны (без
-  подписи); code signing и SBOM остаются перенесёнными.
+- Windows portable bundle и per-user/all-users installers собраны (без подписи
+  в том релизе; самоподписанная подпись появилась в 0.3.4). Публичный CA и
+  SBOM остаются перенесёнными.
 
 ### Что переносится из 0.3
 
@@ -64,7 +65,7 @@ frontend, parquet-хранилищем и выполнением в DuckDB.
 | Exactly-once applied ledger и очистка orphan/staging | 0.4 | WAL replay at-least-once в узком окне |
 | Полный backup/restore данных и restore drill | 0.4 | Metadata-only backup недостаточен |
 | Решение по публичному имени и массовый rename | 0.6 | Имя всё ещё TBD; избегаем half-rename |
-| Подпись Windows-инсталляторов, SBOM и upgrade-тест | 0.6 | Release engineering неполный |
+| Подпись Windows-инсталляторов публичным CA, SBOM и upgrade-тест | 0.6 | Самоподпись вышла в 0.3.4; CA и SBOM остаются |
 | Программа производительности DML | 0.5 | См. отдельный раздел 0.5 |
 
 ## Релиз 0.3.1 — выпущен (2026-12-13)
@@ -118,9 +119,10 @@ release engineering — будущая работа. Производитель�
 
 ### Перенесено из 0.3.2
 
-**0.4.0 остаётся зарезервированным под партиционирование и layout данных**
-(фаза 0.4 ниже), вместе с общим write coordinator/leases из 0.3. Работы 0.3.2
-по DML/observability/streaming эту фазу не заменяют.
+**0.4.0 остаётся зарезервированным под оставшиеся работы по партиционированию
+и layout данных** (фаза 0.4 ниже). 0.3.3/0.3.4 выпустили MVP партиционирования
+и UPDATE/DELETE; общий write coordinator/leases из 0.3 и оставшиеся работы по
+layout по-прежнему относятся к 0.4.0.
 
 ## Релиз 0.3.3 — выпущен (2026-12-15)
 
@@ -142,10 +144,11 @@ release engineering — будущая работа. Производитель�
 
 ### Перенесено из 0.3.3
 
-0.3.3 — это **MVP** секционирования. Полная фаза 0.4.0 по-прежнему включает
-`UPDATE`/`DELETE` по партиционированным таблицам, per-partition compaction,
-partition overwrite, внешние Hive-партиции, dynamic join pruning, общий write
-coordinator/leases и backup/restore.
+0.3.3 — это **MVP** секционирования. `UPDATE`/`DELETE` по партиционированным
+таблицам вышли в 0.3.4. Оставшаяся фаза 0.4.0 по-прежнему включает UPDATE
+ключа партиции/row movement, per-partition compaction, partition overwrite,
+внешние Hive-партиции, dynamic join pruning, общий write coordinator/leases и
+backup/restore.
 
 ## Релиз 0.3.4 — выпущен (2026-12-15)
 
@@ -286,8 +289,8 @@ coordinator/leases и полный backup/restore остаются в 0.4.0.
 **Release engineering**
 
 - CI: live integration на Linux и тесты собранного артефакта на Windows.
-- Решить вопрос подписи Windows-инсталляторов; если сертификата нет —
-  документировать SmartScreen и публиковать checksums.
+- В 0.3.4 выбран путь самоподписанного сертификата с публикацией публичной
+  части; публичный CA и документированная trust policy остаются открытыми.
 - Делать SBOM и отчёт по зависимостям/лицензиям.
 - Добавить vulnerability/secret scan в CI.
 
@@ -305,6 +308,10 @@ coordinator/leases и полный backup/restore остаются в 0.4.0.
 **Ориентир:** 6–10 недель после 0.3.4
 **Тема:** сделать большие аналитические таблицы предсказуемыми для хранения и
 сканирования.
+
+**Уже сделано в 0.3.3/0.3.4:** управляемые каталогом RANGE/LIST-партиции с
+одним ключом, явные партиции, статический pruning, маршрутизация
+INSERT/Flight и permanent UPDATE/DELETE. Фаза 0.4 строится на этой базе.
 
 ### Видение секционирования
 
@@ -331,7 +338,9 @@ coordinator/leases и полный backup/restore остаются в 0.4.0.
     пропущено.
   - В `read_parquet` передаются только выбранные пути.
 - **Write path**
-  - Маршрутизация входящих строк в целевую партицию.
+  - Маршрутизация входящих строк в целевую партицию (сделано для
+    INSERT/Flight и UPDATE/DELETE без смены ключа в 0.3.4).
+  - UPDATE ключа партиции/row movement между партициями.
   - Атомарное продвижение manifest для новых файлов и compaction.
   - Compaction по партициям; не допускать tiny files и неограниченного роста
     числа партиций.
@@ -359,7 +368,8 @@ coordinator/leases и полный backup/restore остаются в 0.4.0.
 
 ### Критерии выхода
 
-- Range/list partitioning работает end-to-end через SQL и Flight ingestion.
+- Range/list partitioning, UPDATE/DELETE и row movement при смене ключа
+  работают end-to-end через SQL и Flight ingestion.
 - Планы запросов демонстрируют чтение только подходящих партиций.
 - Полный backup, восстановленный на чистом хосте, даёт те же результаты.
 - Нет неограниченных orphan-файлов после повторных write/compaction/drop
@@ -484,7 +494,8 @@ coordinator/leases и полный backup/restore остаются в 0.4.0.
 - Graceful drain; health/readiness; supervision сессий.
 - OpenTelemetry traces для PG, Flight и session.
 - OIDC/LDAP authentication; TLS rotation; решение по RLS.
-- Подписанные релизные артефакты, публикация SBOM и upgrade checks.
+- Релизные артефакты с подписью публичного CA, публикация SBOM и upgrade
+  checks (самоподписанная Windows-подпись уже есть).
 
 ### Критерии выхода
 
@@ -492,7 +503,8 @@ coordinator/leases и полный backup/restore остаются в 0.4.0.
 - DBeaver/DataGrip DDL и data-editing smoke проходят.
 - Документированный Helm deployment переживает rolling restart.
 - OIDC/LDAP протестирован с реальным провайдером.
-- Релизные артефакты подписаны или явно документированы как unsigned.
+- Релизные артефакты используют документированную signing policy (публичный CA
+  или явная политика для self-signed), публикуют SBOM и проходят upgrade checks.
 
 ## Фаза 1.0 — Стабильный контракт
 
@@ -503,7 +515,7 @@ coordinator/leases и полный backup/restore остаются в 0.4.0.
   документированный срок.
 - Гарантии совместимости psql/DBeaver/JDBC и поддержанной матрицы типов.
 - Production installation, backup/restore и upgrade runbooks.
-- Security review и подписанные релизные артефакты.
+- Security review и подписанные релизные артефакты с публично доверенной подписью.
 - Публичные performance/SLO targets для одного узла.
 - Явная граница поддержки: что намеренно не является PostgreSQL.
 
@@ -512,13 +524,13 @@ coordinator/leases и полный backup/restore остаются в 0.4.0.
 - Полноценный PostgreSQL OLTP, MVCC или PL/pgSQL.
 - Multi-node distributed transactions или shared-nothing clustering.
 
-## После 1.0 — aidsql (кодовое имя)
+## После 1.0 — ansodp (кодовое имя)
 
 После фиксации контракта 1.0 следующее продуктовое направление — сделать
-MDTPDB **нодой кластера** в новом проекте с кодовым именем **aidsql**. Работы
+MDTPDB **нодой кластера** в новом проекте с кодовым именем **ansodp**. Работы
 после 1.0 будут посвящены идентичности и membership нод, маршрутизации,
 размещению сессий, распределённой синхронизации каталога/метаданных,
-репликации и обработке отказов, а также общему data plane кластера. `aidsql` —
+репликации и обработке отказов, а также общему data plane кластера. `ansodp` —
 кодовое имя этого следующего проекта, а не публичное переименование MDTPDB;
 решение об имени остаётся отдельным.
 
@@ -528,12 +540,12 @@ MDTPDB **нодой кластера** в новом проекте с кодо�
 |---|---|---|---|---|---|
 | Типы/SQL correctness | закрыть матрицу | partitioned scans | — | contract tests | контракт |
 | BI/client compatibility | DBeaver/psql/JDBC | — | JDBC metadata | dbt/SQLAlchemy/BI | гарантия |
-| Partitioning | — | range/list + pruning | S3/compaction | lifecycle polish | контракт |
+| Partitioning | range/list + UPDATE/DELETE (0.3.4) | compaction/lifecycle/row movement | S3/compaction | lifecycle polish | контракт |
 | Data loading | — | append path | pandas/Polars/Airbyte/Kafka | certification | гарантия |
 | DML performance | correctness path | coordinator/leases | **group commit + benchmarks** | tuning | SLO |
 | Profiling/logging | — | plan stats | query log + profiling | tracing/audit | SLO |
 | Durability | metadata smoke | полный backup/restore | retention | rolling restart | runbooks |
-| Security | scans/signing decision | partition isolation | audit | OIDC/LDAP/RLS | audit |
+| Security | scans/self-signed signing | partition isolation | audit | OIDC/LDAP/RLS | audit |
 | Naming | решение по имени (TBD) | — | — | — | stable brand |
 
 ## Открытые решения
@@ -541,7 +553,9 @@ MDTPDB **нодой кластера** в новом проекте с кодо�
 1. **Имя:** публичное имя проекта TBD; определить shortlist, критерии и owner.
 2. **Техническое переименование:** когда переименовывать пакет/образ/env, если
    вообще? Не делать половину переименования.
-3. **Секционирование:** range/list только или сразу hash?
+3. **Секционирование:** RANGE/LIST с одним ключом, статическим pruning и
+   UPDATE/DELETE вышли в 0.3.4; решить следующий шаг: row movement при смене
+   ключа, hash/composite-ключи, dynamic pruning или lifecycle-автоматизация.
 4. **Целевая нагрузка:** BI/analytics или ещё умеренные OLTP-записи?
 5. **Persistent DML:** решено в 0.3 как copy-on-write per-file;
    общий coordinator и performance tuning остаются на 0.4/0.5.
@@ -553,18 +567,20 @@ MDTPDB **нодой кластера** в новом проекте с кодо�
 9. **Security/compliance:** OIDC/LDAP и RLS обязательны для 1.0 или после?
 10. **Стратегия riffq:** fork или upstream type/viewdef fixes и pinning?
 
-## Ближайшие две недели
+## Ближайшие шаги после 0.3.4
 
-1. Утвердить или отредактировать roadmap; назначить owners.
-2. Выбрать имя или явно отложить; записать naming brief с проверкой
-   trademark/domain/package.
-3. Создать оставшуюся матрицу типов и failing-тесты.
-4. Спроектировать общий write coordinator и table lease для DML/CTAS/Flight/
-   compaction; внедрить очистку orphan/staging и CAS retry.
-5. Добавить live CI для Windows-артефактов и Linux integration.
-6. Написать design note по секционированию: metadata model, pruning, write
-   routing, compaction, DDL.
-7. Запустить DML benchmark harness и снять baseline 0.3 для 0.5.
+1. Зафиксировать scope 0.4: per-partition compaction, автоматизация retention,
+   partition overwrite, UPDATE ключа партиции/row movement, внешние
+   Hive-партиции, dynamic join pruning и общий write coordinator/leases.
+2. Спроектировать и внедрить table leases, CAS retry/exactly-once cleanup и
+   очистку orphan/staging для DML/CTAS/Flight/compaction.
+3. Добавить полный backup/restore drill с восстановлением на чистом хосте.
+4. Добавить автоматизацию lifecycle партиций и guardrails по числу активных
+   партиций/файлов.
+5. Добавить live CI для Windows-артефактов и Linux integration; решить вопрос
+   публичного CA и публиковать SBOM.
+6. Провести partition scan/ingestion benchmarks и снять baseline 0.4;
+   программу DML benchmark оставить на 0.5.
 
 ## Метрики успеха
 
