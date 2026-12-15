@@ -14,6 +14,7 @@
 - [Metrics](metrics.md)
 - [S3 external tables](s3.md)
 - [Backup manifest](backup.md)
+- [Versioning](versioning.md)
 - [Changelog](../CHANGELOG.md)
 - [License](../LICENSE)
 - [Third-party notices](../THIRD_PARTY_NOTICES.md)

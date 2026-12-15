@@ -15,6 +15,7 @@
 - [Метрики](metrics.md)
 - [Внешние таблицы S3](s3.md)
 - [Манифест бэкапа](backup.md)
+- [Версионирование](versioning.md)
 - [История версий](CHANGELOG.md)
 - [Лицензия](../../LICENSE)
 - [Third-party notices](../../THIRD_PARTY_NOTICES.md)
