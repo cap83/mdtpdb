@@ -263,6 +263,12 @@ def partition_rows(metadata: Metadata) -> list[dict]:
                             "rows": int(partition.rows or 0),
                             "file_bytes": int(partition.file_bytes or 0),
                             "state": partition.state,
+                            "partition_interval": getattr(
+                                table, "partition_interval", None
+                            ),
+                            "partition_retention": getattr(
+                                table, "partition_retention", None
+                            ),
                         }
                     )
     return rows

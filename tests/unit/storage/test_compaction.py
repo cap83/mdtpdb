@@ -9,6 +9,7 @@ from mdtpdb.catalog.commands import CreateDatabase, parse_command
 from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA, Metadata
 from mdtpdb.catalog.service import CatalogService
+from mdtpdb.core.compaction_views import file_rows, table_rows
 from mdtpdb.core.config import CompactionConfig
 from mdtpdb.storage.compaction import CompactionWorker
 
@@ -363,3 +364,23 @@ def test_apply_partition_compaction_rejects_missing_source(catalog, workdir):
     )
 
     assert applied is False
+
+def test_compaction_views_include_partitions(catalog, workdir):
+    service, _ = catalog
+    load_partitioned_blocks(service, workdir, blocks=2)
+    worker = CompactionWorker(
+        service, Metadata.get, small_config(min_files=2)
+    )
+
+    rows = table_rows(Metadata.get(), worker)
+    events = next(row for row in rows if row["table_name"] == "events")
+    assert events["file_count"] == 4
+    assert events["pending_gc_files"] == 0
+    assert events["eligible"] is True
+
+    files = [
+        row for row in file_rows(Metadata.get(), worker)
+        if row["table_name"] == "events"
+    ]
+    assert len(files) == 4
+    assert all("partitions" in row["location"] for row in files)
