@@ -175,6 +175,7 @@ def parse_dml(
     metadata: Metadata,
     user: str | None,
     database_hint: str | None = None,
+    temp_tables=None,
 ) -> DmlSpec | None:
     """Parse and validate a basic permanent-table DML statement.
 
@@ -211,6 +212,18 @@ def parse_dml(
         kind = "delete"
     else:
         return None
+
+    if temp_tables:
+        target_node = expression.this
+        if isinstance(target_node, exp.Schema):
+            target_node = target_node.this
+        if isinstance(target_node, exp.Table):
+            candidate = _target_parts(target_node)
+            if len(candidate) == 1 and candidate[0].lower() in {
+                str(name).lower() for name in temp_tables
+            }:
+                # A session TEMP table shadows an unqualified catalog name.
+                return None
 
     target = _validate_target(
         expression, metadata, user, database_hint, kind

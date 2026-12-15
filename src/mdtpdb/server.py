@@ -1219,6 +1219,7 @@ class MdtpServer:
         sql: str,
         user: str | None = None,
         database: str | None = None,
+        temp_tables=None,
     ) -> DmlJob | None:
         """Validate and enqueue permanent-table DML.
 
@@ -1227,7 +1228,9 @@ class MdtpServer:
         here until its queue turn and completion.
         """
         try:
-            spec = parse_dml(sql, self.metadata, user, database)
+            spec = parse_dml(
+                sql, self.metadata, user, database, temp_tables=temp_tables
+            )
         except RewriteError:
             raise
         if spec is None:
@@ -1352,6 +1355,50 @@ class MdtpServer:
         finally:
             connection.close()
 
+    def _rewrite_dml_statement(self, spec, job) -> str:
+        """Prepare the per-file DML SQL without table qualifiers.
+
+        The target is replaced with the per-file temporary table.  If the
+        original target had no alias, qualified references such as
+        ``DELETE FROM public.p WHERE public.p.id = 1`` are unqualified so they
+        resolve against ``__dmp_file``; catalog tables in subqueries/USING are
+        then rewritten to parquet reads by the normal catalog rewriter.
+        """
+        modified = spec.expression.copy()
+        target = modified.this
+        if isinstance(target, exp.Schema):
+            target = target.this
+        if isinstance(target, exp.Table) and not target.args.get("alias"):
+            original_name = target.name
+            target_name = (original_name or "").lower()
+            target_db = (target.db or "").lower()
+            target_catalog = (target.catalog or "").lower()
+            # Keep the original table name as a target alias so qualified
+            # target columns remain unambiguous in USING/self-subqueries.
+            target.set(
+                "alias",
+                exp.TableAlias(this=exp.to_identifier(original_name)),
+            )
+            for column in modified.find_all(exp.Column):
+                if (column.table or "").lower() != target_name:
+                    continue
+                if target_db and (column.db or "").lower() != target_db:
+                    continue
+                if target_catalog and (column.catalog or "").lower() != target_catalog:
+                    continue
+                column.set("db", None)
+                column.set("catalog", None)
+        target.set("this", exp.Identifier(this="__dmp_file"))
+        target.set("db", None)
+        target.set("catalog", None)
+        return rewrite_sql(
+            modified.sql(dialect=MdtpDuckDB),
+            self.metadata,
+            SessionContext(user=job.user, database=spec.database),
+            temp_tables={"__dmp_file"},
+            implicit_alias=True,
+        )
+
     def _execute_partitioned_dml(self, connection, job: DmlJob, table) -> int:
         """Rewrite the touched partitions for an UPDATE or DELETE.
 
@@ -1399,14 +1446,7 @@ class MdtpServer:
         )
         candidates = resolver.selected_partitions_for_dml(table, spec.expression)
 
-        modified = spec.expression.copy()
-        target = modified.this
-        if isinstance(target, exp.Schema):
-            target = target.this
-        target.set("this", exp.Identifier(this="__dmp_file"))
-        target.set("db", None)
-        target.set("catalog", None)
-        dml_sql = modified.sql(dialect=MdtpDuckDB)
+        dml_sql = self._rewrite_dml_statement(spec, job)
 
         staging = folder_path / ".dml-staging" / job.operation_id
         shutil.rmtree(staging, ignore_errors=True)
@@ -1556,14 +1596,7 @@ class MdtpServer:
             if any(name.startswith(prefix) for name in table.files):
                 return 0
 
-            modified = spec.expression.copy()
-            target = modified.this
-            if isinstance(target, exp.Schema):
-                target = target.this
-            target.set("this", exp.Identifier(this="__dmp_file"))
-            target.set("db", None)
-            target.set("catalog", None)
-            dml_sql = modified.sql(dialect=MdtpDuckDB)
+            dml_sql = self._rewrite_dml_statement(spec, job)
 
             staging = folder_path / ".dml-staging" / job.operation_id
             shutil.rmtree(staging, ignore_errors=True)
