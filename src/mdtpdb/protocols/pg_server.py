@@ -35,7 +35,6 @@ from mdtpdb.catalog.commands import (
     parse_create_table_as,
 )
 from mdtpdb.sql.dialect import MdtpDuckDB
-from mdtpdb.catalog.service import CatalogError
 from mdtpdb.core.arrow_align import aligned_reader, aligned_stream_reader
 from mdtpdb.core.password_policy import before_password_change_allowed
 from mdtpdb.core.dml_queue import parse_dml
@@ -49,6 +48,7 @@ from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
 from mdtpdb.core.logger import log
 from mdtpdb.protocols.flight_client import MdtpFlightClient
 from mdtpdb.protocols.pg_admin import AdminCommandMixin
+from mdtpdb.protocols.pg_catalog import CatalogCommandMixin
 from mdtpdb.protocols.pg_info import InfoCommandMixin, _info_call, _pg_database_only_query
 from mdtpdb.protocols.pg_introspection import IntrospectionCommandMixin, _pg_type_oid, _type_info_oid, _view_column_rows, _viewdef_call
 from mdtpdb.protocols.pg_roles import RoleCommandMixin, _role_command, _user_command
@@ -641,7 +641,7 @@ def _empty_dml_result() -> pa.Table:
     return pa.Table.from_batches([], schema=DML_RESULT_SCHEMA)
 
 
-class MdtpPostgresConnection(RoleCommandMixin, AdminCommandMixin, InfoCommandMixin, IntrospectionCommandMixin, riffq.BaseConnection):
+class MdtpPostgresConnection(RoleCommandMixin, AdminCommandMixin, InfoCommandMixin, IntrospectionCommandMixin, CatalogCommandMixin, riffq.BaseConnection):
     """One client PG connection = one Flight session."""
 
     server = None  # injected by the MdtpPostgresServer factory
@@ -1254,69 +1254,7 @@ class MdtpPostgresConnection(RoleCommandMixin, AdminCommandMixin, InfoCommandMix
 
         self.send_reader(self._arrow_reader(table), callback)
 
-    def _handle_temp_drop(self, sql: str, name: str, callback) -> None:
-        try:
-            reader = self._reader(sql)
-        except Exception as exc:
-            self.server.record_error()
-            code, text = _split_sqlstate(_first_line(exc))
-            callback(("ERROR", code, text), is_error=True)
-            return
-        self._temp_tables.discard(name)
-        self.send_reader(reader, callback)
 
-    def _handle_catalog(
-        self,
-        command,
-        callback: Callable[..., None],
-        sql: str | None = None,
-    ) -> None:
-        try:
-            table = self.server.catalog.execute(
-                command,
-                self.database,
-                user=self.user,
-            )
-        except CatalogError as exc:
-            message = str(exc).lower()
-            missing = "not found" in message or "does not exist" in message
-
-            # A temporary table lives in the session database, not in the
-            # catalog: let the session process handle its DROP.
-            if (
-                sql is not None
-                and isinstance(command, Drop)
-                and command.kind == "table"
-                and missing
-            ):
-                try:
-                    reader = self._reader(sql)
-                except Exception as inner:
-                    self.server.record_error()
-                    code, text = _split_sqlstate(_first_line(inner))
-                    callback(("ERROR", code, text), is_error=True)
-                    return
-
-                self.send_reader(reader, callback)
-                return
-
-            log.info("pg: catalog command failed: %s", exc)
-            self.server.record_error()
-            code = (
-                "42501"
-                if "permission denied" in str(exc).lower()
-                else "XX000"
-            )
-            callback(("ERROR", code, str(exc)), is_error=True)
-            return
-        except Exception as exc:
-            log.exception("pg: catalog command failed")
-            self.server.record_error()
-            callback(("ERROR", "XX000", _first_line(exc)), is_error=True)
-            return
-
-        reader = _empty_reader() if table is None else self._arrow_reader(table)
-        self.send_reader(reader, callback)
 
     def handle_disconnect(
         self,
@@ -1517,105 +1455,12 @@ class MdtpPostgresConnection(RoleCommandMixin, AdminCommandMixin, InfoCommandMix
             except (OSError, KeyError):
                 pass
 
-    def _handle_create_table_as(self, command, callback) -> None:
-        state = None
-
-        try:
-            state = self.server.catalog.begin_promotion(
-                command.parts,
-                self.database,
-                user=self.user,
-                replace=command.replace,
-                if_not_exists=command.if_not_exists,
-            )
-
-            if state.get("skip"):
-                self.send_reader(_empty_reader(), callback)
-                return
-
-            self._login()
-            rows, columns = self.server.export_session_parquet(
-                self._session_id,
-                command.select_sql,
-                state["temp_path"],
-                state["file_path"],
-            )
-            state["rows"] = rows
-            state["columns"] = columns
-            self.server.catalog.finish_promotion(state)
-
-        except CatalogError as exc:
-            self._cleanup_promotion(state)
-            self.server.record_error()
-            message = str(exc)
-            if "permission denied" in message.lower():
-                code = "42501"
-            elif "already exists" in message:
-                code = "42P07"
-            elif "database" in message and "not found" in message:
-                code = "3D000"
-            elif "schema" in message and "not found" in message:
-                code = "3F000"
-            else:
-                code = "XX000"
-            callback(("ERROR", code, message), is_error=True)
-            return
-
-        except RewriteError as exc:
-            self._cleanup_promotion(state)
-            self.server.record_error()
-            callback(("ERROR", exc.code, str(exc)), is_error=True)
-            return
-
-        except Exception as exc:
-            self._cleanup_promotion(state)
-            self.server.record_error()
-            code, message = _split_sqlstate(_first_line(exc))
-            callback(("ERROR", code, message), is_error=True)
-            return
-
-        self.send_reader(_empty_reader(), callback)
 
 
 
 
 
 
-    def _handle_default_privileges(self, command, callback) -> None:
-        try:
-            self.server.catalog.execute(
-                command,
-                self.database,
-                user=self.user,
-            )
-        except CatalogError as exc:
-            self.server.record_error()
-            message = str(exc)
-            if "permission denied" in message.lower():
-                code = "42501"
-            elif "does not exist" in message.lower():
-                code = "42704"
-            elif "not found" in message.lower():
-                code = "3F000"
-            else:
-                code = "XX000"
-            callback(("ERROR", code, message), is_error=True)
-            return
-        except Exception as exc:
-            self.server.record_error()
-            code, message = _split_sqlstate(_first_line(exc))
-            callback(("ERROR", code, message), is_error=True)
-            return
-
-        table = pa.table(
-            {
-                "status": ["ok"],
-                "action": ["REVOKE" if command.revoke else "GRANT"],
-                "object_kind": [command.object_kind],
-                "grantees": [", ".join(command.grantees)],
-            }
-        )
-        self.send_reader(self._arrow_reader(table), callback)
 
 
 
