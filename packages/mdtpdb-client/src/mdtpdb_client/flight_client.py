@@ -1,52 +1,106 @@
+"""Arrow Flight client for MDTPDB."""
+
+from __future__ import annotations
+
 import json
+from typing import TYPE_CHECKING, Any, Literal
 
 import pyarrow as pa
 import pyarrow.flight as flight
+import pyarrow.ipc as ipc
+
+if TYPE_CHECKING:
+    import pandas as pd
+
+Compression = Literal["lz4", "zstd"]
 
 
-class SessionClientMiddleware(
-    flight.ClientMiddleware
-):
-    def __init__(self, factory):
+class SessionClientMiddleware(flight.ClientMiddleware):
+    """Attach the MDTPDB session headers to every outgoing Flight call."""
+
+    def __init__(self, factory: SessionClientMiddlewareFactory):
         self.factory = factory
 
-    def sending_headers(self):
-
-        headers = {}
+    def sending_headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {}
         if self.factory.session_id:
             headers["session-id"] = self.factory.session_id
         if self.factory.session_token:
             headers["session-token"] = self.factory.session_token
         return headers
 
-    def received_headers(self, headers):
+    def received_headers(self, headers) -> None:
         pass
 
 
-class SessionClientMiddlewareFactory(
-    flight.ClientMiddlewareFactory
-):
-    def __init__(self):
-        self.session_id = None
-        self.session_token = None
+class SessionClientMiddlewareFactory(flight.ClientMiddlewareFactory):
+    """Hold the current session id/token for one client."""
 
-    def start_call(self, info):
+    def __init__(self):
+        self.session_id: str | None = None
+        self.session_token: str | None = None
+
+    def start_call(self, info) -> SessionClientMiddleware:
         return SessionClientMiddleware(self)
 
 
 class MdtpFlightClient:
+    """Client for the MDTPDB Arrow Flight API.
 
-    def __init__(self, uri, tls_root_certs=None):
+    One client represents one session. Use it as a context manager so the
+    server session is always logged out::
 
-        self.middleware = (
-            SessionClientMiddlewareFactory()
-        )
+        with MdtpFlightClient("grpc://127.0.0.1:8815") as client:
+            client.login(user="admin", password="secret", database="demo")
+            print(client.query("select 1"))
 
-        kwargs = {"middleware": [self.middleware]}
+    ``put()`` may compress uploaded Arrow record batches with ``lz4`` or
+    ``zstd``. Query result batches are currently sent uncompressed by the
+    server.
+    """
+
+    def __init__(self, uri: str, tls_root_certs: bytes | None = None):
+        self.middleware = SessionClientMiddlewareFactory()
+
+        kwargs: dict[str, Any] = {"middleware": [self.middleware]}
         if tls_root_certs is not None:
             kwargs["tls_root_certs"] = tls_root_certs
 
         self.client = flight.FlightClient(uri, **kwargs)
+        self._user: str | None = None
+        self._database: str | None = None
+        self._schema: str | None = None
+
+    @property
+    def session_id(self) -> str | None:
+        """Current server session id, or ``None`` before login."""
+        return self.middleware.session_id
+
+    @property
+    def is_authenticated(self) -> bool:
+        """Whether a server session has been opened."""
+        return self.middleware.session_id is not None
+
+    @property
+    def user(self) -> str | None:
+        """Username passed to the last successful ``login()``."""
+        return self._user
+
+    @property
+    def database(self) -> str | None:
+        """Database selected by the last successful ``login()``."""
+        return self._database
+
+    @property
+    def schema(self) -> str | None:
+        """Schema selected by the last successful ``login()``."""
+        return self._schema
+
+    def __enter__(self) -> MdtpFlightClient:
+        return self
+
+    def __exit__(self, exc_type, exc, tb) -> None:
+        self.close()
 
     def login(
         self,
@@ -55,8 +109,9 @@ class MdtpFlightClient:
         database: str | None = None,
         schema: str | None = None,
         client: str | None = None,
-    ):
-        payload = {}
+    ) -> str:
+        """Open a session and remember its database/schema for later calls."""
+        payload: dict[str, Any] = {}
 
         if user is not None:
             payload["user"] = user
@@ -71,27 +126,28 @@ class MdtpFlightClient:
 
         body = json.dumps(payload).encode() if payload else b""
 
-        result = next(
-            self.client.do_action(
-                flight.Action("login", body)
-            )
-        )
+        result = next(self.client.do_action(flight.Action("login", body)))
 
         raw = result.body.to_pybytes().decode()
         try:
-            payload = json.loads(raw)
+            response = json.loads(raw)
         except (TypeError, ValueError):
-            payload = None
+            response = None
 
-        if isinstance(payload, dict) and payload.get("session_id"):
-            self.middleware.session_id = str(payload["session_id"])
-            self.middleware.session_token = payload.get("session_token")
+        if isinstance(response, dict) and response.get("session_id"):
+            session_id = str(response["session_id"])
+            self.middleware.session_id = session_id
+            self.middleware.session_token = response.get("session_token")
         else:
             # Compatibility with pre-token servers.
-            self.middleware.session_id = raw
+            session_id = raw
+            self.middleware.session_id = session_id
             self.middleware.session_token = None
 
-        return self.middleware.session_id
+        self._user = user
+        self._database = database
+        self._schema = schema
+        return session_id
 
     def put(
         self,
@@ -100,9 +156,27 @@ class MdtpFlightClient:
         database: str | None = None,
         schema: str | None = None,
         mode: str = "append",
-    ) -> dict:
-        """Upload a table to the server (do_put -> parquet + catalog)."""
-        payload = {"table": name, "mode": mode}
+        compression: Compression | None = None,
+    ) -> dict[str, Any]:
+        """Upload a table to the server (``do_put`` -> parquet + catalog).
+
+        ``database`` and ``schema`` default to the values selected by the last
+        successful ``login()``. ``compression`` may be ``"lz4"`` or ``"zstd"``
+        to compress Arrow record batch buffers on the wire.
+        """
+        if compression is not None:
+            compression = compression.lower()  # type: ignore[assignment]
+        if compression not in (None, "lz4", "zstd"):
+            raise ValueError(
+                'compression must be one of None, "lz4", "zstd"'
+            )
+
+        if database is None:
+            database = self._database
+        if schema is None:
+            schema = self._schema
+
+        payload: dict[str, Any] = {"table": name, "mode": mode}
         if database is not None:
             payload["database"] = database
         if schema is not None:
@@ -112,7 +186,15 @@ class MdtpFlightClient:
             json.dumps(payload).encode()
         )
 
-        writer, reader = self.client.do_put(descriptor, table.schema)
+        options = None
+        if compression is not None:
+            options = flight.FlightCallOptions(
+                write_options=ipc.IpcWriteOptions(compression=compression)
+            )
+
+        writer, reader = self.client.do_put(
+            descriptor, table.schema, options=options
+        )
 
         metadata = None
         try:
@@ -125,23 +207,20 @@ class MdtpFlightClient:
             writer.close()
 
         raw = metadata.to_pybytes() if metadata is not None else b""
-
         return json.loads(raw or b"{}")
 
-    def cancel(self, session_id: str | None = None) -> dict:
+    def cancel(self, session_id: str | None = None) -> dict[str, Any]:
         """Cancel a running query (own session by default)."""
-        payload = {}
+        payload: dict[str, Any] = {}
         if session_id is not None:
             payload["session_id"] = session_id
 
         body = json.dumps(payload).encode() if payload else b""
-        result = next(
-            self.client.do_action(flight.Action("cancel", body))
-        )
-
+        result = next(self.client.do_action(flight.Action("cancel", body)))
         return json.loads(result.body.to_pybytes() or b"{}")
 
-    def health(self) -> dict:
+    def health(self) -> dict[str, Any]:
+        """Return server health/state; does not require a session."""
         result = next(self.client.do_action(flight.Action("health", b"")))
         return json.loads(result.body.to_pybytes() or b"{}")
 
@@ -151,7 +230,7 @@ class MdtpFlightClient:
         password: str,
         superuser: bool = False,
         update: bool = False,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """Create or update a catalog user (requires a superuser session)."""
         payload = {
             "user": user,
@@ -172,10 +251,9 @@ class MdtpFlightClient:
         schema: str | None = None,
         table: str | None = None,
         force: bool = True,
-    ) -> dict:
+    ) -> dict[str, Any]:
         """Run compaction manually (one table or the whole database)."""
-        payload: dict = {"force": bool(force)}
-
+        payload: dict[str, Any] = {"force": bool(force)}
         if database is not None:
             payload["database"] = database
         if schema is not None:
@@ -188,10 +266,9 @@ class MdtpFlightClient:
                 flight.Action("compact", json.dumps(payload).encode())
             )
         )
-
         return json.loads(result.body.to_pybytes() or b"{}")
 
-    def backup_metadata(self, path: str) -> dict:
+    def backup_metadata(self, path: str) -> dict[str, Any]:
         """Create a standalone metadata-only DuckDB catalog backup.
 
         ``path`` is a path on the server host/container. The file contains
@@ -205,40 +282,21 @@ class MdtpFlightClient:
                 )
             )
         )
-
         return json.loads(result.body.to_pybytes() or b"{}")
-
-    def logout(self) -> None:
-        """Close the server session (session process and shared memory)."""
-        session_id = self.middleware.session_id
-        if not session_id:
-            return
-
-        for _ in self.client.do_action(
-            flight.Action("logout", session_id.encode())
-        ):
-            pass
-
-        self.middleware.session_id = None
-        self.middleware.session_token = None
 
     def query_reader(self, sql: str) -> pa.RecordBatchReader:
         """Open a Flight query stream without reading all batches."""
         info = self.client.get_flight_info(
-            flight.FlightDescriptor.for_command(
-                sql.encode()
-            )
+            flight.FlightDescriptor.for_command(sql.encode())
         )
-
         endpoint = info.endpoints[0]
-
         return self.client.do_get(endpoint.ticket)
 
     def query(self, sql: str) -> pa.Table:
-
+        """Run SQL and materialize the result as an Arrow table."""
         return self.query_reader(sql).read_all()
 
-    def execute(self, sql: str):
+    def execute(self, sql: str) -> pd.DataFrame:
         """Run SQL and return a pandas DataFrame.
 
         pandas is not a base dependency; install the ``pandas`` extra
@@ -252,6 +310,24 @@ class MdtpFlightClient:
                 '"mdtpdb-client[pandas]"'
             ) from exc
 
-        table = self.query(sql)
+        return self.query(sql).to_pandas()
 
-        return table.to_pandas()
+    def close(self) -> None:
+        """Close the current server session; alias for ``logout()``."""
+        self.logout()
+
+    def logout(self) -> None:
+        """Close the server session (session process and shared memory)."""
+        session_id = self.middleware.session_id
+        try:
+            if session_id:
+                for _ in self.client.do_action(
+                    flight.Action("logout", session_id.encode())
+                ):
+                    pass
+        finally:
+            self.middleware.session_id = None
+            self.middleware.session_token = None
+            self._user = None
+            self._database = None
+            self._schema = None

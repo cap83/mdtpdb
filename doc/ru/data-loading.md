@@ -48,19 +48,22 @@ CREATE DATABASE demo;
 import pyarrow as pa
 from mdtpdb_client import MdtpFlightClient
 
-client = MdtpFlightClient("grpc://127.0.0.1:8815")
-client.login(user="admin", password="secret", database="demo")
+with MdtpFlightClient("grpc://127.0.0.1:8815") as client:
+    client.login(user="admin", password="secret", database="demo")
 
-table = pa.table({
-    "sale_id": [1, 2, 3],
-    "region": ["eu", "us", "eu"],
-    "amount": [49.9, 19.9, 199.0],
-})
+    table = pa.table({
+        "sale_id": [1, 2, 3],
+        "region": ["eu", "us", "eu"],
+        "amount": [49.9, 19.9, 199.0],
+    })
 
-result = client.put(table, "sales", database="demo", mode="append")
-print(result)
-client.logout()
+    result = client.put(table, "sales", database="demo", mode="append")
+    print(result)
 ```
+
+Контекстный менеджер сам вызывает `logout()`. Для сжатия загружаемых
+Arrow-батчей можно передать в `put()` параметр `compression="lz4"` или
+`compression="zstd"`; результаты запросов сервер пока отправляет без сжатия.
 
 Готовый скрипт: [`examples/load_flight.py`](../../examples/load_flight.py).
 

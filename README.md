@@ -241,13 +241,14 @@ pip install "mdtpdb-client[pandas]"
 ```python
 from mdtpdb_client import MdtpFlightClient
 
-client = MdtpFlightClient("grpc://127.0.0.1:8815")
-client.login(user="admin", password="secret", database="demo")
-try:
+with MdtpFlightClient("grpc://127.0.0.1:8815") as client:
+    client.login(user="admin", password="secret", database="demo")
     print(client.query("select 42 as answer"))
-finally:
-    client.logout()
 ```
+
+Uploads can use `put(..., compression="lz4")` or `"zstd"` to compress Arrow
+record batches on the Flight wire. Query results are still sent uncompressed by
+the server.
 
 See the [client package README](packages/mdtpdb-client/README.md). The legacy
 import `mdtpdb.protocols.flight_client` remains as a compatibility shim.

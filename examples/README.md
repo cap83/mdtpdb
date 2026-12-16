@@ -47,6 +47,9 @@ not use `admin` / `secret` on a public host.
 `put` writes a new `part-*.parquet` file, registers the table on first use, and
 returns JSON with `rows`, `file`, `registered` and `mode`. `overwrite` swaps the
 manifest atomically; old files are removed by compaction after `grace_seconds`.
+`load_flight.py --compression lz4|zstd` compresses uploaded Arrow record
+batches on the Flight wire; query results are still sent uncompressed by the
+server.
 
 ## DuckDB database import
 

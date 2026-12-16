@@ -78,10 +78,9 @@ server virtual environment; for an external project run
 import pyarrow as pa
 from mdtpdb_client import MdtpFlightClient
 
-client = MdtpFlightClient("grpc://127.0.0.1:8815")
-client.login(user="admin", password="secret", database="demo")
+with MdtpFlightClient("grpc://127.0.0.1:8815") as client:
+    client.login(user="admin", password="secret", database="demo")
 
-try:
     table = pa.table({
         "sale_id": [1, 2, 3],
         "sold_at": pa.array(
@@ -99,9 +98,11 @@ try:
         mode="append",       # or "overwrite"
     )
     print(result)
-finally:
-    client.logout()
 ```
+
+The context manager logs out automatically. To compress uploaded Arrow record
+batch buffers on the wire, pass `compression="lz4"` or `"zstd"` to `put()`.
+Query result batches are currently sent uncompressed by the server.
 
 Response:
 

@@ -26,15 +26,16 @@ targets MDTPDB `0.4.x`.
 import pyarrow as pa
 from mdtpdb_client import MdtpFlightClient
 
-client = MdtpFlightClient("grpc://127.0.0.1:8815")
+with MdtpFlightClient("grpc://127.0.0.1:8815") as client:
+    # health does not require a session
+    print(client.health())
 
-# health does not require a session
-print(client.health())
+    client.login(user="admin", password="secret", database="demo")
+    assert client.is_authenticated
 
-client.login(user="admin", password="secret", database="demo")
-try:
     table = pa.table({"id": [1, 2, 3], "name": ["a", "b", "c"]})
-    print(client.put(table, "events", database="demo", mode="append"))
+    # database defaults to the login database
+    print(client.put(table, "events", mode="append"))
 
     # Materialize as Arrow
     result = client.query("select count(*) from events")
@@ -46,9 +47,27 @@ try:
 
     # pandas optional extra
     print(client.execute("select 1 as answer"))
-finally:
-    client.logout()
 ```
+
+The context manager calls `logout()`/`close()` automatically. `session_id`,
+`is_authenticated`, `user`, `database` and `schema` expose the current session
+state.
+
+### Compressed uploads
+
+`put()` accepts `compression="lz4"` or `"zstd"` to compress uploaded Arrow
+record batch buffers:
+
+```python
+events = pa.table({"id": [1, 2, 3], "name": ["a", "b", "c"]})
+
+with MdtpFlightClient("grpc://127.0.0.1:8815") as client:
+    client.login(user="admin", password="secret", database="demo")
+    client.put(events, "events", mode="append", compression="zstd")
+```
+
+Compression applies to the client-to-server `put` stream. Query result
+batches are still sent uncompressed by the server.
 
 For TLS use `grpc+tls://...` and pass `tls_root_certs`:
 

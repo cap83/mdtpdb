@@ -7,7 +7,8 @@ once over PostgreSQL (``CREATE DATABASE demo``), then run this script.
         --user admin --password secret --database demo --rows 100000
 
 Use ``--mode append`` to add another parquet file; ``--mode overwrite`` replaces
-the table contents atomically.
+the table contents atomically. ``--compression lz4|zstd`` compresses uploaded
+Arrow record batches on the Flight wire.
 """
 
 from __future__ import annotations
@@ -59,6 +60,11 @@ def main() -> int:
     parser.add_argument("--rows", type=int, default=100_000)
     parser.add_argument("--mode", choices=("append", "overwrite"), default="overwrite")
     parser.add_argument(
+        "--compression",
+        choices=("lz4", "zstd"),
+        help="compress uploaded Arrow record batches",
+    )
+    parser.add_argument(
         "--tls-ca",
         type=Path,
         help="CA certificate for grpc+tls:// (PEM)",
@@ -66,23 +72,23 @@ def main() -> int:
     args = parser.parse_args()
 
     tls_root = args.tls_ca.read_bytes() if args.tls_ca else None
-    client = MdtpFlightClient(args.uri, tls_root_certs=tls_root)
 
-    health = client.health()
-    print(f"server version={health['version']} sessions={health['sessions']}")
+    with MdtpFlightClient(args.uri, tls_root_certs=tls_root) as client:
+        health = client.health()
+        print(f"server version={health['version']} sessions={health['sessions']}")
 
-    client.login(
-        user=args.user,
-        password=args.password,
-        database=args.database,
-    )
-    try:
+        client.login(
+            user=args.user,
+            password=args.password,
+            database=args.database,
+        )
+
         table = build_table(args.rows)
         result = client.put(
             table,
             args.table,
-            database=args.database,
             mode=args.mode,
+            compression=args.compression,
         )
         print(json.dumps(result, indent=2, default=str))
 
@@ -91,8 +97,6 @@ def main() -> int:
             f"from {args.table}"
         )
         print("table summary:", summary.to_pylist()[0])
-    finally:
-        client.logout()
 
     return 0
 
