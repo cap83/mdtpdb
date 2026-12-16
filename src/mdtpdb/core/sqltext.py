@@ -23,3 +23,8 @@ def lookup_name(mapping: Mapping[str, T], name: str) -> T | None:
 def quote_string_literal(value: object) -> str:
     """Render a value as a single-quoted DuckDB SQL string literal."""
     return "'" + str(value).replace("'", "''") + "'"
+
+
+def quote_identifier(value: object) -> str:
+    """Render a DuckDB identifier using double quotes."""
+    return '"' + str(value).replace('"', '""') + '"'

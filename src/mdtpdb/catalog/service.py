@@ -21,8 +21,10 @@ import pyarrow as pa
 import sqlglot
 from sqlglot import exp
 
+from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.catalog.lock import CatalogLock
-from mdtpdb.core.sqltext import lookup_name, quote_string_literal
+from mdtpdb.catalog.transfer import CatalogTransferService
+from mdtpdb.core.sqltext import lookup_name, quote_identifier
 
 from mdtpdb.catalog.commands import (
     AlterDefaultPrivileges,
@@ -86,15 +88,6 @@ from mdtpdb.storage.folder_parquet import ParquetFolderError, describe_parquet
 from mdtpdb.storage.s3 import is_s3_uri
 
 
-class CatalogError(Exception):
-    """The catalog operation is impossible: object exists/does not, bad path, etc."""
-
-
-def _sql_identifier(value) -> str:
-    """Quote a DuckDB identifier."""
-    return '"' + str(value).replace('"', '""') + '"'
-
-
 def _synchronized(method):
     """Serialize metadata mutations on the single catalog lock."""
     @functools.wraps(method)
@@ -127,6 +120,7 @@ class CatalogService:
         self._lock = CatalogLock()
         self._duck = duckdb.connect(":memory:")
         self._partition_leases: dict[tuple, dict] = {}
+        self.transfer = CatalogTransferService(self)
 
     def lock_snapshot(self) -> dict:
         """Owner/waiters for mdp.sessions diagnostics."""
@@ -134,88 +128,14 @@ class CatalogService:
 
     # --- backup -----------------------------------------------------------
 
+
     def backup_metadata(
         self,
         target,
         metadata_db: str | None = None,
     ) -> dict:
-        """Copy the live catalog to a standalone DuckDB file.
-
-        The catalog connection is copied with DuckDB's logical
-        ``COPY FROM DATABASE`` while holding the catalog lock. The target is
-        a normal DuckDB database with all ``catalog_*`` tables (users, roles,
-        grants, table metadata, views and the schema version), but no parquet
-        table data.
-        """
-        target_path = Path(target).expanduser()
-        if not target_path.is_absolute():
-            target_path = (Path.cwd() / target_path).resolve()
-        else:
-            target_path = target_path.resolve()
-
-        if metadata_db and str(metadata_db) != ":memory:":
-            source_path = Path(metadata_db).expanduser().resolve()
-            if target_path == source_path:
-                raise CatalogError("backup target must differ from the catalog path")
-            if target_path == Path(f"{source_path}.wal"):
-                raise CatalogError("backup target must not be the catalog WAL")
-
-        target_path.parent.mkdir(parents=True, exist_ok=True)
-        if target_path.exists():
-            raise CatalogError(f"backup target already exists: {target_path}")
-
-        temp_path = target_path.with_name(
-            f".{target_path.name}.{uuid4().hex[:12]}.tmp"
-        )
-        if temp_path.exists():
-            temp_path.unlink()
-
-        with self._lock:
-            connection = self.repository.con
-            source = connection.execute(
-                "SELECT current_database()"
-            ).fetchone()[0]
-            alias = f"_mdp_backup_{uuid4().hex[:12]}"
-
-            try:
-                connection.execute(
-                    f"ATTACH {quote_string_literal(temp_path)} AS {_sql_identifier(alias)}"
-                )
-                try:
-                    connection.execute(
-                        "COPY FROM DATABASE "
-                        f"{_sql_identifier(source)} "
-                        f"TO {_sql_identifier(alias)}"
-                    )
-                finally:
-                    try:
-                        connection.execute(
-                            f"DETACH {_sql_identifier(alias)}"
-                        )
-                    except Exception:
-                        # Keep the original failure; the temporary file is
-                        # removed below.
-                        pass
-            except Exception:
-                temp_path.unlink(missing_ok=True)
-                raise
-
-        try:
-            os.replace(temp_path, target_path)
-            try:
-                os.chmod(target_path, 0o600)
-            except OSError:
-                # chmod is advisory on Windows; the file is still usable.
-                pass
-        except Exception:
-            temp_path.unlink(missing_ok=True)
-            raise
-
-        return {
-            "path": str(target_path),
-            "size_bytes": target_path.stat().st_size,
-            "source_database": str(source),
-        }
+        """Copy the live catalog to a standalone DuckDB file."""
+        return self.transfer.backup_metadata(target, metadata_db)
 
     # --- entry point ------------------------------------------------------
 
@@ -541,7 +461,7 @@ class CatalogService:
                 "table files are missing: " + ", ".join(missing[:3])
             )
 
-        key_sql = _sql_identifier(column.name)
+        key_sql = quote_identifier(column.name)
         source_list = ", ".join(
             exp.Literal.string(str(path)).sql(dialect=MdtpDuckDB)
             for path in source_paths
@@ -1216,227 +1136,16 @@ class CatalogService:
         self._persist()
         return None
 
+
+
     def import_duckdb(
         self,
         source_path: str,
         name: str | None = None,
         user: str | None = None,
     ) -> dict:
-        """Import a DuckDB database file into a new parquet-backed catalog DB.
-
-        Tables from every non-system schema are exported to parquet and
-        registered in the catalog. DuckDB views are counted but not imported;
-        constraints, indexes and sequences are not represented in MDTPDB.
-        """
-        self._require_superuser(user, "IMPORT DUCKDB")
-
-        source = Path(source_path or "").expanduser()
-        if not source.is_file():
-            raise CatalogError(f"DuckDB file not found: {source_path}")
-
-        if name is None or not str(name).strip():
-            name = re.sub(r"[^A-Za-z0-9_]+", "_", source.stem).strip("_")
-        name = str(name).strip()
-        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", name):
-            raise CatalogError(
-                "database name must start with a letter/underscore and "
-                "contain only letters, digits and underscores"
-            )
-
-        md = Metadata.get()
-        if name in md.databases:
-            raise CatalogError(f"database '{name}' already exists")
-
-        # The source is read-only and separate from the catalog connection.
-        try:
-            src = duckdb.connect(str(source), read_only=True)
-        except Exception as exc:
-            raise CatalogError(
-                f"cannot open DuckDB file '{source}': {exc}"
-            ) from exc
-
-        try:
-            schema_rows = src.execute(
-                "SELECT schema_name FROM information_schema.schemata "
-                "WHERE schema_name NOT IN "
-                "('information_schema', 'pg_catalog') "
-                "ORDER BY schema_name"
-            ).fetchall()
-            table_rows = src.execute(
-                "SELECT table_schema, table_name "
-                "FROM information_schema.tables "
-                "WHERE table_type = 'BASE TABLE' "
-                "AND table_schema NOT IN "
-                "('information_schema', 'pg_catalog') "
-                "ORDER BY table_schema, table_name"
-            ).fetchall()
-            skipped_views = src.execute(
-                "SELECT count(*) FROM information_schema.views "
-                "WHERE table_schema NOT IN "
-                "('information_schema', 'pg_catalog') "
-                "AND table_name NOT LIKE 'sqlite_%' "
-                "AND table_name NOT LIKE 'duckdb_%' "
-                "AND table_name NOT LIKE 'pragma_%'"
-            ).fetchone()[0]
-        except Exception as exc:
-            src.close()
-            raise CatalogError(
-                f"cannot inspect DuckDB file '{source}': {exc}"
-            ) from exc
-
-        def target_schema(source_schema: str) -> str:
-            return self.default_schema if source_schema == "main" else source_schema
-
-        def safe_component(value: str) -> str:
-            if (
-                not value
-                or value in (".", "..")
-                or "/" in value
-                or "\\" in value
-            ):
-                raise CatalogError(
-                    f"unsafe schema/table name in DuckDB file: {value!r}"
-                )
-            return value
-
-        source_schemas = [safe_component(row[0]) for row in schema_rows]
-        # Always have the default schema, even if the source only has main.
-        target_schemas: list[str] = []
-        for source_schema in source_schemas:
-            target = target_schema(source_schema)
-            if target not in target_schemas:
-                target_schemas.append(target)
-        if self.default_schema not in target_schemas:
-            target_schemas.append(self.default_schema)
-        if "public" in target_schemas and "main" in source_schemas and "public" in source_schemas:
-            src.close()
-            raise CatalogError(
-                "source has both 'main' and 'public' schemas; cannot map both "
-                "to the MDTPDB default schema"
-            )
-
-        # Resolve the data root from the default database: data/<name>.
-        try:
-            default_db = self._database(self.default_database)
-        except CatalogError:
-            default_db = next(iter(md.databases.values()))
-        data_root = Path(default_db.location).parent
-        location = data_root / name
-        if location.exists():
-            src.close()
-            raise CatalogError(
-                f"target folder already exists: {location}"
-            )
-
-        exported: list[tuple[str, str, Path, str, int]] = []
-        try:
-            location.mkdir(parents=True, exist_ok=False)
-            for source_schema, table_name in table_rows:
-                safe_component(source_schema)
-                safe_component(table_name)
-                target = target_schema(source_schema)
-                table_dir = location / target / table_name
-                table_dir.mkdir(parents=True, exist_ok=True)
-                file_name = f"part-{uuid4().hex[:12]}.parquet"
-                target_file = table_dir / file_name
-                q_schema = '"' + source_schema.replace('"', '""') + '"'
-                q_table = '"' + table_name.replace('"', '""') + '"'
-                q_path = str(target_file).replace("'", "''")
-                try:
-                    rows = src.execute(
-                        f"SELECT count(*) FROM {q_schema}.{q_table}"
-                    ).fetchone()[0]
-                    src.execute(
-                        f"COPY (SELECT * FROM {q_schema}.{q_table}) "
-                        f"TO '{q_path}' (FORMAT PARQUET)"
-                    )
-                except Exception as exc:
-                    raise CatalogError(
-                        f"cannot export {source_schema}.{table_name}: {exc}"
-                    ) from exc
-                exported.append((target, table_name, table_dir, file_name, rows))
-        except Exception:
-            shutil.rmtree(location, ignore_errors=True)
-            src.close()
-            raise
-        finally:
-            try:
-                src.close()
-            except Exception:
-                pass
-
-        created_db = False
-        try:
-            self._create_database(
-                CreateDatabase(name=name, location=str(location)),
-                user=user,
-            )
-            created_db = True
-            for schema_name in target_schemas:
-                if schema_name == self.default_schema:
-                    continue
-                self._create_schema(
-                    CreateSchema(name=schema_name),
-                    database_hint=name,
-                    user=user,
-                )
-            total_rows = 0
-            for target, table_name, table_dir, file_name, rows in exported:
-                self._register_table(
-                    RegisterTable(
-                        parts=[target, table_name],
-                        location=str(table_dir),
-                    ),
-                    database_hint=name,
-                    files=[file_name],
-                    user=user,
-                )
-                total_rows += int(rows or 0)
-        except Exception:
-            if created_db:
-                self._rollback_import(name, location)
-            else:
-                shutil.rmtree(location, ignore_errors=True)
-            raise
-
-        log.info(
-            "catalog: imported DuckDB database '%s' from %s "
-            "(%d schema(s), %d table(s), %d row(s), %d view(s) skipped)",
-            name,
-            source,
-            len(target_schemas),
-            len(exported),
-            total_rows,
-            int(skipped_views or 0),
-        )
-        return {
-            "database": name,
-            "schemas": len(target_schemas),
-            "tables": len(exported),
-            "rows": total_rows,
-            "views_skipped": int(skipped_views or 0),
-            "location": str(location),
-        }
-
-    def _rollback_import(self, name: str, location: Path) -> None:
-        """Best-effort removal of a partially imported database."""
-        db = Metadata.get().get_database(name)
-        try:
-            if db is not None:
-                for schema in list(db.schemas.values()):
-                    for table in list(schema.tables.values()):
-                        for column in list(table.columns):
-                            self._remove_entity(column)
-                        schema.tables.pop(table.name, None)
-                        self._remove_entity(table)
-                    db.schemas.pop(schema.name, None)
-                    self._remove_entity(schema)
-                Metadata.get().databases.pop(db.name, None)
-                self._remove_entity(db)
-                self._refresh_identity()
-                self._persist()
-        finally:
-            shutil.rmtree(location, ignore_errors=True)
+        """Import a DuckDB database file into a new parquet-backed database."""
+        return self.transfer.import_duckdb(source_path, name, user)
 
     def _requester_oids(self, user: str | None) -> set[int]:
         if not user:
@@ -2468,7 +2177,7 @@ class CatalogService:
         staged_path = staging / new_name
 
         definitions = ", ".join(
-            f"{_sql_identifier(column.name)} {column.data_type}"
+            f"{quote_identifier(column.name)} {column.data_type}"
             for column in table.columns
         )
         connection = duckdb.connect(":memory:")
