@@ -226,6 +226,32 @@ Windows project virtual environment:
 .\.venv\Scripts\python.exe -m mdtpdb.server
 ```
 
+## Python client
+
+The lightweight Arrow Flight client is distributed separately as
+`mdtpdb-client`. It depends on `pyarrow` and does not require the server
+runtime (`duckdb`, riffq, pandas):
+
+```bash
+pip install mdtpdb-client
+# pandas support for MdtpFlightClient.execute()
+pip install "mdtpdb-client[pandas]"
+```
+
+```python
+from mdtpdb_client import MdtpFlightClient
+
+client = MdtpFlightClient("grpc://127.0.0.1:8815")
+client.login(user="admin", password="secret", database="demo")
+try:
+    print(client.query("select 42 as answer"))
+finally:
+    client.logout()
+```
+
+See the [client package README](packages/mdtpdb-client/README.md). The legacy
+import `mdtpdb.protocols.flight_client` remains as a compatibility shim.
+
 ## Documentation
 
 - [Quick start](doc/quickstart.md)

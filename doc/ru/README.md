@@ -3,6 +3,7 @@
 - [Быстрый старт](quickstart.md)
 - [Сценарии использования](use-cases.md)
 - [Загрузка данных](data-loading.md)
+- [Python-клиент](../../packages/mdtpdb-client/README.md)
 - [Руководство пользователя](user-guide.md)
 - [Руководство администратора](admin-guide.md)
 - [Архитектура](arch.md)

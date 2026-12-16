@@ -1,0 +1,77 @@
+# mdtpdb-client
+
+Lightweight Python client for the MDTPDB Arrow Flight API.
+
+It contains only the Flight client and depends on `pyarrow`; it does not
+install the MDTPDB server (`duckdb`, `riffq`, etc.).
+
+## Install
+
+```bash
+pip install mdtpdb-client
+```
+
+For `MdtpFlightClient.execute()` (pandas result):
+
+```bash
+pip install "mdtpdb-client[pandas]"
+```
+
+The client is versioned in step with the MDTPDB server series: client `0.4.x`
+targets MDTPDB `0.4.x`.
+
+## Usage
+
+```python
+import pyarrow as pa
+from mdtpdb_client import MdtpFlightClient
+
+client = MdtpFlightClient("grpc://127.0.0.1:8815")
+
+# health does not require a session
+print(client.health())
+
+client.login(user="admin", password="secret", database="demo")
+try:
+    table = pa.table({"id": [1, 2, 3], "name": ["a", "b", "c"]})
+    print(client.put(table, "events", database="demo", mode="append"))
+
+    # Materialize as Arrow
+    result = client.query("select count(*) from events")
+    print(result)
+
+    # Stream Arrow batches
+    for batch in client.query_reader("select * from events"):
+        print(batch.num_rows)
+
+    # pandas optional extra
+    print(client.execute("select 1 as answer"))
+finally:
+    client.logout()
+```
+
+For TLS use `grpc+tls://...` and pass `tls_root_certs`:
+
+```python
+from pathlib import Path
+
+client = MdtpFlightClient(
+    "grpc+tls://db.example.com:8815",
+    tls_root_certs=Path("ca.crt").read_bytes(),
+)
+```
+
+The database must already exist; create it through the PostgreSQL port
+(`CREATE DATABASE ...`) before uploading over Flight.
+
+## Publishing
+
+The package is built and published by
+`.github/workflows/publish-client.yml` on `client-v*` tags. Configure a PyPI
+Trusted Publisher for the `mdtpdb-client` project with environment `pypi`.
+
+## Links
+
+- [MDTPDB repository](https://github.com/cap83/mdtpdb)
+- [Data loading guide](https://github.com/cap83/mdtpdb/blob/main/doc/data-loading.md)
+- [User guide](https://github.com/cap83/mdtpdb/blob/main/doc/user-guide.md)
