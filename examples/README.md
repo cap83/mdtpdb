@@ -2,8 +2,9 @@
 
 Runnable examples for loading and operating MDTPDB. They use the standalone
 `mdtpdb-client` package, which is installed as a server dependency in this
-repository. For an external project install `pip install mdtpdb-client` (or
-`pip install "mdtpdb-client[pandas]"` for the pandas examples).
+repository. The pandas examples need the optional extra: from a source checkout
+run `pip install -e ".[examples]"`; for an external project install
+`pip install "mdtpdb-client[pandas]"`.
 
 ## Prerequisites
 

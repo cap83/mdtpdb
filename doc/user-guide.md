@@ -254,7 +254,9 @@ Permissions: `CREATE` on the schema for a new table, `INSERT` for an existing on
 
 Runnable example: [`tools/flight_demo.py`](../tools/flight_demo.py) — health,
 login, Arrow upload, Arrow/pandas queries, rerun with `--mode append` or
-`overwrite`:
+`overwrite`. The pandas preview needs the examples extra
+(`pip install -e ".[examples]"`, or `pip install "mdtpdb-client[pandas]"` for a
+separate client):
 
 ```powershell
 .\.venv\Scripts\python.exe tools\flight_demo.py --uri grpc://localhost:58815 `
