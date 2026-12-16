@@ -18,7 +18,6 @@ from uuid import uuid4
 
 import duckdb
 import pyarrow as pa
-import pyarrow.parquet as pq
 import sqlglot
 from sqlglot import exp
 
@@ -82,6 +81,7 @@ from mdtpdb.sql.rewrite import (
     SessionContext,
     rewrite_sql,
 )
+from mdtpdb.storage.files import FileStore
 from mdtpdb.storage.folder_parquet import ParquetFolderError, describe_parquet
 from mdtpdb.storage.s3 import is_s3_uri
 
@@ -2466,7 +2466,6 @@ class CatalogService:
         staging.mkdir(parents=True, exist_ok=True)
         new_name = f"truncate-{operation}.parquet"
         staged_path = staging / new_name
-        temporary = staging / (new_name + ".tmp")
 
         definitions = ", ".join(
             f"{_sql_identifier(column.name)} {column.data_type}"
@@ -2480,8 +2479,7 @@ class CatalogService:
             data = connection.execute(
                 "SELECT * FROM __truncate WHERE FALSE"
             ).fetch_arrow_table()
-            pq.write_table(data, temporary)
-            os.replace(temporary, staged_path)
+            FileStore.write_parquet_atomic(data, staged_path)
             self.replace_table_files(
                 command.parts,
                 list(table.files),
@@ -2776,19 +2774,13 @@ class CatalogService:
         if state.get("skip"):
             return state
 
-        temp_path = Path(state["temp_path"])
         file_path = Path(state["file_path"])
 
         try:
-            pq.write_table(data, temp_path)
-            os.replace(temp_path, file_path)
+            FileStore.write_parquet_atomic(data, file_path)
             state["rows"] = data.num_rows
             return self.finish_promotion(state)
         except Exception:
-            try:
-                temp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
             try:
                 file_path.unlink(missing_ok=True)
             except OSError:
@@ -2940,16 +2932,10 @@ class CatalogService:
             )
             partition_folder.mkdir(parents=True, exist_ok=True)
             destination = partition_folder / file_name
-            temporary = destination.with_suffix(destination.suffix + ".tmp")
             subset = data.take(pa.array(indices, type=pa.int64()))
             try:
-                pq.write_table(subset, temporary)
-                os.replace(temporary, destination)
+                FileStore.write_parquet_atomic(subset, destination)
             except Exception as exc:
-                try:
-                    temporary.unlink(missing_ok=True)
-                except OSError:
-                    pass
                 raise CatalogError(
                     f"cannot write partition parquet '{destination}': {exc}"
                 ) from exc
@@ -3053,18 +3039,11 @@ class CatalogService:
             if operation_id
             else folder / f"part-{token}.parquet"
         )
-        temp_path = file_path.with_suffix(file_path.suffix + ".tmp")
-
         # Write to a temporary file and rename: readers and registration
         # never see a partially written parquet file.
         try:
-            pq.write_table(data, temp_path)
-            os.replace(temp_path, file_path)
+            FileStore.write_parquet_atomic(data, file_path)
         except Exception as exc:
-            try:
-                temp_path.unlink(missing_ok=True)
-            except OSError:
-                pass
             raise CatalogError(
                 f"cannot write parquet '{file_path}': {exc}"
             ) from exc
@@ -3169,16 +3148,10 @@ class CatalogService:
             except OSError as exc:
                 raise CatalogError(f"cannot create table folder '{folder}': {exc}") from exc
 
-            temp_path = folder / (file_name + ".tmp")
             final_path = folder / file_name
             try:
-                pq.write_table(data, temp_path)
-                os.replace(temp_path, final_path)
+                FileStore.write_parquet_atomic(data, final_path)
             except Exception as exc:
-                try:
-                    temp_path.unlink(missing_ok=True)
-                except OSError:
-                    pass
                 try:
                     final_path.unlink(missing_ok=True)
                 except OSError:

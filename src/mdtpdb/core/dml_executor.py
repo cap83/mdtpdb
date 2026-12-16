@@ -6,14 +6,12 @@ and WAL remain in core.dml_queue.
 
 from __future__ import annotations
 
-import os
 import shutil
 from pathlib import Path
 from typing import Callable
 
 import duckdb
 import pyarrow as pa
-import pyarrow.parquet as pq
 from sqlglot import exp
 
 from mdtpdb.catalog.metadata import Metadata
@@ -21,6 +19,7 @@ from mdtpdb.catalog.service import CatalogError
 from mdtpdb.core.dml_queue import DmlJob
 from mdtpdb.core.logger import log
 from mdtpdb.sql.dialect import MdtpDuckDB
+from mdtpdb.storage.files import FileStore
 from mdtpdb.sql.rewrite import (
     PermissionChecker,
     SessionContext,
@@ -293,10 +292,8 @@ class DmlExecutor:
                         "SELECT * FROM __dmp_file"
                     ).fetch_arrow_table()
                     new_name = f"{prefix}{partition.name}-{index:06d}.parquet"
-                    temporary = staging / (new_name + ".tmp")
                     staged_path = staging / new_name
-                    pq.write_table(data, temporary)
-                    os.replace(temporary, staged_path)
+                    FileStore.write_parquet_atomic(data, staged_path)
                     staged[new_name] = staged_path
                     new_files.append(new_name)
 
@@ -435,10 +432,8 @@ class DmlExecutor:
                         "SELECT * FROM __dmp_file"
                     ).fetch_arrow_table()
                     new_name = f"{prefix}{index:06d}.parquet"
-                    temp = staging / (new_name + ".tmp")
                     staged_path = staging / new_name
-                    pq.write_table(data, temp)
-                    os.replace(temp, staged_path)
+                    FileStore.write_parquet_atomic(data, staged_path)
                     staged[new_name] = staged_path
                     new_files.append(new_name)
 
@@ -454,10 +449,8 @@ class DmlExecutor:
                         "SELECT * FROM __dmp_file"
                     ).fetch_arrow_table()
                     new_name = f"{prefix}empty.parquet"
-                    temp = staging / (new_name + ".tmp")
                     staged_path = staging / new_name
-                    pq.write_table(data, temp)
-                    os.replace(temp, staged_path)
+                    FileStore.write_parquet_atomic(data, staged_path)
                     staged[new_name] = staged_path
                     new_files.append(new_name)
 
