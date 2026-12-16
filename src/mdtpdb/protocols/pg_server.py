@@ -26,14 +26,13 @@ from mdtpdb.catalog.commands import (
     parse_command,
     parse_create_table_as,
 )
-from mdtpdb.core.sqltext import lookup_name
-from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
 from mdtpdb.core.logger import log
 from mdtpdb.protocols.flight_client import MdtpFlightClient
 from mdtpdb.protocols.pg_admin import AdminCommandMixin
 from mdtpdb.protocols.pg_catalog import CatalogCommandMixin
 from mdtpdb.protocols.pg_connection import ConnectionLifecycleMixin
 from mdtpdb.protocols.pg_query import QueryCommandMixin
+from mdtpdb.protocols.pg_catalog_source import _PgCatalogSource
 from mdtpdb.protocols.pg_describe import DescribeCommandMixin
 from mdtpdb.protocols.pg_info import InfoCommandMixin, _info_call
 from mdtpdb.protocols.pg_parsing import (
@@ -75,7 +74,7 @@ from mdtpdb.protocols.pg_parsing import (
     _dml_result_table,
     _empty_dml_result,
 )
-from mdtpdb.protocols.pg_introspection import IntrospectionCommandMixin, _pg_type_oid, _view_column_rows
+from mdtpdb.protocols.pg_introspection import IntrospectionCommandMixin
 from mdtpdb.protocols.pg_roles import RoleCommandMixin, _role_command
 from mdtpdb.protocols.pg_session import SessionCommandMixin, _is_plain_dml
 from mdtpdb.protocols.pg_tls import PgTlsProxy
@@ -166,145 +165,6 @@ class MdtpPostgresConnection(ConnectionLifecycleMixin, QueryCommandMixin, Descri
 
 
 
-class _PgCatalogSource:
-    """Live metadata source for the riffq pg_catalog/information_schema.
-
-    One instance is created per user by riffq's per-connection catalog context.
-    Without a user the source remains the bootstrap/open variant.
-    """
-
-    def __init__(self, server, user: str | None = None) -> None:
-        self.server = server
-        self.user = user
-
-    def for_user(self, user: str) -> "_PgCatalogSource":
-        return _PgCatalogSource(self.server, user)
-
-    def _allowed(self, metadata, database, schema, relation) -> bool:
-        if not self.user:
-            return True
-        try:
-            PermissionChecker(metadata, self.user).check(
-                ("SELECT", "INSERT", "CREATE", "DELETE", "ALL"),
-                database,
-                schema,
-                relation,
-            )
-        except RewriteError:
-            return False
-        return True
-
-    def databases(self, callback) -> None:
-        metadata = self.server.snapshot()
-        callback(
-            [
-                {
-                    "oid": database.oid,
-                    "name": database.name,
-                    "datdba": database.owner_oid,
-                }
-                for database in (metadata.databases.values() if metadata else [])
-            ]
-        )
-
-    def schemas(self, database, callback) -> None:
-        metadata = self.server.snapshot()
-        db = lookup_name(metadata.databases, database) if metadata else None
-        callback(
-            [
-                {
-                    "oid": schema.oid,
-                    "name": schema.name,
-                    "owner_oid": schema.owner_oid,
-                }
-                for schema in (db.schemas.values() if db else [])
-            ]
-        )
-
-    def relations(self, database, schema, callback) -> None:
-        metadata = self.server.snapshot()
-        db = lookup_name(metadata.databases, database) if metadata else None
-        schema_obj = lookup_name(db.schemas, schema) if db else None
-
-        tables = [
-            table
-            for table in (schema_obj.tables.values() if schema_obj else [])
-            if db is not None
-            and schema_obj is not None
-            and self._allowed(metadata, db, schema_obj, table)
-        ]
-        views = [
-            view
-            for view in (schema_obj.views.values() if schema_obj else [])
-            if db is not None
-            and schema_obj is not None
-            and self._allowed(metadata, db, schema_obj, view)
-        ]
-
-        rows = [
-            {
-                "oid": table.oid,
-                "reltype_oid": table.oid + 1_000_000,
-                "name": table.name,
-                "kind": "table",
-                "owner_oid": table.owner_oid,
-                "has_index": False,
-            }
-            for table in tables
-        ]
-
-        rows.extend(
-            {
-                "oid": view.oid,
-                "reltype_oid": view.oid + 1_000_000,
-                "name": view.name,
-                "kind": "view",
-                "owner_oid": view.owner_oid,
-                "has_index": False,
-            }
-            for view in views
-        )
-
-        callback(rows)
-
-    def columns(self, database, schema, relation, callback) -> None:
-        metadata = self.server.snapshot()
-        db = lookup_name(metadata.databases, database) if metadata else None
-        schema_obj = lookup_name(db.schemas, schema) if db else None
-        table = lookup_name(schema_obj.tables, relation) if schema_obj else None
-        view = lookup_name(schema_obj.views, relation) if schema_obj else None
-
-        if table is not None and not self._allowed(
-            metadata, db, schema_obj, table
-        ):
-            table = None
-        if view is not None and not self._allowed(
-            metadata, db, schema_obj, view
-        ):
-            view = None
-
-        if table is not None:
-            columns = [
-                (column.name, column.data_type, bool(column.nullable))
-                for column in table.columns
-            ]
-        elif view is not None:
-            columns = _view_column_rows(
-                metadata, db.name, schema_obj.name, view
-            )
-        else:
-            columns = []
-
-        callback(
-            [
-                {
-                    "name": name,
-                    "type_oid": _pg_type_oid(data_type),
-                    "nullable": nullable,
-                }
-                for name, data_type, nullable in columns
-            ]
-        )
 
 
 def _free_loopback_port() -> int:
