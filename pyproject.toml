@@ -17,7 +17,7 @@ classifiers = [
 
 dependencies = [
     "duckdb==1.5.4",
-    "mdtpdb-client==0.4.0",
+    "mdtpdb-client==0.4.1",
     "pyarrow==24.0.0",
     "pyzmq==27.3.0",
     "riffq==0.4.1",
