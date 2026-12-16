@@ -49,7 +49,7 @@ from mdtpdb.protocols.pg_connection import ConnectionLifecycleMixin
 from mdtpdb.protocols.pg_info import InfoCommandMixin, _info_call, _pg_database_only_query
 from mdtpdb.protocols.pg_introspection import IntrospectionCommandMixin, _pg_type_oid, _type_info_oid, _view_column_rows, _viewdef_call
 from mdtpdb.protocols.pg_roles import RoleCommandMixin, _role_command, _user_command
-from mdtpdb.protocols.pg_session import SessionCommandMixin
+from mdtpdb.protocols.pg_session import SessionCommandMixin, _is_plain_dml, _is_transaction_control
 from mdtpdb.protocols.pg_text import empty_reader as _empty_reader
 from mdtpdb.protocols.pg_text import first_line as _first_line
 from mdtpdb.protocols.pg_text import redact_sql as _redact_sql
@@ -59,14 +59,6 @@ from mdtpdb.protocols.pg_tls import PgTlsProxy
 
 # Transaction control commands: a session holds no transactions, so
 # we answer the client "ok" with an empty result and skip Flight.
-_TRANSACTION_CONTROL = (
-    "begin",
-    "start transaction",
-    "commit",
-    "rollback",
-    "end",
-    "abort",
-)
 
 # Settings that psql, DBeaver and the JDBC driver send when connecting. They
 # make no sense for the DuckDB session, so they are answered with an empty
@@ -451,22 +443,8 @@ def _show_setting(sql: str):
     return _SHOW_VALUES.get(name)
 
 
-_PLAIN_DML = re.compile(
-    r"^\s*(?:insert|update|delete|merge)\b",
-    re.IGNORECASE,
-)
-_RETURNING = re.compile(r"\breturning\b", re.IGNORECASE)
 
 
-def _is_plain_dml(sql: str) -> bool:
-    """DML without RETURNING has no result set in PostgreSQL.
-
-    DuckDB exposes an ``INSERT ...`` row count as a one-column Arrow result.
-    Sending that through the extended protocol after a Describe with no
-    fields makes pgJDBC raise "resultset tuples, but no field structure".
-    """
-    text = _strip_sql_comments(sql)
-    return bool(_PLAIN_DML.match(text)) and not _RETURNING.search(text)
 
 
 def _temp_table_ddl(sql: str):
@@ -516,12 +494,6 @@ def _temp_table_ddl(sql: str):
     return None
 
 
-def _is_transaction_control(sql: str) -> bool:
-    statement = sql.strip().lower().rstrip(";")
-    return any(
-        statement == prefix or statement.startswith(prefix + " ")
-        for prefix in _TRANSACTION_CONTROL
-    )
 
 
 def _transaction_tag(sql: str) -> str:
@@ -1157,24 +1129,6 @@ class MdtpPostgresConnection(ConnectionLifecycleMixin, RoleCommandMixin, AdminCo
 
 
 
-    def _reader(self, sql: str):
-        """
-        Result as an Arrow stream for riffq.
-
-        A table coming from Flight carries buffers that arrow-rs inside
-        riffq refuses to import ("pointer ... is not aligned"). So the result
-        is passed through IPC once: the reader allocates its own aligned
-        buffers.
-        """
-        if _is_transaction_control(sql):
-            return _empty_reader()
-
-        if _is_plain_dml(sql):
-            # Execute for the side effect, but do not expose DuckDB's
-            # synthetic row-count result set.
-            self._execute(sql)
-            return _empty_reader()
-        return self._query_reader(sql)
 
 
 

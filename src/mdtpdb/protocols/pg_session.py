@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import threading
 from pathlib import Path
 
@@ -15,6 +16,41 @@ from mdtpdb.core.pg_types import (
     normalize_schema_for_pg,
 )
 from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb.protocols.pg_text import empty_reader, strip_sql_comments
+
+
+_TRANSACTION_CONTROL = (
+    "begin",
+    "start transaction",
+    "commit",
+    "rollback",
+    "end",
+    "abort",
+)
+
+_PLAIN_DML = re.compile(
+    r"^\s*(?:insert|update|delete|merge)\b",
+    re.IGNORECASE,
+)
+
+_RETURNING = re.compile(r"\breturning\b", re.IGNORECASE)
+
+def _is_transaction_control(sql: str) -> bool:
+    statement = sql.strip().lower().rstrip(";")
+    return any(
+        statement == prefix or statement.startswith(prefix + " ")
+        for prefix in _TRANSACTION_CONTROL
+    )
+
+def _is_plain_dml(sql: str) -> bool:
+    """DML without RETURNING has no result set in PostgreSQL.
+
+    DuckDB exposes an ``INSERT ...`` row count as a one-column Arrow result.
+    Sending that through the extended protocol after a Describe with no
+    fields makes pgJDBC raise "resultset tuples, but no field structure".
+    """
+    text = strip_sql_comments(sql)
+    return bool(_PLAIN_DML.match(text)) and not _RETURNING.search(text)
 
 
 class SessionCommandMixin:
@@ -180,3 +216,22 @@ class SessionCommandMixin:
         with self._lock:
             self._login()
             return self._client.query(sql)
+
+    def _reader(self, sql: str):
+        """
+        Result as an Arrow stream for riffq.
+
+        A table coming from Flight carries buffers that arrow-rs inside
+        riffq refuses to import ("pointer ... is not aligned"). So the result
+        is passed through IPC once: the reader allocates its own aligned
+        buffers.
+        """
+        if _is_transaction_control(sql):
+            return empty_reader()
+
+        if _is_plain_dml(sql):
+            # Execute for the side effect, but do not expose DuckDB's
+            # synthetic row-count result set.
+            self._execute(sql)
+            return empty_reader()
+        return self._query_reader(sql)
