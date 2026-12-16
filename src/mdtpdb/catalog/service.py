@@ -3,7 +3,7 @@ Catalog operations: creating databases and schemas, registering parquet
 tables, inspecting state.
 
 They live in the parent process, which owns the DuckDB catalog. Sessions see
-changes through the snapshot (`MetadataStore`) published after every
+changes through the metadata snapshot published after every
 operation.
 """
 

@@ -18,8 +18,6 @@ import types as pytypes
 from dataclasses import fields
 from typing import Union, get_args, get_origin
 
-import duckdb
-
 from mdtpdb.catalog.metadata import Metadata, MetadataEntity, MetadataObject
 from mdtpdb.catalog.repository import MetadataRepository
 

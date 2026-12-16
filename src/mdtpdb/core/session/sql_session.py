@@ -1,6 +1,7 @@
-from mdtpdb.catalog.metadata import *
-from datetime import datetime
 import uuid
+from datetime import datetime
+
+from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
 
 
 class SQLSession:
@@ -26,9 +27,6 @@ class SQLSession:
         self.requested_memory_bytes: int | None = None
         self.requested_threads: int | None = None
 
-        # Legacy name: SQLGate uses this field.
-        self.default_catalog = schema
-
         self.started_at = datetime.now()
 
     def set_current_db(self, db_name: str) -> None:
@@ -36,4 +34,3 @@ class SQLSession:
 
     def set_current_schema(self, schema_name: str) -> None:
         self.current_schema = schema_name
-        self.default_catalog = schema_name

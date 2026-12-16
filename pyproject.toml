@@ -18,17 +18,17 @@ classifiers = [
 dependencies = [
     "duckdb==1.5.4",
     "mdtpdb-client==0.4.1",
+    "numpy==2.5.5",
     "pyarrow==24.0.0",
     "pyzmq==27.3.0",
     "riffq==0.4.1",
-    "pytest==9.1.1",
     "sqlglot==30.12.0",
-    "PyYAML"
+    "PyYAML==6.0.4"
 ]
 
 [project.optional-dependencies]
 examples = ["pandas==3.0.3"]
-test = ["psycopg[binary]>=3.2"]
+test = ["pytest==9.1.1", "psycopg[binary]>=3.2"]
 
 [tool.setuptools.packages.find]
 where = ["src"]

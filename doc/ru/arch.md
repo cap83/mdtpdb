@@ -134,7 +134,7 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой *
 | `src/mdtpdb/core/dml_queue.py` | бинарный WAL, per-table DML-очереди/воркеры, group fsync |
 | `src/mdtpdb/core/sessions_view.py` | Arrow-backed `mdp.*` system views, включая active queries |
 | `src/mdtpdb/core/pg_types.py` | вложенные Arrow-типы → JSON/`text[]` для PG |
-| `src/mdtpdb/catalog/metadata.py` | модель каталога, grants, dirty-tracking, `MetadataStore`/`Cache` (legacy) |
+| `src/mdtpdb/catalog/metadata.py` | модель каталога, grants, dirty-tracking, версия метаданных |
 | `src/mdtpdb/catalog/lock.py` | отслеживаемый catalog lock: owner, waiters |
 | `src/mdtpdb/metadata_service/` | процесс сервиса метаданных, REQ/REP-транспорт, построение выборки для запроса |
 | `src/mdtpdb/catalog/duckdb_repository.py` | DDL/DML из dataclass, save/load |
@@ -306,8 +306,8 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
 `SELECT mdp_refresh_metadata()` (superuser).
 
 `MetadataVersion` — лёгкий счётчик для health, метрик и backup metadata;
-`MetadataStore`/`MetadataCache` оставлены для совместимости и в пути сессии
-не используются.
+старые in-process классы `MetadataStore`/`MetadataCache` удалены, путь сессии
+использует снимок metadata service.
 
 
 ---

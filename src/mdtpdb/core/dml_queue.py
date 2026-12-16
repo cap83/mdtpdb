@@ -112,14 +112,6 @@ def _target_parts(target: exp.Table) -> list[str]:
     ]
 
 
-def _table_name(target: exp.Expression) -> str:
-    if isinstance(target, exp.Schema):
-        target = target.this
-    if not isinstance(target, exp.Table):
-        raise RewriteError("DML target must be a table", "42601")
-    return target.name
-
-
 def _validate_target(
     expression: exp.Expression,
     metadata: Metadata,

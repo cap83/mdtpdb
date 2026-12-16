@@ -1,4 +1,4 @@
-﻿
+
 from mdtpdb.core.session.sql_session import SQLSession
 import json
 import logging

@@ -134,7 +134,7 @@ queues, shared memory and the metadata service (ZMQ REQ/REP).
 | `src/mdtpdb/core/dml_queue.py` | binary WAL, per-table DML queues/workers, group fsync |
 | `src/mdtpdb/core/sessions_view.py` | Arrow-backed `mdp.*` system views, including active queries |
 | `src/mdtpdb/core/pg_types.py` | nested Arrow types → JSON/`text[]` for PG |
-| `src/mdtpdb/catalog/metadata.py` | catalog model, grants, dirty tracking, `MetadataStore`/`Cache` (legacy) |
+| `src/mdtpdb/catalog/metadata.py` | catalog model, grants, dirty tracking, metadata version |
 | `src/mdtpdb/catalog/lock.py` | tracked catalog lock: owner, waiters |
 | `src/mdtpdb/metadata_service/` | metadata service process, REQ/REP transport, query subset builder |
 | `src/mdtpdb/catalog/duckdb_repository.py` | DDL/DML from dataclass, save/load |
@@ -306,8 +306,8 @@ is published to the service after the transaction. `repository.load()` is used
 only at startup and by `SELECT mdp_refresh_metadata()` (superuser).
 
 `MetadataVersion` is a lightweight counter used by health, metrics and backup
-metadata; `MetadataStore`/`MetadataCache` are legacy compatibility classes and
-are not used by the session path.
+metadata. The old in-process `MetadataStore`/`MetadataCache` classes were removed;
+the session path uses the metadata service snapshot.
 
 
 ---
