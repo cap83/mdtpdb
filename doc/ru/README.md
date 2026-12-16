@@ -24,3 +24,4 @@
 ## Черновики
 
 - [Vision: управление ресурсами и защита от пользовательской нагрузки](resource-governance-vision.md)
+- [Storage Compatibility Contract и durability-контракт операций](storage-compatibility-contract.md)
