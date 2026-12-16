@@ -39,19 +39,20 @@ from mdtpdb.core.dml_queue import parse_dml
 from mdtpdb.core.sqltext import lookup_name
 from mdtpdb.core.pg_settings import settings_query
 from mdtpdb.core.resources import ResourceLimitError, parse_resource_setting
-from mdtpdb.catalog.lock import metadata_actor
 from mdtpdb.core.sessions_view import is_system_query
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
 from mdtpdb.core.logger import log
 from mdtpdb.protocols.flight_client import MdtpFlightClient
 from mdtpdb.protocols.pg_admin import AdminCommandMixin
 from mdtpdb.protocols.pg_catalog import CatalogCommandMixin
+from mdtpdb.protocols.pg_connection import ConnectionLifecycleMixin
 from mdtpdb.protocols.pg_info import InfoCommandMixin, _info_call, _pg_database_only_query
 from mdtpdb.protocols.pg_introspection import IntrospectionCommandMixin, _pg_type_oid, _type_info_oid, _view_column_rows, _viewdef_call
 from mdtpdb.protocols.pg_roles import RoleCommandMixin, _role_command, _user_command
 from mdtpdb.protocols.pg_session import SessionCommandMixin
 from mdtpdb.protocols.pg_text import empty_reader as _empty_reader
 from mdtpdb.protocols.pg_text import first_line as _first_line
+from mdtpdb.protocols.pg_text import redact_sql as _redact_sql
 from mdtpdb.protocols.pg_text import split_sqlstate as _split_sqlstate
 from mdtpdb.protocols.pg_text import strip_sql_comments as _strip_sql_comments
 from mdtpdb.protocols.pg_tls import PgTlsProxy
@@ -269,13 +270,6 @@ def _kill_target(sql: str) -> str | None:
     return match.group(1) if match else None
 
 
-def _redact_sql(sql: str) -> str:
-    """Do not write passwords from user-management SQL to logs."""
-    return re.sub(
-        r"""(?is)(password\s+)(?:'(?:''|[^'])*'|"[^"]*"|\S+)""",
-        r"\1'***'",
-        sql,
-    )
 
 
 # DataFusion (inside riffq) rejects ALTER DEFAULT PRIVILEGES before the host
@@ -639,7 +633,7 @@ def _empty_dml_result() -> pa.Table:
     return pa.Table.from_batches([], schema=DML_RESULT_SCHEMA)
 
 
-class MdtpPostgresConnection(RoleCommandMixin, AdminCommandMixin, InfoCommandMixin, IntrospectionCommandMixin, CatalogCommandMixin, SessionCommandMixin, riffq.BaseConnection):
+class MdtpPostgresConnection(ConnectionLifecycleMixin, RoleCommandMixin, AdminCommandMixin, InfoCommandMixin, IntrospectionCommandMixin, CatalogCommandMixin, SessionCommandMixin, riffq.BaseConnection):
     """One client PG connection = one Flight session."""
 
     server = None  # injected by the MdtpPostgresServer factory
@@ -663,106 +657,9 @@ class MdtpPostgresConnection(RoleCommandMixin, AdminCommandMixin, InfoCommandMix
 
     # --- lifecycle --------------------------------------------------------
 
-    def handle_connect(
-        self,
-        ip: str,
-        port: int,
-        server_name: str = None,
-        metadata=None,
-        callback: Callable[..., None] = lambda *a, **k: None,
-    ) -> None:
-        self.client_addr = f"{ip}:{port}"
-        self.client_metadata = metadata or {}
-        register = getattr(self.server, "register_pg_connection", None)
-        if register is not None:
-            register(ip, port, self)
-        return callback(True)
 
-    def handle_auth(
-        self,
-        user: str,
-        password: str,
-        host: str,
-        database: Optional[str] = None,
-        callback: Callable[..., None] = lambda *a, **k: None,
-    ) -> None:
-        ok = False
-        try:
-            ok = bool(self.server.authenticate(user or "", password or ""))
-        except Exception:
-            log.exception("pg: authentication error for user %r", user)
 
-        if ok:
-            self.user = user
-            self.password = password
-            self.database = database
-            log.info("pg: auth ok user=%s database=%s", user, database)
-        else:
-            log.warning("pg: auth failed user=%s database=%s", user, database)
-            metrics = getattr(self.server, "metrics", None)
-            if metrics is not None:
-                metrics.auth_failure("invalid")
 
-        callback(ok)
-
-    def handle_query(
-        self,
-        sql: str,
-        callback: Callable[..., None] = lambda *a, **k: None,
-        **kwargs,
-    ) -> None:
-        # riffq calls the handler on a single thread; a long query would otherwise
-        # block the other connections (including session monitoring).
-        self.executor.submit(self._run_query, sql, callback, **kwargs)
-
-    def _run_query(
-        self,
-        sql: str,
-        callback: Callable[..., None],
-        **kwargs,
-    ) -> None:
-        metrics = getattr(self.server, "metrics", None)
-        started = time.perf_counter()
-        status = "ok"
-        code: str | None = None
-
-        if metrics is not None:
-            metrics.query_started("pg")
-
-        def observed(*args, **kwargs):
-            nonlocal status, code
-            payload = args[0] if args else None
-            if kwargs.get("is_error") or (
-                isinstance(payload, tuple) and payload and payload[0] == "ERROR"
-            ):
-                status = "error"
-                if isinstance(payload, tuple) and len(payload) > 1:
-                    code = str(payload[1])
-            return callback(*args, **kwargs)
-
-        try:
-            with metadata_actor(
-                session_id=self._session_id,
-                user=self.user,
-                query=_redact_sql(sql),
-            ):
-                self._handle_query(sql, observed, **kwargs)
-        except Exception:
-            status = "error"
-            code = code or "XX000"
-            log.exception("pg: unhandled query error")
-            try:
-                observed(("ERROR", "XX000", "internal error"), is_error=True)
-            except Exception:
-                log.exception("pg: failed to report error")
-        finally:
-            if metrics is not None:
-                metrics.query_finished(
-                    "pg",
-                    status,
-                    time.perf_counter() - started,
-                    code,
-                )
 
     def _handle_query(
         self,
@@ -1254,27 +1151,6 @@ class MdtpPostgresConnection(RoleCommandMixin, AdminCommandMixin, InfoCommandMix
 
 
 
-    def handle_disconnect(
-        self,
-        ip: str,
-        port: int,
-        callback: Callable[..., None] = lambda *a, **k: None,
-    ) -> None:
-        if self._client is not None:
-            try:
-                self._client.logout()
-            except Exception:
-                log.exception("pg: failed to close flight session")
-
-        if self._session_id is not None:
-            log.info("pg: disconnect session=%s user=%s", self._session_id, self.user)
-        unregister = getattr(self.server, "unregister_pg_connection", None)
-        if unregister is not None:
-            unregister(ip, port)
-
-        self._client = None
-        self._session_id = None
-        return callback(True)
 
     # --- internals --------------------------------------------------------
 

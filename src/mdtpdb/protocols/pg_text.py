@@ -37,3 +37,12 @@ def split_sqlstate(message: str) -> tuple[str, str]:
     if match:
         return match.group(1), match.group(2)
     return "XX000", message
+
+
+def redact_sql(sql: str) -> str:
+    """Do not write passwords from user-management SQL to logs."""
+    return re.sub(
+        r"""(?is)(password\s+)(?:'(?:''|[^'])*'|"[^"]*"|\S+)""",
+        r"\1'***'",
+        sql,
+    )
