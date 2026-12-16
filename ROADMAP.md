@@ -389,6 +389,11 @@ streaming/COPY ingestion, the global write coordinator and full backup/restore.
   parallel producer benchmarks (ack p50/p95, rows/s, WAL syncs, crash replay).
 - Ingestion performance: streaming/micro-batch `do_put`, `COPY` append,
   backpressure and bounded memory.
+- Optional compressed Flight transport for large/WAN transfers: negotiate
+  gzip/zstd compression, expose it in client/server configuration, and
+  benchmark throughput vs CPU. Arrow Flight itself does not compress record
+  batches; PyArrow's `FlightServerBase` does not expose generic gRPC options in
+  24.0.0, so this may require a custom transport or upstream support.
 - Query performance: partition pruning/EXPLAIN, partitioned scan/aggregation
   benchmarks, query timeouts and session limits.
 

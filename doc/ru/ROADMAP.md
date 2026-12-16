@@ -401,6 +401,11 @@ streaming/COPY ingestion, общий write coordinator и полный backup/re
   crash replay).
 - Ingestion performance: streaming/micro-batch `do_put`, `COPY` append,
   backpressure и ограниченная память.
+- Опциональное сжатие Flight-трафика для больших/WAN-передач: согласование
+  gzip/zstd, настройка на клиенте/сервере и замер throughput vs CPU. Arrow
+  Flight сам не сжимает record batches; `FlightServerBase` в PyArrow 24.0.0 не
+  отдаёт generic gRPC options, поэтому может понадобиться свой транспорт или
+  upstream-доработка.
 - Query performance: partition pruning/EXPLAIN, бенчмарки partitioned
   scan/aggregation, query timeouts и лимиты сессий.
 
