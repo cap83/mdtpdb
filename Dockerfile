@@ -58,9 +58,11 @@ COPY --from=riffq-builder /wheels /wheels
 # Install the package and its dependencies first: this layer is cached while
 # tests/docs change. riffq is installed from the wheel built above.
 COPY pyproject.toml README.md ./
+COPY packages ./packages
 COPY src ./src
 RUN pip install --upgrade pip \
  && pip install /wheels/riffq-0.4.1-*.whl \
+ && pip install ./packages/mdtpdb-client \
  && pip install . \
  && pip install "psycopg[binary]" \
  && rm -rf /wheels

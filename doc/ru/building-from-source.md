@@ -42,9 +42,15 @@ docker run --rm mdtpdb:latest python -m pytest tests -q
 
 ```bash
 python -m venv .venv
-.venv/Scripts/python.exe -m pip install .   # Windows
-# .venv/bin/python -m pip install .         # Linux/macOS
+.venv/Scripts/python.exe -m pip install ./packages/mdtpdb-client  # Windows
+.venv/Scripts/python.exe -m pip install .                          # Windows
+# .venv/bin/python -m pip install ./packages/mdtpdb-client         # Linux/macOS
+# .venv/bin/python -m pip install .                                 # Linux/macOS
 ```
+
+Серверный пакет зависит от отдельного пакета `mdtpdb-client` из этого
+исходного дерева. При сборке из опубликованного релиза установите
+`pip install mdtpdb-client` вместо локального пути.
 
 `pip install .` ставит официальный `riffq==0.4.1`, в котором **нет**
 passthrough-патча MDTPDB. Соберите и принудительно установите патченный wheel:

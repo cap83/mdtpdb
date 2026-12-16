@@ -30,10 +30,28 @@ jobs:
       - name: Install package
         run: |
           python -m pip install --upgrade pip
+          python -m pip install ./packages/mdtpdb-client
           python -m pip install .
 
       - name: Pytest
         run: python -m pytest tests -q
+
+  client:
+    name: mdtpdb-client package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Build and test client package
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build packages/mdtpdb-client
+          python -m twine check packages/mdtpdb-client/dist/*
+          python -m pip install "packages/mdtpdb-client[test,pandas]"
+          python -m pytest packages/mdtpdb-client/tests -q
 
   docker:
     name: Docker image, tests and smoke

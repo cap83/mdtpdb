@@ -42,9 +42,15 @@ Install the project first:
 
 ```bash
 python -m venv .venv
-.venv/Scripts/python.exe -m pip install .   # Windows
-# .venv/bin/python -m pip install .         # Linux/macOS
+.venv/Scripts/python.exe -m pip install ./packages/mdtpdb-client  # Windows
+.venv/Scripts/python.exe -m pip install .                          # Windows
+# .venv/bin/python -m pip install ./packages/mdtpdb-client         # Linux/macOS
+# .venv/bin/python -m pip install .                                 # Linux/macOS
 ```
+
+The server package depends on the standalone `mdtpdb-client` package from this
+source tree. When building from a published release, install
+`pip install mdtpdb-client` instead of the local path.
 
 `pip install .` installs the official `riffq==0.4.1`, which does **not** contain
 the MDTPDB passthrough patch. Build and force-install the patched wheel:
