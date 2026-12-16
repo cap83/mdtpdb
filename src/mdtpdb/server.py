@@ -14,7 +14,6 @@ DuckDB; the parent process only accepts connections and hands out sessions.
 
 import argparse
 import os
-import shutil
 import sys
 import threading
 from contextlib import contextmanager
@@ -22,8 +21,6 @@ import time
 from pathlib import Path
 
 import duckdb
-import pyarrow as pa
-import pyarrow.parquet as pq
 
 from mdtpdb import __version__
 from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
@@ -37,6 +34,7 @@ from mdtpdb.catalog.metadata import (
     UserMetadata,
 )
 from mdtpdb.catalog.service import CatalogService
+from mdtpdb.core.dml_executor import DmlExecutor
 from mdtpdb.core.dml_queue import DmlJob, DmlQueue, DmlWal, parse_dml
 from mdtpdb.core.session.reaper import SessionReaper, cleanup_session_storage
 from mdtpdb.core.resources import (
@@ -72,8 +70,6 @@ from mdtpdb.sql.rewrite import (
     TableResolver,
     rewrite_sql,
 )
-from mdtpdb.sql.dialect import MdtpDuckDB
-from sqlglot import exp
 from mdtpdb.storage.s3 import configure_duckdb_s3
 from mdtpdb.storage.compaction import CompactionWorker
 from mdtpdb.catalog.template import (
@@ -202,6 +198,7 @@ class MdtpServer:
             default_database=config.default_db_name,
             default_schema=DEFAULT_SCHEMA,
         )
+        self.dml_executor = DmlExecutor(lambda: self.metadata, self.catalog)
 
         self.compaction = CompactionWorker(
             self.catalog,
@@ -296,8 +293,8 @@ class MdtpServer:
         except ValueError:
             max_parallel_workers = dml_config.max_parallel_workers
         self.dml_queue = DmlQueue(
-            self._execute_dml_job,
-            batch_execute=self._execute_insert_batch,
+            self.dml_executor.execute_job,
+            batch_execute=self.dml_executor.execute_insert_batch,
             insert_batch_max=batch_limit,
             insert_batch_wait_ms=batch_wait_ms,
             wal=self.dml_wal,
@@ -1250,441 +1247,6 @@ class MdtpServer:
                 )
         return job
 
-    def _dml_table(self, parts: list[str]):
-        metadata = self.metadata
-        db = metadata.databases.get(parts[0])
-        if db is None:
-            db = next(
-                (
-                    candidate
-                    for candidate in metadata.databases.values()
-                    if candidate.name.lower() == parts[0].lower()
-                ),
-                None,
-            )
-        if db is None:
-            return None
-        schema = db.schemas.get(parts[1])
-        if schema is None:
-            schema = next(
-                (
-                    candidate
-                    for candidate in db.schemas.values()
-                    if candidate.name.lower() == parts[1].lower()
-                ),
-                None,
-            )
-        if schema is None:
-            return None
-        return schema.tables.get(parts[2]) or next(
-            (
-                candidate
-                for candidate in schema.tables.values()
-                if candidate.name.lower() == parts[2].lower()
-            ),
-            None,
-        )
-
-    @staticmethod
-    def _q(name: str) -> str:
-        return '"' + name.replace('"', '""') + '"'
-
-    def _insert_rows(self, connection, job: DmlJob, table) -> pa.Table:
-        spec = job.spec
-        definitions = ", ".join(
-            f"{self._q(column.name)} {column.data_type}"
-            for column in table.columns
-        )
-        connection.execute(f"CREATE OR REPLACE TABLE __dmp_insert ({definitions})")
-        source = spec.source
-        if source is None:
-            from mdtpdb.catalog.service import CatalogError
-
-            raise CatalogError("INSERT has no source")
-        source_sql = source.sql(dialect=MdtpDuckDB)
-        if isinstance(source, exp.Select):
-            source_sql = rewrite_sql(
-                source_sql,
-                self.metadata,
-                SessionContext(user=job.user, database=spec.database),
-            )
-        columns = spec.target_columns or [column.name for column in table.columns]
-        column_sql = ", ".join(self._q(name) for name in columns)
-        connection.execute(
-            f"INSERT INTO __dmp_insert ({column_sql}) {source_sql}"
-        )
-        return connection.execute(
-            "SELECT * FROM __dmp_insert"
-        ).fetch_arrow_table()
-
-    def _execute_insert_batch(self, jobs: list[DmlJob]) -> list[int]:
-        """Write consecutive INSERT jobs into one parquet file."""
-        if not jobs:
-            return []
-        spec = jobs[0].spec
-        table = self._dml_table(spec.parts)
-        if table is None:
-            from mdtpdb.catalog.service import CatalogError
-
-            raise CatalogError(
-                f"table '{spec.schema}.{spec.table}' does not exist"
-            )
-        batch_id = jobs[0].operation_id
-        expected_file = f"dml-{batch_id}.parquet"
-        if expected_file in table.files:
-            return [0] * len(jobs)
-
-        connection = duckdb.connect(":memory:")
-        try:
-            tables = [
-                self._insert_rows(connection, job, table) for job in jobs
-            ]
-            if len(tables) == 1:
-                data = tables[0]
-            else:
-                data = pa.concat_tables(tables)
-            self.catalog.ingest(
-                spec.parts,
-                data,
-                database_hint=spec.database,
-                user=jobs[0].user,
-                mode="append",
-                operation_id=batch_id,
-            )
-            return [int(item.num_rows) for item in tables]
-        finally:
-            connection.close()
-
-    def _rewrite_dml_statement(self, spec, job) -> str:
-        """Prepare the per-file DML SQL without table qualifiers.
-
-        The target is replaced with the per-file temporary table.  If the
-        original target had no alias, qualified references such as
-        ``DELETE FROM public.p WHERE public.p.id = 1`` are unqualified so they
-        resolve against ``__dmp_file``; catalog tables in subqueries/USING are
-        then rewritten to parquet reads by the normal catalog rewriter.
-        """
-        modified = spec.expression.copy()
-        target = modified.this
-        if isinstance(target, exp.Schema):
-            target = target.this
-        if isinstance(target, exp.Table) and not target.args.get("alias"):
-            original_name = target.name
-            target_name = (original_name or "").lower()
-            target_db = (target.db or "").lower()
-            target_catalog = (target.catalog or "").lower()
-            # Keep the original table name as a target alias so qualified
-            # target columns remain unambiguous in USING/self-subqueries.
-            target.set(
-                "alias",
-                exp.TableAlias(this=exp.to_identifier(original_name)),
-            )
-            for column in modified.find_all(exp.Column):
-                if (column.table or "").lower() != target_name:
-                    continue
-                if target_db and (column.db or "").lower() != target_db:
-                    continue
-                if target_catalog and (column.catalog or "").lower() != target_catalog:
-                    continue
-                column.set("db", None)
-                column.set("catalog", None)
-        target.set("this", exp.Identifier(this="__dmp_file"))
-        target.set("db", None)
-        target.set("catalog", None)
-        return rewrite_sql(
-            modified.sql(dialect=MdtpDuckDB),
-            self.metadata,
-            SessionContext(user=job.user, database=spec.database),
-            temp_tables={"__dmp_file"},
-            implicit_alias=True,
-        )
-
-    def _execute_partitioned_dml(self, connection, job: DmlJob, table) -> int:
-        """Rewrite the touched partitions for an UPDATE or DELETE.
-
-        Partition-key updates are rejected in ``parse_dml``; therefore rows
-        stay in their partition and each touched partition can be rewritten
-        independently.  All new files are staged first and one catalog call
-        swaps every affected partition manifest atomically.
-        """
-        spec = job.spec
-        database = self.metadata.databases.get(spec.database)
-        if database is None:
-            database = next(
-                (
-                    candidate
-                    for candidate in self.metadata.databases.values()
-                    if candidate.name.lower() == spec.database.lower()
-                ),
-                None,
-            )
-        if database is None:
-            from mdtpdb.catalog.service import CatalogError
-
-            raise CatalogError(f"database '{spec.database}' does not exist")
-
-        folder = table.location
-        if not folder:
-            folder = str(Path(database.location) / spec.schema / spec.table)
-        folder_path = Path(folder)
-
-        prefix = f"dml-{job.operation_id}-"
-        # DML WAL replay is possible after a crash.  If any output file of
-        # this operation is already in a manifest, it was committed.
-        if any(
-            name.startswith(prefix)
-            for partition in table.partitions
-            for name in partition.files
-        ):
-            return 0
-
-        resolver = TableResolver(
-            self.metadata,
-            SessionContext(user=job.user, database=spec.database),
-            PermissionChecker(self.metadata, job.user),
-            set(),
-        )
-        candidates = resolver.selected_partitions_for_dml(table, spec.expression)
-
-        dml_sql = self._rewrite_dml_statement(spec, job)
-
-        staging = folder_path / ".dml-staging" / job.operation_id
-        shutil.rmtree(staging, ignore_errors=True)
-        staging.mkdir(parents=True, exist_ok=True)
-        replacements: dict[str, dict] = {}
-        rows_affected = 0
-        lease_tokens: list[str] = []
-        try:
-            for partition in sorted(candidates, key=lambda item: item.name):
-                if partition.files:
-                    lease_tokens.append(
-                        self.catalog.acquire_partition_lease(
-                            spec.database,
-                            spec.schema,
-                            spec.table,
-                            partition.name,
-                            owner=f"dml:{job.operation_id}",
-                        )
-                    )
-            for partition in candidates:
-                if not partition.files:
-                    continue
-                partition_folder = folder_path / (
-                    partition.directory or f"partitions/{partition.name}"
-                )
-                expected = list(partition.files)
-                new_files: list[str] = []
-                staged: dict[str, Path] = {}
-                deleted = 0
-                changed = False
-                for index, name in enumerate(expected):
-                    source_path = partition_folder / name
-                    connection.execute(
-                        "CREATE OR REPLACE TABLE __dmp_file AS "
-                        f"SELECT * FROM read_parquet("
-                        f"{exp.Literal.string(str(source_path)).sql(dialect=MdtpDuckDB)})"
-                    )
-                    affected = connection.execute(
-                        dml_sql + " RETURNING 1"
-                    ).fetchall()
-                    if not affected:
-                        new_files.append(name)
-                        continue
-                    changed = True
-                    rows_affected += len(affected)
-                    if spec.kind == "delete":
-                        remaining = connection.execute(
-                            "SELECT count(*) FROM __dmp_file"
-                        ).fetchone()[0]
-                        deleted += len(affected)
-                        if remaining == 0:
-                            continue
-                    data = connection.execute(
-                        "SELECT * FROM __dmp_file"
-                    ).fetch_arrow_table()
-                    new_name = f"{prefix}{partition.name}-{index:06d}.parquet"
-                    temporary = staging / (new_name + ".tmp")
-                    staged_path = staging / new_name
-                    pq.write_table(data, temporary)
-                    os.replace(temporary, staged_path)
-                    staged[new_name] = staged_path
-                    new_files.append(new_name)
-
-                if not changed:
-                    continue
-                new_rows = max(0, partition.rows - deleted) if spec.kind == "delete" else partition.rows
-                new_bytes = 0
-                for name in new_files:
-                    final = staged.get(name) or (partition_folder / name)
-                    new_bytes += final.stat().st_size
-                replacements[partition.name] = {
-                    "expected_files": expected,
-                    "new_files": new_files,
-                    "staged_files": staged,
-                    "rows": new_rows,
-                    "file_bytes": new_bytes,
-                    "old_files": [name for name in expected if name not in new_files],
-                }
-
-            if replacements:
-                self.catalog.replace_partition_files(
-                    spec.parts,
-                    replacements,
-                    database_hint=spec.database,
-                    user=job.user,
-                    privilege=spec.kind.upper(),
-                )
-                # Old files are no longer referenced.  Best-effort cleanup;
-                # an open reader can keep a file alive on Windows and failure
-                # here must not invalidate the already committed manifest.
-                for partition_name, item in replacements.items():
-                    partition = next(
-                        (
-                            candidate
-                            for candidate in table.partitions
-                            if candidate.name == partition_name
-                        ),
-                        None,
-                    )
-                    if partition is None:
-                        continue
-                    partition_folder = folder_path / (
-                        partition.directory or f"partitions/{partition.name}"
-                    )
-                    for name in item.get("old_files", []):
-                        if name in item.get("new_files", []):
-                            continue
-                        try:
-                            (partition_folder / name).unlink(missing_ok=True)
-                        except OSError as exc:
-                            log.warning(
-                                "pg: cannot remove old partition file %s: %s",
-                                partition_folder / name,
-                                exc,
-                            )
-            return rows_affected
-        finally:
-            for token in lease_tokens:
-                self.catalog.release_partition_lease(token)
-            shutil.rmtree(staging, ignore_errors=True)
-
-    def _execute_dml_job(self, job: DmlJob) -> int:
-        spec = job.spec
-        table = self._dml_table(spec.parts)
-        if table is None:
-            from mdtpdb.catalog.service import CatalogError
-
-            raise CatalogError(
-                f"table '{spec.schema}.{spec.table}' does not exist"
-            )
-
-        connection = duckdb.connect(":memory:")
-        try:
-            if table.partition_strategy and spec.kind != "insert":
-                return self._execute_partitioned_dml(connection, job, table)
-
-            if spec.kind == "insert":
-                rows = self._insert_rows(connection, job, table)
-                self.catalog.ingest(
-                    spec.parts,
-                    rows,
-                    database_hint=spec.database,
-                    user=job.user,
-                    mode="append",
-                    operation_id=job.operation_id,
-                )
-                return int(rows.num_rows)
-
-            if not table.files:
-                from mdtpdb.catalog.service import CatalogError
-
-                raise CatalogError(
-                    "permanent DML requires a managed table with a file manifest"
-                )
-            folder = table.location
-            if not folder:
-                database = self.metadata.databases[spec.database]
-                folder = str(Path(database.location) / spec.schema / spec.table)
-            folder_path = Path(folder)
-            prefix = f"dml-{job.operation_id}-"
-            if any(name.startswith(prefix) for name in table.files):
-                return 0
-
-            dml_sql = self._rewrite_dml_statement(spec, job)
-
-            staging = folder_path / ".dml-staging" / job.operation_id
-            shutil.rmtree(staging, ignore_errors=True)
-            staging.mkdir(parents=True, exist_ok=True)
-
-            new_files: list[str] = []
-            staged: dict[str, Path] = {}
-            rows_affected = 0
-            try:
-                for index, name in enumerate(table.files):
-                    source_path = folder_path / name
-                    connection.execute(
-                        "CREATE OR REPLACE TABLE __dmp_file AS "
-                        f"SELECT * FROM read_parquet({exp.Literal.string(str(source_path)).sql(dialect=MdtpDuckDB)})"
-                    )
-                    affected = connection.execute(
-                        dml_sql + " RETURNING 1"
-                    ).fetchall()
-                    if not affected:
-                        new_files.append(name)
-                        continue
-                    rows_affected += len(affected)
-
-                    if spec.kind == "delete":
-                        remaining = connection.execute(
-                            "SELECT count(*) FROM __dmp_file"
-                        ).fetchone()[0]
-                        if remaining == 0:
-                            continue
-
-                    data = connection.execute(
-                        "SELECT * FROM __dmp_file"
-                    ).fetch_arrow_table()
-                    new_name = f"{prefix}{index:06d}.parquet"
-                    temp = staging / (new_name + ".tmp")
-                    staged_path = staging / new_name
-                    pq.write_table(data, temp)
-                    os.replace(temp, staged_path)
-                    staged[new_name] = staged_path
-                    new_files.append(new_name)
-
-                if not new_files:
-                    definitions = ", ".join(
-                        f"{self._q(column.name)} {column.data_type}"
-                        for column in table.columns
-                    )
-                    connection.execute(
-                        f"CREATE OR REPLACE TABLE __dmp_file ({definitions})"
-                    )
-                    data = connection.execute(
-                        "SELECT * FROM __dmp_file"
-                    ).fetch_arrow_table()
-                    new_name = f"{prefix}empty.parquet"
-                    temp = staging / (new_name + ".tmp")
-                    staged_path = staging / new_name
-                    pq.write_table(data, temp)
-                    os.replace(temp, staged_path)
-                    staged[new_name] = staged_path
-                    new_files.append(new_name)
-
-                self.catalog.replace_table_files(
-                    spec.parts,
-                    list(table.files),
-                    new_files,
-                    staged,
-                    database_hint=spec.database,
-                    user=job.user,
-                    privilege=spec.kind.upper(),
-                )
-                return rows_affected
-            finally:
-                shutil.rmtree(staging, ignore_errors=True)
-        finally:
-            connection.close()
 
     def ingest_table(self, payload: dict, data, user: str | None = None) -> dict:
         """Load a table via Flight: parquet + registration in the catalog."""
