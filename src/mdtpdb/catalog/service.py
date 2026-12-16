@@ -8,21 +8,19 @@ operation.
 """
 
 import functools
-import shutil
-from pathlib import Path
-from uuid import uuid4
 
 import duckdb
 import pyarrow as pa
 
 from mdtpdb.catalog.ddl import CatalogDDLService
 from mdtpdb.catalog.errors import CatalogError
+from mdtpdb.catalog.lifecycle import CatalogLifecycleService
 from mdtpdb.catalog.lock import CatalogLock
 from mdtpdb.catalog.partitions import CatalogPartitionService
 from mdtpdb.catalog.permissions import CatalogPermissionsService
 from mdtpdb.catalog.transfer import CatalogTransferService
 from mdtpdb.catalog.writes import CatalogWriteService
-from mdtpdb.core.sqltext import lookup_name, quote_identifier
+from mdtpdb.core.sqltext import lookup_name
 
 from mdtpdb.catalog.commands import (
     AlterDefaultPrivileges,
@@ -61,7 +59,6 @@ from mdtpdb.catalog.metadata import (
     UserMetadata,
     ViewMetadata,
 )
-from mdtpdb.core.logger import log
 from mdtpdb.core.partitioning import (
     DATE_TYPES,
     TIMESTAMP_TYPES,
@@ -80,8 +77,6 @@ from mdtpdb.sql.rewrite import (
     SessionContext,
     rewrite_sql,
 )
-from mdtpdb.storage.files import FileStore
-from mdtpdb.storage.s3 import is_s3_uri
 
 
 def _synchronized(method):
@@ -120,6 +115,7 @@ class CatalogService:
         self.partitions = CatalogPartitionService(self)
         self.writes = CatalogWriteService(self)
         self.ddl = CatalogDDLService(self)
+        self.lifecycle = CatalogLifecycleService(self)
 
     def lock_snapshot(self) -> dict:
         """Owner/waiters for mdp.sessions diagnostics."""
@@ -261,243 +257,9 @@ class CatalogService:
 
 
 
-    def _truncate_table(
-        self,
-        command: TruncateTable,
-        database_hint: str | None,
-        user: str | None = None,
-    ) -> None:
-        """Replace a managed table with an empty parquet file, without a scan."""
-        database, schema, name = self._table_scope(
-            command.parts, database_hint
-        )
-        table = lookup_name(schema.tables, name)
-        if table is None:
-            if command.if_exists:
-                return None
-            raise CatalogError(f"table '{schema.name}.{name}' does not exist")
 
-        self._authorize(user, ("DELETE",), database, schema, table)
-        if table.partition_strategy:
-            if is_s3_uri(table.location):
-                raise CatalogError("external S3 tables are read-only")
-            for partition in table.partitions:
-                folder = self._partition_folder(database, schema, table, partition)
-                if folder.is_dir():
-                    for path in folder.glob("*.parquet"):
-                        try:
-                            path.unlink()
-                        except OSError as exc:
-                            raise CatalogError(
-                                f"cannot remove partition file '{path}': {exc}"
-                            ) from exc
-                partition.files = []
-                partition.rows = 0
-                partition.file_bytes = 0
-                self._touch(partition)
-            self._touch(table)
-            self._persist()
-            return None
-        if not table.files:
-            raise CatalogError(
-                "TRUNCATE requires a managed table with a file manifest; "
-                "external and S3 tables are read-only"
-            )
-        if is_s3_uri(table.location):
-            raise CatalogError("external S3 tables are read-only")
 
-        folder = Path(
-            table.location
-            or (Path(database.location) / schema.name / table.name)
-        )
-        if not folder.is_dir():
-            raise CatalogError(f"table folder does not exist: {folder}")
 
-        operation = uuid4().hex[:12]
-        staging = folder / ".dml-staging" / f"truncate-{operation}"
-        staging.mkdir(parents=True, exist_ok=True)
-        new_name = f"truncate-{operation}.parquet"
-        staged_path = staging / new_name
-
-        definitions = ", ".join(
-            f"{quote_identifier(column.name)} {column.data_type}"
-            for column in table.columns
-        )
-        connection = duckdb.connect(":memory:")
-        try:
-            connection.execute(
-                f"CREATE TABLE __truncate ({definitions})"
-            )
-            data = connection.execute(
-                "SELECT * FROM __truncate WHERE FALSE"
-            ).fetch_arrow_table()
-            FileStore.write_parquet_atomic(data, staged_path)
-            self.replace_table_files(
-                command.parts,
-                list(table.files),
-                [new_name],
-                {new_name: staged_path},
-                database_hint=database_hint,
-                user=user,
-                privilege="DELETE",
-            )
-        finally:
-            connection.close()
-            shutil.rmtree(staging, ignore_errors=True)
-        return None
-
-    def _detach_table(
-        self,
-        command: DetachTable,
-        database_hint: str | None,
-        user: str | None = None,
-    ) -> None:
-        """Unregister a managed table and move its whole folder elsewhere."""
-        self._require_superuser(user, "DETACH TABLE")
-        database, schema, name = self._table_scope(
-            command.parts, database_hint
-        )
-        table = lookup_name(schema.tables, name)
-        if table is None:
-            raise CatalogError(f"table '{schema.name}.{name}' does not exist")
-        if not table.files and not table.partition_strategy:
-            raise CatalogError(
-                "DETACH requires a managed table with a file manifest"
-            )
-        if is_s3_uri(table.location):
-            raise CatalogError("external S3 tables cannot be moved")
-
-        source = Path(
-            table.location
-            or (Path(database.location) / schema.name / table.name)
-        ).resolve()
-        if not source.is_dir():
-            raise CatalogError(f"table folder does not exist: {source}")
-
-        raw_target = Path(command.target).expanduser()
-        if not raw_target.is_absolute():
-            raise CatalogError("DETACH target must be an absolute path")
-        target = raw_target.resolve(strict=False)
-
-        for other in Metadata.get().databases.values():
-            root = Path(other.location).resolve(strict=False)
-            if target == root or root in target.parents:
-                raise CatalogError(
-                    "DETACH target must not be inside a database folder"
-                )
-            if target in root.parents:
-                raise CatalogError(
-                    "DETACH target must not contain a database folder"
-                )
-        if target == source or source in target.parents:
-            raise CatalogError("DETACH target must not be inside the table folder")
-        if target.exists():
-            raise CatalogError(f"DETACH target already exists: {target}")
-
-        try:
-            target.parent.mkdir(parents=True, exist_ok=True)
-        except OSError as exc:
-            raise CatalogError(
-                f"cannot create DETACH target parent '{target.parent}': {exc}"
-            ) from exc
-
-        try:
-            shutil.move(str(source), str(target))
-        except OSError as exc:
-            raise CatalogError(f"cannot move table folder: {exc}") from exc
-
-        try:
-            for partition in list(table.partitions):
-                self._remove_entity(partition)
-            for column in list(table.columns):
-                self._remove_entity(column)
-            schema.tables.pop(table.name, None)
-            self._remove_entity(table)
-            self._refresh_identity()
-            self._persist()
-        except Exception as exc:
-            # Do not leave the catalog pointing at a moved folder.
-            try:
-                shutil.move(str(target), str(source))
-            except OSError:
-                log.exception(
-                    "catalog: DETACH metadata failed and folder rollback failed"
-                )
-            raise CatalogError(f"cannot remove table metadata: {exc}") from exc
-
-        log.info("catalog: detached table %s.%s.%s to %s", database.name, schema.name, name, target)
-        return None
-
-    def _drop(
-        self,
-        command: Drop,
-        database_hint: str | None,
-        user: str | None = None,
-    ) -> None:
-        database, schema, name = self._table_scope(command.parts, database_hint)
-
-        if command.kind == "view":
-            view = lookup_name(schema.views, name)
-            if view is None:
-                if command.if_exists:
-                    return None
-                raise CatalogError(f"view '{schema.name}.{name}' does not exist")
-
-            self._authorize(user, ("DELETE",), database, schema, view)
-            schema.views.pop(view.name, None)
-            self._remove_entity(view)
-            self._refresh_identity()
-            self._persist()
-            return None
-
-        table = lookup_name(schema.tables, name)
-        if table is None:
-            if command.if_exists:
-                return None
-            raise CatalogError(f"table '{schema.name}.{name}' does not exist")
-
-        self._authorize(user, ("DELETE",), database, schema, table)
-
-        for partition in list(table.partitions):
-            self._remove_entity(partition)
-        for column in list(table.columns):
-            self._remove_entity(column)
-
-        schema.tables.pop(table.name, None)
-        self._remove_entity(table)
-        self._remove_data(table)
-
-        self._refresh_identity()
-        self._persist()
-        return None
-
-    def _remove_data(self, table) -> None:
-        """Delete managed table files; leave an external folder untouched."""
-        if not (table.files or table.partition_strategy) or not table.location:
-            return
-        if is_s3_uri(table.location):
-            # Managed S3 is not implemented; never try to unlink remote objects.
-            return
-
-        folder = Path(table.location)
-        if not folder.is_dir():
-            return
-
-        if table.partition_strategy:
-            shutil.rmtree(folder, ignore_errors=True)
-            return
-
-        for path in folder.glob("*.parquet"):
-            try:
-                path.unlink()
-            except OSError as exc:
-                log.warning("catalog: cannot remove %s: %s", path, exc)
-
-        try:
-            if not any(folder.iterdir()):
-                folder.rmdir()
-        except OSError:
-            pass
 
     def table_exists(
         self,
@@ -784,6 +546,18 @@ class CatalogService:
 
     def _alter_object_schema(self, *args, **kwargs):
         return self.ddl._alter_object_schema(*args, **kwargs)
+
+    def _truncate_table(self, *args, **kwargs):
+        return self.lifecycle._truncate_table(*args, **kwargs)
+
+    def _detach_table(self, *args, **kwargs):
+        return self.lifecycle._detach_table(*args, **kwargs)
+
+    def _drop(self, *args, **kwargs):
+        return self.lifecycle._drop(*args, **kwargs)
+
+    def _remove_data(self, *args, **kwargs):
+        return self.lifecycle._remove_data(*args, **kwargs)
 
     def _persist(self) -> None:
         # Keep flat identity/grant lists in sync with objects created by
