@@ -23,6 +23,7 @@ import sqlglot
 from sqlglot import exp
 
 from mdtpdb.catalog.lock import CatalogLock
+from mdtpdb.core.sqltext import lookup_name, quote_string_literal
 
 from mdtpdb.catalog.commands import (
     AlterDefaultPrivileges,
@@ -87,23 +88,6 @@ from mdtpdb.storage.s3 import is_s3_uri
 
 class CatalogError(Exception):
     """The catalog operation is impossible: object exists/does not, bad path, etc."""
-
-
-def _lookup(mapping: dict, name: str):
-    """Name lookup: exact match first, then case-insensitive."""
-    if name in mapping:
-        return mapping[name]
-
-    lowered = name.lower()
-    for key, value in mapping.items():
-        if key.lower() == lowered:
-            return value
-    return None
-
-
-def _sql_literal(value) -> str:
-    """Quote a string literal for the catalog connection."""
-    return "'" + str(value).replace("'", "''") + "'"
 
 
 def _sql_identifier(value) -> str:
@@ -195,7 +179,7 @@ class CatalogService:
 
             try:
                 connection.execute(
-                    f"ATTACH {_sql_literal(temp_path)} AS {_sql_identifier(alias)}"
+                    f"ATTACH {quote_string_literal(temp_path)} AS {_sql_identifier(alias)}"
                 )
                 try:
                     connection.execute(
@@ -394,7 +378,7 @@ class CatalogService:
         db, schema, table_name = self._table_scope(
             command.parts, database_hint
         )
-        existing = _lookup(schema.tables, table_name)
+        existing = lookup_name(schema.tables, table_name)
         if existing is not None:
             if command.if_not_exists:
                 return None
@@ -504,7 +488,7 @@ class CatalogService:
         database, schema, table_name = self._table_scope(
             command.parts, database_hint
         )
-        table = _lookup(schema.tables, table_name)
+        table = lookup_name(schema.tables, table_name)
         if table is None:
             raise CatalogError(
                 f"table '{schema.name}.{table_name}' does not exist"
@@ -785,7 +769,7 @@ class CatalogService:
         database, schema, table_name = self._table_scope(
             command.parts, database_hint
         )
-        table = _lookup(schema.tables, table_name)
+        table = lookup_name(schema.tables, table_name)
         if table is None:
             raise CatalogError(
                 f"table '{schema.name}.{table_name}' does not exist"
@@ -976,7 +960,7 @@ class CatalogService:
         database, schema, table_name = self._table_scope(
             command.parts, database_hint
         )
-        table = _lookup(schema.tables, table_name)
+        table = lookup_name(schema.tables, table_name)
         if table is None:
             raise CatalogError(
                 f"table '{schema.name}.{table_name}' does not exist"
@@ -1195,7 +1179,7 @@ class CatalogService:
         db, schema, table_name = self._table_scope(command.parts, database_hint)
         self._authorize(user, ("CREATE",), db, schema)
 
-        if _lookup(schema.tables, table_name) is not None:
+        if lookup_name(schema.tables, table_name) is not None:
             raise CatalogError(
                 f"table '{schema.name}.{table_name}' is already registered"
             )
@@ -1511,12 +1495,12 @@ class CatalogService:
         if kind == "database":
             if len(parts) != 1:
                 raise CatalogError("ALTER DATABASE OWNER: expected database name")
-            target = _lookup(Metadata.get().databases, parts[0])
+            target = lookup_name(Metadata.get().databases, parts[0])
             if target is None:
                 raise CatalogError(f"database '{parts[0]}' not found")
         elif kind == "schema":
             if len(parts) == 2:
-                database = _lookup(Metadata.get().databases, parts[0])
+                database = lookup_name(Metadata.get().databases, parts[0])
                 if database is None:
                     raise CatalogError(f"database '{parts[0]}' not found")
                 schema_name = parts[1]
@@ -1527,7 +1511,7 @@ class CatalogService:
                 raise CatalogError(
                     "ALTER SCHEMA OWNER: expected [db.]schema"
                 )
-            target = _lookup(database.schemas, schema_name)
+            target = lookup_name(database.schemas, schema_name)
             if target is None:
                 raise CatalogError(
                     f"schema '{schema_name}' not found in database "
@@ -1536,9 +1520,9 @@ class CatalogService:
         elif kind in ("table", "view"):
             database, schema, name = self._table_scope(parts, database_hint)
             if kind == "table":
-                target = _lookup(schema.tables, name)
+                target = lookup_name(schema.tables, name)
             else:
-                target = _lookup(schema.views, name)
+                target = lookup_name(schema.views, name)
             if target is None:
                 raise CatalogError(f"{kind} '{schema.name}.{name}' does not exist")
         else:
@@ -1851,7 +1835,7 @@ class CatalogService:
         if command.schemas:
             schema_ids = []
             for name in command.schemas:
-                schema = _lookup(database.schemas, name)
+                schema = lookup_name(database.schemas, name)
                 if schema is None:
                     raise CatalogError(
                         f"schema '{name}' not found in database "
@@ -2000,7 +1984,7 @@ class CatalogService:
             if not name:
                 raise CatalogError("GRANT ON DATABASE: name is required")
 
-            database = _lookup(Metadata.get().databases, name)
+            database = lookup_name(Metadata.get().databases, name)
             if database is None:
                 raise CatalogError(f"database '{name}' not found")
 
@@ -2009,7 +1993,7 @@ class CatalogService:
         if command.object_kind == "schema":
             if len(command.parts) >= 2:
                 database_name, schema_name = command.parts[0], command.parts[1]
-                database = _lookup(Metadata.get().databases, database_name)
+                database = lookup_name(Metadata.get().databases, database_name)
                 if database is None:
                     raise CatalogError(f"database '{database_name}' not found")
             else:
@@ -2018,7 +2002,7 @@ class CatalogService:
                 database = self._database(database_hint)
                 schema_name = command.parts[0]
 
-            schema = _lookup(database.schemas, schema_name)
+            schema = lookup_name(database.schemas, schema_name)
             if schema is None:
                 raise CatalogError(
                     f"schema '{schema_name}' not found in database "
@@ -2030,12 +2014,12 @@ class CatalogService:
         database, schema, table_name = self._table_scope(
             command.parts, database_hint
         )
-        table = _lookup(schema.tables, table_name)
+        table = lookup_name(schema.tables, table_name)
         if table is not None:
             return database, schema, table, "table"
 
         if command.object_kind == "view" or table is None:
-            view = _lookup(schema.views, table_name)
+            view = lookup_name(schema.views, table_name)
             if view is not None:
                 return database, schema, view, "view"
 
@@ -2078,7 +2062,7 @@ class CatalogService:
     ) -> None:
         database, schema, name = self._table_scope(command.parts, database_hint)
 
-        if _lookup(schema.tables, name) or _lookup(schema.views, name):
+        if lookup_name(schema.tables, name) or lookup_name(schema.views, name):
             raise CatalogError(f"'{schema.name}.{name}' already exists")
 
         self._authorize(user, ("CREATE",), database, schema)
@@ -2174,8 +2158,8 @@ class CatalogService:
                 if name.lower() in cte_names:
                     continue
                 if (
-                    _lookup(schema.tables, name) is None
-                    and _lookup(schema.views, name) is None
+                    lookup_name(schema.tables, name) is None
+                    and lookup_name(schema.views, name) is None
                 ):
                     continue
                 table.set("catalog", exp.to_identifier(database.name))
@@ -2279,7 +2263,7 @@ class CatalogService:
         database, source_schema, name = self._table_scope(
             command.parts, database_hint
         )
-        target_schema = _lookup(database.schemas, command.new_schema)
+        target_schema = lookup_name(database.schemas, command.new_schema)
         if target_schema is None:
             raise CatalogError(
                 f"schema '{command.new_schema}' not found in database "
@@ -2290,28 +2274,28 @@ class CatalogService:
             return None
 
         if command.kind == "view":
-            obj = _lookup(source_schema.views, name)
+            obj = lookup_name(source_schema.views, name)
             if obj is None:
                 raise CatalogError(
                     f"view '{source_schema.name}.{name}' does not exist"
                 )
-            if _lookup(target_schema.views, name) is not None:
+            if lookup_name(target_schema.views, name) is not None:
                 raise CatalogError(
                     f"view '{target_schema.name}.{name}' already exists"
                 )
-            if _lookup(target_schema.tables, name) is not None:
+            if lookup_name(target_schema.tables, name) is not None:
                 raise CatalogError(
                     f"table '{target_schema.name}.{name}' already exists"
                 )
         else:
-            obj = _lookup(source_schema.tables, name)
+            obj = lookup_name(source_schema.tables, name)
             if obj is None:
                 raise CatalogError(
                     f"table '{source_schema.name}.{name}' does not exist"
                 )
             if (
-                _lookup(target_schema.tables, name) is not None
-                or _lookup(target_schema.views, name) is not None
+                lookup_name(target_schema.tables, name) is not None
+                or lookup_name(target_schema.views, name) is not None
             ):
                 raise CatalogError(
                     f"relation '{target_schema.name}.{name}' already exists"
@@ -2435,7 +2419,7 @@ class CatalogService:
         database, schema, name = self._table_scope(
             command.parts, database_hint
         )
-        table = _lookup(schema.tables, name)
+        table = lookup_name(schema.tables, name)
         if table is None:
             if command.if_exists:
                 return None
@@ -2523,7 +2507,7 @@ class CatalogService:
         database, schema, name = self._table_scope(
             command.parts, database_hint
         )
-        table = _lookup(schema.tables, name)
+        table = lookup_name(schema.tables, name)
         if table is None:
             raise CatalogError(f"table '{schema.name}.{name}' does not exist")
         if not table.files and not table.partition_strategy:
@@ -2603,7 +2587,7 @@ class CatalogService:
         database, schema, name = self._table_scope(command.parts, database_hint)
 
         if command.kind == "view":
-            view = _lookup(schema.views, name)
+            view = lookup_name(schema.views, name)
             if view is None:
                 if command.if_exists:
                     return None
@@ -2616,7 +2600,7 @@ class CatalogService:
             self._persist()
             return None
 
-        table = _lookup(schema.tables, name)
+        table = lookup_name(schema.tables, name)
         if table is None:
             if command.if_exists:
                 return None
@@ -2673,7 +2657,7 @@ class CatalogService:
         """Whether a permanent table is registered in the catalog."""
         with self._lock:
             _, schema, table_name = self._table_scope(parts, database_hint)
-            return _lookup(schema.tables, table_name) is not None
+            return lookup_name(schema.tables, table_name) is not None
 
     def check_create_access(
         self,
@@ -2704,7 +2688,7 @@ class CatalogService:
         """
         with self._lock:
             database, schema, table_name = self._table_scope(parts, database_hint)
-            existing = _lookup(schema.tables, table_name)
+            existing = lookup_name(schema.tables, table_name)
 
             if existing is not None:
                 if if_not_exists:
@@ -2819,7 +2803,7 @@ class CatalogService:
                 state["parts"],
                 state["database"],
             )
-            existing = _lookup(schema.tables, table_name)
+            existing = lookup_name(schema.tables, table_name)
 
             if existing is None:
                 self._register_table(
@@ -3022,7 +3006,7 @@ class CatalogService:
         with self._lock:
             database, schema, table_name = self._table_scope(parts, database_hint)
 
-            existing = _lookup(schema.tables, table_name)
+            existing = lookup_name(schema.tables, table_name)
             if existing is None:
                 self._authorize(user, ("CREATE",), database, schema)
             else:
@@ -3089,7 +3073,7 @@ class CatalogService:
         # parallel ingests into one table do not lose files.
         with self._lock:
             database, schema, table_name = self._table_scope(parts, database_hint)
-            existing = _lookup(schema.tables, table_name)
+            existing = lookup_name(schema.tables, table_name)
 
             registered_now = existing is None
             if registered_now:
@@ -3150,7 +3134,7 @@ class CatalogService:
 
         with self._lock:
             database, schema, table_name = self._table_scope(parts, database_hint)
-            table = _lookup(schema.tables, table_name)
+            table = lookup_name(schema.tables, table_name)
             if table is None:
                 raise CatalogError(f"table '{schema.name}.{table_name}' not found")
             if not table.files:
@@ -3234,7 +3218,7 @@ class CatalogService:
 
         with self._lock:
             database, schema, table_name = self._table_scope(parts, database_hint)
-            table = _lookup(schema.tables, table_name)
+            table = lookup_name(schema.tables, table_name)
             if table is None:
                 raise CatalogError(f"table '{schema.name}.{table_name}' not found")
             if not table.files:
@@ -3295,7 +3279,7 @@ class CatalogService:
 
         with self._lock:
             database, schema, table_name = self._table_scope(parts, database_hint)
-            table = _lookup(schema.tables, table_name)
+            table = lookup_name(schema.tables, table_name)
             if table is None:
                 raise CatalogError(f"table '{schema.name}.{table_name}' not found")
             if not table.partition_strategy:
@@ -3389,9 +3373,9 @@ class CatalogService:
         """
         with self._lock:
             metadata = Metadata.get()
-            db = _lookup(metadata.databases, database)
-            schema_obj = _lookup(db.schemas, schema) if db else None
-            table_obj = _lookup(schema_obj.tables, table) if schema_obj else None
+            db = lookup_name(metadata.databases, database)
+            schema_obj = lookup_name(db.schemas, schema) if db else None
+            table_obj = lookup_name(schema_obj.tables, table) if schema_obj else None
 
             if table_obj is None or not table_obj.files:
                 return False
@@ -3426,9 +3410,9 @@ class CatalogService:
         """
         with self._lock:
             metadata = Metadata.get()
-            db = _lookup(metadata.databases, database)
-            schema_obj = _lookup(db.schemas, schema) if db else None
-            table_obj = _lookup(schema_obj.tables, table) if schema_obj else None
+            db = lookup_name(metadata.databases, database)
+            schema_obj = lookup_name(db.schemas, schema) if db else None
+            table_obj = lookup_name(schema_obj.tables, table) if schema_obj else None
             if table_obj is None or not table_obj.partition_strategy:
                 return False
             partition = next(
@@ -3483,7 +3467,7 @@ class CatalogService:
                 "expected name, schema.name or db.schema.name"
             )
 
-        schema = _lookup(db.schemas, schema_name)
+        schema = lookup_name(db.schemas, schema_name)
         if schema is None:
             raise CatalogError(
                 f"schema '{schema_name}' not found in database '{db.name}'"

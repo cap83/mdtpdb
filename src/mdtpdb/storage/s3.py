@@ -13,6 +13,7 @@ from __future__ import annotations
 from typing import Any
 
 from mdtpdb.core.logger import log
+from mdtpdb.core.sqltext import quote_string_literal
 
 
 def is_s3_uri(value: str | None) -> bool:
@@ -25,10 +26,6 @@ def s3_glob(location: str) -> str:
     if value.lower().endswith(".parquet"):
         return value
     return f"{value}/**/*.parquet"
-
-
-def _sql_literal(value: str) -> str:
-    return "'" + str(value).replace("'", "''") + "'"
 
 
 def configure_duckdb_s3(
@@ -69,7 +66,7 @@ def configure_duckdb_s3(
             settings.append((key, str(value)))
 
     for key, value in settings:
-        connection.execute(f"SET {key} = {_sql_literal(value)}")
+        connection.execute(f"SET {key} = {quote_string_literal(value)}")
 
     connection.execute(
         "SET s3_use_ssl = " + ("true" if getattr(config, "use_ssl", True) else "false")

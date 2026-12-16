@@ -41,6 +41,7 @@ from mdtpdb.catalog.service import CatalogError
 from mdtpdb.core.arrow_align import aligned_reader, aligned_stream_reader
 from mdtpdb.core.password_policy import before_password_change_allowed
 from mdtpdb.core.dml_queue import parse_dml
+from mdtpdb.core.sqltext import lookup_name
 from mdtpdb.core.pg_types import normalize_batch_for_pg, normalize_for_pg, normalize_schema_for_pg
 from mdtpdb.core.pg_settings import settings_query
 from mdtpdb.core.resources import ResourceLimitError, parse_resource_setting
@@ -2035,9 +2036,9 @@ class MdtpPostgresConnection(riffq.BaseConnection):
                 database_name, schema_name, name = parts
             elif len(parts) == 2:
                 schema_name, name = parts
-            database = _find(metadata.databases, database_name) if metadata else None
-            schema_obj = _find(database.schemas, schema_name) if database else None
-            view = _find(schema_obj.views, name) if schema_obj else None
+            database = lookup_name(metadata.databases, database_name) if metadata else None
+            schema_obj = lookup_name(database.schemas, schema_name) if database else None
+            view = lookup_name(schema_obj.views, name) if schema_obj else None
 
         if view is None:
             self.server.record_error()
@@ -2270,17 +2271,6 @@ def _type_info_oid(sql: str, query_args=None) -> int | None:
     return None
 
 
-def _find(mapping: dict, name: str):
-    if name in mapping:
-        return mapping[name]
-
-    lowered = name.lower()
-    for key, value in mapping.items():
-        if key.lower() == lowered:
-            return value
-    return None
-
-
 _VIEWDEF_CALL = re.compile(
     r"^\s*select\s+(?:pg_catalog\.)?pg_get_viewdef\s*\(\s*"
     r"(?P<arg>\d+|'(?:[^']|'')*'"
@@ -2328,17 +2318,17 @@ def _view_column_rows(
         return []
 
     def relation_columns(db_name: str, schema_name: str, object_name: str):
-        db = _find(metadata.databases, db_name) if metadata else None
-        schema_obj = _find(db.schemas, schema_name) if db else None
+        db = lookup_name(metadata.databases, db_name) if metadata else None
+        schema_obj = lookup_name(db.schemas, schema_name) if db else None
         if schema_obj is None:
             return []
-        table_obj = _find(schema_obj.tables, object_name)
+        table_obj = lookup_name(schema_obj.tables, object_name)
         if table_obj is not None:
             return [
                 (column.name, column.data_type, bool(column.nullable))
                 for column in table_obj.columns
             ]
-        view_obj = _find(schema_obj.views, object_name)
+        view_obj = lookup_name(schema_obj.views, object_name)
         if view_obj is not None:
             return _view_column_rows(
                 metadata, db.name, schema_obj.name, view_obj, seen
@@ -2522,7 +2512,7 @@ class _PgCatalogSource:
 
     def schemas(self, database, callback) -> None:
         metadata = self.server.snapshot()
-        db = _find(metadata.databases, database) if metadata else None
+        db = lookup_name(metadata.databases, database) if metadata else None
         callback(
             [
                 {
@@ -2536,8 +2526,8 @@ class _PgCatalogSource:
 
     def relations(self, database, schema, callback) -> None:
         metadata = self.server.snapshot()
-        db = _find(metadata.databases, database) if metadata else None
-        schema_obj = _find(db.schemas, schema) if db else None
+        db = lookup_name(metadata.databases, database) if metadata else None
+        schema_obj = lookup_name(db.schemas, schema) if db else None
 
         tables = [
             table
@@ -2582,10 +2572,10 @@ class _PgCatalogSource:
 
     def columns(self, database, schema, relation, callback) -> None:
         metadata = self.server.snapshot()
-        db = _find(metadata.databases, database) if metadata else None
-        schema_obj = _find(db.schemas, schema) if db else None
-        table = _find(schema_obj.tables, relation) if schema_obj else None
-        view = _find(schema_obj.views, relation) if schema_obj else None
+        db = lookup_name(metadata.databases, database) if metadata else None
+        schema_obj = lookup_name(db.schemas, schema) if db else None
+        table = lookup_name(schema_obj.tables, relation) if schema_obj else None
+        view = lookup_name(schema_obj.views, relation) if schema_obj else None
 
         if table is not None and not self._allowed(
             metadata, db, schema_obj, table

@@ -39,6 +39,7 @@ from mdtpdb.catalog.metadata import (
     UserMetadata,
 )
 from mdtpdb.core.partitioning import partition_may_match
+from mdtpdb.core.sqltext import lookup_name
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.storage.s3 import is_s3_uri, s3_glob
 
@@ -162,18 +163,6 @@ def _entities(metadata: Metadata, attribute: str, entity_cls) -> list:
         return []
 
     return catalog.get_all(entity_cls)
-
-
-def _lookup(mapping: dict, name: str):
-    """Name lookup: exact match first, then case-insensitive."""
-    if name in mapping:
-        return mapping[name]
-
-    lowered = name.lower()
-    for key, value in mapping.items():
-        if key.lower() == lowered:
-            return value
-    return None
 
 
 class PermissionChecker:
@@ -352,11 +341,11 @@ class TableResolver:
         if not database_name:
             raise RewriteError("no database selected", "3D000")
 
-        database = _lookup(self.metadata.databases, database_name)
+        database = lookup_name(self.metadata.databases, database_name)
         if database is None:
             raise RewriteError(f'database "{database_name}" does not exist', "3D000")
 
-        schema = _lookup(database.schemas, schema_name)
+        schema = lookup_name(database.schemas, schema_name)
         if schema is None:
             raise RewriteError(
                 f'schema "{schema_name}" does not exist in database '
@@ -364,10 +353,10 @@ class TableResolver:
                 "3F000",
             )
 
-        table_meta = _lookup(schema.tables, table_name)
+        table_meta = lookup_name(schema.tables, table_name)
 
         if table_meta is None:
-            view_meta = _lookup(schema.views, table_name)
+            view_meta = lookup_name(schema.views, table_name)
             if view_meta is None:
                 raise RewriteError(
                     f'relation "{schema.name}.{table_name}" does not exist',

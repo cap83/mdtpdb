@@ -26,6 +26,7 @@ from mdtpdb.catalog.metadata import (
     UserMetadata,
     ViewMetadata,
 )
+from mdtpdb.core.sqltext import lookup_name
 from mdtpdb.sql.dialect import MdtpDuckDB
 
 
@@ -60,18 +61,6 @@ class QueryMetadata:
     role_users: list[RoleUserMetadata] = field(default_factory=list)
     grants: list[GrantMetadata] = field(default_factory=list)
     default_privileges: list[DefaultPrivilegeMetadata] = field(default_factory=list)
-
-
-def _lookup(mapping: dict, name: str):
-    if not name:
-        return None
-    if name in mapping:
-        return mapping[name]
-    lowered = name.lower()
-    for key, value in mapping.items():
-        if key.lower() == lowered:
-            return value
-    return None
 
 
 def _table_parts(table: exp.Table) -> list[str] | None:
@@ -252,13 +241,13 @@ def build_query_metadata(
             return
         visited.add(key)
 
-        database_obj = _lookup(
+        database_obj = lookup_name(
             getattr(metadata, "databases", {}) or {},
             db_name,
         )
         if database_obj is None:
             return
-        schema_obj = _lookup(database_obj.schemas, schema_name)
+        schema_obj = lookup_name(database_obj.schemas, schema_name)
         if schema_obj is None:
             return
 
@@ -280,8 +269,8 @@ def build_query_metadata(
             )
             qdb.schemas[schema_obj.name] = qschema
 
-        table_obj = _lookup(schema_obj.tables, object_name)
-        view_obj = _lookup(schema_obj.views, object_name)
+        table_obj = lookup_name(schema_obj.tables, object_name)
+        view_obj = lookup_name(schema_obj.views, object_name)
         if table_obj is None and view_obj is None:
             return
 

@@ -34,22 +34,8 @@ import duckdb
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
 from mdtpdb.core.config import CompactionConfig
 from mdtpdb.core.logger import log
+from mdtpdb.core.sqltext import lookup_name, quote_string_literal
 from mdtpdb.storage.s3 import is_s3_uri
-
-
-def _quote(path: str) -> str:
-    return "'" + path.replace("'", "''") + "'"
-
-
-def _find(mapping: dict, name: str):
-    if name in mapping:
-        return mapping[name]
-
-    lowered = name.lower()
-    for key, value in mapping.items():
-        if key.lower() == lowered:
-            return value
-    return None
 
 
 class CompactionWorker(threading.Thread):
@@ -375,13 +361,13 @@ class CompactionWorker(threading.Thread):
             db = self._resolve_database(metadata, database)
 
             if table:
-                schema_obj = _find(db.schemas, schema or DEFAULT_SCHEMA)
+                schema_obj = lookup_name(db.schemas, schema or DEFAULT_SCHEMA)
                 if schema_obj is None:
                     raise ValueError(
                         f"schema '{schema}' not found in database '{db.name}'"
                     )
 
-                table_obj = _find(schema_obj.tables, table)
+                table_obj = lookup_name(schema_obj.tables, table)
                 if table_obj is None:
                     raise ValueError(
                         f"table '{table}' not found in {db.name}.{schema_obj.name}"
@@ -475,7 +461,7 @@ class CompactionWorker(threading.Thread):
     @staticmethod
     def _resolve_database(metadata, name: str | None):
         if name:
-            database = _find(metadata.databases, name)
+            database = lookup_name(metadata.databases, name)
             if database is None:
                 raise ValueError(f"database '{name}' not found")
             return database
@@ -709,9 +695,9 @@ class CompactionWorker(threading.Thread):
                     "COPY (SELECT * FROM read_parquet([{}])) "
                     "TO {} (FORMAT parquet)".format(
                         ", ".join(
-                            _quote(str(folder / name)) for name in batch
+                            quote_string_literal(str(folder / name)) for name in batch
                         ),
-                        _quote(str(out_path)),
+                        quote_string_literal(str(out_path)),
                     )
                 )
             except Exception as exc:
@@ -918,9 +904,9 @@ class CompactionWorker(threading.Thread):
                     "COPY (SELECT * FROM read_parquet([{}])) "
                     "TO {} (FORMAT parquet)".format(
                         ", ".join(
-                            _quote(str(folder / name)) for name in batch
+                            quote_string_literal(str(folder / name)) for name in batch
                         ),
-                        _quote(str(out_path)),
+                        quote_string_literal(str(out_path)),
                     )
                 )
             except Exception as exc:

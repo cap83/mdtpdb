@@ -31,6 +31,7 @@ import sqlglot
 from sqlglot import exp
 
 from mdtpdb.catalog.metadata import Metadata, TableMetadata
+from mdtpdb.core.sqltext import lookup_name
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
 
@@ -89,17 +90,6 @@ class DmlJob:
         }
 
 
-def _lookup(mapping: dict, name: str):
-    value = mapping.get(name)
-    if value is not None:
-        return value
-    lowered = name.lower()
-    return next(
-        (value for key, value in mapping.items() if key.lower() == lowered),
-        None,
-    )
-
-
 def _target_parts(target: exp.Table) -> list[str]:
     return [
         part.name
@@ -138,13 +128,13 @@ def _validate_target(
     else:
         raise RewriteError("DML target must be a table", "42601")
 
-    db = _lookup(metadata.databases, database_name) if database_name else None
+    db = lookup_name(metadata.databases, database_name) if database_name else None
     if db is None:
         return None
-    schema_obj = _lookup(db.schemas, schema_name)
+    schema_obj = lookup_name(db.schemas, schema_name)
     if schema_obj is None:
         return None
-    table = _lookup(schema_obj.tables, table_name)
+    table = lookup_name(schema_obj.tables, table_name)
     if table is None:
         # A temp table is not in the catalog: let the session's native path
         # handle it.  An unknown permanent table will fail there with 42P01.

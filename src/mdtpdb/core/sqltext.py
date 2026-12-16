@@ -1,0 +1,25 @@
+"""Small SQL/name text helpers shared by catalog and protocol code."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import TypeVar
+
+T = TypeVar("T")
+
+
+def lookup_name(mapping: Mapping[str, T], name: str) -> T | None:
+    """Name lookup: exact match first, then case-insensitive."""
+    if name in mapping:
+        return mapping[name]
+
+    lowered = name.lower()
+    for key, value in mapping.items():
+        if key.lower() == lowered:
+            return value
+    return None
+
+
+def quote_string_literal(value: object) -> str:
+    """Render a value as a single-quoted DuckDB SQL string literal."""
+    return "'" + str(value).replace("'", "''") + "'"
