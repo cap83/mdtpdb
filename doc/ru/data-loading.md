@@ -39,9 +39,14 @@ CREATE DATABASE demo;
 
 ### Пример
 
+В примерах используется отдельный пакет `mdtpdb-client`. В окружении сервера
+он установлен как зависимость; для внешнего проекта выполните
+`pip install mdtpdb-client` (или `pip install "mdtpdb-client[pandas]"`, если
+нужны `execute()`/`to_pandas()`).
+
 ```python
 import pyarrow as pa
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb_client import MdtpFlightClient
 
 client = MdtpFlightClient("grpc://127.0.0.1:8815")
 client.login(user="admin", password="secret", database="demo")

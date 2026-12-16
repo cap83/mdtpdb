@@ -9,7 +9,7 @@ docker-compose. Used as the Docker healthcheck.
 
 import sys
 
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb_client import MdtpFlightClient
 
 
 def main() -> int:

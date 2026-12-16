@@ -21,7 +21,7 @@ import numpy as np
 import pyarrow as pa
 import psycopg
 
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb_client import MdtpFlightClient
 
 EVENTS = "bench_events"
 USERS = "bench_users"

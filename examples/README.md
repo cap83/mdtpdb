@@ -1,8 +1,9 @@
 # MDTPDB examples
 
-Runnable examples for loading and operating MDTPDB. They target the Python
-package in this repository; run them with the project virtual environment or
-after `pip install .`.
+Runnable examples for loading and operating MDTPDB. They use the standalone
+`mdtpdb-client` package, which is installed as a server dependency in this
+repository. For an external project install `pip install mdtpdb-client` (or
+`pip install "mdtpdb-client[pandas]"` for the pandas examples).
 
 ## Prerequisites
 
@@ -193,8 +194,8 @@ guide and [`doc/data-loading.md`](../doc/data-loading.md) for loading strategy.
 
 - Flight does not execute catalog DDL. Create databases/schemas over PostgreSQL
   first.
-- The scripts use `MdtpFlightClient` from this repository; no separate client
-  package is required.
+- The Flight scripts import `mdtpdb_client`; the legacy
+  `mdtpdb.protocols.flight_client` import remains a compatibility shim.
 - Keep batches reasonably large. Many tiny files increase metadata and read
   overhead; compaction merges them, but it is cheaper to avoid them.
 - The examples do not enable TLS; add `--tls-ca` for a TLS server.

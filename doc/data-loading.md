@@ -69,9 +69,14 @@ client → Arrow Flight do_put → server writes part-*.parquet
 
 ### Python example
 
+The examples use the standalone `mdtpdb-client` package. It is installed in the
+server virtual environment; for an external project run
+`pip install mdtpdb-client` (or `pip install "mdtpdb-client[pandas]"` when using
+`execute()`/`to_pandas()`).
+
 ```python
 import pyarrow as pa
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb_client import MdtpFlightClient
 
 client = MdtpFlightClient("grpc://127.0.0.1:8815")
 client.login(user="admin", password="secret", database="demo")

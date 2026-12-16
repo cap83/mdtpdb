@@ -123,7 +123,7 @@ CREATE TABLE sales_mart AS SELECT * FROM sales_mart_tmp;
 For a mart assembled outside the SQL path, load it with Arrow Flight:
 
 ```python
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb_client import MdtpFlightClient
 
 client = MdtpFlightClient("grpc://127.0.0.1:8815")
 client.login(user="admin", password="change-me", database="analytics")

@@ -627,7 +627,7 @@ Flight action `health` needs no session and reports version, sessions and
 compaction stats:
 
 ```python
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb_client import MdtpFlightClient
 print(MdtpFlightClient("grpc://127.0.0.1:8815").health())
 ```
 

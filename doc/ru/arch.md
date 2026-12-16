@@ -146,7 +146,8 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой *
 | `tools/build_catalog_template.py` | пересобрать эталон каталога |
 | `src/mdtpdb/protocols/pg_server.py` | PG-фронтенд поверх riffq |
 | `src/mdtpdb/protocols/flight_server.py` | `MdtpFlightServer`, middleware `session-id` |
-| `src/mdtpdb/protocols/flight_client.py` | `MdtpFlightClient` |
+| `packages/mdtpdb-client` | отдельный пакет `mdtpdb_client` (Flight-клиент) |
+| `src/mdtpdb/protocols/flight_client.py` | compatibility re-export `MdtpFlightClient` |
 | `src/mdtpdb/storage/folder_parquet.py` | интроспекция колонок parquet-папки |
 
 ---
@@ -1250,7 +1251,7 @@ TLS через `grpc+tls://` и тот же сертификат:
 
 ```python
 from pathlib import Path
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb_client import MdtpFlightClient
 
 client = MdtpFlightClient(
     "grpc+tls://db.example.com:8815",
@@ -1372,7 +1373,7 @@ curl --cacert /etc/mdtpdb/certs/server.crt \
 
 ```python
 from pathlib import Path
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb_client import MdtpFlightClient
 
 client = MdtpFlightClient(
     "grpc+tls://127.0.0.1:8815",

@@ -19,7 +19,7 @@ from pathlib import Path
 
 import pyarrow as pa
 
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb_client import MdtpFlightClient
 
 
 def build_table(rows: int) -> pa.Table:

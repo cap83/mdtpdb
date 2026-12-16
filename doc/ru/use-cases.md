@@ -123,7 +123,7 @@ CREATE TABLE sales_mart AS SELECT * FROM sales_mart_tmp;
 Если витрина собирается вне SQL-пути, загрузить через Arrow Flight:
 
 ```python
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb_client import MdtpFlightClient
 
 client = MdtpFlightClient("grpc://127.0.0.1:8815")
 client.login(user="admin", password="change-me", database="analytics")

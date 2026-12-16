@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pyarrow as pa
 
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb_client import MdtpFlightClient
 
 
 def batch(offset: int, rows: int) -> pa.Table:

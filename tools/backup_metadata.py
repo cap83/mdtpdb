@@ -20,7 +20,7 @@ import argparse
 import json
 from pathlib import Path
 
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb_client import MdtpFlightClient
 
 
 def main() -> int:

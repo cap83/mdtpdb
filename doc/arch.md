@@ -146,7 +146,8 @@ queues, shared memory and the metadata service (ZMQ REQ/REP).
 | `tools/build_catalog_template.py` | rebuild the catalog template |
 | `src/mdtpdb/protocols/pg_server.py` | PG frontend on top of riffq |
 | `src/mdtpdb/protocols/flight_server.py` | `MdtpFlightServer`, `session-id` middleware |
-| `src/mdtpdb/protocols/flight_client.py` | `MdtpFlightClient` |
+| `packages/mdtpdb-client` | standalone `mdtpdb_client` package (Flight client) |
+| `src/mdtpdb/protocols/flight_client.py` | compatibility re-export of `MdtpFlightClient` |
 | `src/mdtpdb/storage/folder_parquet.py` | introspection of the columns of a parquet folder |
 
 ---
@@ -1254,7 +1255,7 @@ Flight TLS uses `grpc+tls://` and the same certificate:
 
 ```python
 from pathlib import Path
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb_client import MdtpFlightClient
 
 client = MdtpFlightClient(
     "grpc+tls://db.example.com:8815",
@@ -1377,7 +1378,7 @@ curl --cacert /etc/mdtpdb/certs/server.crt \
 
 ```python
 from pathlib import Path
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb_client import MdtpFlightClient
 
 client = MdtpFlightClient(
     "grpc+tls://127.0.0.1:8815",

@@ -215,7 +215,7 @@ advice and runnable scripts, see [Data loading](data-loading.md) and the
 
 ```python
 import pyarrow as pa
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb_client import MdtpFlightClient
 
 flight = MdtpFlightClient("grpc://127.0.0.1:8815")
 flight.login(user="admin", password="secret", database="analytics")
