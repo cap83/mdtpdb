@@ -20,3 +20,7 @@
 - [История версий](CHANGELOG.md)
 - [Лицензия](../../LICENSE)
 - [Third-party notices](../../THIRD_PARTY_NOTICES.md)
+
+## Черновики
+
+- [Vision: управление ресурсами и защита от пользовательской нагрузки](resource-governance-vision.md)
