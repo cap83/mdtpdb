@@ -660,86 +660,19 @@ class CompactionWorker(threading.Thread):
             return outcome
 
         batches = self._batches(candidates, sizes)
-        merged_from: list[str] = []
-        merged_to: list[str] = []
-        for batch in batches:
-            if len(batch) < 2:
-                continue
-            if respect_dml and self._dml_deferred():
-                outcome["deferred"] = True
-                break
-            if self._stop.is_set() or self._timed_out(deadline):
-                outcome["timeout"] = True
-                break
-
-            out_name = f"merged-{uuid4().hex[:12]}.parquet"
-            out_path = folder / out_name
-            interrupted = threading.Event()
-            timer = None
-
-            def interrupt_merge() -> None:
-                interrupted.set()
-                try:
-                    connection.interrupt()
-                except Exception:
-                    pass
-
-            if self.config.max_batch_seconds > 0:
-                timer = threading.Timer(
-                    self.config.max_batch_seconds, interrupt_merge
-                )
-                timer.daemon = True
-                timer.start()
-            try:
-                connection.execute(
-                    "COPY (SELECT * FROM read_parquet([{}])) "
-                    "TO {} (FORMAT parquet)".format(
-                        ", ".join(
-                            quote_string_literal(str(folder / name)) for name in batch
-                        ),
-                        quote_string_literal(str(out_path)),
-                    )
-                )
-            except Exception as exc:
-                out_path.unlink(missing_ok=True)
-                if interrupted.is_set():
-                    outcome["timeout"] = True
-                    log.info(
-                        "compaction: partition merge timed out for %s.%s.%s/%s",
-                        database.name,
-                        schema.name,
-                        table.name,
-                        partition.name,
-                    )
-                    break
-                log.warning(
-                    "compaction: partition merge failed for %s: %s",
-                    folder,
-                    exc,
-                )
-                with self._stats_lock:
-                    current_run = self._current.get("run_id", "current")
-                self._record_error(
-                    current_run,
-                    database.name,
-                    schema.name,
-                    table.name,
-                    "merge",
-                    exc,
-                )
-                continue
-            finally:
-                if timer is not None:
-                    timer.cancel()
-
-            merged_from.extend(batch)
-            merged_to.append(out_name)
-            if self._timed_out(deadline):
-                outcome["timeout"] = True
-                break
-
-        if respect_dml and self._dml_deferred():
-            outcome["deferred"] = True
+        merged_from, merged_to = self._merge_batches(
+            database,
+            schema,
+            table,
+            folder,
+            connection,
+            batches,
+            sizes,
+            outcome,
+            respect_dml=respect_dml,
+            deadline=deadline,
+            partition=partition,
+        )
 
         if not merged_to:
             return outcome
@@ -788,6 +721,111 @@ class CompactionWorker(threading.Thread):
             removed,
         )
         return outcome
+
+    def _merge_batches(
+        self,
+        database,
+        schema,
+        table,
+        folder: Path,
+        connection,
+        batches: list[list[str]],
+        sizes: dict[str, int],
+        outcome: dict,
+        *,
+        respect_dml: bool,
+        deadline: float | None,
+        partition=None,
+    ) -> tuple[list[str], list[str]]:
+        """Merge selected batches; return (merged_from, merged_to)."""
+        merged_from: list[str] = []
+        merged_to: list[str] = []
+        label = f"{database.name}.{schema.name}.{table.name}"
+        if partition is not None:
+            label += f"/{partition.name}"
+
+        for batch in batches:
+            if len(batch) < 2:
+                continue
+            if respect_dml and self._dml_deferred():
+                outcome["deferred"] = True
+                break
+            if self._stop.is_set() or self._timed_out(deadline):
+                outcome["timeout"] = True
+                break
+
+            out_name = f"merged-{uuid4().hex[:12]}.parquet"
+            out_path = folder / out_name
+            interrupted = threading.Event()
+            timer = None
+
+            def interrupt_merge() -> None:
+                interrupted.set()
+                try:
+                    connection.interrupt()
+                except Exception:
+                    pass
+
+            if self.config.max_batch_seconds > 0:
+                timer = threading.Timer(
+                    self.config.max_batch_seconds, interrupt_merge
+                )
+                timer.daemon = True
+                timer.start()
+            try:
+                connection.execute(
+                    "COPY (SELECT * FROM read_parquet([{}])) "
+                    "TO {} (FORMAT parquet)".format(
+                        ", ".join(
+                            quote_string_literal(str(folder / name)) for name in batch
+                        ),
+                        quote_string_literal(str(out_path)),
+                    )
+                )
+            except Exception as exc:
+                out_path.unlink(missing_ok=True)
+                if interrupted.is_set():
+                    outcome["timeout"] = True
+                    if partition is not None:
+                        log.info(
+                            "compaction: partition merge timed out for %s",
+                            label,
+                        )
+                    else:
+                        log.info("compaction: merge timed out for %s", label)
+                    break
+                if partition is not None:
+                    log.warning(
+                        "compaction: partition merge failed for %s: %s",
+                        folder,
+                        exc,
+                    )
+                else:
+                    log.warning("compaction: merge failed for %s: %s", folder, exc)
+                with self._stats_lock:
+                    current_run = self._current.get("run_id", "current")
+                self._record_error(
+                    current_run,
+                    database.name,
+                    schema.name,
+                    table.name,
+                    "merge",
+                    exc,
+                )
+                continue
+            finally:
+                if timer is not None:
+                    timer.cancel()
+
+            merged_from.extend(batch)
+            merged_to.append(out_name)
+            if self._timed_out(deadline):
+                outcome["timeout"] = True
+                break
+
+        if respect_dml and self._dml_deferred():
+            outcome["deferred"] = True
+        return merged_from, merged_to
 
     def _compact_table(
         self,
@@ -868,82 +906,18 @@ class CompactionWorker(threading.Thread):
             return outcome
 
         batches = self._batches(candidates, sizes)
-        merged_from: list[str] = []
-        merged_to: list[str] = []
-
-        for batch in batches:
-            if len(batch) < 2:
-                continue
-            if respect_dml and self._dml_deferred():
-                outcome["deferred"] = True
-                break
-            if self._stop.is_set() or self._timed_out(deadline):
-                outcome["timeout"] = True
-                break
-
-            out_name = f"merged-{uuid4().hex[:12]}.parquet"
-            out_path = folder / out_name
-            interrupted = threading.Event()
-            timer = None
-
-            def interrupt_merge() -> None:
-                interrupted.set()
-                try:
-                    connection.interrupt()
-                except Exception:
-                    pass
-
-            if self.config.max_batch_seconds > 0:
-                timer = threading.Timer(
-                    self.config.max_batch_seconds, interrupt_merge
-                )
-                timer.daemon = True
-                timer.start()
-            try:
-                connection.execute(
-                    "COPY (SELECT * FROM read_parquet([{}])) "
-                    "TO {} (FORMAT parquet)".format(
-                        ", ".join(
-                            quote_string_literal(str(folder / name)) for name in batch
-                        ),
-                        quote_string_literal(str(out_path)),
-                    )
-                )
-            except Exception as exc:
-                out_path.unlink(missing_ok=True)
-                if interrupted.is_set():
-                    outcome["timeout"] = True
-                    log.info(
-                        "compaction: merge timed out for %s.%s.%s",
-                        database.name,
-                        schema.name,
-                        table.name,
-                    )
-                    break
-                log.warning("compaction: merge failed for %s: %s", folder, exc)
-                with self._stats_lock:
-                    current_run = self._current.get("run_id", "current")
-                self._record_error(
-                    current_run,
-                    database.name,
-                    schema.name,
-                    table.name,
-                    "merge",
-                    exc,
-                )
-                continue
-            finally:
-                if timer is not None:
-                    timer.cancel()
-
-            merged_from.extend(batch)
-            merged_to.append(out_name)
-            if self._timed_out(deadline):
-                outcome["timeout"] = True
-                break
-
-        if respect_dml and self._dml_deferred():
-            outcome["deferred"] = True
+        merged_from, merged_to = self._merge_batches(
+            database,
+            schema,
+            table,
+            folder,
+            connection,
+            batches,
+            sizes,
+            outcome,
+            respect_dml=respect_dml,
+            deadline=deadline,
+        )
 
         if not merged_to:
             return outcome
