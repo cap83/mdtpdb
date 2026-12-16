@@ -50,8 +50,11 @@ from mdtpdb.core.sessions_view import is_system_query
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
 from mdtpdb.core.logger import log
 from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb.protocols.pg_admin import AdminCommandMixin
 from mdtpdb.protocols.pg_roles import RoleCommandMixin, _role_command, _user_command
 from mdtpdb.protocols.pg_text import empty_reader as _empty_reader
+from mdtpdb.protocols.pg_text import first_line as _first_line
+from mdtpdb.protocols.pg_text import split_sqlstate as _split_sqlstate
 from mdtpdb.protocols.pg_text import strip_sql_comments as _strip_sql_comments
 from mdtpdb.protocols.pg_tls import PgTlsProxy
 
@@ -564,7 +567,6 @@ def _dml_wal_reset_call(sql: str) -> str | None:
     return match.group(1) if match is not None else None
 
 
-_SQLSTATE_PREFIX = re.compile(r"^([0-9A-Z]{5}):\s*(.*)$", re.DOTALL)
 
 
 def _sql_literal(value) -> str:
@@ -610,21 +612,8 @@ def _bind_sql_params(sql: str, args) -> str:
     return re.sub(r"\$(\d+)", replace, sql)
 
 
-def _first_line(exc: Exception) -> str:
-    text = str(exc).strip()
-
-    # Flight appends ". Detail: Python exception: <traceback>" to the error.
-    text = text.split(" Detail:", 1)[0]
-
-    return text.splitlines()[0][:500]
 
 
-def _split_sqlstate(message: str) -> tuple[str, str]:
-    """A worker message looks like `42P01: relation ...`."""
-    match = _SQLSTATE_PREFIX.match(message)
-    if match:
-        return match.group(1), match.group(2)
-    return "XX000", message
 
 
 
@@ -664,7 +653,7 @@ def _empty_dml_result() -> pa.Table:
     return pa.Table.from_batches([], schema=DML_RESULT_SCHEMA)
 
 
-class MdtpPostgresConnection(RoleCommandMixin, riffq.BaseConnection):
+class MdtpPostgresConnection(RoleCommandMixin, AdminCommandMixin, riffq.BaseConnection):
     """One client PG connection = one Flight session."""
 
     server = None  # injected by the MdtpPostgresServer factory
@@ -1125,68 +1114,7 @@ class MdtpPostgresConnection(RoleCommandMixin, riffq.BaseConnection):
             self._temp_tables.add(temp_effect[1])
         self.send_reader(reader, callback)
 
-    def _handle_backup_metadata(
-        self,
-        path: str,
-        callback: Callable[..., None],
-    ) -> None:
-        try:
-            result = self.server.backup_metadata(path, user=self.user)
-            table = pa.table(
-                {
-                    "path": [result["path"]],
-                    "size_bytes": [int(result["size_bytes"])],
-                    "source_database": [result["source_database"]],
-                    "snapshot_version": [int(result["snapshot_version"])],
-                }
-            )
-            self.send_reader(self._arrow_reader(table), callback)
-        except PermissionError as exc:
-            self.server.record_error()
-            callback(("ERROR", "42501", str(exc)), is_error=True)
-        except CatalogError as exc:
-            self.server.record_error()
-            callback(("ERROR", "XX000", str(exc)), is_error=True)
-        except Exception as exc:
-            log.exception("pg: metadata backup failed")
-            self.server.record_error()
-            callback(("ERROR", "XX000", str(exc)), is_error=True)
 
-    def _handle_import_duckdb(
-        self,
-        path: str,
-        name: str | None,
-        callback: Callable[..., None],
-    ) -> None:
-        try:
-            result = self.server.catalog.import_duckdb(
-                path,
-                name,
-                user=self.user,
-            )
-            table = pa.table(
-                {
-                    "database": [result["database"]],
-                    "schemas": [result["schemas"]],
-                    "tables": [result["tables"]],
-                    "rows": [result["rows"]],
-                    "views_skipped": [result["views_skipped"]],
-                    "location": [result["location"]],
-                }
-            )
-            self.send_reader(self._arrow_reader(table), callback)
-        except CatalogError as exc:
-            self.server.record_error()
-            code = (
-                "42501"
-                if "permission denied" in str(exc).lower()
-                else "XX000"
-            )
-            callback(("ERROR", code, str(exc)), is_error=True)
-        except Exception as exc:
-            log.exception("pg: DuckDB import failed")
-            self.server.record_error()
-            callback(("ERROR", "XX000", str(exc)), is_error=True)
 
     def _handle_describe(
         self,
@@ -1861,95 +1789,8 @@ class MdtpPostgresConnection(RoleCommandMixin, riffq.BaseConnection):
             callback,
         )
 
-    def _handle_cancel(self, session_id: str, callback) -> None:
-        try:
-            result = self.server.cancel_query(session_id, self.user)
-        except LookupError as exc:
-            self.server.record_error()
-            callback(("ERROR", "42704", str(exc)), is_error=True)
-            return
-        except RewriteError as exc:
-            self.server.record_error()
-            callback(("ERROR", exc.code, str(exc)), is_error=True)
-            return
-        except Exception as exc:
-            self.server.record_error()
-            code, message = _split_sqlstate(_first_line(exc))
-            callback(("ERROR", code, message), is_error=True)
-            return
 
-        table = pa.table(
-            {
-                "session_id": [result["session_id"]],
-                "user_name": [result["user_name"]],
-                "cancelled": [result["cancelled"]],
-            }
-        )
-        self.send_reader(self._arrow_reader(table), callback)
 
-    def _handle_kill(self, session_id: str, callback) -> None:
-        try:
-            result = self.server.kill_session(
-                session_id,
-                self.user,
-                caller_session_id=self._session_id,
-            )
-        except LookupError as exc:
-            self.server.record_error()
-            callback(("ERROR", "42704", str(exc)), is_error=True)
-            return
-        except RewriteError as exc:
-            self.server.record_error()
-            callback(("ERROR", exc.code, str(exc)), is_error=True)
-            return
-        except Exception as exc:
-            self.server.record_error()
-            code, message = _split_sqlstate(_first_line(exc))
-            callback(("ERROR", code, message), is_error=True)
-            return
-
-        table = pa.table(
-            {
-                "session_id": [result["session_id"]],
-                "user_name": [result["user_name"]],
-                "killed": [result["killed"]],
-            }
-        )
-        self.send_reader(self._arrow_reader(table), callback)
-
-    def _handle_resource_request(self, request, callback) -> None:
-        try:
-            self._login()
-            result = self.server.apply_session_resources(
-                self._session_id,
-                self.user,
-                request,
-            )
-        except RewriteError as exc:
-            self.server.record_error()
-            callback(("ERROR", exc.code, str(exc)), is_error=True)
-            return
-        except ResourceLimitError as exc:
-            self.server.record_error()
-            callback(("ERROR", "22023", str(exc)), is_error=True)
-            return
-        except Exception as exc:
-            self.server.record_error()
-            code, message = _split_sqlstate(_first_line(exc))
-            callback(("ERROR", code, message), is_error=True)
-            return
-
-        table = pa.table(
-            {
-                "memory_limit_bytes": [result["memory_limit_bytes"]],
-                "threads": [result["threads"]],
-                "resource_mode": [result["resource_mode"]],
-                "requested_memory_bytes": [result["requested_memory_bytes"]],
-                "requested_threads": [result["requested_threads"]],
-            }
-        )
-
-        self.send_reader(self._arrow_reader(table), callback)
 
     def _execute(self, sql: str) -> pa.Table:
         with self._lock:
