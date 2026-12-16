@@ -893,8 +893,9 @@ in `data/main`, brought up both ports; via psycopg passed `CREATE DATABASE`,
 ## 11. Environment and Windows limitations
 
 - `.venv` Python 3.12.10; `pip install -e .` works from the metadata.
-- Versions: duckdb 1.5.4, pyarrow 24.0.0, pandas 3.0.3, numpy 2.5.5,
-  sqlglot 30.12.0, pytest 9.1.1, riffq 0.4.1, PyYAML 6.0.4.
+- Versions: duckdb 1.5.4, pyarrow 24.0.0, numpy 2.5.5, sqlglot 30.12.0,
+  pytest 9.1.1, riffq 0.4.1, PyYAML 6.0.4. pandas 3.0.3 is optional
+  (`pip install -e ".[examples]"`).
 - `riffq 0.4.1` has a cp312 wheel only for Windows; on Linux there is no cp312 wheel,
   so the Dockerfile builds it from sdist in a separate Rust stage,
   and the release CI installs Rust before `pip install .`.

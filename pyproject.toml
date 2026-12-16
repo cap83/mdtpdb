@@ -23,11 +23,11 @@ dependencies = [
     "riffq==0.4.1",
     "pytest==9.1.1",
     "sqlglot==30.12.0",
-    "pandas==3.0.3",
     "PyYAML"
 ]
 
 [project.optional-dependencies]
+examples = ["pandas==3.0.3"]
 test = ["psycopg[binary]>=3.2"]
 
 [tool.setuptools.packages.find]

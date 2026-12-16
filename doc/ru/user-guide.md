@@ -251,7 +251,9 @@ print(result)
 
 Готовый пример: [`tools/flight_demo.py`](../../tools/flight_demo.py) — health,
 login, загрузка Arrow-таблицы, запросы в Arrow/pandas, повторный запуск с
-`--mode append`/`overwrite`:
+`--mode append`/`overwrite`. Для pandas-вывода нужен extra examples
+(`pip install -e ".[examples]"` или `pip install "mdtpdb-client[pandas]"` для
+отдельного клиента):
 
 ```powershell
 .\.venv\Scripts\python.exe tools\flight_demo.py --uri grpc://localhost:58815 `

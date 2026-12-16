@@ -890,8 +890,9 @@ sessions:
 ## 11. Окружение и ограничения Windows
 
 - `.venv` Python 3.12.10; `pip install -e .` работает из метаданных.
-- Версии: duckdb 1.5.4, pyarrow 24.0.0, pandas 3.0.3, numpy 2.5.5,
-  sqlglot 30.12.0, pytest 9.1.1, riffq 0.4.1, PyYAML 6.0.4.
+- Версии: duckdb 1.5.4, pyarrow 24.0.0, numpy 2.5.5, sqlglot 30.12.0,
+  pytest 9.1.1, riffq 0.4.1, PyYAML 6.0.4. pandas 3.0.3 опционален
+  (`pip install -e ".[examples]"`).
 - `riffq 0.4.1` имеет cp312-wheel только под Windows; под Linux cp312 wheel
   нет, поэтому Dockerfile собирает его из sdist в отдельной Rust-стадии,
   а release CI ставит Rust перед `pip install .`.
