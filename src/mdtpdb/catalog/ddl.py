@@ -1,0 +1,608 @@
+"""Catalog DDL: databases, schemas, tables, views and schema moves."""
+
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+import duckdb
+import sqlglot
+from sqlglot import exp
+
+from mdtpdb.catalog.commands import (
+    AlterObjectSchema,
+    CreateDatabase,
+    CreateSchema,
+    CreateTable,
+    CreateView,
+    RegisterTable,
+)
+from mdtpdb.catalog.errors import CatalogError
+from mdtpdb.catalog.metadata import (
+    ColumnMetadata,
+    DatabaseMetadata,
+    Metadata,
+    SchemaMetadata,
+    TableMetadata,
+    ViewMetadata,
+)
+from mdtpdb.core.logger import log
+from mdtpdb.core.partitioning import is_supported_type
+from mdtpdb.core.sqltext import lookup_name
+from mdtpdb.sql.dialect import MdtpDuckDB
+from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
+from mdtpdb.storage.folder_parquet import ParquetFolderError, describe_parquet
+from mdtpdb.storage.s3 import is_s3_uri
+
+if TYPE_CHECKING:
+    from mdtpdb.catalog.service import CatalogService
+
+
+class CatalogDDLService:
+    """DDL operations against the catalog metadata graph."""
+
+    def __init__(self, catalog: CatalogService) -> None:
+        self.catalog = catalog
+
+    def _create_database(
+        self,
+        command: CreateDatabase,
+        user: str | None = None,
+    ) -> None:
+        self.catalog._require_superuser(user, "CREATE DATABASE")
+        md = Metadata.get()
+
+        if command.name in md.databases:
+            if command.if_not_exists:
+                return None
+            raise CatalogError(f"database '{command.name}' already exists")
+
+        if is_s3_uri(command.location):
+            raise CatalogError(
+                "S3 is supported for external tables only; "
+                "CREATE DATABASE LOCATION must be a local path"
+            )
+
+        location = Path(command.location or Path("data") / command.name)
+
+        try:
+            location.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise CatalogError(
+                f"cannot create database folder '{location}': {exc}"
+            ) from exc
+
+        if not location.is_dir():
+            raise CatalogError(f"not a directory: {location}")
+
+        owner = self.catalog._user(user)
+        db = md.add_database(
+            DatabaseMetadata(
+                name=command.name,
+                location=str(location),
+                owner_oid=owner.oid if owner is not None else 0,
+            )
+        )
+        db.add_schema(
+            SchemaMetadata(
+                database_id=0,
+                name=self.catalog.default_schema,
+                owner_oid=owner.oid if owner is not None else 0,
+            )
+        )
+
+        self.catalog._persist()
+        return None
+    def _create_schema(
+        self,
+        command: CreateSchema,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        db = self.catalog._database(database_hint)
+        self.catalog._authorize(user, ("CREATE",), db, None)
+
+        if command.name in db.schemas:
+            if command.if_not_exists:
+                return None
+            raise CatalogError(
+                f"schema '{command.name}' already exists in database '{db.name}'"
+            )
+
+        owner = self.catalog._user(user)
+        schema = SchemaMetadata(
+            database_id=db.id,
+            name=command.name,
+            owner_oid=owner.oid if owner is not None else 0,
+        )
+        db.add_schema(schema)
+        self.catalog._apply_default_privileges(db, schema, schema, "schema", user)
+
+        self.catalog._persist()
+        return None
+    def _create_table(
+        self,
+        command: CreateTable,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        """Create an empty managed table from a basic CREATE TABLE DDL."""
+        db, schema, table_name = self.catalog._table_scope(
+            command.parts, database_hint
+        )
+        existing = lookup_name(schema.tables, table_name)
+        if existing is not None:
+            if command.if_not_exists:
+                return None
+            raise CatalogError(
+                f"table '{schema.name}.{table_name}' already exists"
+            )
+        self.catalog._authorize(user, ("CREATE",), db, schema)
+
+        connection = duckdb.connect(":memory:")
+        try:
+            connection.execute(
+                'CREATE TABLE "__mdtp_empty" ('
+                + command.columns_sql
+                + ")"
+            )
+            data = connection.execute(
+                'SELECT * FROM "__mdtp_empty" WHERE FALSE'
+            ).fetch_arrow_table()
+            described_columns = connection.execute(
+                'DESCRIBE "__mdtp_empty"'
+            ).fetchall()
+        except Exception as exc:
+            raise CatalogError(f"cannot parse CREATE TABLE columns: {exc}") from exc
+        finally:
+            connection.close()
+
+        if command.partition_strategy:
+            strategy = command.partition_strategy.lower()
+            if strategy not in ("range", "list"):
+                raise CatalogError(
+                    "PARTITION BY supports RANGE and LIST"
+                )
+            if not command.partition_column:
+                raise CatalogError("PARTITION BY requires a column")
+            column = next(
+                (
+                    item
+                    for item in data.schema
+                    if item.name.lower() == command.partition_column.lower()
+                ),
+                None,
+            )
+            if column is None:
+                raise CatalogError(
+                    f"partition column '{command.partition_column}' does not exist"
+                )
+            column_types = {
+                row[0].lower(): str(row[1]) for row in described_columns
+            }
+            partition_type = column_types.get(column.name.lower(), str(column.type))
+            if not is_supported_type(partition_type):
+                raise CatalogError(
+                    f"partition column '{column.name}' has unsupported type "
+                    f"{partition_type}; supported: integer, date, timestamp, text, decimal"
+                )
+            owner = self.catalog._user(user)
+            folder = Path(db.location) / schema.name / table_name
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise CatalogError(f"cannot create table folder '{folder}': {exc}") from exc
+            table = TableMetadata(
+                schema_id=schema.id,
+                name=table_name,
+                location=str(folder),
+                partition_strategy=strategy,
+                partition_column=column.name,
+                partition_columns=[column.name],
+                owner_oid=owner.oid if owner is not None else 0,
+            )
+            for index, item in enumerate(data.schema):
+                table.add_column(
+                    ColumnMetadata(
+                        table_id=0,
+                        name=item.name,
+                        data_type=column_types.get(item.name.lower(), str(item.type)),
+                        nullable=bool(item.nullable),
+                        ordinal=index,
+                    )
+                )
+            schema.add_table(table)
+            self.catalog._apply_default_privileges(db, schema, table, "table", user)
+            self.catalog._persist()
+            return None
+
+        self.catalog.ingest(
+            command.parts,
+            data,
+            database_hint=database_hint,
+            user=user,
+            mode="append",
+        )
+        return None
+    def _register_table(
+        self,
+        command: RegisterTable,
+        database_hint: str | None,
+        files: list[str] | None = None,
+        user: str | None = None,
+        columns: list[dict] | None = None,
+    ) -> None:
+        db, schema, table_name = self.catalog._table_scope(command.parts, database_hint)
+        self.catalog._authorize(user, ("CREATE",), db, schema)
+
+        if lookup_name(schema.tables, table_name) is not None:
+            raise CatalogError(
+                f"table '{schema.name}.{table_name}' is already registered"
+            )
+
+        if columns is None:
+            try:
+                columns = describe_parquet(self.catalog._duck, command.location)
+            except ParquetFolderError as exc:
+                raise CatalogError(str(exc)) from exc
+
+        owner = self.catalog._user(user)
+        table = TableMetadata(
+            schema_id=schema.id,
+            name=table_name,
+            location=command.location,
+            tags=list(command.tags),
+            files=list(files or []),
+            owner_oid=owner.oid if owner is not None else 0,
+        )
+        for index, column in enumerate(columns):
+            table.add_column(
+                ColumnMetadata(
+                    table_id=0,
+                    name=column["name"],
+                    data_type=column["data_type"],
+                    nullable=column["nullable"],
+                    ordinal=index,
+                )
+            )
+
+        schema.add_table(table)
+        self.catalog._apply_default_privileges(db, schema, table, "table", user)
+
+        self.catalog._persist()
+        return None
+    def _create_view(
+        self,
+        command: CreateView,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        database, schema, name = self.catalog._table_scope(command.parts, database_hint)
+
+        if lookup_name(schema.tables, name) or lookup_name(schema.views, name):
+            raise CatalogError(f"'{schema.name}.{name}' already exists")
+
+        self.catalog._authorize(user, ("CREATE",), database, schema)
+
+        # The view owner is the creator. Validate that the creator can read
+        # everything the view references; a view must not become a way to
+        # expose a table the owner could not read directly.
+        try:
+            rewrite_sql(
+                command.sql,
+                Metadata.get(),
+                SessionContext(user=user, database=database.name),
+                temp_tables=set(),
+            )
+        except RewriteError as exc:
+            raise CatalogError(
+                f"view definition failed permission validation: {exc}"
+            ) from exc
+
+        owner = self.catalog._user(user)
+        view = ViewMetadata(
+            schema_id=schema.id,
+            name=name,
+            sql=command.sql,
+            owner_oid=owner.oid if owner is not None else 0,
+        )
+        schema.add_view(view)
+        self.catalog._apply_default_privileges(
+            database,
+            schema,
+            view,
+            "table",
+            user,
+        )
+
+        self.catalog._persist()
+        return None
+    def _qualify_view_sql(self, sql: str, database, schema) -> str:
+        """Qualify references to objects in the view's current schema.
+
+        A view stores SQL text rather than bound dependencies. When the view is
+        moved, unqualified references must keep pointing at the old schema.
+        """
+        try:
+            expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
+        except Exception as exc:
+            raise CatalogError(
+                f"cannot rewrite view definition for schema move: {exc}"
+            ) from exc
+
+        cte_names = {
+            cte.alias.lower()
+            for cte in expression.find_all(exp.CTE)
+            if getattr(cte, "alias", None)
+        }
+
+        for table in expression.find_all(exp.Table):
+            if not isinstance(table.this, exp.Identifier):
+                continue
+
+            parts = [
+                part.name
+                for part in (
+                    table.args.get("catalog"),
+                    table.args.get("db"),
+                    table.this,
+                )
+                if part is not None
+            ]
+            if not parts:
+                continue
+
+            if len(parts) == 1:
+                name = parts[0]
+                if name.lower() in cte_names:
+                    continue
+                if (
+                    lookup_name(schema.tables, name) is None
+                    and lookup_name(schema.views, name) is None
+                ):
+                    continue
+                table.set("catalog", exp.to_identifier(database.name))
+                table.set("db", exp.to_identifier(schema.name))
+            elif len(parts) == 2 and parts[0].lower() == schema.name.lower():
+                table.set("catalog", exp.to_identifier(database.name))
+
+        return expression.sql(dialect=MdtpDuckDB)
+    def _dependent_view_updates(
+        self,
+        database,
+        source_schema,
+        target_schema,
+        object_name: str,
+    ):
+        """Rewrite views that still point at the object in its old schema."""
+        updates = []
+        for view_schema in database.schemas.values():
+            for view in view_schema.views.values():
+                try:
+                    expression = sqlglot.parse_one(
+                        view.sql, read=MdtpDuckDB
+                    )
+                except Exception:
+                    # An unparsable view cannot be safely rewritten. Leave it
+                    # unchanged; the move itself is still allowed.
+                    continue
+
+                cte_names = {
+                    cte.alias.lower()
+                    for cte in expression.find_all(exp.CTE)
+                    if getattr(cte, "alias", None)
+                }
+                changed = False
+                for table in expression.find_all(exp.Table):
+                    if not isinstance(table.this, exp.Identifier):
+                        continue
+                    parts = [
+                        part.name
+                        for part in (
+                            table.args.get("catalog"),
+                            table.args.get("db"),
+                            table.this,
+                        )
+                        if part is not None
+                    ]
+                    if not parts or parts[-1].lower() != object_name.lower():
+                        continue
+                    if len(parts) == 1:
+                        if (
+                            view_schema.name.lower()
+                            != source_schema.name.lower()
+                            or parts[0].lower() in cte_names
+                        ):
+                            continue
+                        table.set(
+                            "catalog", exp.to_identifier(database.name)
+                        )
+                        table.set(
+                            "db", exp.to_identifier(target_schema.name)
+                        )
+                        changed = True
+                    elif len(parts) == 2:
+                        if parts[0].lower() != source_schema.name.lower():
+                            continue
+                        table.set(
+                            "catalog", exp.to_identifier(database.name)
+                        )
+                        table.set(
+                            "db", exp.to_identifier(target_schema.name)
+                        )
+                        changed = True
+                    elif len(parts) == 3:
+                        if (
+                            parts[0].lower() == database.name.lower()
+                            and parts[1].lower() == source_schema.name.lower()
+                        ):
+                            table.set(
+                                "db", exp.to_identifier(target_schema.name)
+                            )
+                            changed = True
+
+                if changed:
+                    updates.append(
+                        (
+                            view,
+                            view.sql,
+                            expression.sql(dialect=MdtpDuckDB),
+                        )
+                    )
+        return updates
+    def _alter_object_schema(
+        self,
+        command: AlterObjectSchema,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        """Move a table or view to another schema in the same database."""
+        database, source_schema, name = self.catalog._table_scope(
+            command.parts, database_hint
+        )
+        target_schema = lookup_name(database.schemas, command.new_schema)
+        if target_schema is None:
+            raise CatalogError(
+                f"schema '{command.new_schema}' not found in database "
+                f"'{database.name}'"
+            )
+
+        if target_schema.name.lower() == source_schema.name.lower():
+            return None
+
+        if command.kind == "view":
+            obj = lookup_name(source_schema.views, name)
+            if obj is None:
+                raise CatalogError(
+                    f"view '{source_schema.name}.{name}' does not exist"
+                )
+            if lookup_name(target_schema.views, name) is not None:
+                raise CatalogError(
+                    f"view '{target_schema.name}.{name}' already exists"
+                )
+            if lookup_name(target_schema.tables, name) is not None:
+                raise CatalogError(
+                    f"table '{target_schema.name}.{name}' already exists"
+                )
+        else:
+            obj = lookup_name(source_schema.tables, name)
+            if obj is None:
+                raise CatalogError(
+                    f"table '{source_schema.name}.{name}' does not exist"
+                )
+            if (
+                lookup_name(target_schema.tables, name) is not None
+                or lookup_name(target_schema.views, name) is not None
+            ):
+                raise CatalogError(
+                    f"relation '{target_schema.name}.{name}' already exists"
+                )
+
+        self.catalog._require_object_owner(
+            user, obj, f"move {command.kind}"
+        )
+        self.catalog._authorize(user, ("CREATE",), database, target_schema)
+
+        old_view_sql = getattr(obj, "sql", None)
+        new_view_sql = None
+        if command.kind == "view":
+            new_view_sql = self.catalog._qualify_view_sql(
+                obj.sql, database, source_schema
+            )
+
+        dependent_views = self.catalog._dependent_view_updates(
+            database,
+            source_schema,
+            target_schema,
+            name,
+        )
+
+        source_folder = None
+        target_folder = None
+        old_location = getattr(obj, "location", None)
+        moved = False
+
+        if (
+            command.kind == "table"
+            and (obj.files or obj.partition_strategy)
+            and not is_s3_uri(str(old_location or ""))
+        ):
+            source_folder = Path(
+                old_location
+                or (Path(database.location) / source_schema.name / name)
+            ).resolve()
+            target_folder = (
+                Path(database.location) / target_schema.name / name
+            ).resolve()
+
+            if source_folder != target_folder:
+                if not source_folder.is_dir():
+                    raise CatalogError(
+                        f"table folder does not exist: {source_folder}"
+                    )
+                if target_folder.exists():
+                    raise CatalogError(
+                        f"target table folder already exists: {target_folder}"
+                    )
+                try:
+                    target_folder.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.move(str(source_folder), str(target_folder))
+                except OSError as exc:
+                    raise CatalogError(
+                        f"cannot move table folder: {exc}"
+                    ) from exc
+                moved = True
+
+        try:
+            if command.kind == "view":
+                source_schema.views.pop(name, None)
+                if new_view_sql is not None:
+                    obj.sql = new_view_sql
+                target_schema.add_view(obj)
+            else:
+                source_schema.tables.pop(name, None)
+                if moved:
+                    obj.location = str(target_folder)
+                target_schema.add_table(obj)
+
+            for view, _old_sql, new_sql in dependent_views:
+                view.sql = new_sql
+
+            self.catalog._persist()
+        except Exception as exc:
+            # Restore both the in-memory catalog and the physical folder.
+            try:
+                for view, old_sql, _new_sql in dependent_views:
+                    view.sql = old_sql
+                if command.kind == "view":
+                    target_schema.views.pop(name, None)
+                    source_schema.views[name] = obj
+                    obj.schema_id = source_schema.id
+                    if old_view_sql is not None:
+                        obj.sql = old_view_sql
+                else:
+                    target_schema.tables.pop(name, None)
+                    source_schema.tables[name] = obj
+                    obj.schema_id = source_schema.id
+                    obj.location = old_location
+                    if moved and target_folder is not None and source_folder is not None:
+                        shutil.move(str(target_folder), str(source_folder))
+            except Exception:
+                log.exception(
+                    "catalog: failed to roll back schema move for %s.%s",
+                    source_schema.name,
+                    name,
+                )
+            raise CatalogError(
+                f"cannot move {command.kind} '{source_schema.name}.{name}': {exc}"
+            ) from exc
+
+        log.info(
+            "catalog: moved %s %s.%s to schema %s",
+            command.kind,
+            source_schema.name,
+            name,
+            target_schema.name,
+        )
+        return None
