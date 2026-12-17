@@ -26,4 +26,5 @@
 
 - [Vision: управление ресурсами и защита от пользовательской нагрузки](resource-governance-vision.md)
 - [Vision: reader pinning и leases для активных читателей](reader-pinning-vision.md)
+- [Vision: rollback in-memory metadata при ошибке persist](metadata-rollback-vision.md)
 - [Storage Compatibility Contract и durability-контракт операций](storage-compatibility-contract.md)

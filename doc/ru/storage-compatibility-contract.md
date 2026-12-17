@@ -354,4 +354,8 @@ parquet, нет теста power-loss/restore. Для single-node без реп�
   done/compact, orphan cleanup, restore drill/RPO/RTO.
 - Cross-filesystem moves: явно запрещены до отдельного journaled copy-пути.
 
-Отдельный draft по reader leases: [reader-pinning-vision.md](reader-pinning-vision.md).
+Отдельные drafts:
+
+- [reader-pinning-vision.md](reader-pinning-vision.md) — reader leases;
+- [metadata-rollback-vision.md](metadata-rollback-vision.md) — rollback
+  in-memory metadata при ошибке persist.
