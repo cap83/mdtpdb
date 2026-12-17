@@ -2,7 +2,7 @@ import socket
 import struct
 import threading
 
-from mdtpdb.protocols.pg_tls import _pump
+from mdtpdb.protocols.pg.tls import _pump
 
 
 def test_backend_key_is_parsed_from_split_frames():

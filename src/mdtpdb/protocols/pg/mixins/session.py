@@ -16,7 +16,7 @@ from mdtpdb.core.pg_types import (
     normalize_schema_for_pg,
 )
 from mdtpdb.protocols.flight_client import MdtpFlightClient
-from mdtpdb.protocols.pg_text import empty_reader, strip_sql_comments
+from mdtpdb.protocols.pg.text import empty_reader, strip_sql_comments
 
 
 _TRANSACTION_CONTROL = (

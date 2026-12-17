@@ -30,7 +30,7 @@ from mdtpdb.core.resources import ResourceManager
 from mdtpdb.core.session.reaper import cleanup_session_storage
 from mdtpdb.metadata_service import MetadataServiceProcess
 from mdtpdb.protocols.flight_server import MdtpFlightServer
-from mdtpdb.protocols.pg_server import MdtpPostgresServer
+from mdtpdb.protocols.pg import MdtpPostgresServer
 from mdtpdb.storage.compaction import CompactionWorker
 from mdtpdb.storage.s3 import configure_duckdb_s3
 

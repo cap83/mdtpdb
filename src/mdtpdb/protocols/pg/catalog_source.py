@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from mdtpdb.core.sqltext import lookup_name
-from mdtpdb.protocols.pg_introspection import _pg_type_oid, _view_column_rows
+from mdtpdb.protocols.pg.mixins.introspection import _pg_type_oid, _view_column_rows
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
 
 

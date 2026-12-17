@@ -7,7 +7,7 @@ from typing import Callable, Optional
 
 from mdtpdb.catalog.lock import metadata_actor
 from mdtpdb.core.logger import log
-from mdtpdb.protocols.pg_text import redact_sql
+from mdtpdb.protocols.pg.text import redact_sql
 
 
 class ConnectionLifecycleMixin:

@@ -16,9 +16,9 @@ from mdtpdb.core.password_policy import before_password_change_allowed
 from mdtpdb.core.pg_settings import settings_query
 from mdtpdb.core.resources import ResourceLimitError, parse_resource_setting
 from mdtpdb.core.sessions_view import is_system_query
-from mdtpdb.protocols.pg_info import _info_call, _pg_database_only_query
-from mdtpdb.protocols.pg_introspection import _type_info_oid, _viewdef_call
-from mdtpdb.protocols.pg_parsing import (
+from mdtpdb.protocols.pg.mixins.info import _info_call, _pg_database_only_query
+from mdtpdb.protocols.pg.mixins.introspection import _type_info_oid, _viewdef_call
+from mdtpdb.protocols.pg.parsing import (
     _CURRENT_SCHEMA,
     _backup_metadata_call,
     _bind_sql_params,
@@ -37,12 +37,12 @@ from mdtpdb.protocols.pg_parsing import (
     catalog_fallback_table,
     unknown_catalog_relation,
 )
-from mdtpdb.protocols.pg_roles import _role_command, _user_command
-from mdtpdb.protocols.pg_session import _is_transaction_control
-from mdtpdb.protocols.pg_text import empty_reader as _empty_reader
-from mdtpdb.protocols.pg_text import first_line as _first_line
-from mdtpdb.protocols.pg_text import redact_sql as _redact_sql
-from mdtpdb.protocols.pg_text import split_sqlstate as _split_sqlstate
+from mdtpdb.protocols.pg.mixins.roles import _role_command, _user_command
+from mdtpdb.protocols.pg.mixins.session import _is_transaction_control
+from mdtpdb.protocols.pg.text import empty_reader as _empty_reader
+from mdtpdb.protocols.pg.text import first_line as _first_line
+from mdtpdb.protocols.pg.text import redact_sql as _redact_sql
+from mdtpdb.protocols.pg.text import split_sqlstate as _split_sqlstate
 from mdtpdb.sql.rewrite import RewriteError
 
 

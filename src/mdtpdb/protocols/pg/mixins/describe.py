@@ -10,8 +10,8 @@ import pyarrow as pa
 from mdtpdb.core.dml_queue import parse_dml
 from mdtpdb.core.logger import log
 from mdtpdb.core.sessions_view import is_system_query
-from mdtpdb.protocols.pg_info import _info_call
-from mdtpdb.protocols.pg_parsing import (
+from mdtpdb.protocols.pg.mixins.info import _info_call
+from mdtpdb.protocols.pg.parsing import (
     _cancel_target,
     _dml_wal_reset_call,
     _empty_dml_result,
@@ -21,7 +21,7 @@ from mdtpdb.protocols.pg_parsing import (
     _query_call,
     catalog_fallback_table,
 )
-from mdtpdb.protocols.pg_text import empty_reader, first_line, split_sqlstate, strip_sql_comments
+from mdtpdb.protocols.pg.text import empty_reader, first_line, split_sqlstate, strip_sql_comments
 from mdtpdb.sql.rewrite import RewriteError
 
 

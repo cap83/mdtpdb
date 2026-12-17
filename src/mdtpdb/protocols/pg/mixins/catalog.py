@@ -9,9 +9,9 @@ import pyarrow as pa
 from mdtpdb.catalog.commands import Drop
 from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.core.logger import log
-from mdtpdb.protocols.pg_text import empty_reader as _empty_reader
-from mdtpdb.protocols.pg_text import first_line as _first_line
-from mdtpdb.protocols.pg_text import split_sqlstate as _split_sqlstate
+from mdtpdb.protocols.pg.text import empty_reader as _empty_reader
+from mdtpdb.protocols.pg.text import first_line as _first_line
+from mdtpdb.protocols.pg.text import split_sqlstate as _split_sqlstate
 from mdtpdb.sql.rewrite import RewriteError
 
 

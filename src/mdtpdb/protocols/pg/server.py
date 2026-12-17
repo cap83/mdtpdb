@@ -1,50 +1,18 @@
-"""PostgreSQL backend connection and listener classes."""
+"""PostgreSQL listener on top of riffq."""
 
 from __future__ import annotations
 
 import os
 import socket
 import threading
-from typing import Optional
 
 import riffq
 
 from mdtpdb.core.logger import log
-from mdtpdb.protocols.flight_client import MdtpFlightClient
-from mdtpdb.protocols.pg_admin import AdminCommandMixin
-from mdtpdb.protocols.pg_catalog import CatalogCommandMixin
-from mdtpdb.protocols.pg_catalog_source import _PgCatalogSource
-from mdtpdb.protocols.pg_connection import ConnectionLifecycleMixin
-from mdtpdb.protocols.pg_describe import DescribeCommandMixin
-from mdtpdb.protocols.pg_info import InfoCommandMixin
-from mdtpdb.protocols.pg_introspection import IntrospectionCommandMixin
-from mdtpdb.protocols.pg_query import QueryCommandMixin
-from mdtpdb.protocols.pg_roles import RoleCommandMixin
-from mdtpdb.protocols.pg_session import SessionCommandMixin
-from mdtpdb.protocols.pg_tls import PgTlsProxy
+from mdtpdb.protocols.pg.catalog_source import _PgCatalogSource
+from mdtpdb.protocols.pg.connection import MdtpPostgresConnection
+from mdtpdb.protocols.pg.tls import PgTlsProxy
 
-
-class MdtpPostgresConnection(ConnectionLifecycleMixin, QueryCommandMixin, DescribeCommandMixin, RoleCommandMixin, AdminCommandMixin, InfoCommandMixin, IntrospectionCommandMixin, CatalogCommandMixin, SessionCommandMixin, riffq.BaseConnection):
-    """One client PG connection = one Flight session."""
-
-    server = None  # injected by the MdtpPostgresServer factory
-
-    def __init__(self, conn_id: int, executor) -> None:
-        super().__init__(conn_id, executor)
-        self.user: Optional[str] = None
-        self.password: Optional[str] = None
-        self.database: Optional[str] = None
-        self.client_addr: Optional[str] = None
-        self._session_id: Optional[str] = None
-        self._client: Optional[MdtpFlightClient] = None
-        self.client_metadata: dict = {}
-        self._lock = threading.Lock()
-        self._active_lock = threading.Lock()
-        self._active_reader = None
-        self._session_query_active = False
-        self._active_sql: Optional[str] = None
-        self._active_schema = None
-        self._temp_tables: set[str] = set()
 
 def _free_loopback_port() -> int:
     probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)

@@ -144,7 +144,7 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой *
 | `src/mdtpdb/catalog/template.py` | эталон каталога, копирование при старте, версия схемы |
 | `src/mdtpdb/sql/dialect.py` | диалект sqlglot: `REGISTER TABLE`, `SHOW DATABASES/SCHEMAS`, `LOCATION` |
 | `tools/build_catalog_template.py` | пересобрать эталон каталога |
-| `src/mdtpdb/protocols/pg_server.py` | PG-фронтенд поверх riffq |
+| `src/mdtpdb/protocols/pg/` | пакет PG-фронтенда: `server.py`/`connection.py`, миксины, parsing helpers |
 | `src/mdtpdb/protocols/flight_server.py` | `MdtpFlightServer`, middleware `session-id` |
 | `packages/mdtpdb-client` | отдельный пакет `mdtpdb_client` (Flight-клиент) |
 | `src/mdtpdb/protocols/flight_client.py` | compatibility re-export `MdtpFlightClient` |
@@ -533,7 +533,7 @@ portal, запросивший первые 200 строк, всё равно з
 когда receiver уничтожен.
 
 Python-фронтенд PG следует тому же правилу: `MdtpFlightClient.query_reader()`
-возвращает Flight-поток без `read_all()`, а `pg_server._reader()` нормализует
+возвращает Flight-поток без `read_all()`, а `pg.mixins.session._reader()` нормализует
 и выравнивает батчи по одному (`normalize_batch_for_pg`,
 `aligned_stream_reader`). Раньше `_reader()` вызывал Flight `query()`, где
 `reader.read_all()` материализовал всю таблицу ещё до того, как riffq получал
@@ -1065,7 +1065,7 @@ privileges, комментарии, prepared statements и DuckDB-специфи
 | П1-19 | `storage/compaction.py` | внешние таблицы (без манифеста) не компактизируются; `merged-*` и `part-*` не различаются по политике | П1 |
 | П1-20 | `storage/compaction.py` | один воркер на сервер: большие таблицы обрабатываются последовательно, без приоритетов | П1 |
 | П1-21 | `service.py` | после `overwrite` старые файлы лежат до ближайшего прохода компактизации | П1 |
-| П1-22 | `pg_server.py` | у вьюх в `information_schema.columns` нет колонок (они не хранятся) | П1 |
+| П1-22 | `protocols/pg/` | у вьюх в `information_schema.columns` нет колонок (они не хранятся) | П1 |
 | П1-23 | `service.py` | грант нельзя выдать на вьюху напрямую (только на таблицу/схему/базу) | П1 |
 | П1-24 | `service.py` | `DROP TABLE` внешней таблицы удаляет только метаданные — данные в чужой папке остаются (осознанно) | П2 |
 | П1-25 | `sessions_view.py` | PG-соединение без запросов не видно: Flight-сессия создаётся при первом SQL | П1 |

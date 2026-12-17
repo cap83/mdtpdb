@@ -33,7 +33,7 @@ def test_settings_query_rejects_user_table_join():
 
 
 def test_catalog_fallback_keeps_projection():
-    from mdtpdb.protocols.pg_server import catalog_fallback_table
+    from mdtpdb.protocols.pg.parsing import catalog_fallback_table
 
     table = catalog_fallback_table(
         "SELECT oid, relname FROM pg_catalog.pg_does_not_exist"

@@ -11,7 +11,7 @@ from sqlglot import exp
 
 from mdtpdb import __version__
 from mdtpdb.core.logger import log
-from mdtpdb.protocols.pg_text import first_line, split_sqlstate, strip_sql_comments
+from mdtpdb.protocols.pg.text import first_line, split_sqlstate, strip_sql_comments
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import RewriteError
 

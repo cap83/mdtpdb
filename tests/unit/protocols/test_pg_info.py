@@ -1,4 +1,6 @@
-from mdtpdb.protocols.pg_server import _info_call, _is_comment_only, _kill_target, _role_command
+from mdtpdb.protocols.pg.mixins.info import _info_call
+from mdtpdb.protocols.pg.mixins.roles import _role_command
+from mdtpdb.protocols.pg.parsing import _is_comment_only, _kill_target
 
 
 def test_info_call_names():
@@ -65,7 +67,7 @@ def test_role_commands():
     assert _role_command("GRANT SELECT ON TABLE t TO alice") is None
 
 def test_backup_metadata_call_forms():
-    from mdtpdb.protocols.pg_server import _backup_metadata_call
+    from mdtpdb.protocols.pg.parsing import _backup_metadata_call
 
     assert _backup_metadata_call(
         "SELECT mdp_backup_metadata('/backups/meta.duckdb')"
@@ -81,7 +83,7 @@ def test_backup_metadata_call_forms():
 
 
 def test_import_call_accepts_select_star_from_form():
-    from mdtpdb.protocols.pg_server import _import_call
+    from mdtpdb.protocols.pg.parsing import _import_call
 
     assert _import_call(
         "SELECT * FROM mdp_import_duckdb('/tmp/source.duckdb', 'new_db')"

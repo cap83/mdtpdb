@@ -9,7 +9,7 @@ import pyarrow as pa
 from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.core.logger import log
 from mdtpdb.core.resources import ResourceLimitError
-from mdtpdb.protocols.pg_text import first_line, split_sqlstate
+from mdtpdb.protocols.pg.text import first_line, split_sqlstate
 from mdtpdb.sql.rewrite import RewriteError
 
 

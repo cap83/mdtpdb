@@ -1,4 +1,4 @@
-from mdtpdb.protocols.pg_server import _is_client_setting, _show_setting
+from mdtpdb.protocols.pg.parsing import _is_client_setting, _show_setting
 
 
 def test_client_settings_are_noops():
@@ -34,7 +34,7 @@ def test_dbeaver_show_settings():
 
 
 def test_plain_dml_detection():
-    from mdtpdb.protocols.pg_server import _is_plain_dml
+    from mdtpdb.protocols.pg.mixins.session import _is_plain_dml
 
     assert _is_plain_dml("INSERT INTO t VALUES (1)")
     assert _is_plain_dml("UPDATE t SET x = 1")

@@ -144,7 +144,7 @@ queues, shared memory and the metadata service (ZMQ REQ/REP).
 | `src/mdtpdb/catalog/template.py` | catalog template, copying at startup, schema version |
 | `src/mdtpdb/sql/dialect.py` | sqlglot dialect: `REGISTER TABLE`, `SHOW DATABASES/SCHEMAS`, `LOCATION` |
 | `tools/build_catalog_template.py` | rebuild the catalog template |
-| `src/mdtpdb/protocols/pg_server.py` | PG frontend on top of riffq |
+| `src/mdtpdb/protocols/pg/` | PG frontend package: `server.py`/`connection.py`, mixins, parsing helpers |
 | `src/mdtpdb/protocols/flight_server.py` | `MdtpFlightServer`, `session-id` middleware |
 | `packages/mdtpdb-client` | standalone `mdtpdb_client` package (Flight client) |
 | `src/mdtpdb/protocols/flight_client.py` | compatibility re-export of `MdtpFlightClient` |
@@ -537,7 +537,7 @@ stops the producer when the receiver is dropped.
 
 The Python PG frontend follows the same rule: `MdtpFlightClient.query_reader()`
 returns the Flight stream without `read_all()`, and
-`pg_server._reader()` normalizes and aligns one batch at a time
+`pg.mixins.session._reader()` normalizes and aligns one batch at a time
 (`normalize_batch_for_pg`, `aligned_stream_reader`). Previously `_reader()`
 called Flight `query()`, whose `reader.read_all()` materialized the whole table
 before riffq ever saw the first portal page. Both layers must stay lazy; fixing
@@ -1069,7 +1069,7 @@ Integration testing of PG+Flight was performed manually (see section 6.2).
 | P1-19 | `storage/compaction.py` | external tables (without a manifest) are not compacted; `merged-*` and `part-*` are not distinguished by policy | P1 |
 | P1-20 | `storage/compaction.py` | one worker per server: large tables are processed sequentially, without priorities | P1 |
 | P1-21 | `service.py` | after `overwrite`, old files remain until the nearest compaction pass | P1 |
-| P1-22 | `pg_server.py` | views have no columns in `information_schema.columns` (they are not stored) | P1 |
+| P1-22 | `protocols/pg/` | views have no columns in `information_schema.columns` (they are not stored) | P1 |
 | P1-23 | `service.py` | a grant cannot be issued on a view directly (only on a table/schema/database) | P1 |
 | P1-24 | `service.py` | `DROP TABLE` of an external table deletes only metadata — the data in someone else's folder remains (intentional) | P2 |
 | P1-25 | `sessions_view.py` | a PG connection without queries is not visible: the Flight session is created on the first SQL | P1 |

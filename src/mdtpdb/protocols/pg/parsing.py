@@ -11,7 +11,7 @@ import sqlglot
 from sqlglot import exp
 
 from mdtpdb.catalog.commands import AlterDefaultPrivileges, CommandError
-from mdtpdb.protocols.pg_text import strip_sql_comments
+from mdtpdb.protocols.pg.text import strip_sql_comments
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import RewriteError
 

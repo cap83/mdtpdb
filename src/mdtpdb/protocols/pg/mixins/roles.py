@@ -7,7 +7,7 @@ import re
 import pyarrow as pa
 
 from mdtpdb.catalog.errors import CatalogError
-from mdtpdb.protocols.pg_text import empty_reader, strip_sql_comments
+from mdtpdb.protocols.pg.text import empty_reader, strip_sql_comments
 from mdtpdb.sql.rewrite import RewriteError
 
 

@@ -1,4 +1,4 @@
-from mdtpdb.protocols.pg_server import _query_call
+from mdtpdb.protocols.pg.parsing import _query_call
 
 
 def test_query_call_scalar_form():
