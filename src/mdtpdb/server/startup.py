@@ -164,14 +164,14 @@ def initialize_server(server, config: ServerConfig) -> None:
         log.info("sessions: removed %d stale session dir(s)", removed)
 
     try:
-        server.flight_server = MdtpFlightServer(self, config.flight_location)
+        server.flight_server = MdtpFlightServer(server, config.flight_location)
     except (OSError, RuntimeError) as e:
         raise StartupError(
             f"Cannot start flight server on {config.flight_location}: {e}"
         ) from e
 
     try:
-        server.pg_server = MdtpPostgresServer(self, config.host, config.pg_port)
+        server.pg_server = MdtpPostgresServer(server, config.host, config.pg_port)
     except Exception as e:
         raise StartupError(
             f"Cannot start postgres wire server on "
@@ -188,7 +188,7 @@ def initialize_server(server, config: ServerConfig) -> None:
     server._stats_lock = threading.Lock()
     server.stats = {"queries": 0, "errors": 0, "started_at": time.time()}
 
-    server.metrics = Metrics(self)
+    server.metrics = Metrics(server)
     server.metrics_server = None
     if config.metrics.enabled:
         try:
