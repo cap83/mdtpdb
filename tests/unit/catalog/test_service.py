@@ -4,6 +4,7 @@ from pathlib import Path
 
 import duckdb
 import pyarrow as pa
+import pyarrow.parquet as pq
 import pytest
 
 from mdtpdb.catalog.commands import (
@@ -872,6 +873,24 @@ def test_detach_moves_folder_and_removes_metadata(catalog, workdir):
     assert not source.exists()
     assert target.is_dir()
     assert list(target.glob("*.parquet"))
+
+
+def test_ctas_replace_refreshes_columns(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.ingest(["events"], pa.table({"old": [1]}))
+
+    state = service.begin_promotion(["events"], replace=True)
+    pq.write_table(pa.table({"id": [1]}), state["file_path"])
+    state["columns"] = [
+        {"name": "id", "data_type": "BIGINT", "nullable": True}
+    ]
+
+    service.finish_promotion(state)
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    assert table is not None
+    assert [column.name for column in table.columns] == ["id"]
 
 
 def test_successful_moves_clear_catalog_move_journal(catalog, workdir):

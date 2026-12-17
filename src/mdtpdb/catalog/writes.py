@@ -11,7 +11,7 @@ import pyarrow as pa
 
 from mdtpdb.catalog.commands import RegisterTable
 from mdtpdb.catalog.errors import CatalogError
-from mdtpdb.catalog.metadata import Metadata
+from mdtpdb.catalog.metadata import ColumnMetadata, Metadata
 from mdtpdb.core.sqltext import lookup_name
 from mdtpdb.storage.files import FileStore, fsync_directory
 from mdtpdb.storage.s3 import is_s3_uri
