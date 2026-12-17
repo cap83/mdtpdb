@@ -35,6 +35,7 @@ from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
 from mdtpdb.core.config import CompactionConfig
 from mdtpdb.core.logger import log
 from mdtpdb.core.sqltext import lookup_name, quote_string_literal
+from mdtpdb.storage.files import fsync_directory, fsync_file
 from mdtpdb.storage.s3 import is_s3_uri
 
 
@@ -782,6 +783,8 @@ class CompactionWorker(threading.Thread):
                         quote_string_literal(str(out_path)),
                     )
                 )
+                fsync_file(out_path)
+                fsync_directory(folder)
             except Exception as exc:
                 out_path.unlink(missing_ok=True)
                 if interrupted.is_set():

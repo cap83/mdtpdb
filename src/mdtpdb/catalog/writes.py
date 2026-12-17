@@ -13,7 +13,7 @@ from mdtpdb.catalog.commands import RegisterTable
 from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.catalog.metadata import Metadata
 from mdtpdb.core.sqltext import lookup_name
-from mdtpdb.storage.files import FileStore
+from mdtpdb.storage.files import FileStore, fsync_directory
 from mdtpdb.storage.s3 import is_s3_uri
 
 if TYPE_CHECKING:
@@ -445,6 +445,7 @@ class CatalogWriteService:
                     final = folder / name
                     os.replace(staged, final)
                     moved.append(final)
+                fsync_directory(folder)
                 table.files = list(new_files)
                 table.location = str(folder)
                 self.catalog._persist()

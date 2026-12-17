@@ -1,17 +1,45 @@
 """Filesystem helpers for managed parquet files.
 
-The current contract is atomic visibility via write-to-temp + replace. Explicit
-fsync/durability policy is intentionally not folded into this module yet; it is
-tracked by the storage compatibility contract.
+The contract is atomic visibility via write-to-temp + replace. Before the
+rename the temporary parquet file is fsynced; after it the parent directory is
+fsynced on platforms that support directory fsync. This makes the file
+durable before a manifest commit can reference it.
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from uuid import uuid4
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+
+
+def fsync_file(path: Path | str) -> None:
+    """Flush a file's data and metadata to the storage device.
+
+    Windows rejects ``fsync`` on a read-only handle, and every managed file
+    here is writable, so open it read/write.
+    """
+    with open(path, "rb+") as handle:
+        os.fsync(handle.fileno())
+
+
+def fsync_directory(path: Path | str) -> None:
+    """Persist a directory entry after a rename.
+
+    Windows does not support opening a directory for fsync; on POSIX this is
+    required so that the new name survives a power loss.
+    """
+    if os.name == "nt":
+        return
+    flags = os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+    descriptor = os.open(str(path), flags)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
 
 
 class FileStore:
@@ -36,7 +64,9 @@ class FileStore:
                 compression=compression,
                 row_group_size=row_group_size,
             )
+            fsync_file(temporary)
             temporary.replace(target)
+            fsync_directory(target.parent)
         except Exception:
             try:
                 temporary.unlink(missing_ok=True)

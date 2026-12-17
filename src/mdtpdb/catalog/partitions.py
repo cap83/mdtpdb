@@ -32,7 +32,7 @@ from mdtpdb.core.partitioning import (
 )
 from mdtpdb.core.sqltext import lookup_name, quote_identifier
 from mdtpdb.sql.dialect import MdtpDuckDB
-from mdtpdb.storage.files import FileStore
+from mdtpdb.storage.files import FileStore, fsync_directory, fsync_file
 from mdtpdb.storage.s3 import is_s3_uri
 
 if TYPE_CHECKING:
@@ -188,7 +188,9 @@ class CatalogPartitionService:
                                 f"{exp.Literal.string(str(temporary)).sql(dialect=MdtpDuckDB)} "
                                 "(FORMAT PARQUET)"
                             ).fetchone()
+                            fsync_file(temporary)
                             os.replace(temporary, final_path)
+                            fsync_directory(partition_folder)
                             partition.files.append(final_name)
                             partition.rows += int(copied[0]) if copied else 0
                             partition.file_bytes += final_path.stat().st_size
@@ -932,7 +934,10 @@ class CatalogPartitionService:
                     )
                     partition_folder.mkdir(parents=True, exist_ok=True)
                     for name, staged_path in staged.items():
-                        os.replace(staged_path, partition_folder / name)
+                        final_path = partition_folder / name
+                        os.replace(staged_path, final_path)
+                        fsync_file(final_path)
+                    fsync_directory(partition_folder)
                 for partition, _expected, new_files, _staged, item in prepared:
                     partition.files = list(new_files)
                     partition.rows = int(item.get("rows", 0))

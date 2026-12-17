@@ -98,6 +98,7 @@ def _storage_export_sql(sql: str, columns: list[dict]) -> str:
 from mdtpdb.core.proc_io import process_io
 from mdtpdb.core.proc_stats import process_stats
 from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
+from mdtpdb.storage.files import fsync_directory, fsync_file
 from mdtpdb.storage.s3 import configure_duckdb_s3
 
 SLOT_SIZE = 8 * 1024 * 1024
@@ -844,7 +845,9 @@ class SQLSessionWorker:
                             f"COPY ({export_sql}) TO '{target}' (FORMAT PARQUET)"
                         ).fetchone()
                         rows = int(copied[0]) if copied else 0
+                        fsync_file(temp_path)
                         os.replace(temp_path, final_path)
+                        fsync_directory(Path(final_path).parent)
                     finally:
                         self.query_running.value = 0
 
