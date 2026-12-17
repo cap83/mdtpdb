@@ -86,6 +86,7 @@ from mdtpdb.core.paths import ensure_writable_dir
 from mdtpdb.protocols.flight_server import MdtpFlightServer
 from mdtpdb.protocols.pg_server import MdtpPostgresServer
 from mdtpdb.server_dml import ServerDmlMixin
+from mdtpdb.server_metadata import ServerMetadataMixin
 from mdtpdb.server_observability import ServerObservabilityMixin
 from mdtpdb.server_sessions import ServerSessionMixin
 from mdtpdb.server_users import ServerUserMixin
@@ -106,7 +107,7 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
-class MdtpServer(ServerUserMixin, ServerSessionMixin, ServerDmlMixin, ServerObservabilityMixin):
+class MdtpServer(ServerUserMixin, ServerSessionMixin, ServerDmlMixin, ServerObservabilityMixin, ServerMetadataMixin):
 
     def __init__(self, config: ServerConfig) -> None:
         self.config = config
@@ -360,50 +361,12 @@ class MdtpServer(ServerUserMixin, ServerSessionMixin, ServerDmlMixin, ServerObse
 
     # --- properties -------------------------------------------------------
 
-    @property
-    def flight_client_location(self) -> str:
-        """Address that the PG frontend uses to reach its own Flight server."""
-        scheme = "grpc+tls" if self.config.tls.enabled else "grpc"
-        return f"{scheme}://127.0.0.1:{self.config.flight_port}"
 
-    @property
-    def flight_tls_root_certs(self) -> bytes | None:
-        if not self.config.tls.enabled:
-            return None
-        path = self.config.tls.ca_file or self.config.tls.cert_file
-        return Path(path).read_bytes()
 
     # --- metadata ---------------------------------------------------------
 
-    def load_metadata(self) -> None:
-        self.metadata = self.repository.load()
 
-    def publish_metadata(self) -> None:
-        """Publish the current in-memory snapshot without reloading it."""
-        with self._lock:
-            version = self.metadata_store.bump()
-            if self.metadata_service is not None:
-                self.metadata_service.publish(self.metadata, version)
 
-        log.info(
-            "catalog: %d database(s), snapshot version %d",
-            len(self.metadata.databases),
-            version,
-        )
-
-    def refresh_metadata(self) -> None:
-        """Explicit/startup reload and republish; never used by normal DDL."""
-        with self._metadata_write_lock():
-            self.metadata = self.repository.load()
-            version = self.metadata_store.bump()
-            if self.metadata_service is not None:
-                self.metadata_service.publish(self.metadata, version)
-
-        log.info(
-            "catalog: reloaded %d database(s), snapshot version %d",
-            len(self.metadata.databases),
-            version,
-        )
 
 
 
@@ -415,17 +378,8 @@ class MdtpServer(ServerUserMixin, ServerSessionMixin, ServerDmlMixin, ServerObse
 
     # --- state and health ------------------------------------------------
 
-    def snapshot(self):
-        """Current catalog snapshot (read by the PG catalog and health)."""
-        return self.metadata
 
-    def record_query(self) -> None:
-        with self._stats_lock:
-            self.stats["queries"] += 1
 
-    def record_error(self) -> None:
-        with self._stats_lock:
-            self.stats["errors"] += 1
 
 
 
