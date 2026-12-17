@@ -369,6 +369,73 @@ def test_drop_partitioned_table_removes_catalog_rows(catalog):
     assert con.execute("SELECT count(*) FROM catalog_partition").fetchone()[0] == 0
 
 
+def test_partition_truncate_keeps_files_when_catalog_commit_fails(catalog, monkeypatch):
+    service, _ = catalog
+    _create_range(service)
+    _ingest_range(service)
+    table = Metadata.get().get_table("main", "public", "events")
+    folder = Path(table.location) / "partitions" / "p2026_01"
+    files = list(folder.glob("*.parquet"))
+    assert files
+
+    def fail_persist():
+        raise RuntimeError("catalog commit failed")
+
+    monkeypatch.setattr(service, "_persist", fail_persist)
+    with pytest.raises(RuntimeError, match="catalog commit failed"):
+        service.execute(
+            parse_command("ALTER TABLE events TRUNCATE PARTITION p2026_01"),
+            database_hint="main",
+        )
+
+    assert all(path.exists() for path in files)
+
+
+def test_partition_drop_keeps_folder_when_catalog_commit_fails(catalog, monkeypatch):
+    service, _ = catalog
+    _create_range(service)
+    _ingest_range(service)
+    table = Metadata.get().get_table("main", "public", "events")
+    folder = Path(table.location) / "partitions" / "p2026_01"
+    assert folder.is_dir()
+
+    def fail_persist():
+        raise RuntimeError("catalog commit failed")
+
+    monkeypatch.setattr(service, "_persist", fail_persist)
+    with pytest.raises(RuntimeError, match="catalog commit failed"):
+        service.execute(
+            parse_command("ALTER TABLE events DROP PARTITION p2026_01"),
+            database_hint="main",
+        )
+
+    assert folder.is_dir()
+    assert list(folder.glob("*.parquet"))
+
+
+def test_retention_keeps_expired_folder_when_catalog_commit_fails(catalog, monkeypatch):
+    service, _ = catalog
+    _create_range(service)
+    _ingest_range(service)
+    service.execute(
+        parse_command("ALTER TABLE events SET PARTITION RETENTION '1 month'"),
+        database_hint="main",
+    )
+    table = Metadata.get().get_table("main", "public", "events")
+    folder = Path(table.location) / "partitions" / "p2026_01"
+    assert folder.is_dir()
+
+    def fail_persist():
+        raise RuntimeError("catalog commit failed")
+
+    monkeypatch.setattr(service, "_persist", fail_persist)
+    with pytest.raises(RuntimeError, match="catalog commit failed"):
+        service.prune_expired_partitions(now=datetime.datetime(2026, 3, 15))
+
+    assert folder.is_dir()
+    assert list(folder.glob("*.parquet"))
+
+
 def test_partition_existing_table_in_place(catalog):
     service, con = catalog
     import pyarrow as pa

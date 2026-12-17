@@ -46,22 +46,28 @@ class CatalogLifecycleService:
         if table.partition_strategy:
             if is_s3_uri(table.location):
                 raise CatalogError("external S3 tables are read-only")
+            old_files: list[Path] = []
             for partition in table.partitions:
                 folder = self.catalog._partition_folder(database, schema, table, partition)
                 if folder.is_dir():
-                    for path in folder.glob("*.parquet"):
-                        try:
-                            path.unlink()
-                        except OSError as exc:
-                            raise CatalogError(
-                                f"cannot remove partition file '{path}': {exc}"
-                            ) from exc
+                    old_files.extend(folder.glob("*.parquet"))
                 partition.files = []
                 partition.rows = 0
                 partition.file_bytes = 0
                 self.catalog._touch(partition)
             self.catalog._touch(table)
+            # Publish the empty manifests first; files are only garbage after
+            # the successful catalog commit.
             self.catalog._persist()
+            for path in old_files:
+                try:
+                    path.unlink()
+                except OSError as exc:
+                    log.warning(
+                        "catalog: cannot remove truncated partition file %s: %s",
+                        path,
+                        exc,
+                    )
             return None
         if not table.files:
             raise CatalogError(
@@ -228,10 +234,12 @@ class CatalogLifecycleService:
 
         schema.tables.pop(table.name, None)
         self.catalog._remove_entity(table)
-        self.catalog._remove_data(table)
 
         self.catalog._refresh_identity()
+        # Commit the removal before touching the now-unreferenced files. A
+        # failure here must never leave catalog rows pointing at deleted data.
         self.catalog._persist()
+        self.catalog._remove_data(table)
         return None
     def _remove_data(self, table) -> None:
         """Delete managed table files; leave an external folder untouched."""

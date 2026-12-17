@@ -465,25 +465,29 @@ class CatalogPartitionService:
         folder = self._partition_folder(database, schema, table, current)
 
         if command.action == "truncate":
+            old_files: list[Path] = []
             if folder.is_dir():
-                for path in folder.glob("*.parquet"):
-                    try:
-                        path.unlink()
-                    except OSError as exc:
-                        raise CatalogError(
-                            f"cannot remove partition file '{path}': {exc}"
-                        ) from exc
+                old_files.extend(folder.glob("*.parquet"))
             for name in list(current.files):
-                try:
-                    (folder / name).unlink(missing_ok=True)
-                except OSError:
-                    pass
+                path = folder / name
+                if path not in old_files:
+                    old_files.append(path)
             current.files = []
             current.rows = 0
             current.file_bytes = 0
             self.catalog._touch(current)
             self.catalog._touch(table)
+            # The manifest must be empty before old files are removed.
             self.catalog._persist()
+            for path in old_files:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as exc:
+                    log.warning(
+                        "catalog: cannot remove truncated partition file %s: %s",
+                        path,
+                        exc,
+                    )
             return None
 
         if command.action == "detach":
@@ -512,16 +516,28 @@ class CatalogPartitionService:
                 except OSError as exc:
                     raise CatalogError(f"cannot move partition folder: {exc}") from exc
 
-        if command.action in ("drop", "detach"):
-            if folder.is_dir():
-                try:
-                    shutil.rmtree(folder)
-                except OSError as exc:
-                    log.warning("catalog: cannot remove partition folder %s: %s", folder, exc)
+        if command.action == "detach":
             table.partitions.remove(current)
             self.catalog._remove_entity(current)
             self.catalog._touch(table)
             self.catalog._persist()
+            return None
+
+        if command.action == "drop":
+            table.partitions.remove(current)
+            self.catalog._remove_entity(current)
+            self.catalog._touch(table)
+            # Commit the catalog change before deleting the folder.
+            self.catalog._persist()
+            if folder.is_dir():
+                try:
+                    shutil.rmtree(folder)
+                except OSError as exc:
+                    log.warning(
+                        "catalog: cannot remove partition folder %s: %s",
+                        folder,
+                        exc,
+                    )
             return None
 
         raise CatalogError(f"unsupported partition action '{command.action}'")
@@ -715,20 +731,13 @@ class CatalogPartitionService:
                                 continue
                         if not expired:
                             continue
+                        expired_folders: list[Path] = []
                         for partition in expired:
                             folder = self._partition_folder(
                                 database, schema, table, partition
                             )
                             if folder.is_dir():
-                                try:
-                                    shutil.rmtree(folder)
-                                except OSError as exc:
-                                    log.warning(
-                                        "catalog: cannot remove expired "
-                                        "partition folder %s: %s",
-                                        folder,
-                                        exc,
-                                    )
+                                expired_folders.append(folder)
                             table.partitions.remove(partition)
                             self.catalog._remove_entity(partition)
                             removed.append(
@@ -740,7 +749,19 @@ class CatalogPartitionService:
                                 }
                             )
                         self.catalog._touch(table)
+                        # Remove catalog references first; deletion is garbage
+                        # collection and must not precede the manifest commit.
                         self.catalog._persist()
+                        for folder in expired_folders:
+                            try:
+                                shutil.rmtree(folder)
+                            except OSError as exc:
+                                log.warning(
+                                    "catalog: cannot remove expired "
+                                    "partition folder %s: %s",
+                                    folder,
+                                    exc,
+                                )
         return {"removed": removed}
 
     def _ingest_partitioned(

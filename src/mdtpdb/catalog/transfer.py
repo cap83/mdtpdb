@@ -20,6 +20,7 @@ from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.catalog.metadata import Metadata
 from mdtpdb.core.logger import log
 from mdtpdb.core.sqltext import quote_identifier, quote_string_literal
+from mdtpdb.storage.files import fsync_directory, fsync_file
 
 if TYPE_CHECKING:
     from mdtpdb.catalog.service import CatalogService
@@ -98,7 +99,9 @@ class CatalogTransferService:
                 raise
 
         try:
+            fsync_file(temp_path)
             os.replace(temp_path, target_path)
+            fsync_directory(target_path.parent)
             try:
                 os.chmod(target_path, 0o600)
             except OSError:
@@ -248,6 +251,8 @@ class CatalogTransferService:
                         f"COPY (SELECT * FROM {q_schema}.{q_table}) "
                         f"TO '{q_path}' (FORMAT PARQUET)"
                     )
+                    fsync_file(target_file)
+                    fsync_directory(table_dir)
                 except Exception as exc:
                     raise CatalogError(
                         f"cannot export {source_schema}.{table_name}: {exc}"

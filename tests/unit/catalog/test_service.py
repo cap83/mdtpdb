@@ -475,6 +475,30 @@ def test_drop_table_removes_managed_data(catalog, workdir):
     assert con.execute("select count(*) from catalog_column").fetchone()[0] == 0
 
 
+def test_drop_table_keeps_files_when_catalog_commit_fails(catalog, workdir, monkeypatch):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.ingest(["events"], pa.table({"id": [1, 2]}))
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    folder = Path(table.location)
+    files = list(folder.glob("*.parquet"))
+    assert files
+
+    def fail_persist():
+        raise RuntimeError("catalog commit failed")
+
+    monkeypatch.setattr(service, "_persist", fail_persist)
+
+    with pytest.raises(RuntimeError, match="catalog commit failed"):
+        service.execute(Drop(parts=["events"], kind="table"))
+
+    # The old manifest may still be on disk after a failed commit, so its
+    # referenced files must remain intact.
+    assert all(path.exists() for path in files)
+    assert folder.exists()
+
+
 def test_drop_if_exists(catalog, workdir):
     service, _, _ = catalog
     service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
