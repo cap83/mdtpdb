@@ -25,4 +25,5 @@
 ## Черновики
 
 - [Vision: управление ресурсами и защита от пользовательской нагрузки](resource-governance-vision.md)
+- [Vision: reader pinning и leases для активных читателей](reader-pinning-vision.md)
 - [Storage Compatibility Contract и durability-контракт операций](storage-compatibility-contract.md)

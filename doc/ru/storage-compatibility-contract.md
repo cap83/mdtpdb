@@ -353,3 +353,5 @@ parquet, нет теста power-loss/restore. Для single-node без реп�
   leasing/snapshot pinning, Flight idempotency, наблюдаемость ошибок WAL
   done/compact, orphan cleanup, restore drill/RPO/RTO.
 - Cross-filesystem moves: явно запрещены до отдельного journaled copy-пути.
+
+Отдельный draft по reader leases: [reader-pinning-vision.md](reader-pinning-vision.md).
