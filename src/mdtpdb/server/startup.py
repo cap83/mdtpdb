@@ -18,9 +18,9 @@ from mdtpdb.catalog.template import (
     read_schema_version,
 )
 from mdtpdb.core.config import ServerConfig
-from mdtpdb.core.dml_executor import DmlExecutor
-from mdtpdb.core.dml_queue import DmlQueue, DmlWal
-from mdtpdb.core.dml_settings import read_dml_runtime_settings
+from mdtpdb.core.dml.executor import DmlExecutor
+from mdtpdb.core.dml.queue import DmlQueue, DmlWal
+from mdtpdb.core.dml.settings import read_dml_runtime_settings
 from mdtpdb.core.errors import StartupError
 from mdtpdb.core.host_metrics import HostMetricsSampler
 from mdtpdb.core.logger import log

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from mdtpdb.core.dml_queue import DmlJob, parse_dml
+from mdtpdb.core.dml.queue import DmlJob, parse_dml
 from mdtpdb.sql.rewrite import RewriteError
 
 

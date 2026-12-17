@@ -6,19 +6,19 @@ import time
 
 from mdtpdb import __version__
 from mdtpdb.core.backup import backup_manifest_table, build_backup_manifest
-from mdtpdb.core.compaction_views import (
+from mdtpdb.core.views.compaction import (
     error_rows as compaction_error_rows,
     file_rows as compaction_file_rows,
     run_rows as compaction_run_rows,
     status_row as compaction_status_row,
     table_rows as compaction_table_rows,
 )
-from mdtpdb.core.sessions_view import (
+from mdtpdb.core.views.sessions import (
     execute_system_query,
     is_backup_query,
     referenced_system_tables,
 )
-from mdtpdb.core.system_views import (
+from mdtpdb.core.views.system import (
     default_privilege_rows,
     partition_rows,
     privilege_rows,
