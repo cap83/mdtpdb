@@ -131,8 +131,8 @@ MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend, у которой *
 | `src/mdtpdb/core/session/sql_session.py` | `SQLSession`: id, `current_db`, `default_catalog` |
 | `src/mdtpdb/core/session/sql_session_worker.py` | процесс-воркер, shared memory, протокол слотов, suspend/resume |
 | `src/mdtpdb/core/session/reaper.py` | приостановка простаивающих сессий, уборка осиротевших каталогов |
-| `src/mdtpdb/core/dml_queue.py` | бинарный WAL, per-table DML-очереди/воркеры, group fsync |
-| `src/mdtpdb/core/sessions_view.py` | Arrow-backed `mdp.*` system views, включая active queries |
+| `src/mdtpdb/core/dml/queue.py` | бинарный WAL, per-table DML-очереди/воркеры, group fsync |
+| `src/mdtpdb/core/views/sessions.py` | Arrow-backed `mdp.*` system views, включая active queries |
 | `src/mdtpdb/core/pg_types.py` | вложенные Arrow-типы → JSON/`text[]` для PG |
 | `src/mdtpdb/catalog/metadata.py` | модель каталога, grants, dirty-tracking, версия метаданных |
 | `src/mdtpdb/catalog/lock.py` | отслеживаемый catalog lock: owner, waiters |
@@ -417,7 +417,7 @@ SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
   view требуют superuser.
 
 Данные живут в родительском процессе, поэтому запросы к этим таблицам
-перехватывает PG-фронтенд (`core/sessions_view.is_system_query`), складывает
+перехватывает PG-фронтенд (`core.views.sessions.is_system_query`), складывает
 снимок в Arrow-таблицы, регистрирует их в отдельном in-memory DuckDB под
 именами `mdp.sessions`, `mdp.session_metrics`, `mdp.resources`,
 `mdp.active_queries` и остальных операционных view, и исполняет запрос там —

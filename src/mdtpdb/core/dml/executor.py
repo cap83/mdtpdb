@@ -16,7 +16,7 @@ from sqlglot import exp
 
 from mdtpdb.catalog.metadata import Metadata
 from mdtpdb.catalog.service import CatalogError
-from mdtpdb.core.dml_queue import DmlJob
+from mdtpdb.core.dml.queue import DmlJob
 from mdtpdb.core.logger import log
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.storage.files import FileStore

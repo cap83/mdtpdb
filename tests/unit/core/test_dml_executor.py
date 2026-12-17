@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from mdtpdb.core.dml_executor import DmlExecutor
+from mdtpdb.core.dml.executor import DmlExecutor
 
 
 def test_dml_table_lookup_is_case_insensitive():

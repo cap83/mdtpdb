@@ -9,11 +9,11 @@ from mdtpdb.catalog.metadata import (
     TableMetadata,
     UserMetadata,
 )
-from mdtpdb.core.sessions_view import (
+from mdtpdb.core.views.sessions import (
     execute_system_query,
     referenced_system_tables,
 )
-from mdtpdb.core.system_views import (
+from mdtpdb.core.views.system import (
     default_privilege_rows,
     privilege_rows,
     storage_rows,

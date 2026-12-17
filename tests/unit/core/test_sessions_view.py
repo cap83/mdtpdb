@@ -3,7 +3,7 @@ from datetime import datetime
 import pyarrow as pa
 
 from mdtpdb.core.proc_io import process_io
-from mdtpdb.core.sessions_view import (
+from mdtpdb.core.views.sessions import (
     active_queries_table,
     execute_system_query,
     is_system_query,

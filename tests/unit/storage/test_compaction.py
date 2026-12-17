@@ -9,7 +9,7 @@ from mdtpdb.catalog.commands import CreateDatabase, parse_command
 from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA, Metadata
 from mdtpdb.catalog.service import CatalogService
-from mdtpdb.core.compaction_views import file_rows, table_rows
+from mdtpdb.core.views.compaction import file_rows, table_rows
 from mdtpdb.core.config import CompactionConfig
 from mdtpdb.storage.compaction import CompactionWorker
 

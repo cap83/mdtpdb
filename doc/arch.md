@@ -131,8 +131,8 @@ queues, shared memory and the metadata service (ZMQ REQ/REP).
 | `src/mdtpdb/core/session/sql_session.py` | `SQLSession`: id, `current_db`, `default_catalog` |
 | `src/mdtpdb/core/session/sql_session_worker.py` | worker process, shared memory, slot protocol, suspend/resume |
 | `src/mdtpdb/core/session/reaper.py` | suspension of idle sessions, cleanup of orphaned directories |
-| `src/mdtpdb/core/dml_queue.py` | binary WAL, per-table DML queues/workers, group fsync |
-| `src/mdtpdb/core/sessions_view.py` | Arrow-backed `mdp.*` system views, including active queries |
+| `src/mdtpdb/core/dml/queue.py` | binary WAL, per-table DML queues/workers, group fsync |
+| `src/mdtpdb/core/views/sessions.py` | Arrow-backed `mdp.*` system views, including active queries |
 | `src/mdtpdb/core/pg_types.py` | nested Arrow types → JSON/`text[]` for PG |
 | `src/mdtpdb/catalog/metadata.py` | catalog model, grants, dirty tracking, metadata version |
 | `src/mdtpdb/catalog/lock.py` | tracked catalog lock: owner, waiters |
@@ -417,7 +417,7 @@ Schema `mdp` (system views, read by ordinary SQL):
   views require superuser.
 
 The data lives in the parent process, so queries to these tables are
-intercepted by the PG frontend (`core/sessions_view.is_system_query`), which puts the
+intercepted by the PG frontend (`core.views.sessions.is_system_query`), which puts the
 snapshot into Arrow tables, registers them in a separate in-memory DuckDB under
 the names `mdp.sessions`, `mdp.session_metrics`, `mdp.resources`,
 `mdp.active_queries` and the other operational views, and executes the query
