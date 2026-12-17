@@ -2,15 +2,15 @@
 
 Metadata-Driven Tabular Platform, DuckDB Backend.
 
-> Snapshot: 2026-12-16, branch `main`, version `0.4.0`, environment Windows + Python 3.12.
+> Snapshot: 2026-12-17, branch `main`, version `0.4.1`, environment Windows + Python 3.12.
 > The document describes the **target architecture** (vision) and **what is already
 > implemented** from it. Discrepancies are marked explicitly.
 
 - Repository: `https://github.com/cap83/mdtpdb`
-- Version: `0.4.0`
+- Version: `0.4.1`
 - Stage: **early development**, not for production
 - Environment: `.venv`, Python 3.12.10, Windows
-- Tests: `329 unit tests passed`; SQL integration suite is opt-in.
+- Tests: `372 unit tests passed`; SQL integration suite is opt-in.
 
 ---
 
@@ -929,7 +929,7 @@ in `data/main`, brought up both ports; via psycopg passed `CREATE DATABASE`,
 
 ## 12. Tests
 
-`329 unit tests passed`; the SQL integration suite is opt-in:
+`372 unit tests passed`; the SQL integration suite is opt-in:
 
 - `tests/unit/catalog/test_metadata.py` — types from the class tree, catalog
   roundtrip (JSON lists, grants, location), the “save after load” regression,
@@ -1002,7 +1002,7 @@ function overloads (945 names), checks 35 blocked names and executes 1,190
 simple scalar/aggregate signatures with `LIMIT 0` plus an operator matrix.
 Details: [`tests/integration_sql/README.md`](../tests/integration_sql/README.md).
 
-The fast unit suite remains separate: `329 unit tests passed`; the SQL integration suite is opt-in and runs separately.
+The fast unit suite remains separate: `372 unit tests passed`; the SQL integration suite is opt-in and runs separately.
 
 ---
 Integration testing of PG+Flight was performed manually (see section 6.2).
@@ -1180,7 +1180,7 @@ grants on views, restriction of allowed paths.
 
 ## 16. Security review
 
-Date: 2026-12-16 · Version: 0.4.0 + current `main` changes.
+Date: 2026-12-17 · Version: 0.4.1 + current `main` changes.
 
 This is a focused review of the network-facing surface: PostgreSQL wire,
 Arrow Flight, the metrics endpoint, authentication, catalog checks and the

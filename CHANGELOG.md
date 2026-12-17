@@ -3,6 +3,55 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.4.1] — 2026-12-17
+
+**Headline:** storage durability hardening, journaled catalog moves and the
+package-level refactor.
+
+### Added
+
+- Durable catalog move journal (`catalog_move`) for `ALTER ... SET SCHEMA`,
+  `DETACH TABLE` and `DETACH PARTITION`. A move intent is committed before the
+  rename, the final metadata commit removes it in the same transaction, and
+  startup recovery rolls back an unfinished move.
+- Parquet files and their parent directories are fsynced before manifest
+  commits; destructive operations commit catalog changes before deleting old
+  files, so a failed commit leaves data in place.
+- Catalog schema version 3 (in-place upgrade from older catalogs).
+- Server dependency on `mdtpdb-client 0.4.1` (already released separately).
+- Storage compatibility contract warning and vision drafts for reader pinning
+  and in-memory metadata rollback.
+
+### Changed
+
+- Server startup, catalog services, PostgreSQL protocol handlers, DML executor,
+  file writes and compaction helpers were reorganized into smaller packages and
+  helpers. The external behavior is unchanged.
+- `ALTER ... SET SCHEMA` and `DETACH` now use same-filesystem rename only;
+  cross-filesystem moves fail with an explicit error.
+- The catalog schema version is checked before migration, so a newer catalog is
+  rejected safely instead of being overwritten.
+- Partitioning is no longer labelled experimental in the documentation index.
+
+### Fixed
+
+- Destructive metadata operations no longer delete files before the catalog
+  commit succeeds.
+- Move operations have crash recovery and no longer leave a completed move
+  without its metadata.
+- Failed metadata commits no longer leave a pending move journal row that can
+  be mistaken for a committed move.
+
+### Notes
+
+- Reader pinning/leases and rollback of the in-memory metadata graph after a
+  failed persist remain open P1 work; see the vision drafts.
+- Cross-filesystem moves need a future journaled copy path.
+- DuckDB catalog checkpoint/backup durability remains a separate open item.
+- MDTPDB is an OLAP derived store: keep source data or backups for recovery.
+- Existing catalogs upgrade in place to schema version 3. A downgrade to 0.4.0
+  is not guaranteed; keep a backup of `system.db` before upgrading.
+
 ## [0.4.0] — 2026-12-16
 
 **Headline:** partition lifecycle, per-partition compaction and write safety.

@@ -16,5 +16,7 @@ Examples:
 - `0.3.3` — patch: experimental, partially implemented partitioning plus
   DBeaver fixes.
 - `0.4.0` — minor: completed partitioning functionality and its new surface.
+- `0.4.1` — patch: storage durability hardening, journaled catalog moves and
+  package-level refactor.
 
 See [ROADMAP.md](../ROADMAP.md) for release themes.

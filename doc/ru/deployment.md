@@ -1,6 +1,6 @@
 # Развёртывание
 
-MDTPDB 0.4.0. Здесь описаны запуск опубликованного контейнера и установка
+MDTPDB 0.4.1. Здесь описаны запуск опубликованного контейнера и установка
 Windows-сборки. Сборка из исходников — в
 [Сборка из источников](building-from-source.md).
 
@@ -158,19 +158,19 @@ Smoke-тест выполняет `health`, `login`, `select 42` и `logout`.
 
 ## 2. Установщик Windows
 
-> **Установщики Windows 0.4.0 подписаны самоподписываемым сертификатом.**
+> **Установщики Windows 0.4.1 подписаны самоподписываемым сертификатом.**
 > Windows покажет «Неизвестный издатель», пока публичный сертификат не добавлен
 > в доверенные. Перед запуском проверьте опубликованные SHA-256 checksums.
 
 Установщики приложены к GitHub release:
 
-- [`MDTPDB-Setup-0.4.0.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.4.0/MDTPDB-Setup-0.4.0.exe)
+- [`MDTPDB-Setup-0.4.1.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.4.1/MDTPDB-Setup-0.4.1.exe)
   — установка для пользователя, без прав администратора;
-- [`MDTPDB-AllUsers-Setup-0.4.0.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.4.0/MDTPDB-AllUsers-Setup-0.4.0.exe)
+- [`MDTPDB-AllUsers-Setup-0.4.1.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.4.1/MDTPDB-AllUsers-Setup-0.4.1.exe)
   — Program Files, ProgramData и служба `MDTPDB`; требуются права UAC.
 
 Публичный сертификат подписи:
-[`MDTPDB-SelfSigned-CodeSigning.cer`](https://github.com/cap83/mdtpdb/releases/download/v0.4.0/MDTPDB-SelfSigned-CodeSigning.cer).
+[`MDTPDB-SelfSigned-CodeSigning.cer`](https://github.com/cap83/mdtpdb/releases/download/v0.4.1/MDTPDB-SelfSigned-CodeSigning.cer).
 
 Установщики подписаны самоподписываемым код-сертификатом; Windows покажет
 предупреждение «Неизвестный издатель», пока публичный сертификат
@@ -213,7 +213,7 @@ loopback, поэтому правило firewall для них не добавл
 Тихая установка:
 
 ```powershell
-MDTPDB-AllUsers-Setup-0.4.0.exe /VERYSILENT /SUPPRESSMSGBOXES `
+MDTPDB-AllUsers-Setup-0.4.1.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /PGPORT=55432 /FLIGHTPORT=58815 /METRICSPORT=9090
 ```
 

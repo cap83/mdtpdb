@@ -1,7 +1,7 @@
 # Project Roadmap
 
 **Project name:** TBD — to be chosen  
-**Status:** active, updated 2026-12-16 after `0.4.0`
+**Status:** active, updated 2026-12-17 after `0.4.1`
 **Goal:** a production-usable, single-node analytical database with a PostgreSQL
 frontend, parquet storage and DuckDB execution.
 
@@ -173,6 +173,30 @@ Per-partition compaction, partition lifecycle automation and minimal partition
 write safety are the critical 0.4 scope. Partition overwrite, external Hive,
 dynamic join pruning and other partition ideas are deferred to Ideas; full
 coordinator/leases and backup/restore move to 0.5.
+
+## Release 0.4.1 — shipped (2026-12-17)
+
+**Theme:** storage durability hardening, journaled catalog moves and the
+package-level refactor.
+
+### Delivered in 0.4.1
+
+- Durable `catalog_move` journal for schema moves and `DETACH`; final metadata
+  commit removes the intent atomically and startup rolls back unfinished moves.
+- Parquet files and parent directories are fsynced before manifest commit;
+  destructive operations commit catalog changes before deleting old files.
+- Catalog schema version 3; newer catalogs are rejected before migration.
+- Cross-filesystem moves are rejected with an explicit error.
+- Server, catalog and PostgreSQL protocol code moved into packages; DML executor,
+  FileStore and compaction helpers extracted.
+- Server depends on `mdtpdb-client 0.4.1`; storage contract caveat and reader
+  pinning / metadata rollback vision drafts added.
+
+### Open after 0.4.1
+
+Reader leases/snapshot pinning, rollback of in-memory metadata after a failed
+persist, DuckDB catalog backup/checkpoint drill, a journaled copy path for
+cross-filesystem moves, and the remaining Phase 0.5 reliability work.
 
 ## Release 0.4.0 — shipped (2026-12-16)
 
@@ -569,7 +593,7 @@ promises; promote an item only when a concrete scenario requires it.
 10. **riffq strategy:** keep maintaining a fork, or upstream the type/viewdef
     fixes and pin releases?
 
-## Immediate next steps after 0.4.0
+## Immediate next steps after 0.4.1
 
 1. Start Phase 0.5 reliability: full backup/restore, shared write
    coordinator/leases, CAS retry/exactly-once cleanup and crash recovery.

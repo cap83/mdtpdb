@@ -1,7 +1,7 @@
 # Roadmap проекта
 
 **Имя проекта:** TBD — нужно придумать  
-**Статус:** активный, обновлён 2026-12-16 после `0.4.0`
+**Статус:** активный, обновлён 2026-12-17 после `0.4.1`
 **Цель:** production-usable аналитическая СУБД для одного узла с PostgreSQL
 frontend, parquet-хранилищем и выполнением в DuckDB.
 
@@ -172,6 +172,30 @@ Per-partition compaction, автоматизация lifecycle партиций 
 безопасность записи — критический объём 0.4. Partition overwrite, внешние Hive,
 dynamic join pruning и другие идеи вынесены в Ideas; общий
 coordinator/leases и backup/restore переходят в 0.5.
+
+## Релиз 0.4.1 — выпущен (2026-12-17)
+
+Кратко: повышение durability операций хранения, journaled-перемещения каталога
+и пакетный рефакторинг.
+
+### Что сделано в 0.4.1
+
+- Durable journal `catalog_move` для schema move и `DETACH`; финальный metadata
+  commit атомарно удаляет intent, startup откатывает незавершённые перемещения.
+- Parquet-файлы и родительские каталоги синхронизируются через fsync до manifest
+  commit; destructive-операции фиксируют каталог до удаления старых файлов.
+- Схема каталога версии 3; более новый каталог отвергается до миграции.
+- Перемещения между filesystem отклоняются явной ошибкой.
+- Server, catalog и PostgreSQL protocol разнесены по пакетам; выделены DML
+  executor, FileStore и compaction-хелперы.
+- Сервер зависит от `mdtpdb-client 0.4.1`; добавлены оговорка storage contract
+  и vision-черновики по reader pinning и rollback metadata.
+
+### Открыто после 0.4.1
+
+Reader leases/snapshot pinning, rollback in-memory metadata после ошибки persist,
+backup/checkpoint drill DuckDB-каталога, journaled copy-путь для перемещений
+между filesystem и оставшаяся надёжностная работа фазы 0.5.
 
 ## Релиз 0.4.0 — выпущен (2026-12-16)
 
@@ -578,7 +602,7 @@ retention, а агенты распределённых запросов пла�
 9. **Security/compliance:** OIDC/LDAP и RLS обязательны для 1.0 или после?
 10. **Стратегия riffq:** fork или upstream type/viewdef fixes и pinning?
 
-## Ближайшие шаги после 0.4.0
+## Ближайшие шаги после 0.4.1
 
 1. Начать фазу 0.5 «Надёжность»: полный backup/restore, общий write
    coordinator/leases, CAS retry/exactly-once cleanup и crash recovery.
