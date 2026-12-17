@@ -7,6 +7,7 @@
 - [Руководство пользователя](user-guide.md)
 - [Руководство администратора](admin-guide.md)
 - [Архитектура](arch.md)
+- [Принципы рефакторинга](refactoring.md)
 - [Секционирование (экспериментально)](partitioning.md)
 - [SQL reference](sql-reference.md)
 - [Совместимость типов](type-compatibility.md)

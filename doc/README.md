@@ -6,6 +6,7 @@
 - [User guide](user-guide.md)
 - [Administrator guide](admin-guide.md)
 - [Architecture](arch.md)
+- [Refactoring principles](refactoring.md)
 - [SQL reference](sql-reference.md)
 - [Type compatibility](type-compatibility.md)
 - [Benchmark](benchmark.md)
