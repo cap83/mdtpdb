@@ -60,10 +60,15 @@ parquet-файлов отдельно не обеспечена: явного `f
 
 ### Catalog schema
 
-- `CATALOG_SCHEMA_VERSION = 2` (`catalog_meta.schema_version`).
-- При старте более новая версия каталога отвергается.
-- `ensure_catalog_db()` добавляет недостающие колонки; полноценная
-  стратегия downgrade/migration между версиями не описана.
+- `CATALOG_SCHEMA_VERSION = 3` (`catalog_meta.schema_version`).
+- При старте более новая версия каталога отвергается до миграции.
+- `ensure_catalog_db()` добавляет недостающие колонки и служебную таблицу
+  `catalog_move`; полноценная стратегия downgrade между версиями не описана.
+- `catalog_move` хранит durable intent для `ALTER ... SET SCHEMA`, `DETACH
+  TABLE` и `DETACH PARTITION`: intent коммитится до rename, финальный
+  metadata commit удаляет его в той же транзакции. Startup recovery
+  откатывает незавершённый rename `target -> source`.
+- Cross-filesystem move пока запрещён явной ошибкой.
 
 ### Session storage
 
@@ -335,13 +340,16 @@ parquet, нет теста power-loss/restore. Для single-node без реп�
   до удаления старых файлов. Удаление после commit — best-effort GC с
   предупреждением в лог; сбой `_persist()` оставляет данные на диске.
   Добавлены failure-injection unit-тесты. Commit `b1278cd`.
+- **P0-1, перемещения:** `ALTER ... SET SCHEMA`, `DETACH TABLE` и
+  `DETACH PARTITION` переведены на journal + same-filesystem rename:
+  intent в `catalog_move`, финальный commit удаляет intent атомарно,
+  startup recovery откатывает незавершённый rename, cross-filesystem move
+  отклоняется. Schema version поднята до 3. Commit `3e7791b`.
 
 Остаётся открытым:
 
-- **P0-1, перемещения:** `ALTER ... SET SCHEMA`, `DETACH TABLE` и
-  `DETACH PARTITION` всё ещё перемещают папку до manifest commit. Нужно
-  выбрать copy+commit+delete или journal/two-phase recovery.
 - **P0-3:** durability самого DuckDB-каталога, checkpoint/backup drill.
 - **P1:** rollback in-memory каталога при ошибке `_persist()`, reader
   leasing/snapshot pinning, Flight idempotency, наблюдаемость ошибок WAL
   done/compact, orphan cleanup, restore drill/RPO/RTO.
+- Cross-filesystem moves: явно запрещены до отдельного journaled copy-пути.
