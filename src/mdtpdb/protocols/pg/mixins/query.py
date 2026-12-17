@@ -15,7 +15,7 @@ from mdtpdb.core.logger import log
 from mdtpdb.core.password_policy import before_password_change_allowed
 from mdtpdb.core.pg_settings import settings_query
 from mdtpdb.core.resources import ResourceLimitError, parse_resource_setting
-from mdtpdb.core.sessions_view import is_system_query
+from mdtpdb.core.views.sessions import is_system_query
 from mdtpdb.protocols.pg.mixins.info import _info_call, _pg_database_only_query
 from mdtpdb.protocols.pg.mixins.introspection import _type_info_oid, _viewdef_call
 from mdtpdb.protocols.pg.parsing import (

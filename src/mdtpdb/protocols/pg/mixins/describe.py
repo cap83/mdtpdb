@@ -7,9 +7,9 @@ from typing import Callable
 
 import pyarrow as pa
 
-from mdtpdb.core.dml_queue import parse_dml
+from mdtpdb.core.dml.queue import parse_dml
 from mdtpdb.core.logger import log
-from mdtpdb.core.sessions_view import is_system_query
+from mdtpdb.core.views.sessions import is_system_query
 from mdtpdb.protocols.pg.mixins.info import _info_call
 from mdtpdb.protocols.pg.parsing import (
     _cancel_target,
