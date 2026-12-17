@@ -261,7 +261,7 @@ import `mdtpdb.protocols.flight_client` remains as a compatibility shim.
 - [User guide](doc/user-guide.md)
 - [Administrator guide](doc/admin-guide.md)
 - [Architecture](doc/arch.md)
-- [Partitioning (experimental)](doc/partitioning.md)
+- [Partitioning](doc/partitioning.md)
 - [SQL reference](doc/sql-reference.md)
 - [Type compatibility](doc/type-compatibility.md)
 - [Benchmark](doc/benchmark.md)
