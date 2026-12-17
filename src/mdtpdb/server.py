@@ -34,6 +34,7 @@ from mdtpdb.catalog.metadata import (
 from mdtpdb.catalog.service import CatalogService
 from mdtpdb.core.dml_executor import DmlExecutor
 from mdtpdb.core.dml_queue import DmlQueue, DmlWal
+from mdtpdb.core.dml_settings import read_dml_runtime_settings
 from mdtpdb.core.session.reaper import cleanup_session_storage
 from mdtpdb.core.resources import (
     MIN_SESSION_MEMORY,
@@ -208,100 +209,23 @@ class MdtpServer(ServerUserMixin, ServerSessionMixin, ServerDmlMixin, ServerObse
             config.compaction,
             dml_pending=lambda: self._dml_queue_pending(),
         )
-        dml_config = self.config.dml
-        raw_queue_limit = os.environ.get(
-            "MDTPDB_DML_QUEUE_SIZE", str(dml_config.queue_size)
-        )
-        try:
-            queue_limit = max(1, int(raw_queue_limit))
-        except ValueError:
-            queue_limit = dml_config.queue_size
-        raw_group_fsync = os.environ.get(
-            "MDTPDB_DML_GROUP_FSYNC",
-            "1" if dml_config.group_fsync else "0",
-        )
-        group_fsync = raw_group_fsync.strip().lower() in (
-            "1",
-            "true",
-            "yes",
-            "on",
-        )
-        try:
-            group_fsync_window_ms = max(
-                0.0,
-                float(
-                    os.environ.get(
-                        "MDTPDB_DML_GROUP_FSYNC_WINDOW_MS",
-                        str(dml_config.group_fsync_window_ms),
-                    )
-                ),
-            )
-        except ValueError:
-            group_fsync_window_ms = dml_config.group_fsync_window_ms
-        try:
-            group_fsync_max_records = max(
-                1,
-                int(
-                    os.environ.get(
-                        "MDTPDB_DML_GROUP_FSYNC_MAX_RECORDS",
-                        str(dml_config.group_fsync_max_records),
-                    )
-                ),
-            )
-        except ValueError:
-            group_fsync_max_records = dml_config.group_fsync_max_records
-        try:
-            group_fsync_max_bytes = max(
-                1,
-                int(
-                    os.environ.get(
-                        "MDTPDB_DML_GROUP_FSYNC_MAX_BYTES",
-                        str(dml_config.group_fsync_max_bytes),
-                    )
-                ),
-            )
-        except ValueError:
-            group_fsync_max_bytes = dml_config.group_fsync_max_bytes
+        dml_settings = read_dml_runtime_settings(self.config.dml)
         wal_path = Path(self.config.metadata_db).parent / "dml.wal"
         self.dml_wal = DmlWal(
             wal_path,
-            group_fsync=group_fsync,
-            group_fsync_window_ms=group_fsync_window_ms,
-            group_fsync_max_records=group_fsync_max_records,
-            group_fsync_max_bytes=group_fsync_max_bytes,
+            group_fsync=dml_settings.group_fsync,
+            group_fsync_window_ms=dml_settings.group_fsync_window_ms,
+            group_fsync_max_records=dml_settings.group_fsync_max_records,
+            group_fsync_max_bytes=dml_settings.group_fsync_max_bytes,
         )
-        raw_batch_limit = os.environ.get(
-            "MDTPDB_DML_INSERT_BATCH_JOBS",
-            str(dml_config.insert_batch_jobs),
-        )
-        try:
-            batch_limit = max(1, int(raw_batch_limit))
-        except ValueError:
-            batch_limit = dml_config.insert_batch_jobs
-        raw_batch_wait = os.environ.get(
-            "MDTPDB_DML_INSERT_BATCH_WAIT_MS",
-            str(dml_config.insert_batch_wait_ms),
-        )
-        try:
-            batch_wait_ms = max(0.0, float(raw_batch_wait))
-        except ValueError:
-            batch_wait_ms = dml_config.insert_batch_wait_ms
-        raw_workers = os.environ.get(
-            "MDTPDB_DML_MAX_PARALLEL_WORKERS",
-            str(dml_config.max_parallel_workers),
-        )
-        try:
-            max_parallel_workers = max(1, int(raw_workers))
-        except ValueError:
-            max_parallel_workers = dml_config.max_parallel_workers
         self.dml_queue = DmlQueue(
             self.dml_executor.execute_job,
             batch_execute=self.dml_executor.execute_insert_batch,
-            insert_batch_max=batch_limit,
-            insert_batch_wait_ms=batch_wait_ms,
+            insert_batch_max=dml_settings.insert_batch_jobs,
+            insert_batch_wait_ms=dml_settings.insert_batch_wait_ms,
             wal=self.dml_wal,
-            maxsize=queue_limit,
-            max_parallel_workers=max_parallel_workers,
+            maxsize=dml_settings.queue_size,
+            max_parallel_workers=dml_settings.max_parallel_workers,
         )
         self.dml_queue.start()
         recovered = self.dml_queue.recover(self._recover_dml_spec)
