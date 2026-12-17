@@ -16,6 +16,7 @@ from mdtpdb.catalog.ddl import CatalogDDLService
 from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.catalog.lifecycle import CatalogLifecycleService
 from mdtpdb.catalog.lock import CatalogLock
+from mdtpdb.catalog.move_journal import CatalogMoveJournal
 from mdtpdb.catalog.partitions import CatalogPartitionService
 from mdtpdb.catalog.permissions import CatalogPermissionsService
 from mdtpdb.catalog.transfer import CatalogTransferService
@@ -116,6 +117,7 @@ class CatalogService:
         self.writes = CatalogWriteService(self)
         self.ddl = CatalogDDLService(self)
         self.lifecycle = CatalogLifecycleService(self)
+        self.moves = CatalogMoveJournal(self.repository)
 
     def lock_snapshot(self) -> dict:
         """Owner/waiters for mdp.sessions diagnostics."""
@@ -566,6 +568,16 @@ class CatalogService:
         self._refresh_identity()
         self.repository.save_changes()
         self.publish()
+
+    def _commit_move_changes(self, finish_move_id: str) -> None:
+        """Commit metadata and finish a move intent atomically.
+
+        Publication is intentionally left to the caller: if it fails after
+        the database commit, the move is already committed and must not be
+        rolled back on disk.
+        """
+        self._refresh_identity()
+        self.repository.save_changes(finish_move_id=finish_move_id)
 
     def _refresh_identity(self) -> None:
         """Refresh flat user/role/grant lists after a targeted change."""

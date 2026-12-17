@@ -874,6 +874,58 @@ def test_detach_moves_folder_and_removes_metadata(catalog, workdir):
     assert list(target.glob("*.parquet"))
 
 
+def test_successful_moves_clear_catalog_move_journal(catalog, workdir):
+    service, con, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.execute(CreateSchema(name="s2"))
+    service.ingest(["events"], pa.table({"id": [1, 2]}))
+    service.ingest(["detach_me"], pa.table({"id": [3]}))
+
+    service.execute(
+        AlterObjectSchema(
+            kind="table",
+            parts=["events"],
+            new_schema="s2",
+        )
+    )
+    service.execute(
+        DetachTable(
+            parts=["detach_me"],
+            target=str(workdir / "archive" / "detach_me"),
+        )
+    )
+
+    assert con.execute("select count(*) from catalog_move").fetchone()[0] == 0
+
+
+def test_failed_schema_move_rolls_back_file_and_clears_intent(catalog, workdir, monkeypatch):
+    service, con, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.execute(CreateSchema(name="s1"))
+    service.execute(CreateSchema(name="s2"))
+    service.ingest(["s1", "events"], pa.table({"id": [1, 2]}))
+    table = Metadata.get().get_table("db1", "s1", "events")
+    source = Path(table.location)
+    target = workdir / "db1" / "s2" / "events"
+
+    def fail_commit(finish_move_id):
+        raise RuntimeError("catalog commit failed")
+
+    monkeypatch.setattr(service, "_commit_move_changes", fail_commit)
+    with pytest.raises(CatalogError, match="cannot move table"):
+        service.execute(
+            AlterObjectSchema(
+                kind="table",
+                parts=["s1", "events"],
+                new_schema="s2",
+            )
+        )
+
+    assert source.is_dir()
+    assert not target.exists()
+    assert con.execute("select count(*) from catalog_move").fetchone()[0] == 0
+
+
 def test_alter_table_set_schema_moves_managed_folder(catalog, workdir):
     service, _, _ = catalog
     service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))

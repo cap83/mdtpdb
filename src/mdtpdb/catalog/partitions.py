@@ -509,18 +509,55 @@ class CatalogPartitionService:
                     )
             if target.exists():
                 raise CatalogError(f"DETACH PARTITION target already exists: {target}")
+            move_intent = None
             if folder.is_dir():
-                target.parent.mkdir(parents=True, exist_ok=True)
                 try:
-                    shutil.move(str(folder), str(target))
+                    target.parent.mkdir(parents=True, exist_ok=True)
                 except OSError as exc:
-                    raise CatalogError(f"cannot move partition folder: {exc}") from exc
+                    raise CatalogError(
+                        f"cannot create DETACH target parent '{target.parent}': {exc}"
+                    ) from exc
+                move_intent = self.catalog.moves.new_intent(
+                    kind="detach_partition",
+                    table_id=table.id,
+                    partition_id=current.id,
+                    source_path=folder,
+                    target_path=target,
+                )
+                self.catalog.moves.begin(move_intent)
+                try:
+                    self.catalog.moves.rename(move_intent)
+                except Exception:
+                    try:
+                        self.catalog.moves.abort(move_intent.operation_id)
+                    except Exception:
+                        log.exception("catalog: cannot clear failed partition DETACH intent")
+                    raise
 
-        if command.action == "detach":
-            table.partitions.remove(current)
-            self.catalog._remove_entity(current)
-            self.catalog._touch(table)
-            self.catalog._persist()
+            try:
+                table.partitions.remove(current)
+                self.catalog._remove_entity(current)
+                self.catalog._touch(table)
+                if move_intent is not None:
+                    self.catalog._commit_move_changes(move_intent.operation_id)
+                else:
+                    self.catalog._persist()
+            except Exception as exc:
+                if move_intent is not None:
+                    try:
+                        self.catalog.moves.rollback(move_intent)
+                        self.catalog.moves.abort(move_intent.operation_id)
+                    except Exception:
+                        log.exception(
+                            "catalog: partition DETACH metadata failed and "
+                            "folder rollback failed"
+                        )
+                raise CatalogError(
+                    f"cannot remove partition metadata: {exc}"
+                ) from exc
+
+            if move_intent is not None:
+                self.catalog.publish()
             return None
 
         if command.action == "drop":

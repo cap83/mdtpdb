@@ -171,10 +171,21 @@ class CatalogLifecycleService:
                 f"cannot create DETACH target parent '{target.parent}': {exc}"
             ) from exc
 
+        move_intent = self.catalog.moves.new_intent(
+            kind="detach_table",
+            table_id=table.id,
+            source_path=source,
+            target_path=target,
+        )
+        self.catalog.moves.begin(move_intent)
         try:
-            shutil.move(str(source), str(target))
-        except OSError as exc:
-            raise CatalogError(f"cannot move table folder: {exc}") from exc
+            self.catalog.moves.rename(move_intent)
+        except Exception:
+            try:
+                self.catalog.moves.abort(move_intent.operation_id)
+            except Exception:
+                log.exception("catalog: cannot clear failed DETACH intent")
+            raise
 
         try:
             for partition in list(table.partitions):
@@ -183,18 +194,20 @@ class CatalogLifecycleService:
                 self.catalog._remove_entity(column)
             schema.tables.pop(table.name, None)
             self.catalog._remove_entity(table)
-            self.catalog._refresh_identity()
-            self.catalog._persist()
+            self.catalog._commit_move_changes(move_intent.operation_id)
         except Exception as exc:
             # Do not leave the catalog pointing at a moved folder.
             try:
-                shutil.move(str(target), str(source))
-            except OSError:
+                self.catalog.moves.rollback(move_intent)
+                self.catalog.moves.abort(move_intent.operation_id)
+            except Exception:
                 log.exception(
                     "catalog: DETACH metadata failed and folder rollback failed"
                 )
             raise CatalogError(f"cannot remove table metadata: {exc}") from exc
 
+        # Commit happened; publish errors must not roll the folder back.
+        self.catalog.publish()
         log.info("catalog: detached table %s.%s.%s to %s", database.name, schema.name, name, target)
         return None
     def _drop(

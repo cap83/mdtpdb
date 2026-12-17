@@ -19,6 +19,7 @@ from dataclasses import fields
 from typing import Union, get_args, get_origin
 
 from mdtpdb.catalog.metadata import Metadata, MetadataEntity, MetadataObject
+from mdtpdb.catalog.move_journal import MOVE_TABLE_DDL, MOVE_TABLE_NAME
 from mdtpdb.catalog.repository import MetadataRepository
 
 SCALAR_TYPES = {
@@ -191,6 +192,8 @@ class DuckDBMetadataRepository(MetadataRepository):
         """Destructively recreates all catalog tables (tests)."""
         for metadata_cls in cls.entity_classes():
             con.execute(SQLGenerator.create_table(metadata_cls))
+        con.execute(f"DROP TABLE IF EXISTS {MOVE_TABLE_NAME}")
+        con.execute(MOVE_TABLE_DDL)
 
     @classmethod
     def ensure_catalog_db(cls, con) -> tuple[list[str], list[str]]:
@@ -237,6 +240,14 @@ class DuckDBMetadataRepository(MetadataRepository):
                 )
                 altered.append(f"{table}.{field.name}")
 
+        move_exists = con.execute(
+            "SELECT count(*) FROM information_schema.tables WHERE table_name = ?",
+            [MOVE_TABLE_NAME],
+        ).fetchone()[0] > 0
+        if not move_exists:
+            con.execute(MOVE_TABLE_DDL)
+            created.append(MOVE_TABLE_NAME)
+
         return created, altered
 
     # --- data -------------------------------------------------------------
@@ -282,15 +293,22 @@ class DuckDBMetadataRepository(MetadataRepository):
             raise
         catalog.clear_changes()
 
-    def save_changes(self) -> None:
-        """Persist only objects marked dirty/deleted in one transaction."""
+    def save_changes(self, *, finish_move_id: str | None = None) -> None:
+        """Persist only objects marked dirty/deleted in one transaction.
+
+        When ``finish_move_id`` is given, the catalog move intent is removed in
+        the same transaction. A crash can therefore never leave both committed
+        metadata and a pending move journal row.
+        """
         catalog = MetadataObject.catalog
         if catalog is None:
-            return
-
-        changed, deleted = catalog.changes()
-        if not changed and not deleted:
-            return
+            if finish_move_id is None:
+                return
+            changed, deleted = {}, {}
+        else:
+            changed, deleted = catalog.changes()
+            if not changed and not deleted and finish_move_id is None:
+                return
 
         self.con.execute("BEGIN TRANSACTION")
         try:
@@ -302,11 +320,17 @@ class DuckDBMetadataRepository(MetadataRepository):
             for metadata_cls in reversed(MetadataEntity.all()):
                 for obj_id in deleted.get(metadata_cls, ()):
                     self.delete_object(metadata_cls, obj_id)
+            if finish_move_id is not None:
+                self.con.execute(
+                    f"DELETE FROM {MOVE_TABLE_NAME} WHERE operation_id = ?",
+                    [finish_move_id],
+                )
             self.con.execute("COMMIT")
         except Exception:
             self.con.execute("ROLLBACK")
             raise
-        catalog.clear_changes()
+        if catalog is not None:
+            catalog.clear_changes()
 
     def load(self) -> Metadata:
         metadata = Metadata.reset()

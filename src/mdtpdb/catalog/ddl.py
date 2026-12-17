@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -522,6 +521,7 @@ class CatalogDDLService:
         target_folder = None
         old_location = getattr(obj, "location", None)
         moved = False
+        move_intent = None
 
         if (
             command.kind == "table"
@@ -547,11 +547,28 @@ class CatalogDDLService:
                     )
                 try:
                     target_folder.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(source_folder), str(target_folder))
                 except OSError as exc:
                     raise CatalogError(
-                        f"cannot move table folder: {exc}"
+                        f"cannot create target schema folder: {exc}"
                     ) from exc
+                move_intent = self.catalog.moves.new_intent(
+                    kind="alter_schema",
+                    table_id=obj.id,
+                    target_schema_id=target_schema.id,
+                    source_path=source_folder,
+                    target_path=target_folder,
+                )
+                self.catalog.moves.begin(move_intent)
+                try:
+                    self.catalog.moves.rename(move_intent)
+                except Exception:
+                    try:
+                        self.catalog.moves.abort(move_intent.operation_id)
+                    except Exception:
+                        log.exception(
+                            "catalog: cannot clear failed schema-move intent"
+                        )
+                    raise
                 moved = True
 
         try:
@@ -569,7 +586,10 @@ class CatalogDDLService:
             for view, _old_sql, new_sql in dependent_views:
                 view.sql = new_sql
 
-            self.catalog._persist()
+            if move_intent is not None:
+                self.catalog._commit_move_changes(move_intent.operation_id)
+            else:
+                self.catalog._persist()
         except Exception as exc:
             # Restore both the in-memory catalog and the physical folder.
             try:
@@ -586,8 +606,9 @@ class CatalogDDLService:
                     source_schema.tables[name] = obj
                     obj.schema_id = source_schema.id
                     obj.location = old_location
-                    if moved and target_folder is not None and source_folder is not None:
-                        shutil.move(str(target_folder), str(source_folder))
+                    if moved and move_intent is not None:
+                        self.catalog.moves.rollback(move_intent)
+                        self.catalog.moves.abort(move_intent.operation_id)
             except Exception:
                 log.exception(
                     "catalog: failed to roll back schema move for %s.%s",
@@ -597,6 +618,11 @@ class CatalogDDLService:
             raise CatalogError(
                 f"cannot move {command.kind} '{source_schema.name}.{name}': {exc}"
             ) from exc
+
+        if move_intent is not None:
+            # The database commit already completed and removed the intent.
+            # A publish failure must not roll back the filesystem move.
+            self.catalog.publish()
 
         log.info(
             "catalog: moved %s %s.%s to schema %s",

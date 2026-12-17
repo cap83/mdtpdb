@@ -9,7 +9,9 @@ from pathlib import Path
 import duckdb
 
 from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
+from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA, MetadataVersion
+from mdtpdb.catalog.move_journal import CatalogMoveJournal
 from mdtpdb.catalog.service import CatalogService
 from mdtpdb.catalog.template import (
     CATALOG_SCHEMA_VERSION,
@@ -92,6 +94,13 @@ def initialize_server(server, config: ServerConfig) -> None:
         except Exception as e:
             raise StartupError(f"Cannot configure S3 access: {e}") from e
 
+    version = read_schema_version(server.conn)
+    if version > CATALOG_SCHEMA_VERSION:
+        raise StartupError(
+            f"Catalog schema version {version} is newer than supported "
+            f"{CATALOG_SCHEMA_VERSION}: upgrade mdtpdb"
+        )
+
     # First run (or a new field in the dataclass): bring the catalog
     # schema up to date non-destructively, without touching the data.
     created, altered = DuckDBMetadataRepository.ensure_catalog_db(server.conn)
@@ -101,14 +110,13 @@ def initialize_server(server, config: ServerConfig) -> None:
     if altered:
         log.info("catalog: added columns %s", ", ".join(altered))
 
-    version = read_schema_version(server.conn)
-    if version > CATALOG_SCHEMA_VERSION:
-        raise StartupError(
-            f"Catalog schema version {version} is newer than supported "
-            f"{CATALOG_SCHEMA_VERSION}: upgrade mdtpdb"
-        )
-
     server.repository = DuckDBMetadataRepository(server.conn)
+    try:
+        recovered_moves = CatalogMoveJournal(server.repository).recover_pending()
+    except CatalogError as exc:
+        raise StartupError(f"Cannot recover catalog moves: {exc}") from exc
+    if recovered_moves:
+        log.info("catalog: recovered %d move intent(s)", len(recovered_moves))
     server.load_metadata()
     try:
         server.metadata_service = MetadataServiceProcess()
