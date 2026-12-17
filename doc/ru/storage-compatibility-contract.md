@@ -3,6 +3,7 @@
 **Статус:** аудит + черновик контракта, 2026-12-16. Не является юридическим
 контрактом и не утверждён как публичная гарантия. Часть выводов требует
 экспериментального подтверждения на целевом железе и файловых системах.
+Часть P0-исправлений внесена 2026-12-17 — см. раздел 10.
 
 ## 1. Зачем нужен контракт
 
@@ -320,3 +321,27 @@ parquet, нет теста power-loss/restore. Для single-node без реп�
   header, request id)?
 - Какие части storage layout считаются публичным контрактом, а какие —
   внутренними?
+
+## 10. Статус исправлений (2026-12-17)
+
+Закрыто в текущей ветке `main`:
+
+- **P0-2, fsync:** новые parquet-файлы синхронизируются до manifest commit,
+  родительский каталог — после rename. Покрыты `FileStore.write_parquet_atomic`,
+  session CTAS/export, partition COPY, staged table/partition DML swaps,
+  compaction outputs, DuckDB import и metadata backup. Commit `eb05ac7`.
+- **P0-1, удаление:** `DROP TABLE`, `TRUNCATE` партиционной таблицы,
+  `DROP/TRUNCATE PARTITION` и retention теперь фиксируют изменение каталога
+  до удаления старых файлов. Удаление после commit — best-effort GC с
+  предупреждением в лог; сбой `_persist()` оставляет данные на диске.
+  Добавлены failure-injection unit-тесты. Commit `b1278cd`.
+
+Остаётся открытым:
+
+- **P0-1, перемещения:** `ALTER ... SET SCHEMA`, `DETACH TABLE` и
+  `DETACH PARTITION` всё ещё перемещают папку до manifest commit. Нужно
+  выбрать copy+commit+delete или journal/two-phase recovery.
+- **P0-3:** durability самого DuckDB-каталога, checkpoint/backup drill.
+- **P1:** rollback in-memory каталога при ошибке `_persist()`, reader
+  leasing/snapshot pinning, Flight idempotency, наблюдаемость ошибок WAL
+  done/compact, orphan cleanup, restore drill/RPO/RTO.
