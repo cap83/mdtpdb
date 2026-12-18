@@ -164,8 +164,9 @@ changes to the metadata service.
 | PostgreSQL frontend | PostgreSQL gateway process | PostgreSQL wire protocol, authentication handshake through the coordinator RPC, catalog/system-query dispatch, transaction/DML compatibility, and streaming results; opens Flight sessions against the coordinator; restarted by the coordinator after an unexpected exit. |
 | Gateway RPC | coordinator process | JSON/Arrow request/reply surface for gateway metadata snapshots, authentication, system queries, DML submission and session/catalog administration; it also serves compaction maintenance with merge, DML-pending and mirror-refresh operations. |
 | DML execution RPC | coordinator process | Dedicated JSON/Arrow endpoint pool used by the write scheduler for DML execution callbacks, so a WAIT call holding a gateway endpoint cannot starve the callback that completes it. |
-| Flight server | coordinator process | Arrow Flight API: sessions, queries, ingestion, health, compaction, backup and administrative actions. |
-| Session manager | coordinator process | Creates and tracks session workers, enforces the session limit and assigns per-query resources. |
+| Flight server | coordinator process | Arrow Flight protocol adapter: query, do_put, ticket streaming and action transport. It delegates session, query and ingestion semantics to the Flight session service. |
+| Flight session service | coordinator process | Owns session creation, action semantics, query tickets and ingestion streams; enforces authentication, password-change and session limits before creating a session worker. |
+| Session manager | coordinator process | Owns the session registry and tokens, enforces the session limit, tracks pending result tickets and assigns per-query resources. |
 | Session reaper | coordinator process (background thread) | Suspends idle session workers after the configured timeout and removes stale session directories. |
 | Session worker | child process | Owns a session-local DuckDB engine, resolves catalog metadata, rewrites SQL, executes queries and streams Arrow batches. |
 | Catalog service | separate process | Owns the metadata catalog and its DuckDB database; performs DDL, manifest changes, partitions and move recovery; hosts the DML WAL/per-table queue scheduler. |
@@ -324,7 +325,12 @@ are consumed from the ticket. Queries use the same session metadata resolution,
 SQL rewrite and DuckDB execution as PostgreSQL queries. Session tokens are
 attached to subsequent Flight calls. The coordinator owns the session registry
 and token validation in its session manager; the Flight protocol server resolves
-sessions through that manager rather than owning session state itself.
+sessions through that manager rather than owning session state itself. The
+Flight protocol adapter is separate from the coordinator's Flight session
+service: the adapter owns the wire API and streaming, while the service owns
+login/action/query/ingestion semantics and tickets. Today the adapter still runs
+inside the coordinator; extracting it into a Flight gateway process remains
+target work.
 
 Flight also carries operations that are not SQL: data ingestion, health,
 manual compaction, metadata backup, cancellation, session termination and

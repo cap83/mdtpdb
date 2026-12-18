@@ -163,8 +163,9 @@ DuckDB-каталог и только он публикует изменения
 | PostgreSQL frontend | процесс PostgreSQL gateway | PostgreSQL wire protocol, аутентификация через coordinator RPC, разбор каталоговых и системных запросов, совместимость транзакций и DML, потоковая выдача результата; открывает Flight-сессии к координатору; перезапускается координатором после неожиданного завершения. |
 | Gateway RPC | процесс координатора | JSON/Arrow request/reply для metadata snapshot, аутентификации, системных запросов, DML и администрирования сессий/каталога со стороны gateway; также обслуживает compaction maintenance операциями merge, DML-pending и mirror-refresh. |
 | DML execution RPC | процесс координатора | Отдельный пул JSON/Arrow endpoints для execution-callback'ов write scheduler, чтобы WAIT-вызов, занимающий gateway endpoint, не мог заблокировать callback, завершающий ту же задачу. |
-| Flight server | процесс координатора | Arrow Flight API: сессии, запросы, загрузка, health, compaction, backup и административные действия. |
-| Session manager | процесс координатора | Создаёт и учитывает session workers, проверяет лимит сессий и выдаёт ресурсы на запрос. |
+| Flight server | процесс координатора | Arrow Flight protocol adapter: transport запросов, do_put, ticket streaming и actions. Семантику сессий, запросов и загрузки делегирует Flight session service. |
+| Flight session service | процесс координатора | Владеет созданием сессий, семантикой actions, query tickets и ingestion streams; проверяет authentication, password-change и лимит сессий до создания session worker. |
+| Session manager | процесс координатора | Владеет реестром сессий и токенами, соблюдает лимит сессий, хранит pending result tickets и назначает ресурсы на запрос. |
 | Session reaper | процесс координатора (фоновый поток) | Останавливает простаивающие session workers по таймауту и удаляет устаревшие каталоги сессий. |
 | Session worker | дочерний процесс | Владеет локальным для сессии DuckDB, получает metadata subset, переписывает SQL, выполняет запрос и передаёт Arrow-батчи. |
 | Catalog service | отдельный процесс | Владеет каталогом метаданных и его DuckDB-базой; выполняет DDL, изменения манифестов, партиции и recovery перемещений; содержит DML WAL/очередь scheduler. |
@@ -323,7 +324,11 @@ API. Сервер возвращает схему и ticket; батчи резу
 DuckDB, что и PostgreSQL-запросы. Session token прикладывается к последующим
 Flight-вызовам. Реестр сессий и проверка токенов принадлежат session manager
 координатора; Flight protocol server разрешает сессии через него, а не хранит
-сессионное состояние сам.
+сессионное состояние сам. Flight protocol adapter отделён от coordinator-side
+Flight session service: adapter отвечает за wire API и streaming, а service —
+за login/action/query/ingestion semantics и tickets. Сейчас adapter ещё
+работает внутри координатора; вынос его в отдельный Flight gateway process
+остаётся целевой работой.
 
 Flight также несёт операции, которые не являются SQL: загрузку данных, health,
 ручной compaction, backup метаданных, отмену, завершение сессии и
