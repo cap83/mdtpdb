@@ -104,9 +104,9 @@ merge выполняется дочерними процессами; эти wor
   их процессов, даже если встроенного учёта памяти DuckDB недостаточно.
 - ОС предоставляет счётчики I/O, CPU и памяти по каждому процессу; они
   используются для мониторинга сессий и запросов.
-- Граница процесса — основа для per-process лимитов и, в Linux при настройке,
-  агрегированного лимита памяти child-cgroup; программная admission queue
-  остаётся будущей работой.
+- Граница процесса — основа для per-process лимитов, агрегированного лимита
+  памяти child-cgroup в Linux при настройке и coordinator-wide admission queue;
+  memory-weighted admission reservations остаются будущей работой.
 
 `workers.process_memory_mb` (по умолчанию 0, отключено) опционально задаёт
 per-process лимит памяти для execution workers (DML, ingestion, compaction
@@ -115,10 +115,11 @@ merge и SQL session workers): Windows Job Object или, в Linux, leaf-cgroup 
 `workers.cgroup_memory_mb` (по умолчанию 0) дополнительно создаёт общий
 parent-cgroup с `memory.max`, содержащий все child leaf-cgroups. Если
 настроенную cgroup использовать нельзя, процесс продолжает работать под
-parent-death watchdog, а ошибка пишется в лог. Программная admission queue пока
-не реализована. У DML workers, compaction merge worker и сессий также есть
-DuckDB-лимиты памяти/потоков. Жизненный цикл сессий и reaper описаны в
-разделе 3; лимиты и наблюдаемость — в разделе 8.
+parent-death watchdog, а ошибка пишется в лог. `sessions.max_active_operations`
+добавляет общую count-based admission queue для тяжёлых операций. У DML
+workers, compaction merge worker и сессий также есть DuckDB-лимиты
+памяти/потоков. Жизненный цикл сессий и reaper описаны в разделе 3; лимиты и
+наблюдаемость — в разделе 8.
 
 ### 1.4 Non-goals до версии 1.0
 
@@ -541,7 +542,8 @@ snapshot, описание работы и целевые пути, а зате�
   `workers.process_memory_mb` добавляет OS per-process лимит для execution
   workers через Windows Job Objects и, в Linux, через cgroup leaves; в Linux
   `workers.cgroup_memory_mb` ограничивает общий parent-cgroup всех child leaves.
-  Программная admission queue остаётся будущей работой.
+  `sessions.max_active_operations` добавляет count-based admission queue, общую
+  для сессий и workers; memory-weighted reservations остаются будущей работой.
 
 ## 6. Каталог и метаданные
 
@@ -728,9 +730,12 @@ Resource manager координатора выдаёт лимиты памяти
 запросами. Пользователь с правом `CONNECT` на базу (или superuser) может
 запросить для сессии увеличенные лимиты.
 
-Лимиты применяются к DuckDB перед исполнением запроса. Отдельной очереди
-admission control в control plane нет: запрос стартует, когда его принимает
-protocol layer, а настроенные лимиты ограничивают исполнение в DuckDB.
+Лимиты применяются к DuckDB перед исполнением запроса. Дополнительно
+`sessions.max_active_operations` (по умолчанию 0, отключено) задаёт FIFO-лимит
+admission, общий для interactive queries, DML execution, ingestion streams и
+compaction merge batches. Слот занимается до начала тяжёлой работы и
+освобождается при завершении, ошибке, отмене или закрытии сессии; ожидающие
+операции ждут, а не запускают новую тяжёлую работу.
 
 У фоновых data workers есть собственные лимиты DuckDB: `dml.worker_memory_mb` /
 `dml.worker_threads` для каждого DML worker и `compaction.merge_memory_mb` /
@@ -738,10 +743,10 @@ protocol layer, а настроенные лимиты ограничивают 
 опционально добавляет per-process лимит памяти ОС для execution workers через
 Windows Job Objects или, в Linux, через leaf-cgroup v2 под
 `workers.cgroup_root`; в Linux `workers.cgroup_memory_mb` ограничивает общий
-parent-cgroup всех child leaves. Общий admission budget для сессий и workers
-пока не реализован; граница процесса — запланированная основа для него.
-Windows Job Objects и Linux cgroup leaves с `cgroup.kill` дают containment
-жизненного цикла там, где настроены.
+parent-cgroup всех child leaves. `sessions.max_active_operations` добавляет
+count-based admission queue, общую для сессий и workers; memory-weighted
+reservation budget остаётся будущей работой. Windows Job Objects и Linux cgroup
+leaves с `cgroup.kill` дают containment жизненного цикла там, где настроены.
 
 ### 8.2 Progress запроса
 
@@ -852,13 +857,15 @@ Session и data workers изолируют исполнение, но не яв�
 - Rollback in-memory metadata после ошибки persist не реализован; текущее
   поведение и предлагаемый reload/fail-stop описаны в vision по metadata
   rollback.
-- Отдельная admission queue пока не реализована. `workers.process_memory_mb`
-  даёт опциональный per-process лимит через Windows Job Object или Linux
-  leaf-cgroup v2 под `workers.cgroup_root`; в Linux `workers.cgroup_memory_mb`
-  добавляет агрегированный лимит общего parent-cgroup для всех child leaves.
-  DuckDB-лимиты data workers остаются engine-level. Для Linux cgroup нужен
-  delegated cgroup v2 directory с доступным memory controller; иначе supervisor
-  откатывается на watchdog.
+- `workers.process_memory_mb` даёт опциональный per-process лимит через Windows
+  Job Object или Linux leaf-cgroup v2 под `workers.cgroup_root`; в Linux
+  `workers.cgroup_memory_mb` добавляет агрегированный лимит общего
+  parent-cgroup для всех child leaves. `sessions.max_active_operations`
+  добавляет count-based FIFO admission queue, общую для interactive queries,
+  DML, ingestion и compaction merges; memory-weighted reservation budget остаётся
+  будущей работой. DuckDB-лимиты data workers остаются engine-level. Для Linux
+  cgroup нужен delegated cgroup v2 directory с доступным memory controller;
+  иначе supervisor откатывается на watchdog.
 - Оба публичных frontend работают в supervised gateway-процессах; перезапуск
   gateway обрывает существующие клиентские потоки, а coordinator-owned session
   workers остаются под управлением session manager и reaper.

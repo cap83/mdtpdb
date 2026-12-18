@@ -347,6 +347,11 @@ KILL '<session_id>';
 `53300` — превышен `max_sessions`; `42501` — нет прав; `57014` — запрос
 отменён. Текущую сессию убить нельзя (`55000`).
 
+`sessions.max_active_operations` (по умолчанию 0, отключено) — общий FIFO-лимит
+одновременных тяжёлых операций: interactive queries, DML execution, ingestion
+streams и compaction merge batches. Операции сверх лимита ждут в очереди, а не
+запускаются параллельно.
+
 ## Мониторинг
 
 ```sql

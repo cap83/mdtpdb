@@ -93,6 +93,7 @@ flight_port: 8815
 
 sessions:
   max_sessions: 8
+  max_active_operations: 0
   resource_shares: 5
   memory_fraction: 0.8
   idle_timeout_seconds: 900
@@ -524,9 +525,16 @@ SET mdp_threads = 0;
 A `CONNECT` grant or superuser is required. See
 [User guide](user-guide.md) for the allocation model.
 
+`sessions.max_active_operations` (default 0, disabled) is a FIFO admission
+limit shared by interactive queries, DML execution, ingestion streams and
+compaction merge batches. It limits how many heavy operations run concurrently;
+queued operations wait instead of starting another one.
+
 Tuning:
 
 - keep `max_sessions` below what RAM/`/dev/shm` can support;
+- set `max_active_operations` to keep compute-heavy jobs below the CPU/memory
+  capacity of the host;
 - leave headroom for compaction and the parent;
 - use `resource_shares` to reserve memory for concurrent queries;
 - do not raise `threads_per_session` blindly: more DuckDB threads can increase

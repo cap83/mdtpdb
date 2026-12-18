@@ -104,9 +104,9 @@ This separation is deliberate:
   even if DuckDB's internal memory accounting is not sufficient on its own.
 - The operating system exposes per-process I/O, CPU and memory counters, which
   are used for session and query monitoring.
-- The process boundary is the basis for per-process limits and, on Linux when
-  configured, an aggregate child-cgroup memory cap; a software admission queue
-  remains future work.
+- The process boundary is the basis for per-process limits, an aggregate
+  child-cgroup memory cap on Linux when configured, and the coordinator-wide
+  admission queue; memory-weighted admission reservations remain future work.
 
 `workers.process_memory_mb` (default 0, disabled) optionally sets a per-process
 memory cap for execution workers (DML, ingestion, compaction merge and SQL
@@ -115,10 +115,11 @@ session workers): a Windows Job Object or, on Linux, a cgroup v2 leaf when
 `workers.cgroup_memory_mb` (default 0) additionally creates a shared parent
 cgroup with `memory.max` containing all child leaf groups. If the configured
 cgroup cannot be used, the process still runs under the parent-death watchdog
-and the failure is logged. A software admission queue is not implemented yet.
-DML workers, the compaction merge worker and sessions also have DuckDB
-memory/thread limits. The session lifecycle and reaper are described in
-section 3; resource limits and observability are in section 8.
+and the failure is logged. `sessions.max_active_operations` adds a shared
+count-based admission queue for heavy operations. DML workers, the compaction
+merge worker and sessions also have DuckDB memory/thread limits. The session
+lifecycle and reaper are described in section 3; resource limits and
+observability are in section 8.
 
 ### 1.4 Non-goals before 1.0
 
@@ -537,7 +538,9 @@ manifest itself.
   `workers.process_memory_mb` adds an OS per-process cap for execution workers
   on Windows Job Objects and, on Linux, in cgroup leaves; on Linux
   `workers.cgroup_memory_mb` caps the shared parent cgroup containing all child
-  leaves. A software admission queue remains future work.
+  leaves. `sessions.max_active_operations` adds a count-based admission queue
+  shared by sessions and workers; memory-weighted reservations remain future
+  work.
 
 ## 6. Catalog and metadata
 
@@ -724,9 +727,12 @@ back to a more permissive OS-scheduled mode while thread counts are divided
 between active queries. A user with the `CONNECT` privilege on the database
 (or a superuser) can request larger limits for a session.
 
-Limits are applied to DuckDB before query execution. The control plane itself
-does not use a separate admission queue: a query starts when the protocol layer
-accepts it, and the configured limits constrain its DuckDB execution.
+Limits are applied to DuckDB before query execution. In addition,
+`sessions.max_active_operations` (default 0, disabled) provides a FIFO admission
+limit shared by interactive queries, DML execution, ingestion streams and
+compaction merge batches. A slot is acquired before heavy work and released on
+completion, error, cancellation or session close; queued operations wait rather
+than starting another heavy job.
 
 Background data workers have their own DuckDB limits: `dml.worker_memory_mb` /
 `dml.worker_threads` for each DML worker and `compaction.merge_memory_mb` /
@@ -734,10 +740,10 @@ Background data workers have their own DuckDB limits: `dml.worker_memory_mb` /
 optionally adds a per-process OS memory cap for execution workers via Windows
 Job Objects or, on Linux, cgroup v2 leaves under `workers.cgroup_root`; on
 Linux, `workers.cgroup_memory_mb` caps the shared parent cgroup over all child
-leaves. An admission budget shared by sessions and workers is not implemented
-yet; the process boundary is the planned basis for it. Windows Job Objects and
-Linux cgroup leaves with `cgroup.kill` provide lifecycle containment where
-configured.
+leaves. `sessions.max_active_operations` adds a count-based admission queue
+shared by sessions and workers; a memory-weighted reservation budget remains
+future work. Windows Job Objects and Linux cgroup leaves with `cgroup.kill`
+provide lifecycle containment where configured.
 
 ### 8.2 Query progress
 
@@ -847,12 +853,14 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 - In-memory metadata rollback after a failed persist is not implemented; the
   current failure behavior and proposed reload/fail-stop design are documented
   in the metadata rollback vision.
-- A separate admission queue is not implemented yet. `workers.process_memory_mb`
-  provides an optional per-process cap through Windows Job Objects or Linux
-  cgroup v2 leaves under `workers.cgroup_root`; on Linux,
-  `workers.cgroup_memory_mb` adds an aggregate cap on the shared parent cgroup
-  for all child leaves. Data-worker DuckDB limits remain engine-level limits.
-  Linux cgroup usage requires a delegated cgroup v2 directory with the memory
+- `workers.process_memory_mb` provides an optional per-process cap through
+  Windows Job Objects or Linux cgroup v2 leaves under `workers.cgroup_root`; on
+  Linux, `workers.cgroup_memory_mb` adds an aggregate cap on the shared parent
+  cgroup for all child leaves. `sessions.max_active_operations` adds a
+  count-based FIFO admission queue shared by interactive queries, DML,
+  ingestion and compaction merges; a memory-weighted reservation budget remains
+  future work. Data-worker DuckDB limits remain engine-level limits. Linux
+  cgroup usage requires a delegated cgroup v2 directory with the memory
   controller available; the supervisor falls back to the watchdog otherwise.
 - Both public frontends run in supervised gateway processes; gateway restarts
   drop existing client streams while coordinator-owned session workers remain
