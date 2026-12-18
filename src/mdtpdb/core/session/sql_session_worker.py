@@ -18,6 +18,7 @@ import pyarrow as pa
 import pyarrow.flight as flight
 import zmq
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
+from mdtpdb.core.process_job import ProcessJob
 from mdtpdb.core.process_watchdog import start_parent_watchdog
 from mdtpdb.metadata_service import MetadataServiceClient, MetadataServiceError
 from mdtpdb.core.pg_types import (
@@ -157,6 +158,7 @@ class SQLSessionWorker:
         self.metadata_endpoint = metadata_endpoint
         self.s3_config = s3_config
         self.ctx = mp.get_context("spawn")
+        self._job = None
 
         # Session process I/O counters (updated by the child process).
         self.io_read = self.ctx.Value("Q", 0)
@@ -263,6 +265,7 @@ class SQLSessionWorker:
         )
 
         self.worker.start()
+        self._job = ProcessJob.attach(self.worker)
 
     def _stop_process(self) -> None:
         worker = self.worker
@@ -285,6 +288,9 @@ class SQLSessionWorker:
                 worker.kill()
                 worker.join(timeout=2)
 
+        if self._job is not None:
+            self._job.close()
+            self._job = None
         self.worker = None
         self.pending.clear()
 

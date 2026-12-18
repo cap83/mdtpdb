@@ -68,6 +68,10 @@ class DmlWorkerPool:
             if worker in self._workers:
                 self._workers.remove(worker)
             try:
+                worker.close()
+            except Exception:
+                pass
+            try:
                 replacement = InsertWorkerProcess(
                     memory_limit_mb=self.memory_limit_mb,
                     threads=self.threads,

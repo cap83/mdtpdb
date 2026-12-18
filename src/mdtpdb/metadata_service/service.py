@@ -8,6 +8,7 @@ import threading
 
 import zmq
 
+from mdtpdb.core.process_job import ProcessJob
 from mdtpdb.core.process_watchdog import start_parent_watchdog
 
 from .client import MetadataServiceClient
@@ -217,10 +218,13 @@ class MetadataServiceProcess:
             daemon=True,
         )
         self._process.start()
+        self._job = ProcessJob.attach(self._process)
         try:
             ready = self._ready.get(timeout=startup_timeout)
         except Exception:
             self._process.terminate()
+            if self._job is not None:
+                self._job.close()
             raise
         if isinstance(ready, tuple):
             self.endpoint, self.control_endpoint = ready
@@ -251,6 +255,9 @@ class MetadataServiceProcess:
         if self._process.is_alive():
             self._process.terminate()
             self._process.join(timeout=5)
+        if getattr(self, "_job", None) is not None:
+            self._job.close()
+            self._job = None
 
     # Backward-friendly alias.
     stop = close

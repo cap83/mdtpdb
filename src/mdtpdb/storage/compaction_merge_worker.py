@@ -17,6 +17,7 @@ import duckdb
 import zmq
 
 from mdtpdb.catalog.protocol import decode_request, encode_request
+from mdtpdb.core.process_job import ProcessJob
 from mdtpdb.core.process_watchdog import start_parent_watchdog
 from mdtpdb.core.sqltext import quote_string_literal
 from mdtpdb.core.worker_limits import configure_duckdb_connection
@@ -181,10 +182,13 @@ class CompactionMergeWorkerProcess:
             daemon=True,
         )
         self._process.start()
+        self._job = ProcessJob.attach(self._process)
         try:
             self.endpoint = self._ready.get(timeout=startup_timeout)
         except Exception:
             self._process.terminate()
+            if self._job is not None:
+                self._job.close()
             raise
         self.timeout_ms = timeout_ms
         self._lock = threading.RLock()
@@ -260,6 +264,9 @@ class CompactionMergeWorkerProcess:
         if self._process.is_alive():
             self._process.terminate()
             self._process.join(timeout=5)
+        if getattr(self, "_job", None) is not None:
+            self._job.close()
+            self._job = None
 
     def __del__(self):
         try:
