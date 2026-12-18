@@ -45,6 +45,7 @@ class ServerMetadataMixin:
             return
         with self._lock:
             self.metadata = mirror.sync(self.catalog)
+            self._published_catalog_version()
 
     def _published_catalog_version(self) -> int:
         """Use the committed catalog version when the repository exposes it.

@@ -8,80 +8,20 @@ move to the remote implementation without changing call sites.
 
 from __future__ import annotations
 
-import base64
 import json
 import threading
 from contextlib import contextmanager
-from dataclasses import is_dataclass
-from datetime import datetime
-from pathlib import Path
 
-import pyarrow as pa
 import zmq
 
 from mdtpdb.catalog.errors import CatalogError
-from mdtpdb.catalog.protocol import (
-    decode_command,
-    decode_request,
-    encode_command,
-    encode_request,
-)
-
-_MARKER = "__mdtpdb_type__"
+from mdtpdb.catalog.protocol import decode_request, encode_request
+from mdtpdb.core.rpc_codec import decode_value as _decode_value
+from mdtpdb.core.rpc_codec import encode_value as _encode_value
 
 
 class CatalogRpcError(RuntimeError):
     """The catalog RPC request failed or the service is unavailable."""
-
-
-def _encode_arrow_table(table: pa.Table) -> dict:
-    sink = pa.BufferOutputStream()
-    with pa.ipc.new_stream(sink, table.schema) as writer:
-        writer.write_table(table)
-    return {
-        _MARKER: "arrow_table",
-        "data": base64.b64encode(sink.getvalue().to_pybytes()).decode("ascii"),
-    }
-
-
-def _decode_arrow_table(data: str) -> pa.Table:
-    raw = base64.b64decode(data.encode("ascii"))
-    return pa.ipc.open_stream(pa.BufferReader(raw)).read_all()
-
-
-def _encode_value(value):
-    if value is None or isinstance(value, (str, int, float, bool)):
-        return value
-    if isinstance(value, Path):
-        return {_MARKER: "path", "value": str(value)}
-    if isinstance(value, datetime):
-        return {_MARKER: "datetime", "value": value.isoformat()}
-    if isinstance(value, pa.Table):
-        return _encode_arrow_table(value)
-    if isinstance(value, (list, tuple)):
-        return [_encode_value(item) for item in value]
-    if isinstance(value, dict):
-        return {str(key): _encode_value(item) for key, item in value.items()}
-    if is_dataclass(value):
-        return {_MARKER: "command", "value": encode_command(value)}
-    raise TypeError(f"unsupported catalog RPC value: {type(value).__name__}")
-
-
-def _decode_value(value):
-    if isinstance(value, list):
-        return [_decode_value(item) for item in value]
-    if isinstance(value, dict):
-        marker = value.get(_MARKER)
-        if marker == "path":
-            return Path(value["value"])
-        if marker == "datetime":
-            return datetime.fromisoformat(value["value"])
-        if marker == "arrow_table":
-            return _decode_arrow_table(value["data"])
-        if marker == "command":
-            return decode_command(value["value"])
-        return {key: _decode_value(item) for key, item in value.items()}
-    return value
 
 
 _READ_COMMAND_TYPES = {

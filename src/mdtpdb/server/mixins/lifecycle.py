@@ -144,6 +144,12 @@ class ServerLifecycleMixin:
         except Exception:
             log.exception("pg: shutdown failed")
 
+        if getattr(self, "gateway_rpc", None) is not None:
+            try:
+                self.gateway_rpc.close()
+            except Exception:
+                log.exception("gateway RPC: shutdown failed")
+
         try:
             self.flight_server.shutdown()
         except Exception:

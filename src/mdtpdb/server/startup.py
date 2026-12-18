@@ -26,7 +26,8 @@ from mdtpdb.core.resources import ResourceManager
 from mdtpdb.core.session.reaper import cleanup_session_storage
 from mdtpdb.metadata_service import MetadataServiceProcess
 from mdtpdb.protocols.flight_server import MdtpFlightServer
-from mdtpdb.protocols.pg import MdtpPostgresServer
+from mdtpdb.protocols.gateway_rpc import GatewayRpcServer
+from mdtpdb.protocols.pg.gateway import PgGatewayProcess
 from mdtpdb.storage.compaction import CompactionWorker
 from mdtpdb.storage.compaction_merge_worker import CompactionMergeWorkerProcess
 from mdtpdb.storage.ingest_worker_pool import IngestionWorkerPool
@@ -39,8 +40,6 @@ def initialize_server(server, config: ServerConfig) -> None:
     server.metadata_service = None
     server._metadata_published_version = None
     server._lock = threading.RLock()
-    server._pg_connections: dict[tuple[str, int], object] = {}
-    server._pg_connections_lock = threading.Lock()
 
     server.resource_manager = ResourceManager(config.sessions)
     server.host_metrics = HostMetricsSampler()
@@ -166,14 +165,6 @@ def initialize_server(server, config: ServerConfig) -> None:
             f"Cannot start flight server on {config.flight_location}: {e}"
         ) from e
 
-    try:
-        server.pg_server = MdtpPostgresServer(server, config.host, config.pg_port)
-    except Exception as e:
-        raise StartupError(
-            f"Cannot start postgres wire server on "
-            f"{config.host}:{config.pg_port}: {e}"
-        ) from e
-
     server._flight_thread = threading.Thread(
         target=server._serve_flight,
         name="mdtpdb-flight",
@@ -203,3 +194,16 @@ def initialize_server(server, config: ServerConfig) -> None:
                 f"{config.metrics.host}:{config.metrics.port}: {e}"
             ) from e
         log.info("metrics: listening on %s", server.metrics_server.address)
+
+    server.gateway_rpc = GatewayRpcServer(server, endpoint_count=4)
+    try:
+        server.pg_server = PgGatewayProcess(
+            config,
+            server.gateway_rpc.endpoints,
+        )
+    except Exception as exc:
+        server.gateway_rpc.close()
+        raise StartupError(
+            f"Cannot start postgres wire server on "
+            f"{config.host}:{config.pg_port}: {exc}"
+        ) from exc
