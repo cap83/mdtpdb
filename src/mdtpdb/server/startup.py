@@ -12,6 +12,7 @@ from mdtpdb.catalog.metadata import MetadataVersion
 from mdtpdb.catalog.mirror import CatalogMirror
 from mdtpdb.catalog.rpc import CatalogRpcServiceProxy
 from mdtpdb.catalog.service_process import CatalogServiceProcess
+from mdtpdb.core.admission import AdmissionLimit
 from mdtpdb.core.config import ServerConfig
 from mdtpdb.core.dml.executor import DmlExecutor
 from mdtpdb.core.dml.insert_worker_pool import DmlWorkerPool
@@ -43,6 +44,9 @@ from mdtpdb.storage.ingest_worker_pool import IngestionWorkerPool
 
 def initialize_server(server, config: ServerConfig) -> None:
     server.config = config
+    server.admission = AdmissionLimit(
+        config.sessions.max_active_operations
+    )
     configure_cgroup_root(
         config.workers.cgroup_root,
         config.workers.cgroup_memory_mb,

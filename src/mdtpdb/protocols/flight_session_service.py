@@ -26,6 +26,48 @@ _INGEST_END = object()
 _INGEST_ABORT = object()
 
 
+class _AdmittedGenerator:
+    """Release an admission slot on exhaustion, error, close or GC."""
+
+    def __init__(self, generator, release) -> None:
+        self._generator = generator
+        self._release = release
+        self._released = False
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        try:
+            return next(self._generator)
+        except StopIteration:
+            self._finish()
+            raise
+        except BaseException:
+            self._finish()
+            raise
+
+    def _finish(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        self._release()
+
+    def close(self) -> None:
+        try:
+            close = getattr(self._generator, "close", None)
+            if callable(close):
+                close()
+        finally:
+            self._finish()
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
+
+
 class _RemoteIngestReader:
     def __init__(self, batches, schema=None) -> None:
         self._batches = batches
@@ -68,8 +110,10 @@ class _IngestStream:
         payload: dict,
         user: str | None,
         schema=None,
+        on_finish=None,
     ) -> None:
         self._service = service
+        self._on_finish = on_finish
         self._payload = payload
         self._user = user
         self._batches = queue.Queue()
@@ -100,6 +144,8 @@ class _IngestStream:
             self.error = exc
         finally:
             self._done.set()
+            if self._on_finish is not None:
+                self._on_finish()
 
     def put(self, table: pa.Table) -> None:
         for batch in table.to_batches():
@@ -279,25 +325,40 @@ class FlightSessionService:
 
         self.server.assign_session_resources(worker)
 
+        admission = getattr(self.server, "admission", None)
+        if admission is not None:
+            admission.acquire()
         metrics = getattr(self.server, "metrics", None)
         started = time.perf_counter()
-        if metrics is not None:
-            metrics.query_started("flight")
         try:
-            worker.exec_sql(sql)
+            if metrics is not None:
+                metrics.query_started("flight")
+            try:
+                worker.exec_sql(sql)
+            except Exception:
+                if metrics is not None:
+                    metrics.query_finished(
+                        "flight",
+                        "error",
+                        time.perf_counter() - started,
+                        "XX000",
+                    )
+                raise
+            else:
+                if metrics is not None:
+                    metrics.query_finished(
+                        "flight", "ok", time.perf_counter() - started
+                    )
+            schema, generator = worker.get_schema_and_generator_raw()
         except Exception:
-            if metrics is not None:
-                metrics.query_finished(
-                    "flight", "error", time.perf_counter() - started, "XX000"
-                )
+            if admission is not None:
+                admission.release()
             raise
-        else:
-            if metrics is not None:
-                metrics.query_finished(
-                    "flight", "ok", time.perf_counter() - started
-                )
-
-        schema, generator = worker.get_schema_and_generator_raw()
+        if admission is not None:
+            generator = _AdmittedGenerator(
+                generator,
+                admission.release,
+            )
         ticket = str(uuid.uuid4())
         self.manager.add_pending(ticket, worker.session.session_id, generator)
         return {"schema": schema, "ticket": ticket}
@@ -319,6 +380,12 @@ class FlightSessionService:
             return {"batch": None}
         except Exception:
             self.manager.drop_pending(ticket)
+            close = getattr(generator, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
             raise
         return {"batch": pa.Table.from_batches([batch])}
 
@@ -334,13 +401,24 @@ class FlightSessionService:
             raise RuntimeError(
                 "password change required: use ALTER USER current_user WITH PASSWORD"
             )
+        admission = getattr(self.server, "admission", None)
+        if admission is not None:
+            admission.acquire()
         stream_id = uuid.uuid4().hex
-        stream = _IngestStream(
-            self,
-            payload,
-            worker.session.user,
-            schema=schema,
-        )
+        try:
+            stream = _IngestStream(
+                self,
+                payload,
+                worker.session.user,
+                schema=schema,
+                on_finish=(
+                    admission.release if admission is not None else None
+                ),
+            )
+        except Exception:
+            if admission is not None:
+                admission.release()
+            raise
         with self._lock:
             self._ingest[stream_id] = stream
         return stream_id

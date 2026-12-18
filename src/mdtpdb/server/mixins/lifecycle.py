@@ -118,6 +118,9 @@ class ServerLifecycleMixin:
 
         log.info("mdtpdb: shutting down")
 
+        if getattr(self, "admission", None) is not None:
+            self.admission.close()
+
         if getattr(self, "reaper", None) is not None:
             self.reaper.stop()
             self.reaper.join(timeout=5)

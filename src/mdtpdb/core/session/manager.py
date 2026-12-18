@@ -34,6 +34,7 @@ class SessionManager:
             self.session_tokens[session_id] = token
 
     def remove(self, session_id: str):
+        generators = []
         with self.lock:
             worker = self.workers.pop(session_id, None)
             self.session_tokens.pop(session_id, None)
@@ -42,7 +43,16 @@ class SessionManager:
                 for key, entry in self.pending.items()
                 if entry[0] == session_id
             ]:
-                self.pending.pop(ticket, None)
+                entry = self.pending.pop(ticket, None)
+                if entry is not None:
+                    generators.append(entry[1])
+        for generator in generators:
+            close = getattr(generator, "close", None)
+            if callable(close):
+                try:
+                    close()
+                except Exception:
+                    pass
         return worker
 
     def add_pending(self, ticket: str, session_id: str, generator) -> None:

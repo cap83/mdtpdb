@@ -41,7 +41,14 @@ class ServerDmlMixin:
             spec=spec,
             user=payload.get("user"),
         )
-        return int(self.dml_executor.execute_job(job) or 0)
+        admission = getattr(self, "admission", None)
+        if admission is not None:
+            admission.acquire()
+        try:
+            return int(self.dml_executor.execute_job(job) or 0)
+        finally:
+            if admission is not None:
+                admission.release()
 
     def execute_queued_dml_batch(self, payloads: list[dict]) -> list[int]:
         """Execute an INSERT batch queued by the write scheduler."""
@@ -65,10 +72,17 @@ class ServerDmlMixin:
                     user=payload.get("user"),
                 )
             )
-        return [
-            int(value or 0)
-            for value in self.dml_executor.execute_insert_batch(jobs)
-        ]
+        admission = getattr(self, "admission", None)
+        if admission is not None:
+            admission.acquire()
+        try:
+            return [
+                int(value or 0)
+                for value in self.dml_executor.execute_insert_batch(jobs)
+            ]
+        finally:
+            if admission is not None:
+                admission.release()
 
     def reset_dml_wal(self, user: str | None = None) -> dict:
         """Superuser-only emergency reset of the DML queue/WAL."""

@@ -234,6 +234,7 @@ def test_sessions_defaults(workdir):
     assert cfg.sessions.memory_fraction == 0.8
     assert cfg.sessions.memory_per_session_mb == 0
     assert cfg.sessions.threads_per_session == 0
+    assert cfg.sessions.max_active_operations == 0
 
 
 def test_sessions_are_parsed(workdir):
@@ -254,6 +255,23 @@ def test_sessions_are_parsed(workdir):
     assert cfg.sessions.memory_fraction == 0.5
     assert cfg.sessions.memory_per_session_mb == 256
     assert cfg.sessions.threads_per_session == 2
+    assert cfg.sessions.max_active_operations == 0
+
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "sessions:\n  max_active_operations: 2\n",
+        )
+    )
+    assert cfg.sessions.max_active_operations == 2
+
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(
+                workdir,
+                "sessions:\n  max_active_operations: -1\n",
+            )
+        )
 
 
 def test_sessions_max_sessions_must_be_positive(workdir):

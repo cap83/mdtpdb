@@ -88,6 +88,7 @@ class SessionsConfig:
     threads_per_session: int = 0
     idle_timeout_seconds: int = DEFAULT_IDLE_TIMEOUT_SECONDS
     storage_dir: str = DEFAULT_SESSIONS_DIR
+    max_active_operations: int = 0
 
 
 def _sessions_config(data: dict, config_path) -> SessionsConfig:
@@ -149,6 +150,7 @@ def _sessions_config(data: dict, config_path) -> SessionsConfig:
             "idle_timeout_seconds", DEFAULT_IDLE_TIMEOUT_SECONDS, 0
         ),
         storage_dir=storage_dir,
+        max_active_operations=_int("max_active_operations", 0, 0),
     )
 
 

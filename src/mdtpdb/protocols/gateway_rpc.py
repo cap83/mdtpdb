@@ -153,10 +153,17 @@ class GatewayRpcServer:
             self._server.catalog_mutation_applied()
             return None
         if method == "merge_batch":
-            return self._server.compaction_merge_worker.merge_batch(
-                *args,
-                **kwargs,
-            )
+            admission = getattr(self._server, "admission", None)
+            if admission is not None:
+                admission.acquire()
+            try:
+                return self._server.compaction_merge_worker.merge_batch(
+                    *args,
+                    **kwargs,
+                )
+            finally:
+                if admission is not None:
+                    admission.release()
         if method == "execute_dml_job":
             return self._server.execute_queued_dml(args[0])
         if method == "execute_dml_batch":
