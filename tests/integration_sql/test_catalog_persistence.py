@@ -130,6 +130,17 @@ flight_port: {self.flight_port}
             self.process.kill()
             self.process.wait(timeout=5)
         self.process = None
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection(
+                    ("127.0.0.1", self.pg_port),
+                    timeout=0.2,
+                ):
+                    pass
+            except OSError:
+                break
+            time.sleep(0.1)
 
     def restart(self) -> None:
         self.stop()

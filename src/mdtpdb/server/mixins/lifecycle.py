@@ -161,7 +161,14 @@ class ServerLifecycleMixin:
             except Exception:
                 log.exception("metadata service: shutdown failed")
 
-        try:
-            self.conn.close()
-        except Exception:
-            pass
+        if getattr(self, "catalog_proxy", None) is not None:
+            try:
+                self.catalog_proxy.close()
+            except Exception:
+                log.exception("catalog proxy: shutdown failed")
+
+        if getattr(self, "catalog_service_process", None) is not None:
+            try:
+                self.catalog_service_process.close()
+            except Exception:
+                log.exception("catalog service process: shutdown failed")

@@ -24,7 +24,23 @@ class ServerMetadataMixin:
         return Path(path).read_bytes()
 
     def load_metadata(self) -> None:
-        self.metadata = self.repository.load()
+        mirror = getattr(self, "catalog_mirror", None)
+        if mirror is not None and getattr(self, "repository", None) is None:
+            self.metadata = mirror.load(self.catalog)
+        else:
+            self.metadata = self.repository.load()
+
+    def _install_metadata(self, metadata) -> None:
+        self.metadata = metadata
+
+    def catalog_mutation_applied(self) -> None:
+        """Refresh the coordinator mirror and publish after a remote write."""
+        mirror = getattr(self, "catalog_mirror", None)
+        if mirror is None:
+            return
+        with self._lock:
+            self.metadata = mirror.sync(self.catalog)
+        self.publish_metadata()
 
     def _published_catalog_version(self) -> int:
         """Use the committed catalog version when the repository exposes it.
@@ -108,11 +124,19 @@ class ServerMetadataMixin:
     def refresh_metadata(self) -> None:
         """Explicit/startup reload and republish; never used by normal DDL."""
         with self._metadata_write_lock():
-            self.metadata = self.repository.load()
-            version = self._published_catalog_version()
-            if self.metadata_service is not None:
-                self.metadata_service.publish(self.metadata, version)
-            self._metadata_published_version = version
+            mirror = getattr(self, "catalog_mirror", None)
+            if mirror is not None and getattr(self, "repository", None) is None:
+                self.metadata = mirror.load(self.catalog)
+                version = self._published_catalog_version()
+                if self.metadata_service is not None:
+                    self.metadata_service.publish(self.metadata, version)
+                self._metadata_published_version = version
+            else:
+                self.metadata = self.repository.load()
+                version = self._published_catalog_version()
+                if self.metadata_service is not None:
+                    self.metadata_service.publish(self.metadata, version)
+                self._metadata_published_version = version
 
         log.info(
             "catalog: reloaded %d database(s), snapshot version %d",

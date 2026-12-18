@@ -86,6 +86,9 @@ class CatalogClient:
     def change_log_after(self, version: int) -> list[tuple[int, dict]]:
         return self._service.change_log_after(version)
 
+    def metadata_snapshot(self) -> dict:
+        return self._service.metadata_snapshot()
+
     def lock_snapshot(self) -> dict:
         return self._service.lock_snapshot()
 

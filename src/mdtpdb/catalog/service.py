@@ -18,6 +18,7 @@ from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.catalog.identity import CatalogIdentityService
 from mdtpdb.catalog.lifecycle import CatalogLifecycleService
 from mdtpdb.catalog.lock import CatalogLock
+from mdtpdb.catalog.metadata_codec import encode_metadata
 from mdtpdb.catalog.move_journal import CatalogMoveJournal
 from mdtpdb.catalog.partitions import CatalogPartitionService
 from mdtpdb.catalog.permissions import CatalogPermissionsService
@@ -136,6 +137,10 @@ class CatalogService:
 
     def change_log_after(self, version: int) -> list[tuple[int, dict]]:
         return self.repository.change_log_after(version)
+
+    def metadata_snapshot(self) -> dict:
+        """Encoded full catalog snapshot for a read-only client replica."""
+        return encode_metadata(Metadata.get())
 
     def users_configured(self) -> bool:
         return self.identity.users_configured()
