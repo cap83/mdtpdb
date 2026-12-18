@@ -17,8 +17,12 @@ served by a **separate worker process with its own DuckDB instance**. The
 parent process remains the control plane and owns the catalog, sessions, DML
 and compaction. This separation is deliberate:
 
-- A session process can be terminated or restarted without disrupting other
-  users; the parent and other workers continue to run.
+- SQL is supplied by users, and statement cost is not inherently bounded: a
+  single query can produce a pathological plan, for example a cross join over
+  billion-row tables. The worker process is the containment boundary: the
+  parent can cancel that query or terminate the worker without affecting other
+  sessions or the control plane. Cancellation cooperatively interrupts DuckDB;
+  killing the worker is the fallback for a stuck process.
 - Idle sessions can be stopped after a timeout, releasing their process memory
   even if DuckDB's internal memory accounting is not sufficient on its own.
 - The session reaper bounds the cost of leaked session state by reclaiming
