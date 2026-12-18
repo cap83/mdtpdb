@@ -160,6 +160,105 @@ def execute_dml_rewrite_payload(payload: dict) -> dict:
     }
 
 
+def execute_partitioned_dml_payload(payload: dict) -> dict:
+    """Run a partitioned UPDATE/DELETE and prepare staged files."""
+    metadata = decode_metadata(payload.get("metadata"))
+    raw_job = payload.get("job")
+    if not isinstance(raw_job, dict):
+        raise ValueError("partitioned job must be an object")
+    sql = raw_job.get("sql")
+    if not isinstance(sql, str) or not sql:
+        raise ValueError("partitioned job SQL is required")
+    user = raw_job.get("user")
+    database = raw_job.get("database")
+    operation_id = str(raw_job.get("operation_id") or "")
+    spec = parse_dml(
+        sql,
+        metadata,
+        user,
+        database,
+        temp_tables=None,
+    )
+    if spec is None or spec.kind not in ("update", "delete"):
+        raise CatalogError("worker received a non-UPDATE/DELETE DML job")
+    executor = DmlExecutor(lambda: metadata, None)
+    table = executor._dml_table(spec.parts)
+    if table is None:
+        raise CatalogError(
+            f"table '{spec.schema}.{spec.table}' does not exist"
+        )
+    if not table.partition_strategy:
+        raise CatalogError("partitioned rewrite requires a partitioned table")
+    candidate_names = payload.get("candidate_names") or []
+    if not isinstance(candidate_names, list):
+        raise ValueError("candidate_names must be a list")
+    names = set(str(name) for name in candidate_names)
+    candidates = [
+        partition
+        for partition in table.partitions
+        if partition.name in names
+    ]
+    prefix = f"dml-{operation_id}-"
+    if any(
+        name.startswith(prefix)
+        for partition in table.partitions
+        for name in partition.files
+    ):
+        return {"already_applied": True}
+    folder = table.location
+    if not folder:
+        db = metadata.databases.get(spec.database)
+        if db is None:
+            db = next(
+                (
+                    candidate
+                    for candidate in metadata.databases.values()
+                    if candidate.name.lower() == spec.database.lower()
+                ),
+                None,
+            )
+        if db is None:
+            raise CatalogError(f"database '{spec.database}' does not exist")
+        folder = str(Path(db.location) / spec.schema / spec.table)
+
+    connection = duckdb.connect(":memory:")
+    try:
+        rows, replacements, staging = executor.prepare_partitioned_dml(
+            connection,
+            DmlJob(
+                operation_id=operation_id,
+                spec=spec,
+                user=user,
+            ),
+            table,
+            Path(folder),
+            candidates,
+        )
+    finally:
+        connection.close()
+
+    return {
+        "already_applied": False,
+        "rows": rows,
+        "replacements": [
+            {
+                "partition": partition_name,
+                "expected_files": item["expected_files"],
+                "new_files": item["new_files"],
+                "staged_files": [
+                    {"name": name, "path": str(path)}
+                    for name, path in item["staged_files"].items()
+                ],
+                "rows": item["rows"],
+                "file_bytes": item["file_bytes"],
+                "old_files": item["old_files"],
+            }
+            for partition_name, item in replacements.items()
+        ],
+        "staging": str(staging),
+    }
+
+
 def _worker_main(ready_queue) -> None:
     context = zmq.Context()
     socket = context.socket(zmq.REP)
@@ -195,6 +294,10 @@ def _worker_main(ready_queue) -> None:
                             result = {"rows": rows}
                         elif envelope.op == "dml_rewrite":
                             result = execute_dml_rewrite_payload(envelope.payload)
+                        elif envelope.op == "partitioned_rewrite":
+                            result = execute_partitioned_dml_payload(
+                                envelope.payload
+                            )
                         else:
                             raise ValueError(
                                 f"unknown DML worker op: {envelope.op}"
@@ -306,6 +409,39 @@ class InsertWorkerProcess:
             {
                 "metadata": metadata,
                 "job": job,
+            },
+        )
+        with self._lock:
+            try:
+                self._socket.send(json.dumps(request).encode("utf-8"))
+                payload = json.loads(self._socket.recv().decode("utf-8"))
+            except zmq.Again as exc:
+                self.close()
+                raise InsertWorkerError("DML worker timeout") from exc
+            except Exception as exc:
+                self.close()
+                raise InsertWorkerError(
+                    f"DML worker request failed: {exc}"
+                ) from exc
+            if not payload.get("ok"):
+                raise InsertWorkerError(
+                    str(payload.get("error") or "DML worker error")
+                )
+            return payload
+
+    def execute_partitioned_dml(
+        self,
+        *,
+        metadata: dict,
+        job: dict,
+        candidate_names: list[str],
+    ) -> dict:
+        request = encode_request(
+            "partitioned_rewrite",
+            {
+                "metadata": metadata,
+                "job": job,
+                "candidate_names": candidate_names,
             },
         )
         with self._lock:

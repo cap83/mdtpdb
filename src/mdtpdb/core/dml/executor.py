@@ -207,6 +207,123 @@ class DmlExecutor:
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
+    def _try_remote_partitioned_dml(
+        self,
+        job: DmlJob,
+        table,
+    ) -> int | None:
+        """Run partitioned UPDATE/DELETE in the DML worker."""
+        spec = job.spec
+        if (
+            self.insert_worker is None
+            or not table.partition_strategy
+            or spec.kind not in ("update", "delete")
+        ):
+            return None
+        prefix = f"dml-{job.operation_id}-"
+        if any(
+            name.startswith(prefix)
+            for partition in table.partitions
+            for name in partition.files
+        ):
+            return 0
+        candidates = self.partitioned_dml_candidates(job, table)
+        candidate_names = [p.name for p in candidates if p.files]
+        if not candidate_names:
+            return 0
+
+        folder = table.location
+        if not folder:
+            database = self.metadata.databases.get(spec.database)
+            if database is None:
+                return None
+            folder = str(Path(database.location) / spec.schema / spec.table)
+        folder_path = Path(folder)
+
+        lease_tokens: list[str] = []
+        staging: Path | None = None
+        try:
+            for name in sorted(candidate_names):
+                lease_tokens.append(
+                    self.catalog.acquire_partition_lease(
+                        spec.database,
+                        spec.schema,
+                        spec.table,
+                        name,
+                        owner=f"dml:{job.operation_id}",
+                    )
+                )
+            result = self.insert_worker.execute_partitioned_dml(
+                metadata=encode_metadata(self.metadata),
+                job={
+                    "operation_id": job.operation_id,
+                    "sql": spec.sql,
+                    "user": job.user,
+                    "database": spec.database,
+                },
+                candidate_names=sorted(candidate_names),
+            )
+            if result.get("already_applied"):
+                return 0
+            raw_replacements = result.get("replacements") or []
+            replacements: dict[str, dict] = {}
+            for item in raw_replacements:
+                staged = {
+                    str(part["name"]): Path(str(part["path"]))
+                    for part in item.get("staged_files") or []
+                }
+                replacements[str(item["partition"])] = {
+                    "expected_files": list(item.get("expected_files") or []),
+                    "new_files": list(item.get("new_files") or []),
+                    "staged_files": staged,
+                    "rows": int(item.get("rows") or 0),
+                    "file_bytes": int(item.get("file_bytes") or 0),
+                    "old_files": list(item.get("old_files") or []),
+                }
+            if result.get("staging"):
+                staging = Path(str(result["staging"]))
+            rows = int(result.get("rows") or 0)
+            if replacements:
+                self.catalog.replace_partition_files(
+                    spec.parts,
+                    replacements,
+                    database_hint=spec.database,
+                    user=job.user,
+                    privilege=spec.kind.upper(),
+                )
+                for partition_name, item in replacements.items():
+                    partition = next(
+                        (
+                            candidate
+                            for candidate in table.partitions
+                            if candidate.name == partition_name
+                        ),
+                        None,
+                    )
+                    if partition is None:
+                        continue
+                    partition_folder = folder_path / (
+                        partition.directory
+                        or f"partitions/{partition.name}"
+                    )
+                    for name in item.get("old_files", []):
+                        if name in item.get("new_files", []):
+                            continue
+                        try:
+                            (partition_folder / name).unlink(missing_ok=True)
+                        except OSError as exc:
+                            log.warning(
+                                "pg: cannot remove old partition file %s: %s",
+                                partition_folder / name,
+                                exc,
+                            )
+            return rows
+        finally:
+            for token in lease_tokens:
+                self.catalog.release_partition_lease(token)
+            if staging is not None:
+                shutil.rmtree(staging, ignore_errors=True)
+
     def _commit_insert_data(
         self,
         spec,
@@ -343,53 +460,27 @@ class DmlExecutor:
             implicit_alias=True,
         )
 
-    def _execute_partitioned_dml(self, connection, job: DmlJob, table) -> int:
-        """Rewrite the touched partitions for an UPDATE or DELETE.
-
-        Partition-key updates are rejected in ``parse_dml``; therefore rows
-        stay in their partition and each touched partition can be rewritten
-        independently.  All new files are staged first and one catalog call
-        swaps every affected partition manifest atomically.
-        """
+    def partitioned_dml_candidates(self, job, table):
         spec = job.spec
-        database = self.metadata.databases.get(spec.database)
-        if database is None:
-            database = next(
-                (
-                    candidate
-                    for candidate in self.metadata.databases.values()
-                    if candidate.name.lower() == spec.database.lower()
-                ),
-                None,
-            )
-        if database is None:
-            from mdtpdb.catalog.service import CatalogError
-
-            raise CatalogError(f"database '{spec.database}' does not exist")
-
-        folder = table.location
-        if not folder:
-            folder = str(Path(database.location) / spec.schema / spec.table)
-        folder_path = Path(folder)
-
-        prefix = f"dml-{job.operation_id}-"
-        # DML WAL replay is possible after a crash.  If any output file of
-        # this operation is already in a manifest, it was committed.
-        if any(
-            name.startswith(prefix)
-            for partition in table.partitions
-            for name in partition.files
-        ):
-            return 0
-
         resolver = TableResolver(
             self.metadata,
             SessionContext(user=job.user, database=spec.database),
             PermissionChecker(self.metadata, job.user),
             set(),
         )
-        candidates = resolver.selected_partitions_for_dml(table, spec.expression)
+        return resolver.selected_partitions_for_dml(table, spec.expression)
 
+    def prepare_partitioned_dml(
+        self,
+        connection,
+        job: DmlJob,
+        table,
+        folder_path: Path,
+        candidates,
+    ) -> tuple[int, dict[str, dict], Path]:
+        """Rewrite selected partitions into staging files without committing."""
+        spec = job.spec
+        prefix = f"dml-{job.operation_id}-"
         dml_sql = self._rewrite_dml_statement(spec, job)
 
         staging = folder_path / ".dml-staging" / job.operation_id
@@ -397,20 +488,8 @@ class DmlExecutor:
         staging.mkdir(parents=True, exist_ok=True)
         replacements: dict[str, dict] = {}
         rows_affected = 0
-        lease_tokens: list[str] = []
         try:
             for partition in sorted(candidates, key=lambda item: item.name):
-                if partition.files:
-                    lease_tokens.append(
-                        self.catalog.acquire_partition_lease(
-                            spec.database,
-                            spec.schema,
-                            spec.table,
-                            partition.name,
-                            owner=f"dml:{job.operation_id}",
-                        )
-                    )
-            for partition in candidates:
                 if not partition.files:
                     continue
                 partition_folder = folder_path / (
@@ -454,7 +533,11 @@ class DmlExecutor:
 
                 if not changed:
                     continue
-                new_rows = max(0, partition.rows - deleted) if spec.kind == "delete" else partition.rows
+                new_rows = (
+                    max(0, partition.rows - deleted)
+                    if spec.kind == "delete"
+                    else partition.rows
+                )
                 new_bytes = 0
                 for name in new_files:
                     final = staged.get(name) or (partition_folder / name)
@@ -465,9 +548,66 @@ class DmlExecutor:
                     "staged_files": staged,
                     "rows": new_rows,
                     "file_bytes": new_bytes,
-                    "old_files": [name for name in expected if name not in new_files],
+                    "old_files": [
+                        name for name in expected if name not in new_files
+                    ],
                 }
+            return rows_affected, replacements, staging
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
 
+    def _execute_partitioned_dml(self, connection, job: DmlJob, table) -> int:
+        """Rewrite touched partitions and commit their manifest atomically."""
+        spec = job.spec
+        database = self.metadata.databases.get(spec.database)
+        if database is None:
+            database = next(
+                (
+                    candidate
+                    for candidate in self.metadata.databases.values()
+                    if candidate.name.lower() == spec.database.lower()
+                ),
+                None,
+            )
+        if database is None:
+            raise CatalogError(f"database '{spec.database}' does not exist")
+
+        folder = table.location
+        if not folder:
+            folder = str(Path(database.location) / spec.schema / spec.table)
+        folder_path = Path(folder)
+
+        prefix = f"dml-{job.operation_id}-"
+        if any(
+            name.startswith(prefix)
+            for partition in table.partitions
+            for name in partition.files
+        ):
+            return 0
+
+        candidates = self.partitioned_dml_candidates(job, table)
+        lease_tokens: list[str] = []
+        staging = None
+        try:
+            for partition in sorted(candidates, key=lambda item: item.name):
+                if partition.files:
+                    lease_tokens.append(
+                        self.catalog.acquire_partition_lease(
+                            spec.database,
+                            spec.schema,
+                            spec.table,
+                            partition.name,
+                            owner=f"dml:{job.operation_id}",
+                        )
+                    )
+            rows_affected, replacements, staging = self.prepare_partitioned_dml(
+                connection,
+                job,
+                table,
+                folder_path,
+                candidates,
+            )
             if replacements:
                 self.catalog.replace_partition_files(
                     spec.parts,
@@ -476,9 +616,8 @@ class DmlExecutor:
                     user=job.user,
                     privilege=spec.kind.upper(),
                 )
-                # Old files are no longer referenced.  Best-effort cleanup;
-                # an open reader can keep a file alive on Windows and failure
-                # here must not invalidate the already committed manifest.
+                # Old files are no longer referenced. Best-effort cleanup;
+                # failure here must not invalidate the committed manifest.
                 for partition_name, item in replacements.items():
                     partition = next(
                         (
@@ -508,7 +647,8 @@ class DmlExecutor:
         finally:
             for token in lease_tokens:
                 self.catalog.release_partition_lease(token)
-            shutil.rmtree(staging, ignore_errors=True)
+            if staging is not None:
+                shutil.rmtree(staging, ignore_errors=True)
 
     def prepare_nonpartitioned_dml(
         self,
@@ -607,6 +747,9 @@ class DmlExecutor:
         connection = duckdb.connect(":memory:")
         try:
             if table.partition_strategy and spec.kind != "insert":
+                remote_rows = self._try_remote_partitioned_dml(job, table)
+                if remote_rows is not None:
+                    return remote_rows
                 return self._execute_partitioned_dml(connection, job, table)
 
             if spec.kind == "insert":
