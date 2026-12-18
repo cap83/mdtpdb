@@ -10,7 +10,7 @@ This document describes the high-level architecture and the reasons behind its
 main design choices. Detailed SQL behavior is in the SQL reference; durability
 guarantees and known gaps are in the storage compatibility contract.
 
-## Session execution model
+## Query execution architecture
 
 Each client connection gets its own analytical session, and each session is
 served by a **separate worker process with its own DuckDB instance**. The
