@@ -64,7 +64,10 @@ def initialize_server(server, config: ServerConfig) -> None:
         ) from exc
 
     try:
-        server.catalog_service_process = CatalogServiceProcess(config)
+        server.catalog_service_process = CatalogServiceProcess(
+            config,
+            metadata_control_endpoint=server.metadata_service.control_endpoint,
+        )
     except Exception as exc:
         try:
             server.metadata_service.stop()
@@ -81,7 +84,6 @@ def initialize_server(server, config: ServerConfig) -> None:
         on_install=server._install_metadata,
     )
     server.load_metadata()
-    server.publish_metadata()
     server.bootstrap_from_env()
     server.refresh_metadata()
 

@@ -5,6 +5,7 @@ from mdtpdb.catalog.commands import CreateDatabase
 from mdtpdb.catalog.rpc import CatalogRpcServiceProxy
 from mdtpdb.catalog.service_process import CatalogServiceProcess
 from mdtpdb.core.config import ServerConfig
+from mdtpdb.metadata_service import MetadataServiceProcess
 
 
 def test_catalog_service_process_owns_catalog_db(workdir):
@@ -13,7 +14,11 @@ def test_catalog_service_process_owns_catalog_db(workdir):
         metadata_template=str(Path("config/catalog_template.duckdb").resolve()),
         default_db_name="main",
     )
-    process = CatalogServiceProcess(config)
+    metadata = MetadataServiceProcess()
+    process = CatalogServiceProcess(
+        config,
+        metadata_control_endpoint=metadata.control_endpoint,
+    )
     proxy = CatalogRpcServiceProxy(process.endpoint)
     client = CatalogClient(proxy)
     try:
@@ -30,3 +35,4 @@ def test_catalog_service_process_owns_catalog_db(workdir):
     finally:
         proxy.close()
         process.close()
+        metadata.close()

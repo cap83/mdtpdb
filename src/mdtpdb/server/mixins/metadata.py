@@ -34,13 +34,17 @@ class ServerMetadataMixin:
         self.metadata = metadata
 
     def catalog_mutation_applied(self) -> None:
-        """Refresh the coordinator mirror and publish after a remote write."""
+        """Refresh the coordinator mirror after a remote catalog write.
+
+        The catalog service publishes the committed change to the metadata
+        service itself; the coordinator only keeps its local read-only replica
+        current.
+        """
         mirror = getattr(self, "catalog_mirror", None)
         if mirror is None:
             return
         with self._lock:
             self.metadata = mirror.sync(self.catalog)
-        self.publish_metadata()
 
     def _published_catalog_version(self) -> int:
         """Use the committed catalog version when the repository exposes it.
@@ -128,8 +132,6 @@ class ServerMetadataMixin:
             if mirror is not None and getattr(self, "repository", None) is None:
                 self.metadata = mirror.load(self.catalog)
                 version = self._published_catalog_version()
-                if self.metadata_service is not None:
-                    self.metadata_service.publish(self.metadata, version)
                 self._metadata_published_version = version
             else:
                 self.metadata = self.repository.load()

@@ -17,7 +17,7 @@ import zmq
 
 from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
 from mdtpdb.catalog.errors import CatalogError
-from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
+from mdtpdb.catalog.metadata import DEFAULT_SCHEMA, Metadata
 from mdtpdb.catalog.move_journal import CatalogMoveJournal
 from mdtpdb.catalog.protocol import encode_request
 from mdtpdb.catalog.rpc import CatalogRpcServer
@@ -32,10 +32,49 @@ from mdtpdb.core.errors import StartupError
 from mdtpdb.core.logger import log
 from mdtpdb.core.paths import ensure_writable_dir
 from mdtpdb.core.process_watchdog import start_parent_watchdog
+from mdtpdb.metadata_service.client import MetadataServiceClient
 from mdtpdb.storage.s3 import configure_duckdb_s3
 
 
-def _open_catalog(config):
+class _MetadataPublisher:
+    """Owner of the catalog-to-read-model publication stream."""
+
+    def __init__(self, repository, control_endpoint: str) -> None:
+        self._repository = repository
+        self._client = MetadataServiceClient(
+            control_endpoint,
+            control_endpoint=control_endpoint,
+        )
+        self._published_version: int | None = None
+
+    def publish(self, *, strict: bool = False) -> None:
+        try:
+            version = int(self._repository.current_version())
+            if self._published_version is None or version < self._published_version:
+                self._client.publish(Metadata.get(), version)
+            elif version > self._published_version:
+                changes = self._repository.change_log_after(
+                    self._published_version
+                )
+                for change_version, payload in changes:
+                    self._client.apply_changes(change_version, payload)
+            self._published_version = version
+        except Exception:
+            # Catalog commits remain authoritative even if the read-model
+            # publication channel is temporarily unavailable. The next commit
+            # retries from the last published version.
+            log.exception("catalog: metadata publication failed")
+            if strict:
+                raise
+
+    def close(self) -> None:
+        try:
+            self._client.close()
+        except Exception:
+            pass
+
+
+def _open_catalog(config, metadata_control_endpoint: str):
     metadata_path = Path(config.metadata_db)
     ensure_writable_dir(
         metadata_path.parent or Path("."),
@@ -110,21 +149,27 @@ def _open_catalog(config):
         connection.close()
         raise
 
+    publisher = _MetadataPublisher(repository, metadata_control_endpoint)
     service = CatalogService(
         repository,
-        lambda: None,
+        publisher.publish,
         default_database=config.default_db_name,
         default_schema=DEFAULT_SCHEMA,
     )
-    return connection, service
+    publisher.publish(strict=True)
+    return connection, service, publisher
 
 
-def _service_main(ready_queue, config) -> None:
+def _service_main(ready_queue, config, metadata_control_endpoint) -> None:
     start_parent_watchdog()
     connection = None
+    publisher = None
     server = None
     try:
-        connection, service = _open_catalog(config)
+        connection, service, publisher = _open_catalog(
+            config,
+            metadata_control_endpoint,
+        )
         server = CatalogRpcServer(service)
         ready_queue.put(("ok", server.endpoint))
         server.serve_forever()
@@ -137,6 +182,8 @@ def _service_main(ready_queue, config) -> None:
     finally:
         if server is not None:
             server.close()
+        if publisher is not None:
+            publisher.close()
         if connection is not None:
             connection.close()
 
@@ -144,12 +191,17 @@ def _service_main(ready_queue, config) -> None:
 class CatalogServiceProcess:
     """Parent-side handle for the catalog service child process."""
 
-    def __init__(self, config, startup_timeout: float = 30.0) -> None:
+    def __init__(
+        self,
+        config,
+        metadata_control_endpoint: str,
+        startup_timeout: float = 30.0,
+    ) -> None:
         self._context = mp.get_context("spawn")
         self._ready = self._context.Queue()
         self._process = self._context.Process(
             target=_service_main,
-            args=(self._ready, config),
+            args=(self._ready, config, metadata_control_endpoint),
             name="mdtpdb-catalog",
             daemon=True,
         )
