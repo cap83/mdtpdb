@@ -16,7 +16,7 @@ guarantees and known gaps are in the storage compatibility contract.
   - [1.1 Purpose and scope](#11-purpose-and-scope)
   - [1.2 Main interfaces](#12-main-interfaces)
   - [1.3 Key execution principles](#13-key-execution-principles)
-  - [1.4 Non-goals](#14-non-goals)
+  - [1.4 Non-goals before 1.0](#14-non-goals-before-10)
 - [2. Component architecture](#2-component-architecture)
 - [3. Process model and communication](#3-process-model-and-communication)
   - [3.1 Process topology](#31-process-topology)
@@ -104,7 +104,10 @@ The global per-child-process memory cap is not implemented yet and is planned
 for an upcoming version. The session lifecycle and reaper are described in
 section 3; resource limits and observability are in section 8.
 
-### 1.4 Non-goals
+### 1.4 Non-goals before 1.0
+
+The following are non-goals for the planned architecture before 1.0; they may
+be revisited after 1.0.
 
 - It is not an OLTP engine or a replacement for PostgreSQL as a transactional
   system of record.
