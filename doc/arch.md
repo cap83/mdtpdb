@@ -440,6 +440,29 @@ manifest. The logical table name is not a filesystem path visible to SQL
 clients. Partitioned tables extend the manifest model with per-partition
 manifests and policies.
 
+### Why parquet folders instead of DuckDB tables
+
+Storing managed tables inside a shared DuckDB database is incompatible with
+this process model. A DuckDB database file is a single-writer resource: one
+process owns writes, and file locking prevents independent processes from
+sharing the same writable database. MDTPDB
+has many session processes, each with its own DuckDB, while the parent is the
+only writer of shared table state. If managed data lived in one shared DuckDB
+file, execution would have to pass through a single writer process, or use a
+read-only database image that cannot provide the same manifest, compaction and
+visibility semantics. For this multi-process architecture, parquet folders are
+effectively the only practical storage choice.
+
+The folder layout also gives MDTPDB control over the storage lifecycle: file
+naming, partition layout, compaction, retention, atomic manifest swaps, orphan
+cleanup, backups and read-only external tables. A managed table is a set of
+parquet files plus catalog metadata, so data can be moved, copied or recovered
+without exporting it from another engine.
+
+The cost is that MDTPDB owns the visibility and consistency machinery:
+manifests, garbage collection, crash recovery and catalog publication have to
+be implemented and maintained explicitly.
+
 Write visibility follows one rule: a file is atomically published before a
 manifest references it. A new parquet file is written to a temporary sibling,
 synced, renamed, and the parent directory is synced where the platform
