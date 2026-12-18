@@ -9,6 +9,7 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 from typing import Callable
+from uuid import uuid4
 
 import duckdb
 import pyarrow as pa
@@ -158,6 +159,64 @@ class DmlExecutor:
             operation_id=operation_id,
         )
         return rows
+
+    def _try_remote_partitioned_insert(
+        self,
+        spec,
+        jobs: list[DmlJob],
+        table,
+        *,
+        user: str | None,
+        operation_id: str,
+    ) -> list[int] | None:
+        if self.insert_worker is None or not table.partition_strategy:
+            return None
+        token = operation_id or uuid4().hex[:12]
+        prepared = self.catalog.prepare_ingest(
+            spec.parts,
+            column_count=len(table.columns),
+            database_hint=spec.database,
+            user=user,
+            mode="append",
+            operation_id=token,
+        )
+        if not prepared.get("partitioned"):
+            return None
+        staging = Path(prepared["location"]) / ".ingest-staging" / token
+        payload_jobs = [
+            {
+                "operation_id": job.operation_id,
+                "sql": job.spec.sql,
+                "user": job.user,
+                "database": job.spec.database,
+            }
+            for job in jobs
+        ]
+        try:
+            result = self.insert_worker.execute_partitioned_insert(
+                metadata=encode_metadata(self.metadata),
+                database=prepared["database"],
+                schema=prepared["schema"],
+                table=prepared["table"],
+                staging_dir=str(staging),
+                operation_id=token,
+                jobs=payload_jobs,
+            )
+            rows = [int(item) for item in result.get("rows") or []]
+            groups = result.get("groups") or []
+            if groups:
+                self.catalog.commit_partitioned_ingest(
+                    spec.parts,
+                    groups,
+                    column_count=len(table.columns),
+                    database_hint=spec.database,
+                    user=user,
+                    mode="append",
+                    operation_id=token,
+                )
+            return rows
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
 
     def _try_remote_dml_rewrite(
         self,
@@ -387,6 +446,16 @@ class DmlExecutor:
         if expected_file in table.files:
             return [0] * len(jobs)
 
+        if table.partition_strategy:
+            remote_rows = self._try_remote_partitioned_insert(
+                spec,
+                jobs,
+                table,
+                user=jobs[0].user,
+                operation_id=batch_id,
+            )
+            if remote_rows is not None:
+                return remote_rows
         remote_rows = self._try_remote_insert(
             spec,
             jobs,
@@ -753,6 +822,16 @@ class DmlExecutor:
                 return self._execute_partitioned_dml(connection, job, table)
 
             if spec.kind == "insert":
+                if table.partition_strategy:
+                    remote_rows = self._try_remote_partitioned_insert(
+                        spec,
+                        [job],
+                        table,
+                        user=job.user,
+                        operation_id=job.operation_id,
+                    )
+                    if remote_rows is not None:
+                        return int(remote_rows[0])
                 remote_rows = self._try_remote_insert(
                     spec,
                     [job],

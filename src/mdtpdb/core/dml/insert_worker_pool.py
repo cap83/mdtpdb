@@ -95,6 +95,9 @@ class DmlWorkerPool:
     def execute_insert_batch(self, **kwargs) -> list[int]:
         return self._call("execute_insert_batch", **kwargs)
 
+    def execute_partitioned_insert(self, **kwargs) -> dict:
+        return self._call("execute_partitioned_insert", **kwargs)
+
     def execute_dml_rewrite(self, **kwargs) -> dict:
         return self._call("execute_dml_rewrite", **kwargs)
 

@@ -26,26 +26,28 @@ from mdtpdb.core.process_job import ProcessJob
 from mdtpdb.core.process_watchdog import start_parent_watchdog
 from mdtpdb.core.worker_limits import configure_duckdb_connection
 from mdtpdb.storage.files import FileStore
+from mdtpdb.storage.partitioned_staging import (
+    begin_partitioned_staging,
+    close_partitioned_staging,
+    finish_partitioned_staging,
+    write_partitioned_batch,
+)
 
 
 class InsertWorkerError(RuntimeError):
     """The INSERT worker is unavailable or rejected a job."""
 
 
-def execute_insert_batch_payload(
+def _build_insert_tables(
     payload: dict,
     *,
     memory_limit_mb: int = 0,
     threads: int = 0,
-) -> list[int]:
-    """Execute one INSERT batch and write one prepared parquet file."""
+):
     metadata = decode_metadata(payload.get("metadata"))
     raw_jobs = payload.get("jobs")
-    file_path = payload.get("file_path")
     if not isinstance(raw_jobs, list) or not raw_jobs:
         raise ValueError("insert worker requires a non-empty jobs list")
-    if not isinstance(file_path, str) or not file_path:
-        raise ValueError("insert worker requires a prepared file path")
 
     executor = DmlExecutor(lambda: metadata, None)
     connection = duckdb.connect(":memory:")
@@ -87,13 +89,71 @@ def execute_insert_batch_payload(
             tables.append(executor._insert_rows(connection, job, table))
     finally:
         connection.close()
+    return metadata, tables
 
+
+def execute_insert_batch_payload(
+    payload: dict,
+    *,
+    memory_limit_mb: int = 0,
+    threads: int = 0,
+) -> list[int]:
+    """Execute one INSERT batch and write one prepared parquet file."""
+    file_path = payload.get("file_path")
+    if not isinstance(file_path, str) or not file_path:
+        raise ValueError("insert worker requires a prepared file path")
+    _metadata, tables = _build_insert_tables(
+        payload,
+        memory_limit_mb=memory_limit_mb,
+        threads=threads,
+    )
     if len(tables) == 1:
         data = tables[0]
     else:
         data = pa.concat_tables(tables)
     FileStore.write_parquet_atomic(data, file_path)
     return [int(item.num_rows) for item in tables]
+
+
+def execute_partitioned_insert_payload(
+    payload: dict,
+    *,
+    memory_limit_mb: int = 0,
+    threads: int = 0,
+) -> dict:
+    """Execute INSERT jobs and stage per-partition parquet files."""
+    database = str(payload.get("database") or "")
+    schema = str(payload.get("schema") or "")
+    table_name = str(payload.get("table") or "")
+    staging_dir = payload.get("staging_dir")
+    operation_id = str(payload.get("operation_id") or "")
+    if not staging_dir or not operation_id:
+        raise ValueError(
+            "partitioned insert requires staging_dir and operation_id"
+        )
+    metadata, tables = _build_insert_tables(
+        payload,
+        memory_limit_mb=memory_limit_mb,
+        threads=threads,
+    )
+    state = begin_partitioned_staging(
+        metadata,
+        database=database,
+        schema=schema,
+        table=table_name,
+        staging_dir=staging_dir,
+        operation_id=operation_id,
+    )
+    try:
+        for data in tables:
+            for batch in data.to_batches():
+                write_partitioned_batch(state, batch)
+        result = finish_partitioned_staging(state)
+    except Exception:
+        close_partitioned_staging(state)
+        raise
+    result["rows"] = [int(item.num_rows) for item in tables]
+    return result
 
 
 def execute_dml_rewrite_payload(
@@ -334,6 +394,12 @@ def _worker_main(
                                 threads=threads,
                             )
                             result = {"rows": rows}
+                        elif envelope.op == "partitioned_insert":
+                            result = execute_partitioned_insert_payload(
+                                envelope.payload,
+                                memory_limit_mb=memory_limit_mb,
+                                threads=threads,
+                            )
                         elif envelope.op == "dml_rewrite":
                             result = execute_dml_rewrite_payload(
                                 envelope.payload,
@@ -457,6 +523,47 @@ class InsertWorkerProcess:
             if not isinstance(rows, list):
                 raise InsertWorkerError("insert worker returned invalid rows")
             return [int(item) for item in rows]
+
+    def execute_partitioned_insert(
+        self,
+        *,
+        metadata: dict,
+        database: str,
+        schema: str,
+        table: str,
+        staging_dir: str,
+        operation_id: str,
+        jobs: list[dict],
+    ) -> dict:
+        request = encode_request(
+            "partitioned_insert",
+            {
+                "metadata": metadata,
+                "database": database,
+                "schema": schema,
+                "table": table,
+                "staging_dir": staging_dir,
+                "operation_id": operation_id,
+                "jobs": jobs,
+            },
+        )
+        with self._lock:
+            try:
+                self._socket.send(json.dumps(request).encode("utf-8"))
+                payload = json.loads(self._socket.recv().decode("utf-8"))
+            except zmq.Again as exc:
+                self.close()
+                raise InsertWorkerError("DML worker timeout") from exc
+            except Exception as exc:
+                self.close()
+                raise InsertWorkerError(
+                    f"DML worker request failed: {exc}"
+                ) from exc
+            if not payload.get("ok"):
+                raise InsertWorkerError(
+                    str(payload.get("error") or "DML worker error")
+                )
+            return payload
 
     def execute_dml_rewrite(
         self,
