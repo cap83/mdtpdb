@@ -126,9 +126,6 @@ def initialize_server(server, config: ServerConfig) -> None:
         raise StartupError(
             f"Cannot start metadata service: {exc}"
         ) from exc
-    server.bootstrap_from_env()
-    server.refresh_metadata()
-
     server.catalog = CatalogClient(
         CatalogService(
             server.repository,
@@ -137,6 +134,9 @@ def initialize_server(server, config: ServerConfig) -> None:
             default_schema=DEFAULT_SCHEMA,
         )
     )
+    server.bootstrap_from_env()
+    server.refresh_metadata()
+
     server.dml_executor = DmlExecutor(lambda: server.metadata, server.catalog)
 
     server.compaction = CompactionWorker(

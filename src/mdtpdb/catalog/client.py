@@ -61,6 +61,9 @@ class CatalogClient:
     def authenticate(self, user: str, password: str) -> bool:
         return self._service.authenticate(user, password)
 
+    def bootstrap(self, *args, **kwargs) -> dict:
+        return self._service.bootstrap(*args, **kwargs)
+
     def execute(
         self,
         command,

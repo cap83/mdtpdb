@@ -12,6 +12,7 @@ import functools
 import duckdb
 import pyarrow as pa
 
+from mdtpdb.catalog.bootstrap import CatalogBootstrapService
 from mdtpdb.catalog.ddl import CatalogDDLService
 from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.catalog.identity import CatalogIdentityService
@@ -113,6 +114,7 @@ class CatalogService:
         self._lock = CatalogLock()
         self._duck = duckdb.connect(":memory:")
         self.transfer = CatalogTransferService(self)
+        self.bootstrap_service = CatalogBootstrapService(self)
         self.identity = CatalogIdentityService(self)
         self.permissions = CatalogPermissionsService(self)
         self.partitions = CatalogPartitionService(self)
@@ -152,6 +154,9 @@ class CatalogService:
 
     def authenticate(self, user: str, password: str) -> bool:
         return self.identity.authenticate(user, password)
+
+    def bootstrap(self, *args, **kwargs) -> dict:
+        return self.bootstrap_service.bootstrap(*args, **kwargs)
 
     # --- backup -----------------------------------------------------------
 
