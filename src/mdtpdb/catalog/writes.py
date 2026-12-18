@@ -196,6 +196,219 @@ class CatalogWriteService:
                 "mode": "overwrite" if state["replace"] else "create",
             }
 
+    def prepare_ingest(
+        self,
+        parts: list[str],
+        *,
+        column_count: int,
+        database_hint: str | None = None,
+        user: str | None = None,
+        mode: str = "append",
+        operation_id: str | None = None,
+    ) -> dict:
+        """Validate an ingest and return the unique parquet destination.
+
+        The caller writes the parquet file; no manifest change is made here.
+        ``commit_ingest`` revalidates the catalog and commits the prepared file.
+        Partitioned tables are deliberately reported as ``partitioned: True``
+        so callers can use the legacy partitioned path until that path has its
+        own prepared/partitioned worker protocol.
+        """
+        if mode not in ("append", "overwrite"):
+            raise CatalogError("mode must be 'append' or 'overwrite'")
+        if column_count <= 0:
+            raise CatalogError("cannot load a table without columns")
+
+        with self.catalog._lock:
+            database, schema, table_name = self.catalog._table_scope(
+                parts,
+                database_hint,
+            )
+            existing = lookup_name(schema.tables, table_name)
+            if existing is None:
+                self.catalog._authorize(user, ("CREATE",), database, schema)
+            else:
+                self.catalog._authorize(
+                    user,
+                    ("INSERT",),
+                    database,
+                    schema,
+                    existing,
+                )
+            if existing is not None and existing.location:
+                if is_s3_uri(existing.location):
+                    raise CatalogError(
+                        "external S3 tables are read-only; ingest into a local table"
+                    )
+                folder = Path(existing.location)
+            else:
+                folder = (
+                    Path(database.location)
+                    / schema.name
+                    / table_name
+                )
+
+            if existing is not None and existing.partition_strategy:
+                try:
+                    folder.mkdir(parents=True, exist_ok=True)
+                except OSError as exc:
+                    raise CatalogError(
+                        f"cannot create table folder '{folder}': {exc}"
+                    ) from exc
+                return {
+                    "partitioned": True,
+                    "parts": list(parts),
+                    "database": database.name,
+                    "schema": schema.name,
+                    "table": table_name,
+                    "location": str(folder),
+                    "mode": mode,
+                }
+
+            try:
+                folder.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                raise CatalogError(
+                    f"cannot create table folder '{folder}': {exc}"
+                ) from exc
+
+            token = operation_id or uuid4().hex[:12]
+            file_name = (
+                f"dml-{token}.parquet"
+                if operation_id
+                else f"part-{token}.parquet"
+            )
+            return {
+                "partitioned": False,
+                "parts": list(parts),
+                "database": database.name,
+                "schema": schema.name,
+                "table": table_name,
+                "location": str(folder),
+                "file": file_name,
+                "file_path": str(folder / file_name),
+                "mode": mode,
+                "operation_id": operation_id,
+                "registered": existing is None,
+            }
+
+    def commit_ingest(
+        self,
+        prepared: dict,
+        *,
+        rows: int,
+        column_count: int,
+        user: str | None = None,
+        mode: str | None = None,
+        operation_id: str | None = None,
+    ) -> dict:
+        """Commit a parquet file prepared by a caller into the table manifest."""
+        if prepared.get("partitioned"):
+            raise CatalogError(
+                "prepared ingest does not support partitioned tables"
+            )
+        if rows < 0 or column_count < 0:
+            raise CatalogError("ingest counts must be non-negative")
+        mode = mode or str(prepared.get("mode") or "append")
+        operation_id = operation_id or prepared.get("operation_id")
+        if mode not in ("append", "overwrite"):
+            raise CatalogError("mode must be 'append' or 'overwrite'")
+
+        parts = list(prepared["parts"])
+        database_hint = prepared.get("database")
+        folder = str(prepared["location"])
+        file_name = str(prepared["file"])
+        file_path = Path(prepared["file_path"])
+        if file_path.parent.resolve() != Path(folder).resolve():
+            raise CatalogError("prepared file is outside the target folder")
+
+        with self.catalog._lock:
+            if not file_path.is_file():
+                raise CatalogError(
+                    f"prepared parquet file does not exist: {file_path}"
+                )
+            database, schema, table_name = self.catalog._table_scope(
+                parts,
+                database_hint,
+            )
+            existing = lookup_name(schema.tables, table_name)
+            if existing is None:
+                self.catalog._authorize(user, ("CREATE",), database, schema)
+            else:
+                self.catalog._authorize(
+                    user,
+                    ("INSERT",),
+                    database,
+                    schema,
+                    existing,
+                )
+            if existing is not None and existing.partition_strategy:
+                raise CatalogError(
+                    "table became partitioned while preparing ingest; retry"
+                )
+
+            registered_now = existing is None
+            if registered_now:
+                self.catalog._register_table(
+                    RegisterTable(parts=parts, location=folder),
+                    database_hint,
+                    files=[file_name],
+                    user=user,
+                )
+            elif mode == "overwrite":
+                if operation_id and list(existing.files) == [file_name]:
+                    return {
+                        "database": database.name,
+                        "schema": schema.name,
+                        "table": table_name,
+                        "location": folder,
+                        "file": file_name,
+                        "rows": rows,
+                        "columns": column_count,
+                        "registered": False,
+                        "mode": mode,
+                        "already_applied": True,
+                    }
+                existing.files = [file_name]
+                self.catalog._persist()
+            else:
+                if operation_id and file_name in existing.files:
+                    return {
+                        "database": database.name,
+                        "schema": schema.name,
+                        "table": table_name,
+                        "location": folder,
+                        "file": file_name,
+                        "rows": rows,
+                        "columns": column_count,
+                        "registered": False,
+                        "mode": mode,
+                        "already_applied": True,
+                    }
+                if existing.files:
+                    if file_name not in existing.files:
+                        existing.files.append(file_name)
+                        self.catalog._touch(existing)
+                else:
+                    # External table (a ready dataset folder): the first
+                    # ingest switches it to managed mode with a manifest.
+                    existing.files = sorted(
+                        path.name for path in Path(folder).glob("*.parquet")
+                    )
+                self.catalog._persist()
+
+            return {
+                "database": database.name,
+                "schema": schema.name,
+                "table": table_name,
+                "location": folder,
+                "file": file_name,
+                "rows": rows,
+                "columns": column_count,
+                "registered": registered_now,
+                "mode": mode,
+            }
+
     def ingest(
         self,
         parts: list[str],

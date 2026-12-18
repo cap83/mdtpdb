@@ -210,6 +210,44 @@ class CatalogClient:
             operation_id=operation_id,
         )
 
+    def prepare_ingest(
+        self,
+        parts: list[str],
+        *,
+        column_count: int,
+        database_hint: str | None = None,
+        user: str | None = None,
+        mode: str = "append",
+        operation_id: str | None = None,
+    ) -> dict:
+        return self._service.prepare_ingest(
+            parts,
+            column_count=column_count,
+            database_hint=database_hint,
+            user=user,
+            mode=mode,
+            operation_id=operation_id,
+        )
+
+    def commit_ingest(
+        self,
+        prepared: dict,
+        *,
+        rows: int,
+        column_count: int,
+        user: str | None = None,
+        mode: str | None = None,
+        operation_id: str | None = None,
+    ) -> dict:
+        return self._service.commit_ingest(
+            prepared,
+            rows=rows,
+            column_count=column_count,
+            user=user,
+            mode=mode,
+            operation_id=operation_id,
+        )
+
     def replace_table_files(
         self,
         parts: list[str],

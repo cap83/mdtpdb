@@ -106,6 +106,52 @@ class DmlExecutor:
             "SELECT * FROM __dmp_insert"
         ).fetch_arrow_table()
 
+    def _commit_insert_data(
+        self,
+        spec,
+        data,
+        *,
+        user: str | None,
+        operation_id: str,
+    ) -> None:
+        prepared = self.catalog.prepare_ingest(
+            spec.parts,
+            column_count=int(data.num_columns),
+            database_hint=spec.database,
+            user=user,
+            mode="append",
+            operation_id=operation_id,
+        )
+        if prepared.get("partitioned"):
+            # Partition routing remains a legacy catalog call until the
+            # partitioned ingestion job is moved to a data worker.
+            self.catalog.ingest(
+                spec.parts,
+                data,
+                database_hint=spec.database,
+                user=user,
+                mode="append",
+                operation_id=operation_id,
+            )
+            return
+        try:
+            FileStore.write_parquet_atomic(
+                data,
+                prepared["file_path"],
+            )
+        except Exception as exc:
+            raise CatalogError(
+                f"cannot write parquet '{prepared['file_path']}': {exc}"
+            ) from exc
+        self.catalog.commit_ingest(
+            prepared,
+            rows=int(data.num_rows),
+            column_count=int(data.num_columns),
+            user=user,
+            mode="append",
+            operation_id=operation_id,
+        )
+
     def execute_insert_batch(self, jobs: list[DmlJob]) -> list[int]:
         """Write consecutive INSERT jobs into one parquet file."""
         if not jobs:
@@ -132,12 +178,10 @@ class DmlExecutor:
                 data = tables[0]
             else:
                 data = pa.concat_tables(tables)
-            self.catalog.ingest(
-                spec.parts,
+            self._commit_insert_data(
+                spec,
                 data,
-                database_hint=spec.database,
                 user=jobs[0].user,
-                mode="append",
                 operation_id=batch_id,
             )
             return [int(item.num_rows) for item in tables]
@@ -372,12 +416,10 @@ class DmlExecutor:
 
             if spec.kind == "insert":
                 rows = self._insert_rows(connection, job, table)
-                self.catalog.ingest(
-                    spec.parts,
+                self._commit_insert_data(
+                    spec,
                     rows,
-                    database_hint=spec.database,
                     user=job.user,
-                    mode="append",
                     operation_id=job.operation_id,
                 )
                 return int(rows.num_rows)

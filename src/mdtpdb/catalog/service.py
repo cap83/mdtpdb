@@ -549,6 +549,14 @@ class CatalogService:
         return self.writes.ingest(*args, **kwargs)
 
     @_synchronized
+    def prepare_ingest(self, *args, **kwargs):
+        return self.writes.prepare_ingest(*args, **kwargs)
+
+    @_synchronized
+    def commit_ingest(self, *args, **kwargs):
+        return self.writes.commit_ingest(*args, **kwargs)
+
+    @_synchronized
     def replace_table_data(self, *args, **kwargs):
         return self.writes.replace_table_data(*args, **kwargs)
 

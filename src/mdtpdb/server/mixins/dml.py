@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.core.dml.queue import DmlJob, parse_dml
 from mdtpdb.sql.rewrite import RewriteError
+from mdtpdb.storage.files import FileStore
 
 
 class ServerDmlMixin:
@@ -86,10 +88,34 @@ class ServerDmlMixin:
         else:
             parts = [name]
 
-        return self.catalog.ingest(
+        prepared = self.catalog.prepare_ingest(
             parts,
-            data,
+            column_count=int(data.num_columns),
             database_hint=database,
+            user=user,
+            mode=mode,
+        )
+        if prepared.get("partitioned"):
+            # Partition routing still needs a data-plane worker; keep the
+            # legacy single-call path until the partitioned job protocol is
+            # implemented.
+            return self.catalog.ingest(
+                parts,
+                data,
+                database_hint=database,
+                user=user,
+                mode=mode,
+            )
+        try:
+            FileStore.write_parquet_atomic(data, prepared["file_path"])
+        except Exception as exc:
+            raise CatalogError(
+                f"cannot write parquet '{prepared['file_path']}': {exc}"
+            ) from exc
+        return self.catalog.commit_ingest(
+            prepared,
+            rows=int(data.num_rows),
+            column_count=int(data.num_columns),
             user=user,
             mode=mode,
         )
