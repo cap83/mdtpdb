@@ -24,6 +24,7 @@ from mdtpdb.core.logger import log
 from mdtpdb.core.metrics import Metrics, MetricsServer
 from mdtpdb.core.paths import ensure_writable_dir
 from mdtpdb.core.resources import ResourceManager
+from mdtpdb.core.session.manager import SessionManager
 from mdtpdb.core.session.reaper import cleanup_session_storage
 from mdtpdb.metadata_service import MetadataServiceProcess
 from mdtpdb.protocols.flight_server import MdtpFlightServer
@@ -130,8 +131,13 @@ def initialize_server(server, config: ServerConfig) -> None:
     if removed:
         log.info("sessions: removed %d stale session dir(s)", removed)
 
+    server.session_manager = SessionManager()
     try:
-        server.flight_server = MdtpFlightServer(server, config.flight_location)
+        server.flight_server = MdtpFlightServer(
+            server,
+            config.flight_location,
+            manager=server.session_manager,
+        )
     except (OSError, RuntimeError) as e:
         raise StartupError(
             f"Cannot start flight server on {config.flight_location}: {e}"

@@ -1,4 +1,3 @@
-import hmac
 import json
 import secrets
 import time
@@ -9,11 +8,15 @@ from pyarrow import flight
 
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
 from mdtpdb.core.password_policy import before_password_change_allowed
+from mdtpdb.core.session.manager import (
+    SessionManager,
+    SessionNotFound,
+    SessionTokenError,
+)
 from mdtpdb.core.session.sql_session_worker import SQLSessionWorker
 from mdtpdb.core.logger import log
 
 import uuid
-import threading
 
 
 class SessionMiddleware(flight.ServerMiddleware):
@@ -35,8 +38,12 @@ class SessionMiddlewareFactory(flight.ServerMiddlewareFactory):
 
 class MdtpFlightServer(flight.FlightServerBase):
 
-    def __init__(self, server, location):
+    def __init__(self, server, location, manager=None):
         self.server = server
+        self.manager = manager or getattr(server, "session_manager", None)
+        if self.manager is None:
+            self.manager = SessionManager()
+            server.session_manager = self.manager
         kwargs = {
             "middleware": {
                 "session": SessionMiddlewareFactory()
@@ -48,25 +55,29 @@ class MdtpFlightServer(flight.FlightServerBase):
             kwargs["tls_certificates"] = [(cert, key)]
         super().__init__(location, **kwargs)
 
-        self.workers = {}
-        self.session_tokens = {}
-        self.lock = threading.Lock()
+    @property
+    def workers(self):
+        return self.manager.workers
+
+    @property
+    def session_tokens(self):
+        return self.manager.session_tokens
+
+    @property
+    def lock(self):
+        return self.manager.lock
 
     def _session_worker(self, context, session_id=None):
         """Resolve a session and verify its per-session secret."""
         mw = context.get_middleware("session")
         sid = session_id or (mw.session_id if mw is not None else None)
         token = mw.session_token if mw is not None else None
-
-        with self.lock:
-            worker = self.workers.get(sid) if sid else None
-            expected = self.session_tokens.get(sid) if sid else None
-
-        if worker is None:
-            raise flight.FlightServerError("session not found")
-        if not expected or not token or not hmac.compare_digest(str(token), expected):
-            raise flight.FlightServerError("invalid session token")
-        return worker
+        try:
+            return self.manager.validate(sid, token)
+        except SessionNotFound as exc:
+            raise flight.FlightServerError("session not found") from exc
+        except SessionTokenError as exc:
+            raise flight.FlightServerError("invalid session token") from exc
 
     def do_action(self, context, action):
 
@@ -94,11 +105,10 @@ class MdtpFlightServer(flight.FlightServerBase):
 
             plan = self.server.resource_manager.plan
 
-            with self.lock:
-                if len(self.workers) >= plan.max_sessions:
-                    raise flight.FlightServerError(
-                        f"too many sessions (max {plan.max_sessions})"
-                    )
+            if self.manager.count() >= plan.max_sessions:
+                raise flight.FlightServerError(
+                    f"too many sessions (max {plan.max_sessions})"
+                )
 
             worker = SQLSessionWorker(
                 self.server.metadata_service.endpoint,
@@ -115,9 +125,7 @@ class MdtpFlightServer(flight.FlightServerBase):
 
             session_id = worker.session.session_id
             session_token = secrets.token_urlsafe(32)
-            with self.lock:
-                self.workers[session_id] = worker
-                self.session_tokens[session_id] = session_token
+            self.manager.register(worker, session_token)
 
             yield flight.Result(
                 json.dumps(
@@ -250,10 +258,7 @@ class MdtpFlightServer(flight.FlightServerBase):
             session_id = action.body.to_pybytes().decode()
             worker = self._session_worker(context, session_id)
 
-            with self.lock:
-                self.workers.pop(session_id, None)
-                self.session_tokens.pop(session_id, None)
-
+            self.manager.remove(session_id)
             worker.close()
             log.info("flight: closed session %s", session_id)
 

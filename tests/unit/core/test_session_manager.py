@@ -1,0 +1,28 @@
+from types import SimpleNamespace
+
+import pytest
+
+from mdtpdb.core.session.manager import (
+    SessionManager,
+    SessionNotFound,
+    SessionTokenError,
+)
+
+
+def test_session_manager_registers_validates_and_removes_sessions():
+    manager = SessionManager()
+    worker = SimpleNamespace(session=SimpleNamespace(session_id="session-1"))
+    manager.register(worker, "token-1")
+
+    assert manager.count() == 1
+    assert manager.validate("session-1", "token-1") is worker
+    assert manager.snapshot() == [worker]
+
+    with pytest.raises(SessionTokenError):
+        manager.validate("session-1", "wrong")
+    with pytest.raises(SessionNotFound):
+        manager.validate("missing", "token-1")
+
+    assert manager.remove("session-1") is worker
+    assert manager.count() == 0
+    assert manager.get("session-1") is None

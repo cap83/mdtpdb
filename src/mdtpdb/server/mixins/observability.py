@@ -37,11 +37,12 @@ class ServerObservabilityMixin:
             queries = self.stats["queries"]
             errors = self.stats["errors"]
 
-        sessions = (
-            len(self.flight_server.workers)
-            if getattr(self, "flight_server", None) is not None
-            else 0
+        manager = getattr(self, "session_manager", None) or getattr(
+            self,
+            "flight_server",
+            None,
         )
+        sessions = len(manager.workers) if manager is not None else 0
 
         compaction = (
             self.compaction.stats_snapshot()

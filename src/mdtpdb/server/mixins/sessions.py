@@ -25,12 +25,12 @@ class ServerSessionMixin:
 
         A regular user sees only their own sessions, a superuser sees all.
         """
-        flight_server = getattr(self, "flight_server", None)
-        if flight_server is None:
+        manager = getattr(self, "session_manager", None) or getattr(self, "flight_server", None)
+        if manager is None:
             return [], []
 
-        with flight_server.lock:
-            workers = list(flight_server.workers.values())
+        with manager.lock:
+            workers = list(manager.workers.values())
 
         sessions = []
         metrics = []
@@ -167,13 +167,13 @@ class ServerSessionMixin:
         """Resource plan plus current load (for mdp.resources and health)."""
         snapshot = dict(self.resource_manager.snapshot())
 
-        flight_server = getattr(self, "flight_server", None)
+        manager = getattr(self, "session_manager", None) or getattr(self, "flight_server", None)
         active_sessions = 0
         active_queries = 0
 
-        if flight_server is not None:
-            with flight_server.lock:
-                workers = list(flight_server.workers.values())
+        if manager is not None:
+            with manager.lock:
+                workers = list(manager.workers.values())
 
             active_sessions = len(workers)
             active_queries = sum(
@@ -186,12 +186,12 @@ class ServerSessionMixin:
 
     def assign_session_resources(self, worker) -> dict:
         """Assign limits before a query (share / OS / user request)."""
-        flight_server = getattr(self, "flight_server", None)
-        if flight_server is None:
+        manager = getattr(self, "session_manager", None) or getattr(self, "flight_server", None)
+        if manager is None:
             return {}
 
-        with flight_server.lock:
-            workers = list(flight_server.workers.values())
+        with manager.lock:
+            workers = list(manager.workers.values())
 
         active = 1
         for other in workers:
@@ -226,12 +226,12 @@ class ServerSessionMixin:
         request: ResourceRequest,
     ) -> dict:
         """Give a session more resources (RESOURCE privilege or superuser)."""
-        flight_server = getattr(self, "flight_server", None)
+        manager = getattr(self, "session_manager", None) or getattr(self, "flight_server", None)
         worker = None
 
-        if flight_server is not None:
-            with flight_server.lock:
-                worker = flight_server.workers.get(session_id)
+        if manager is not None:
+            with manager.lock:
+                worker = manager.workers.get(session_id)
 
         if worker is None:
             raise RuntimeError("session not found")
@@ -295,12 +295,12 @@ class ServerSessionMixin:
         final_path: str,
     ) -> tuple[int, list[dict]]:
         """Run COPY ... TO parquet inside a session process."""
-        flight_server = getattr(self, "flight_server", None)
+        manager = getattr(self, "session_manager", None) or getattr(self, "flight_server", None)
         worker = None
 
-        if flight_server is not None:
-            with flight_server.lock:
-                worker = flight_server.workers.get(session_id)
+        if manager is not None:
+            with manager.lock:
+                worker = manager.workers.get(session_id)
 
         if worker is None:
             raise RuntimeError("session not found")
@@ -314,12 +314,12 @@ class ServerSessionMixin:
         notify: bool = True,
     ) -> dict:
         """Cancel the query running in a session (own query or superuser)."""
-        flight_server = getattr(self, "flight_server", None)
+        manager = getattr(self, "session_manager", None) or getattr(self, "flight_server", None)
         worker = None
 
-        if flight_server is not None:
-            with flight_server.lock:
-                worker = flight_server.workers.get(session_id)
+        if manager is not None:
+            with manager.lock:
+                worker = manager.workers.get(session_id)
 
         if worker is None:
             raise LookupError(f"session '{session_id}' not found")
@@ -367,11 +367,11 @@ class ServerSessionMixin:
         if caller_session_id and caller_session_id == session_id:
             raise RewriteError("cannot kill the current session", "55000")
 
-        flight_server = getattr(self, "flight_server", None)
+        manager = getattr(self, "session_manager", None) or getattr(self, "flight_server", None)
         worker = None
-        if flight_server is not None:
-            with flight_server.lock:
-                worker = flight_server.workers.get(session_id)
+        if manager is not None:
+            with manager.lock:
+                worker = manager.workers.get(session_id)
 
         if worker is None:
             raise LookupError(f"session '{session_id}' not found")
@@ -387,10 +387,10 @@ class ServerSessionMixin:
                         "permission denied to kill this session", "42501"
                     )
 
-        if flight_server is not None:
-            with flight_server.lock:
-                flight_server.workers.pop(session_id, None)
-                flight_server.session_tokens.pop(session_id, None)
+        if manager is not None:
+            with manager.lock:
+                manager.workers.pop(session_id, None)
+                manager.session_tokens.pop(session_id, None)
 
         worker.close()
         return {

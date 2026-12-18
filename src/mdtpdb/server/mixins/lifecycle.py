@@ -88,7 +88,7 @@ class ServerLifecycleMixin:
         idle_timeout = self.config.sessions.idle_timeout_seconds
         interval = max(1, min(30, idle_timeout // 4)) if idle_timeout else 30
         self.reaper = SessionReaper(
-            self.flight_server,
+            self.session_manager,
             self.sessions_dir,
             idle_timeout,
             interval_seconds=interval,
