@@ -61,6 +61,7 @@ Arrow Flight clients ───►│ Flight server ──► session manager ─
 | PostgreSQL frontend | parent | PostgreSQL wire protocol, authentication, catalog and system-query dispatch, transaction/DML compatibility, and streaming results. |
 | Flight server | parent | Arrow Flight API: sessions, queries, ingestion, health, compaction, backup and administrative actions. |
 | Session manager | parent | Creates and tracks session workers, enforces the session limit and assigns per-query resources. |
+| Session reaper | parent thread | Suspends idle session workers after the configured timeout and removes stale session directories. |
 | Session worker | child process | Owns a session-local DuckDB engine, resolves catalog metadata, rewrites SQL, executes queries and streams Arrow batches. |
 | Catalog service | parent | Owns the authoritative metadata graph and catalog database; performs DDL, manifest changes, partitions and move recovery. |
 | Metadata service | separate process | Holds the latest published catalog snapshot and answers per-query metadata subset requests. |
@@ -357,24 +358,43 @@ The parent keeps a session registry and a worker handle. A new session
 allocates its own DuckDB file. When an idle session reaches its timeout, the
 parent can stop the child process while preserving the file; the next query
 reopens it. On disconnect or server shutdown, the session is closed and its
-temporary database is removed. Stale session directories are cleaned up by
-the parent's reaper and on server startup.
+temporary database is removed.
 
-### 7.2 Query progress
+### 7.2 Session reaper
+
+The session reaper is a background thread in the parent. It does not execute
+queries and does not hold a catalog write lock. Its job is to keep session
+resources bounded:
+
+- it periodically scans registered workers and stops a child process whose
+  session is idle longer than `sessions.idle_timeout_seconds`; the session
+  record and its DuckDB file remain, so the next query starts a new process;
+- it removes session directories that are no longer referenced by a live
+  session after a grace period;
+- on server startup, stale session storage is removed before workers are
+  created.
+
+Stopping an idle worker releases its process memory and shared-memory
+segment. It is not a query cancellation mechanism: an active query is not
+stopped by the reaper. A stuck or excessively long active session must be
+cancelled or terminated through the administrative cancel/kill path.
+
+### 7.3 Query progress
 
 DuckDB reports progress inside the session process. A session worker runs a
 watcher thread that polls `query_progress()` while a query is active and writes
 the value into shared memory. The parent's session registry reads that shared
 value without blocking the worker. `mdp.sessions` and `mdp.active_queries`
 expose the resulting percentage alongside query start time, state, CPU/I/O and
-memory data.
+memory data. If DuckDB has no progress estimate, the value is exposed as
+`NULL`.
 
 The PostgreSQL frontend intercepts `mdp.*` system queries and evaluates them
 in the parent against Arrow tables built from the current session snapshot.
 This is why progress and session monitoring remain available while a session
 is busy executing a query.
 
-### 7.3 Cancellation
+### 7.4 Cancellation
 
 Cancellation crosses the process boundary through shared state. The parent
 sets a cancellation event for the target session; a watcher thread in the
@@ -383,7 +403,7 @@ returns an interrupted-query error, the client receives SQLSTATE `57014`, and
 the session remains usable for the next query. The parent checks that the
 caller owns the session or is a superuser.
 
-### 7.4 Result transport and backpressure
+### 7.5 Result transport and backpressure
 
 Large results are never copied through Python objects one row at a time. The
 worker writes Arrow IPC batches into fixed slots of a shared-memory segment.
@@ -396,7 +416,7 @@ The parent passes the stream through the protocol layer as Arrow batches. The
 PostgreSQL path normalizes types and aligns buffers for the PostgreSQL/Arrow
 transport; the Flight path keeps the Arrow representation.
 
-### 7.5 Resource model
+### 7.6 Resource model
 
 The parent's resource manager assigns per-query memory and thread limits based
 on the configured session shares and the number of running queries. When the
