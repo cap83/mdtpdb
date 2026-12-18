@@ -8,7 +8,6 @@ which records completion and exposes queue state to the coordinator.
 
 from __future__ import annotations
 
-import multiprocessing as mp
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -16,10 +15,9 @@ from types import SimpleNamespace
 from mdtpdb.catalog.mirror import CatalogMirror
 from mdtpdb.catalog.rpc import CatalogRpcServiceProxy
 from mdtpdb.core.dml.queue import DmlQueue, DmlWal, parse_dml
-from mdtpdb.core.errors import StartupError
 from mdtpdb.core.logger import log
-from mdtpdb.core.process_job import ProcessJob
 from mdtpdb.core.process_watchdog import start_parent_watchdog
+from mdtpdb.core.rpc_service_process import RpcServiceProcess
 from mdtpdb.protocols.gateway_rpc import (
     GatewayRpcServer,
     RpcClientPool,
@@ -227,8 +225,8 @@ class RemoteDmlJob:
         return self.status not in ("queued", "running")
 
 
-class WriteSchedulerProcess:
-    """Coordinator-side facade and child-process handle for DML scheduling."""
+class WriteSchedulerProcess(RpcServiceProcess):
+    """Coordinator-side facade and supervised handle for DML scheduling."""
 
     def __init__(
         self,
@@ -238,52 +236,20 @@ class WriteSchedulerProcess:
         coordinator_endpoints: list[str],
         startup_timeout: float = 30.0,
     ) -> None:
-        self._context = mp.get_context("spawn")
-        self._ready = self._context.Queue()
-        self._stop_event = self._context.Event()
-        self._process = self._context.Process(
+        super().__init__(
             target=_service_main,
             args=(
-                self._ready,
-                self._stop_event,
                 str(wal_path),
                 dml_settings,
                 str(catalog_endpoint),
                 list(coordinator_endpoints),
             ),
             name="mdtpdb-dml-write",
-            daemon=True,
+            startup_timeout=startup_timeout,
         )
-        self._process.start()
-        self._job = ProcessJob.attach(self._process)
-        self._clients = None
-        self._closed = False
-        try:
-            status, value = self._ready.get(timeout=startup_timeout)
-        except Exception as exc:
-            self._shutdown_process()
-            raise StartupError("DML write scheduler did not start") from exc
-        if status != "ok":
-            self._shutdown_process()
-            raise StartupError(
-                f"Cannot start DML write scheduler: {value}"
-            )
-        self._clients = RpcClientPool(list(value))
-
-    def _shutdown_process(self) -> None:
-        self._stop_event.set()
-        self._process.join(timeout=15)
-        if self._process.is_alive():
-            self._process.terminate()
-            self._process.join(timeout=5)
-        if getattr(self, "_job", None) is not None:
-            self._job.close()
-            self._job = None
 
     def submit(self, spec, user: str | None):
-        if self._clients is None:
-            raise StartupError("DML write scheduler is not running")
-        row = self._clients.call(
+        row = self.call(
             "submit",
             sql=spec.sql,
             user=user,
@@ -294,30 +260,13 @@ class WriteSchedulerProcess:
         return RemoteDmlJob(row)
 
     def snapshot(self) -> list[dict]:
-        return self._clients.call("snapshot")
+        return self.call("snapshot")
 
     def has_pending(self) -> bool:
-        return bool(self._clients.call("has_pending"))
+        return bool(self.call("has_pending"))
 
     def reset_wal(self) -> dict:
-        return self._clients.call("reset_wal")
+        return self.call("reset_wal")
 
     def stop(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        if self._clients is not None:
-            try:
-                self._clients.close()
-            except Exception:
-                pass
-            self._clients = None
-        self._shutdown_process()
-
-    close = stop
-
-    def __del__(self):
-        try:
-            self.stop()
-        except Exception:
-            pass
+        self.close()

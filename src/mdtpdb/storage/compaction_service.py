@@ -8,14 +8,11 @@ asks the coordinator to run each merge batch on its supervised merge worker.
 
 from __future__ import annotations
 
-import multiprocessing as mp
-
 from mdtpdb.catalog.mirror import CatalogMirror
 from mdtpdb.catalog.rpc import CatalogRpcServiceProxy
-from mdtpdb.core.errors import StartupError
 from mdtpdb.core.logger import log
-from mdtpdb.core.process_job import ProcessJob
 from mdtpdb.core.process_watchdog import start_parent_watchdog
+from mdtpdb.core.rpc_service_process import RpcServiceProcess
 from mdtpdb.protocols.gateway_rpc import (
     GatewayRpcServer,
     RpcClientPool,
@@ -131,8 +128,8 @@ def _service_main(
                 pass
 
 
-class CompactionServiceProcess:
-    """Coordinator-side facade and child-process handle for compaction."""
+class CompactionServiceProcess(RpcServiceProcess):
+    """Coordinator-side facade and supervised handle for compaction."""
 
     def __init__(
         self,
@@ -141,50 +138,17 @@ class CompactionServiceProcess:
         coordinator_endpoints: list[str],
         startup_timeout: float = 30.0,
     ) -> None:
-        self._context = mp.get_context("spawn")
-        self._ready = self._context.Queue()
-        self._stop_event = self._context.Event()
-        self._process = self._context.Process(
+        self.config = config.compaction
+        super().__init__(
             target=_service_main,
             args=(
-                self._ready,
-                self._stop_event,
                 str(catalog_endpoint),
                 list(coordinator_endpoints),
                 config,
             ),
             name="mdtpdb-compaction",
-            daemon=True,
+            startup_timeout=startup_timeout,
         )
-        self.config = config.compaction
-        self._process.start()
-        self._job = ProcessJob.attach(self._process)
-        self._clients = None
-        self._closed = False
-        try:
-            status, value = self._ready.get(timeout=startup_timeout)
-        except Exception as exc:
-            self._shutdown_process()
-            raise StartupError("Compaction service did not start") from exc
-        if status != "ok":
-            self._shutdown_process()
-            raise StartupError(f"Cannot start compaction service: {value}")
-        self._clients = RpcClientPool(list(value))
-
-    def _shutdown_process(self) -> None:
-        self._stop_event.set()
-        self._process.join(timeout=10)
-        if self._process.is_alive():
-            self._process.terminate()
-            self._process.join(timeout=5)
-        if getattr(self, "_job", None) is not None:
-            self._job.close()
-            self._job = None
-
-    def _call(self, method: str, *args, **kwargs):
-        if self._clients is None:
-            raise StartupError("Compaction service is not running")
-        return self._clients.call(method, *args, **kwargs)
 
     def compact(
         self,
@@ -193,7 +157,7 @@ class CompactionServiceProcess:
         table: str | None = None,
         force: bool = True,
     ) -> dict:
-        return self._call(
+        return self.call(
             "compact",
             database=database,
             schema=schema,
@@ -202,34 +166,16 @@ class CompactionServiceProcess:
         )
 
     def stats_snapshot(self) -> dict:
-        return self._call("stats_snapshot")
+        return self.call("stats_snapshot")
 
     def status_snapshot(self) -> dict:
-        return self._call("status_snapshot")
+        return self.call("status_snapshot")
 
     def runs_snapshot(self) -> list[dict]:
-        return self._call("runs_snapshot")
+        return self.call("runs_snapshot")
 
     def errors_snapshot(self) -> list[dict]:
-        return self._call("errors_snapshot")
+        return self.call("errors_snapshot")
 
     def table_results_snapshot(self) -> dict:
-        return self._call("table_results_snapshot")
-
-    def close(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        if self._clients is not None:
-            try:
-                self._clients.close()
-            except Exception:
-                pass
-            self._clients = None
-        self._shutdown_process()
-
-    def __del__(self):
-        try:
-            self.close()
-        except Exception:
-            pass
+        return self.call("table_results_snapshot")
