@@ -7,8 +7,9 @@ a separate process without sharing Python objects or using pickle on the wire.
 
 from __future__ import annotations
 
-from dataclasses import fields
+from dataclasses import dataclass, fields
 from typing import Any
+from uuid import uuid4
 
 from .commands import (
     AlterDefaultPrivileges,
@@ -38,6 +39,63 @@ CATALOG_PROTOCOL_VERSION = 1
 
 class CatalogProtocolError(ValueError):
     """A catalog protocol payload is malformed or unsupported."""
+
+
+@dataclass(frozen=True)
+class RpcRequest:
+    """Common versioned request envelope for catalog and data-write messages."""
+
+    op: str
+    payload: dict[str, Any]
+    request_id: str
+    protocol: int = CATALOG_PROTOCOL_VERSION
+
+
+def encode_request(
+    op: str,
+    payload: dict[str, Any],
+    *,
+    request_id: str | None = None,
+) -> dict[str, Any]:
+    """Build the common request envelope."""
+    op = (op or "").strip()
+    if not op:
+        raise CatalogProtocolError("RPC operation name is required")
+    if not isinstance(payload, dict):
+        raise CatalogProtocolError("RPC payload must be an object")
+    request_id = request_id or uuid4().hex
+    if not isinstance(request_id, str) or not request_id:
+        raise CatalogProtocolError("RPC request id must be a non-empty string")
+    return {
+        "protocol": CATALOG_PROTOCOL_VERSION,
+        "request_id": request_id,
+        "op": op,
+        "payload": payload,
+    }
+
+
+def decode_request(message: dict[str, Any]) -> RpcRequest:
+    """Validate and decode the common request envelope."""
+    if not isinstance(message, dict):
+        raise CatalogProtocolError("RPC request must be an object")
+    if message.get("protocol") != CATALOG_PROTOCOL_VERSION:
+        raise CatalogProtocolError(
+            f"unsupported catalog protocol version: {message.get('protocol')!r}"
+        )
+    request_id = message.get("request_id")
+    if not isinstance(request_id, str) or not request_id:
+        raise CatalogProtocolError("RPC request id must be a non-empty string")
+    op = message.get("op")
+    if not isinstance(op, str) or not op.strip():
+        raise CatalogProtocolError("RPC operation name is required")
+    payload = message.get("payload")
+    if not isinstance(payload, dict):
+        raise CatalogProtocolError("RPC payload must be an object")
+    return RpcRequest(
+        op=op.strip(),
+        payload=payload,
+        request_id=request_id,
+    )
 
 
 _COMMAND_TYPES = {
@@ -133,6 +191,9 @@ def decode_command(payload: dict[str, Any]):
 __all__ = [
     "CATALOG_PROTOCOL_VERSION",
     "CatalogProtocolError",
+    "RpcRequest",
     "decode_command",
+    "decode_request",
     "encode_command",
+    "encode_request",
 ]

@@ -714,8 +714,10 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 Formal ADR files are maintained in [doc/adr](adr/README.md). This table is the
 compact decision log for the current architecture; proposed changes are recorded
 as ADRs. The target process architecture is described in
-[ADR-0001](adr/0001-target-process-architecture.md), and the catalog/transaction
-service contract in [ADR-0002](adr/0002-catalog-transaction-service.md)
+[ADR-0001](adr/0001-target-process-architecture.md), the catalog/transaction
+service contract in [ADR-0002](adr/0002-catalog-transaction-service.md), and the
+data-write transaction protocol in
+[ADR-0003](adr/0003-data-write-transaction-protocol.md)
 (Proposed, not implemented). Related design records and contracts are linked
 below.
 

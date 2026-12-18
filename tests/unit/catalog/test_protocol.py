@@ -23,9 +23,12 @@ from mdtpdb.catalog.commands import (
     TruncateTable,
 )
 from mdtpdb.catalog.protocol import (
+    RpcRequest,
     CatalogProtocolError,
     decode_command,
+    decode_request,
     encode_command,
+    encode_request,
 )
 
 
@@ -118,6 +121,39 @@ def test_catalog_commands_roundtrip():
         payload = encode_command(command)
         assert payload["protocol"] == 1
         assert decode_command(payload) == command
+
+
+def test_rpc_request_envelope_roundtrip():
+    message = encode_request(
+        "execute",
+        {"command": encode_command(ShowTables())},
+        request_id="req-1",
+    )
+    assert message == {
+        "protocol": 1,
+        "request_id": "req-1",
+        "op": "execute",
+        "payload": {"command": {"protocol": 1, "kind": "ShowTables", "data": {}}},
+    }
+    request = decode_request(message)
+    assert request == RpcRequest(
+        op="execute",
+        payload={"command": {"protocol": 1, "kind": "ShowTables", "data": {}}},
+        request_id="req-1",
+    )
+    generated = encode_request("resolve", {})
+    assert generated["request_id"]
+
+
+def test_rpc_request_rejects_invalid_envelope():
+    with pytest.raises(CatalogProtocolError, match="payload must be an object"):
+        encode_request("execute", [])
+    with pytest.raises(CatalogProtocolError, match="operation name"):
+        encode_request("", {})
+    with pytest.raises(CatalogProtocolError, match="protocol version"):
+        decode_request({"protocol": 2, "request_id": "x", "op": "execute", "payload": {}})
+    with pytest.raises(CatalogProtocolError, match="request id"):
+        decode_request({"protocol": 1, "request_id": "", "op": "execute", "payload": {}})
 
 
 def test_catalog_command_rejects_unknown_kind_and_invalid_fields():

@@ -728,8 +728,10 @@ session-процесс. Права файловой системы развёр�
 процессная архитектура описана в
 [ADR-0001](adr/0001-target-process-architecture.md), а контракт
 catalog/transaction service — в
-[ADR-0002](adr/0002-catalog-transaction-service.md) (Proposed, не реализовано).
-Связанные проектные документы и контракты указаны ниже.
+[ADR-0002](adr/0002-catalog-transaction-service.md), а протокол data-write
+transactions — в
+[ADR-0003](adr/0003-data-write-transaction-protocol.md) (Proposed, не
+реализовано). Связанные проектные документы и контракты указаны ниже.
 
 | Решение | Обоснование | Ссылка |
 |---|---|---|
