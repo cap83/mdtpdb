@@ -107,9 +107,10 @@ This separation is deliberate:
 
 The global per-child-process memory cap is not implemented yet and is planned
 for an upcoming version. DML workers and the compaction merge worker already
-have per-worker DuckDB memory/thread limits and a parent-death watchdog. The
-session lifecycle and reaper are described in section 3; resource limits and
-observability are in section 8.
+have per-worker DuckDB memory/thread limits and a parent-death watchdog; on
+Windows every worker process is also attached to a Job Object with
+`KILL_ON_JOB_CLOSE`. The session lifecycle and reaper are described in section
+3; resource limits and observability are in section 8.
 
 ### 1.4 Non-goals before 1.0
 
@@ -462,11 +463,13 @@ manifest itself.
 - The compaction merge worker runs a single merge batch and is supervised the
   same way.
 - All worker processes start a parent-death watchdog and exit if the coordinator
-  disappears. This prevents abandoned processes from retaining memory, catalog
-  handles or temporary files.
+  disappears. On Windows they are additionally attached to Job Objects with
+  `KILL_ON_JOB_CLOSE`, so the operating system terminates the worker tree if the
+  coordinator process dies abruptly.
 - DML workers and the compaction merge worker receive per-worker DuckDB
   `memory_limit`/`threads` settings. These are portable engine-level limits;
-  OS-level cgroups/Job Objects and a global admission budget remain future work.
+  Linux cgroups, per-process OS memory caps and a global admission budget remain
+  future work.
 
 ## 6. Catalog and metadata
 
@@ -651,8 +654,9 @@ Background data workers have their own DuckDB limits: `dml.worker_memory_mb` /
 `dml.worker_threads` for each DML worker and `compaction.merge_memory_mb` /
 `compaction.merge_threads` for the merge worker. A global per-child-process
 memory cap and an admission budget shared by sessions and workers are not
-implemented yet; the process boundary is the planned basis for them (for
-example cgroups or Job Objects).
+implemented yet; the process boundary is the planned basis for them. On Windows
+worker Job Objects with `KILL_ON_JOB_CLOSE` already provide lifecycle
+containment; Linux cgroup enforcement remains future work.
 
 ### 8.2 Query progress
 
@@ -758,6 +762,8 @@ boundary, not a substitute for OS-level isolation of untrusted users.
   in the metadata rollback vision.
 - A global per-child-process memory cap and separate admission queue are not
   implemented yet; data-worker DuckDB limits are only engine-level limits.
+  Windows Job Objects provide worker lifecycle containment, not Linux cgroup
+  enforcement.
 - PostgreSQL/Flight frontends still run in the coordinator process; separating
   them from the control plane is target architecture work.
 - Partitioned Flight ingestion and partitioned INSERT still use

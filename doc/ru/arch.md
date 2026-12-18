@@ -109,8 +109,10 @@ DuckDB.
 
 Глобальный лимит памяти на дочерние процессы пока не реализован и
 предполагается в ближайших версиях. У DML workers и compaction merge worker уже
-есть per-worker лимиты памяти/потоков DuckDB и parent-death watchdog. Жизненный
-цикл сессий и reaper описаны в разделе 3; лимиты и наблюдаемость — в разделе 8.
+есть per-worker лимиты памяти/потоков DuckDB и parent-death watchdog; на Windows
+каждый worker-процесс дополнительно привязан к Job Object с
+`KILL_ON_JOB_CLOSE`. Жизненный цикл сессий и reaper описаны в разделе 3; лимиты
+и наблюдаемость — в разделе 8.
 
 ### 1.4 Non-goals до версии 1.0
 
@@ -467,11 +469,13 @@ snapshot, описание работы и целевые пути, а зате�
   ошибки потока.
 - Compaction merge worker выполняет один merge-батч и supervised аналогично.
 - Все worker-процессы запускают parent-death watchdog и завершаются, если
-  координатор исчез. Это не даёт брошенным процессам удерживать память,
-  каталоговые handles или временные файлы.
+  координатор исчез. На Windows они дополнительно привязаны к Job Objects с
+  `KILL_ON_JOB_CLOSE`, поэтому ОС завершает дерево worker'ов при аварийной
+  гибели координатора.
 - DML workers и compaction merge worker получают per-worker настройки DuckDB
-  `memory_limit`/`threads`. Это переносимые engine-level лимиты; OS-level
-  cgroups/Job Objects и глобальный admission budget остаются будущей работой.
+  `memory_limit`/`threads`. Это переносимые engine-level лимиты; Linux cgroups,
+  per-process OS memory caps и глобальный admission budget остаются будущей
+  работой.
 
 ## 6. Каталог и метаданные
 
@@ -656,8 +660,9 @@ protocol layer, а настроенные лимиты ограничивают 
 `dml.worker_threads` для каждого DML worker и `compaction.merge_memory_mb` /
 `compaction.merge_threads` для merge worker. Глобальный лимит памяти на
 дочерние процессы и общий admission budget для сессий и workers пока не
-реализованы; граница процесса — запланированная основа для них (например,
-cgroups или Job Objects).
+реализованы; граница процесса — запланированная основа для них. На Windows
+Job Objects с `KILL_ON_JOB_CLOSE` уже дают containment жизненного цикла;
+Linux cgroup enforcement остаётся будущей работой.
 
 ### 8.2 Progress запроса
 
@@ -764,6 +769,8 @@ Session и data workers изолируют исполнение, но не яв�
   rollback.
 - Глобальный лимит памяти на дочерние процессы и отдельная admission queue
   пока не реализованы; DuckDB-лимиты data workers — только engine-level лимиты.
+  Windows Job Objects дают containment жизненного цикла, но не Linux cgroup
+  enforcement.
 - PostgreSQL/Flight frontends всё ещё работают в процессе координатора; их
   разделение — целевая архитектурная работа.
 - Partitioned Flight ingestion и partitioned INSERT пока используют
