@@ -80,17 +80,18 @@ DuckDB.
 | PostgreSQL wire | Клиент → PostgreSQL frontend | Аутентификация, SQL, DDL каталога, permanent DML, результаты и команды совместимости. |
 | Arrow Flight | Клиент → Flight server | Login, SQL-запросы, загрузка, health, compaction, backup и административные действия. |
 | Parquet-папки и manifest | Сервер и файловая система | Durable-данные таблиц; видимость определяется manifest каталога. |
-| Каталог | Catalog service и файловая система | Durable-состояние каталога; один писатель в процессе координатора. |
+| Каталог | Catalog service и файловая система | Durable-состояние каталога; один писатель в процессе catalog service. |
 
 ### 1.3 Ключевые принципы исполнения
 
 Для каждого клиентского подключения создаётся отдельная аналитическая сессия,
 а каждая сессия обслуживается **отдельным worker-процессом со своим
 экземпляром DuckDB**. Процесс координатора остаётся control plane: он владеет
-каталогом метаданных, сессиями, очередью/WAL DML и координацией compaction.
-Тяжёлая работа DML, ingestion и compaction merge выполняется отдельными
-дочерними процессами; эти workers никогда не пишут состояние каталога. Это
-разделение выбрано осознанно:
+сессиями, очередью/WAL DML и координацией compaction. Catalog service —
+отдельный процесс и единственный писатель состояния каталога; координатор
+держит read-only mirror закоммиченных изменений. Тяжёлая работа DML, ingestion
+и compaction merge выполняется отдельными дочерними процессами; эти workers
+никогда не пишут состояние каталога. Это разделение выбрано осознанно:
 
 - SQL пишут пользователи, и стоимость запроса не ограничена качеством его
   формулировки: один запрос может дать патологический план, например cross
@@ -130,30 +131,24 @@ DuckDB.
 ## 2. Компонентная архитектура
 
 ```text
-                         ┌──────────────────────── родительский процесс ─────────────────────────┐
-PostgreSQL-клиенты ─────►│ PostgreSQL frontend ──► внутренний Flight client                      │
-                         │        │                                                              │
-                         │        └── DDL каталога / системные запросы ──► catalog service        │
-                         │                                                                    │
-Arrow Flight-клиенты ───►│ Flight server ──► session manager ──► процесс сессии                 │
-                         │        │                                      │                     │
-                         │        ├──► DML queue / WAL ──► DML pool     ├──► DuckDB           │
-                         │        ├──► ingestion ──► ingestion worker   ├──► parquet          │
-                         │        ├──► compaction ──► merge worker      └──► metadata         │
-                         │        └──► admin actions                                         │
-                         │                                                      ▲               │
-                         │ catalog service ──► metadata DB                      │               │
-                         │        │                                             │               │
-                         │        └──────────────► metadata service ◄───────────┘               │
-                         └───────────────────────────────────────────────────────────────────────┘
-                                           ▲
-                                           │ published snapshot / per-query subset
-                                     metadata service process
+                    ┌──────────────────── процесс координатора ───────────────────┐
+PostgreSQL-клиенты ─►│ PostgreSQL frontend ──► внутренний Flight client           │
+                    │ session manager, DML WAL/очередь, compaction coordinator  │
+                    │ catalog RPC client, read-only mirror каталога              │
+                    └───────┬───────────────┬───────────────┬──────────────┬─────┘
+                            │               │               │              │
+                            ▼               ▼               ▼              ▼
+                   catalog service     metadata service   session workers   data workers
+                   (DuckDB-каталог)    (опубликованная     (по сессии)       (DML pool,
+                                        read model)                          ingestion pool,
+                                                                             compaction merge)
 ```
 
-Рамка координатора группирует ответственность за координацию; session worker,
-metadata service, DML workers, ingestion workers и compaction merge worker —
-отдельные дочерние процессы.
+Рамка координатора группирует ответственность за координацию. Catalog
+service, metadata service, session workers и data workers — отдельные
+процессы; только catalog service открывает DuckDB-каталог. Сейчас catalog
+service публикует изменения через metadata-publisher координатора; прямая
+публикация из catalog service — целевое улучшение.
 
 | Компонент | Где выполняется | Ответственность |
 |---|---|---|
@@ -162,8 +157,10 @@ metadata service, DML workers, ingestion workers и compaction merge worker —
 | Session manager | процесс координатора | Создаёт и учитывает session workers, проверяет лимит сессий и выдаёт ресурсы на запрос. |
 | Session reaper | процесс координатора (фоновый поток) | Останавливает простаивающие session workers по таймауту и удаляет устаревшие каталоги сессий. |
 | Session worker | дочерний процесс | Владеет локальным для сессии DuckDB, получает metadata subset, переписывает SQL, выполняет запрос и передаёт Arrow-батчи. |
-| Catalog service | процесс координатора | Владеет каталогом метаданных и его DuckDB-базой; выполняет DDL, изменения манифестов, партиции и recovery перемещений. |
+| Catalog service | отдельный процесс | Владеет каталогом метаданных и его DuckDB-базой; выполняет DDL, изменения манифестов, партиции и recovery перемещений. |
 | Metadata service | отдельный процесс | Хранит версионируемую read model каталога, применяет закоммиченные change set и отвечает на запросы metadata subset по resolve-каналу. |
+| Catalog mirror | процесс координатора | Держит read-only snapshot для системных view, разбора DML и compaction; применяет закоммиченные change set и никогда не открывает каталоговую БД. |
+| Metadata publisher | процесс координатора (переходно) | Публикует baseline/incremental изменения каталога в metadata service; целевая модель — прямая публикация catalog service. |
 | DML coordinator | процесс координатора | Проверяет permanent DML, пишет WAL, ставит задачи в очередь по таблицам, берёт partition leases и коммитит manifest. |
 | DML worker pool | дочерние процессы (`dml.max_parallel_workers`) | Выполняет permanent INSERT/UPDATE/DELETE и пишет prepared parquet; не открывает каталог. |
 | Ingestion worker pool | дочерние процессы (`ingestion.worker_processes`) | Потоково пишет Arrow-батчи Flight в prepared parquet; каждый worker supervised, координатор готовит путь и коммитит manifest. |
@@ -174,32 +171,33 @@ metadata service, DML workers, ingestion workers и compaction merge worker —
 | Storage | файловая система | Каталог, parquet-данные, манифесты, DML WAL, временные DuckDB-файлы сессий и состояние recovery. |
 
 Координатор — это control plane. Session и data workers не пишут метаданные
-каталога и не общаются друг с другом напрямую; общая координация идёт через
-процесс координатора, snapshot каталога и metadata service.
+каталога и не общаются друг с другом напрямую; координация данных идёт через
+координатор, а изменения каталога принадлежат catalog service и отражаются в
+workers через metadata service.
 
 ## 3. Процессная модель и взаимодействие
 
 ### 3.1 Топология процессов
 
-MDTPDB запускает один процесс координатора, один metadata-service, по одному
-session worker на логическую сессию, DML worker pool, ingestion worker pool и
-один compaction merge worker. Координатор владеет каталогом метаданных и
-соединением с его DuckDB-базой, WAL/очередью DML, leases и коммитами manifest,
-а также запускает или останавливает workers. Data workers получают работу через
-явные request/reply-протоколы и пишут только prepared/staging/merged-файлы; они
+MDTPDB запускает один процесс координатора, один catalog-service, один
+metadata-service, по одному session worker на логическую сессию, DML worker
+pool, ingestion worker pool и один compaction merge worker. Catalog service
+владеет каталогом метаданных и соединением с его DuckDB-базой; координатор
+держит read-only mirror, WAL/очередь DML, leases и коммиты manifest, а также
+запускает или останавливает workers. Data workers получают работу через явные
+request/reply-протоколы и пишут только prepared/staging/merged-файлы; они
 никогда не открывают каталог. Metadata service — отдельный read-only сервис
 опубликованного snapshot; session workers исполняют SQL.
 
-Владение разделено: координатор — единственный писатель каталога, metadata service —
-опубликованное представление этого состояния для сессий, а session workers
-потребляют metadata subset для конкретного запроса. Metadata service вынесен
-в отдельный процесс, чтобы сессии не требовалась ссылка на изменяемый
-каталог метаданных координатора и второе соединение-писатель с
-DuckDB-каталогом. Он не открывает DuckDB-каталог: он получает baseline
-snapshot, а затем упорядоченные закоммиченные change set, и возвращает только
-ту часть, которая нужна одному запросу. Публикация/control и resolve идут по
-разным каналам, поэтому применение новой версии каталога не блокирует metadata
-resolve. Прямого канала между двумя session workers нет.
+Владение разделено: catalog service — единственный писатель каталога, metadata
+service — опубликованное представление этого состояния для сессий, а session
+workers потребляют metadata subset для конкретного запроса. Metadata service
+не нужна ссылка на изменяемый каталог и второе соединение-писатель с
+DuckDB-каталогом. Он получает baseline snapshot, а затем упорядоченные
+закоммиченные change set, и возвращает только ту часть, которая нужна одному
+запросу. Публикация/control и resolve идут по разным каналам, поэтому
+применение новой версии каталога не блокирует metadata resolve. Прямого канала
+между двумя workers нет.
 
 ### 3.2 Каналы взаимодействия
 
@@ -208,6 +206,7 @@ resolve. Прямого канала между двумя session workers не�
 | PostgreSQL-клиент → PostgreSQL frontend | PostgreSQL wire | Аутентификация, SQL, транзакционные и DML-команды, поток результата. |
 | PostgreSQL frontend → Flight server | Внутренний Arrow Flight client через loopback | Передача обычных запросов в слой сессий и получение Arrow-потока. |
 | Flight-клиент → Flight server | Arrow Flight | Login, запросы, загрузка, health, compaction, backup и отмена. |
+| Координатор ↔ catalog service | ZeroMQ request/reply с типизированными командами, путями и Arrow snapshot | Выполнение операций каталога и получение закоммиченных change set для read-only mirror. |
 | Координатор → metadata service | ZeroMQ request/reply по control-каналу | Публикация baseline snapshot или упорядоченного change set каталога. |
 | Session workers → metadata service | ZeroMQ request/reply по resolve-каналу | Получение metadata subset для конкретного запроса. |
 | Координатор ↔ session worker | ZeroMQ command/reply, разделяемая память для Arrow и общие значения состояния | Передача SQL, получение батчей, отмена, лимиты и progress. |
@@ -255,7 +254,7 @@ PostgreSQL frontend намеренно не является движком за
 PostgreSQL protocol и определяет, кто владеет каждым оператором:
 
 - аутентификация и метаданные соединения/сессии;
-- DDL каталога и администрирование каталога в процессе координатора;
+- DDL каталога и администрирование каталога через процесс catalog service;
 - системные view `mdp.*` и эмуляция PostgreSQL-каталога (`pg_catalog`,
   `information_schema`) из текущего snapshot координатора;
 - транзакционные команды, принимаемые для совместимости с клиентами;
@@ -481,17 +480,19 @@ snapshot, описание работы и целевые пути, а зате�
 
 Каталог — источник истины для логической базы: databases, schemas, tables,
 views, columns, partitions, owners, roles и grants. Он хранится в
-DuckDB-каталоге, которым владеет процесс координатора. Каталог метаданных в памяти — это
-рабочее состояние; DuckDB-транзакция делает изменения durable.
+DuckDB-каталоге, которым владеет процесс catalog service. Каталог метаданных в
+памяти — это рабочее состояние; DuckDB-транзакция делает изменения durable.
 
 Блокировка записи каталога сериализует DDL, изменения manifest, партиций и
-другие мутации каталога. Session workers читают опубликованные snapshot, а
-координатор остаётся единственным процессом, который пишет состояние каталога.
+другие мутации каталога внутри процесса catalog service. Session workers
+читают опубликованные snapshot, а координатор держит read-only mirror
+закоммиченного каталога и никогда не открывает каталоговую БД.
 
 Обычная запись каталога не перечитывает весь каталог. Она обновляет
-каталог метаданных в памяти, сохраняет только dirty/deleted-объекты и затем
-публикует snapshot. `repository.load()` используется при старте и в явных
-refresh/admin-путях, но не при каждом DDL.
+каталог метаданных в памяти внутри catalog-процесса, сохраняет только
+dirty/deleted-объекты и затем публикует snapshot. `repository.load()`
+используется при старте catalog-процесса и в явных refresh/admin-путях, но не
+при каждом DDL.
 
 ### 6.2 Snapshot и metadata service
 
@@ -510,23 +511,25 @@ change set из change log; при ошибке применения преды�
 согласованный snapshot одного оператора. Публикация имеет версию; изменение
 каталога не меняет snapshot, который уже получил запрос.
 
-Это опубликованная read model, а не on-demand cache: координатор явно публикует новый
-snapshot после commit каталога, у сервиса нет соединения с DuckDB-каталогом,
-он не подгружает данные по miss и не вытесняет snapshot. Metadata resolve
-читает последний опубликованный snapshot, а не выполняет cache fill из
-исходной базы.
+Это опубликованная read model, а не on-demand cache: сейчас новый snapshot после
+commit каталога публикует координатор (целевая модель — прямая публикация из
+catalog service), у сервиса нет соединения с DuckDB-каталогом, он не
+подгружает данные по miss и не вытесняет snapshot. Metadata resolve читает
+последний опубликованный snapshot, а не выполняет cache fill из исходной базы.
 
 ### 6.3 Путь изменения каталога
 
-Catalog service работает в процессе координатора. DDL-операция:
+Catalog service работает в отдельном процессе; координатор вызывает его по RPC
+и держит read-only mirror закоммиченных изменений. DDL-операция:
 
-1. проверяет имена, права, владение и состояние объектов;
+1. проверяет имена, права, владение и состояние объектов в catalog-процессе;
 2. захватывает блокировку записи каталога;
 3. изменяет каталог метаданных в памяти;
 4. фиксирует изменённые объекты каталога и запись change log в одной
    DuckDB-транзакции;
-5. отправляет закоммиченный change set в metadata service, который атомарно
-   применяет его и делает эту версию каталога видимой последующим запросам.
+5. координатор применяет закоммиченный хвост change log к mirror и публикует
+   change set в metadata service, который атомарно применяет его и делает эту
+   версию каталога видимой последующим запросам.
 
 Session worker получает metadata после получения команды, поэтому видит
 последний опубликованный snapshot для каждого запроса. DDL каталога не
@@ -727,8 +730,9 @@ Session и data workers изолируют исполнение, но не яв�
 
 ### 10.1 Гарантии
 
-- Координатор — единственный писатель состояния каталога; мутации каталога
-  сериализуются и фиксируются транзакционно до публикации.
+- Catalog service — единственный писатель состояния каталога; мутации
+  сериализуются в этом процессе и фиксируются транзакционно до публикации.
+  Координатор держит только read-only mirror.
 - Запрос получает согласованный metadata snapshot для своего оператора;
   workers не используют изменяемый каталог метаданных координатора.
 - Видимость managed parquet определяется manifest: новые файлы публикуются до
@@ -760,8 +764,10 @@ Session и data workers изолируют исполнение, но не яв�
   rollback.
 - Глобальный лимит памяти на дочерние процессы и отдельная admission queue
   пока не реализованы; DuckDB-лимиты data workers — только engine-level лимиты.
-- Catalog/transaction service и PostgreSQL/Flight frontends всё ещё работают в
-  процессе координатора; их разделение — целевая архитектурная работа.
+- PostgreSQL/Flight frontends всё ещё работают в процессе координатора; их
+  разделение — целевая архитектурная работа. Публикация metadata пока
+  выполняется координатором после commit каталога, а не напрямую catalog
+  service.
 - Partitioned Flight ingestion и partitioned INSERT пока используют
   coordinator-side legacy-пути; остальные DML/ingestion-пути работают через
   workers.
@@ -790,9 +796,10 @@ catalog/transaction service — в
 transactions — в
 [ADR-0003](adr/0003-data-write-transaction-protocol.md). Предложение частично
 реализовано на `feature/process-isolation`: DML, ingestion и compaction merge
-workers уже отдельные процессы, тогда как catalog/transaction service и
-разделение frontend/координатора остаются целевой работой. Связанные проектные
-документы и контракты указаны ниже.
+workers уже отдельные процессы, а authoritative catalog service работает в
+собственном процессе с read-only mirror в координаторе. Разделение
+frontend/координатора и прямая публикация metadata из catalog service остаются
+целевой работой. Связанные проектные документы и контракты указаны ниже.
 
 | Решение | Обоснование | Ссылка |
 |---|---|---|
@@ -800,7 +807,7 @@ workers уже отдельные процессы, тогда как catalog/tr
 | Сессия — отдельный процесс со своим DuckDB | Изолировать память, потоки, сбои и временное состояние движка от процесса координатора; локализовать патологические запросы; обеспечить отмену/завершение. | Разделы 1, 3 и 8. |
 | Каталог в процессе координатора и отдельный read-only metadata service | У каталога один писатель; сессии получают неизменяемые metadata subset вместо общего изменяемого каталога метаданных или соединения с каталогом. | Раздел 6; [storage contract](storage-compatibility-contract.md). |
 | Parquet-папки вместо внутренних таблиц DuckDB | Single-writer/файловые блокировки DuckDB несовместимы с множеством независимых session-движков; parquet-папки дают контроль над compaction, retention, manifest и recovery. | Раздел 7; [секционирование](partitioning.md). |
-| Постоянная запись координируется координатором, тяжёлая работа вынесена в data workers | Один писатель каталога; WAL durability, порядок по таблицам, backpressure и отзывчивость клиента; тяжёлая работа не блокирует control plane. | Раздел 5; [storage contract](storage-compatibility-contract.md). |
+| Постоянная запись координируется координатором, тяжёлая работа вынесена в data workers | Один писатель каталога в catalog service; WAL durability, порядок по таблицам, backpressure и отзывчивость клиента; тяжёлая работа не блокирует control plane. | Раздел 5; [storage contract](storage-compatibility-contract.md). |
 | Переписывание SQL как контроль доступа | SQL работает с логическими таблицами, а прямой файловый доступ закрыт правилами каталога. | Разделы 4 и 9; SQL reference. |
 | Shared-memory Arrow streaming | Не копировать большие результаты через Python-объекты и дать backpressure медленным клиентам. | Раздел 4.4. |
 | Только один узел, без распределённой координации | Текущая архитектура рассчитана на один узел, один каталог и одного писателя каталога. | [Roadmap](../../ROADMAP.md) и будущая работа `ansodp`. |
