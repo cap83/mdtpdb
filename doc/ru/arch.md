@@ -108,13 +108,14 @@ merge выполняется дочерними процессами; эти wor
   памяти, например через cgroups в Linux или Job Objects в Windows.
 
 `workers.process_memory_mb` (по умолчанию 0, отключено) опционально задаёт
-per-process лимит памяти Windows Job Object для execution workers (DML,
-ingestion, compaction merge и SQL session workers). Глобальный агрегированный
-лимит и Linux cgroup enforcement пока не реализованы. У DML workers,
-compaction merge worker и сессий также есть DuckDB-лимиты памяти/потоков, а у
-каждого worker-процесса — parent-death watchdog и Job Object с
-`KILL_ON_JOB_CLOSE`. Жизненный цикл сессий и reaper описаны в разделе 3;
-лимиты и наблюдаемость — в разделе 8.
+per-process лимит памяти для execution workers (DML, ingestion, compaction
+merge и SQL session workers): Windows Job Object или, в Linux, leaf-cgroup v2,
+если `workers.cgroup_root` указывает на delegated cgroup v2 directory. Если
+настроенную cgroup использовать нельзя, процесс продолжает работать под
+parent-death watchdog, а ошибка пишется в лог. Глобальный агрегированный
+лимит и admission queue пока не реализованы. У DML workers, compaction merge
+worker и сессий также есть DuckDB-лимиты памяти/потоков. Жизненный цикл сессий
+и reaper описаны в разделе 3; лимиты и наблюдаемость — в разделе 8.
 
 ### 1.4 Non-goals до версии 1.0
 
@@ -524,13 +525,15 @@ snapshot, описание работы и целевые пути, а зате�
   координатор supervises merge worker и обслуживает его RPC-запросы.
 - Все worker-процессы запускают parent-death watchdog и завершаются, если
   координатор исчез. На Windows они дополнительно привязаны к Job Objects с
-  `KILL_ON_JOB_CLOSE`, поэтому ОС завершает дерево worker'ов при аварийной
-  гибели координатора.
+  `KILL_ON_JOB_CLOSE`; в Linux при настроенном `workers.cgroup_root` —
+  к leaf cgroups и убиваются через `cgroup.kill`. В обоих случаях ОС
+  содержит дерево worker'ов при аварийной гибели координатора; без доступной
+  cgroup watchdog остаётся fallback.
 - DML workers и compaction merge worker получают per-worker настройки DuckDB
-  `memory_limit`/`threads`. Это переносимые engine-level лимиты. На Windows
+  `memory_limit`/`threads`. Это переносимые engine-level лимиты.
   `workers.process_memory_mb` добавляет OS per-process лимит для execution
-  workers; Linux cgroups и глобальный admission budget остаются будущей
-  работой.
+  workers через Windows Job Objects и, в Linux, через cgroup leaves. Глобальный
+  агрегированный admission budget остаётся будущей работой.
 
 ## 6. Каталог и метаданные
 
@@ -725,11 +728,11 @@ protocol layer, а настроенные лимиты ограничивают 
 `dml.worker_threads` для каждого DML worker и `compaction.merge_memory_mb` /
 `compaction.merge_threads` для merge worker. `workers.process_memory_mb`
 опционально добавляет per-process лимит памяти ОС для execution workers через
-Windows Job Objects. Глобальный агрегированный лимит памяти и общий admission
+Windows Job Objects или, в Linux, через leaf-cgroup v2 под
+`workers.cgroup_root`. Глобальный агрегированный лимит памяти и общий admission
 budget для сессий и workers пока не реализованы; граница процесса —
-запланированная основа для них. Windows Job Objects с `KILL_ON_JOB_CLOSE` дают
-containment жизненного цикла; Linux cgroup enforcement остаётся будущей
-работой.
+запланированная основа для них. Windows Job Objects и Linux cgroup leaves с
+`cgroup.kill` дают containment жизненного цикла там, где настроены.
 
 ### 8.2 Progress запроса
 
@@ -842,9 +845,10 @@ Session и data workers изолируют исполнение, но не яв�
   rollback.
 - Глобальный агрегированный лимит памяти и отдельная admission queue пока не
   реализованы. `workers.process_memory_mb` даёт опциональный per-process лимит
-  Windows Job Object; DuckDB-лимиты data workers остаются engine-level.
-  Windows Job Objects дают containment жизненного цикла, но не Linux cgroup
-  enforcement.
+  через Windows Job Object или Linux leaf-cgroup v2 под `workers.cgroup_root`;
+  DuckDB-лимиты data workers остаются engine-level. Для Linux cgroup нужен
+  delegated cgroup v2 directory с доступным memory controller; иначе supervisor
+  откатывается на watchdog.
 - Оба публичных frontend работают в supervised gateway-процессах; перезапуск
   gateway обрывает существующие клиентские потоки, а coordinator-owned session
   workers остаются под управлением session manager и reaper.

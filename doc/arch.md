@@ -107,14 +107,15 @@ This separation is deliberate:
 - The process boundary is the basis for per-process and future aggregate memory
   limits — for example via cgroups on Linux or Job Objects on Windows.
 
-`workers.process_memory_mb` (default 0, disabled) optionally sets a Windows Job
-Object per-process memory cap for execution workers (DML, ingestion, compaction
-merge and SQL session workers). A global aggregate cap and Linux cgroup
-enforcement are not implemented yet. DML workers, the compaction merge worker
-and sessions also have DuckDB memory/thread limits, and every worker process has
-a parent-death watchdog plus a Job Object with `KILL_ON_JOB_CLOSE`. The session
-lifecycle and reaper are described in section 3; resource limits and
-observability are in section 8.
+`workers.process_memory_mb` (default 0, disabled) optionally sets a per-process
+memory cap for execution workers (DML, ingestion, compaction merge and SQL
+session workers): a Windows Job Object or, on Linux, a cgroup v2 leaf when
+`workers.cgroup_root` points to a delegated cgroup v2 directory. If the
+configured cgroup cannot be used, the process still runs under the parent-death
+watchdog and the failure is logged. A global aggregate cap and admission queue
+are not implemented yet. DML workers, the compaction merge worker and sessions
+also have DuckDB memory/thread limits. The session lifecycle and reaper are
+described in section 3; resource limits and observability are in section 8.
 
 ### 1.4 Non-goals before 1.0
 
@@ -520,13 +521,15 @@ manifest itself.
   coordinator supervises the merge worker and serves its RPC requests.
 - All worker processes start a parent-death watchdog and exit if the coordinator
   disappears. On Windows they are additionally attached to Job Objects with
-  `KILL_ON_JOB_CLOSE`, so the operating system terminates the worker tree if the
-  coordinator process dies abruptly.
+  `KILL_ON_JOB_CLOSE`; on Linux, with `workers.cgroup_root` configured they are
+  attached to leaf cgroups and killed via `cgroup.kill`. In both cases the
+  operating system contains the worker tree if the coordinator process dies
+  abruptly; without a usable cgroup the watchdog remains the fallback.
 - DML workers and the compaction merge worker receive per-worker DuckDB
   `memory_limit`/`threads` settings. These are portable engine-level limits.
-  On Windows, `workers.process_memory_mb` add an OS per-process cap for
-  execution workers; Linux cgroups and a global admission budget remain future
-  work.
+  `workers.process_memory_mb` adds an OS per-process cap for execution workers
+  on Windows Job Objects and, on Linux, in cgroup leaves. A global aggregate
+  admission budget remains future work.
 
 ## 6. Catalog and metadata
 
@@ -720,11 +723,12 @@ accepts it, and the configured limits constrain its DuckDB execution.
 Background data workers have their own DuckDB limits: `dml.worker_memory_mb` /
 `dml.worker_threads` for each DML worker and `compaction.merge_memory_mb` /
 `compaction.merge_threads` for the merge worker. `workers.process_memory_mb`
-optionally adds a per-process OS memory cap for execution workers on Windows
-Job Objects. A global aggregate child-memory cap and an admission budget shared
-by sessions and workers are not implemented yet; the process boundary is the
-planned basis for them. Windows worker Job Objects with `KILL_ON_JOB_CLOSE`
-provide lifecycle containment; Linux cgroup enforcement remains future work.
+optionally adds a per-process OS memory cap for execution workers via Windows
+Job Objects or, on Linux, cgroup v2 leaves under `workers.cgroup_root`. A global
+aggregate child-memory cap and an admission budget shared by sessions and
+workers are not implemented yet; the process boundary is the planned basis for
+them. Windows Job Objects and Linux cgroup leaves with `cgroup.kill` provide
+lifecycle containment where configured.
 
 ### 8.2 Query progress
 
@@ -836,9 +840,10 @@ boundary, not a substitute for OS-level isolation of untrusted users.
   in the metadata rollback vision.
 - A global aggregate child-memory cap and separate admission queue are not
   implemented yet. `workers.process_memory_mb` provides an optional per-process
-  Windows Job Object cap; data-worker DuckDB limits remain engine-level limits.
-  Windows Job Objects provide worker lifecycle containment, not Linux cgroup
-  enforcement.
+  cap through Windows Job Objects or Linux cgroup v2 leaves under
+  `workers.cgroup_root`; data-worker DuckDB limits remain engine-level limits.
+  Linux cgroup usage requires a delegated cgroup v2 directory with the memory
+  controller available; the supervisor falls back to the watchdog otherwise.
 - Both public frontends run in supervised gateway processes; gateway restarts
   drop existing client streams while coordinator-owned session workers remain
   governed by the session manager and reaper.
