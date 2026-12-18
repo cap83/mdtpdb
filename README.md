@@ -8,9 +8,13 @@ stores table data as parquet. A DuckDB catalog defines tables, file locations
 and privileges; SQL is rewritten from that catalog before it reaches the
 per-session DuckDB engine.
 
-**AI-friendly.** MDTPDB is an AI-friendly analytical database: both AI coding
-assistants and external AI clients can work with it through standard SQL and
-Arrow Flight interfaces.
+**AI-friendly.** MDTPDB is an AI-friendly analytical database: a developer
+with an AI coding assistant can add a typical feature in a couple of hours.
+The control plane is written in Python and kept compact, modular and testable,
+so work on catalog rules, SQL dispatch, sessions, storage orchestration and
+similar functionality does not require a long native-code build cycle. Both
+AI coding assistants and external AI clients can work with MDTPDB through
+standard SQL and Arrow Flight interfaces.
 
 [![GitHub release](https://img.shields.io/github/v/release/cap83/mdtpdb)](https://github.com/cap83/mdtpdb/releases/latest)
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
