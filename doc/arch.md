@@ -143,18 +143,18 @@ Arrow Flight clients ───►│ Flight server ──► session manager ─
                                      metadata service process
 ```
 
-| Component | Process | Responsibility |
+| Component | Execution location | Responsibility |
 |---|---|---|
-| PostgreSQL frontend | coordinator | PostgreSQL wire protocol, authentication, catalog and system-query dispatch, transaction/DML compatibility, and streaming results. |
-| Flight server | coordinator | Arrow Flight API: sessions, queries, ingestion, health, compaction, backup and administrative actions. |
-| Session manager | coordinator | Creates and tracks session workers, enforces the session limit and assigns per-query resources. |
-| Session reaper | coordinator thread | Suspends idle session workers after the configured timeout and removes stale session directories. |
+| PostgreSQL frontend | coordinator process | PostgreSQL wire protocol, authentication, catalog and system-query dispatch, transaction/DML compatibility, and streaming results. |
+| Flight server | coordinator process | Arrow Flight API: sessions, queries, ingestion, health, compaction, backup and administrative actions. |
+| Session manager | coordinator process | Creates and tracks session workers, enforces the session limit and assigns per-query resources. |
+| Session reaper | coordinator process (background thread) | Suspends idle session workers after the configured timeout and removes stale session directories. |
 | Session worker | child process | Owns a session-local DuckDB engine, resolves catalog metadata, rewrites SQL, executes queries and streams Arrow batches. |
-| Catalog service | coordinator | Owns the metadata catalog and its DuckDB database; performs DDL, manifest changes, partitions and move recovery. |
+| Catalog service | coordinator process | Owns the metadata catalog and its DuckDB database; performs DDL, manifest changes, partitions and move recovery. |
 | Metadata service | separate process | Holds the latest published catalog snapshot and answers per-query metadata subset requests. |
-| DML pipeline | coordinator | Validates permanent DML, writes it to the WAL, queues it per table and applies parquet/manifest changes. |
-| Compaction worker | coordinator thread | Merges small parquet files and removes unreferenced files after the configured grace period. |
-| Observability | coordinator | Session state, progress, counters, system views and metrics. |
+| DML pipeline | coordinator process | Validates permanent DML, writes it to the WAL, queues it per table and applies parquet/manifest changes. |
+| Compaction worker | coordinator process (background thread) | Merges small parquet files and removes unreferenced files after the configured grace period. |
+| Observability | coordinator process | Session state, progress, counters, system views and metrics. |
 | Storage | filesystem | Catalog database, parquet data, table manifests, DML WAL, session DuckDB files and recovery state. |
 
 The coordinator process is the control plane. Session workers never write catalog
