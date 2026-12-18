@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from itertools import chain
+
+import pyarrow as pa
+
 from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.core.dml.queue import DmlJob, parse_dml
 from mdtpdb.sql.rewrite import RewriteError
@@ -68,8 +72,8 @@ class ServerDmlMixin:
                 )
         return job
 
-    def ingest_table(self, payload: dict, data, user: str | None = None) -> dict:
-        """Load a table via Flight: parquet + registration in the catalog."""
+    @staticmethod
+    def _ingest_target(payload: dict) -> tuple[str, str, str | None, str | None, list[str]]:
         name = (payload.get("table") or "").strip()
         if not name:
             raise ValueError("do_put: 'table' is required")
@@ -87,7 +91,35 @@ class ServerDmlMixin:
             parts = [schema, name]
         else:
             parts = [name]
+        return name, mode, database, schema, parts
 
+    def _commit_prepared_ingest(
+        self,
+        prepared: dict,
+        data,
+        *,
+        user: str | None,
+        mode: str,
+    ) -> dict:
+        try:
+            FileStore.write_parquet_atomic(data, prepared["file_path"])
+        except Exception as exc:
+            raise CatalogError(
+                f"cannot write parquet '{prepared['file_path']}': {exc}"
+            ) from exc
+        result = self.catalog.commit_ingest(
+            prepared,
+            rows=int(data.num_rows),
+            column_count=int(data.num_columns),
+            user=user,
+            mode=mode,
+        )
+        result["bytes"] = int(getattr(data, "nbytes", 0) or 0)
+        return result
+
+    def ingest_table(self, payload: dict, data, user: str | None = None) -> dict:
+        """Load a table via Flight: parquet + registration in the catalog."""
+        name, mode, database, schema, parts = self._ingest_target(payload)
         prepared = self.catalog.prepare_ingest(
             parts,
             column_count=int(data.num_columns),
@@ -106,19 +138,72 @@ class ServerDmlMixin:
                 user=user,
                 mode=mode,
             )
-        try:
-            FileStore.write_parquet_atomic(data, prepared["file_path"])
-        except Exception as exc:
-            raise CatalogError(
-                f"cannot write parquet '{prepared['file_path']}': {exc}"
-            ) from exc
-        return self.catalog.commit_ingest(
+        return self._commit_prepared_ingest(
             prepared,
-            rows=int(data.num_rows),
-            column_count=int(data.num_columns),
+            data,
             user=user,
             mode=mode,
         )
+
+    def ingest_reader(self, payload: dict, reader, user: str | None = None) -> dict:
+        """Stream Flight Arrow batches to the ingestion worker."""
+        name, mode, database, schema, parts = self._ingest_target(payload)
+
+        def batches():
+            # FlightStreamReader yields FlightStreamChunk objects, while a
+            # direct Arrow reader yields RecordBatch instances.
+            for chunk in reader:
+                batch = getattr(chunk, "data", chunk)
+                if batch is not None:
+                    yield batch
+
+        iterator = iter(batches())
+        try:
+            first = next(iterator)
+        except StopIteration:
+            data = reader.read_all()
+            return self.ingest_table(payload, data, user=user)
+
+        prepared = self.catalog.prepare_ingest(
+            parts,
+            column_count=int(first.num_columns),
+            database_hint=database,
+            user=user,
+            mode=mode,
+        )
+        if prepared.get("partitioned"):
+            data = pa.Table.from_batches([first, *iterator])
+            return self.catalog.ingest(
+                parts,
+                data,
+                database_hint=database,
+                user=user,
+                mode=mode,
+            )
+
+        worker = getattr(self, "ingest_worker", None)
+        if worker is None:
+            data = pa.Table.from_batches([first, *iterator])
+            return self._commit_prepared_ingest(
+                prepared,
+                data,
+                user=user,
+                mode=mode,
+            )
+
+        result = worker.write_stream(
+            prepared["file_path"],
+            chain([first], iterator),
+        )
+        committed = self.catalog.commit_ingest(
+            prepared,
+            rows=int(result["rows"]),
+            column_count=int(first.num_columns),
+            user=user,
+            mode=mode,
+        )
+        committed["bytes"] = int(result.get("bytes") or 0)
+        return committed
 
     def compact(self, payload: dict) -> dict:
         """Manual compaction run (Flight action `compact`)."""

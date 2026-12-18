@@ -150,6 +150,11 @@ class ServerLifecycleMixin:
             log.exception("flight: shutdown failed")
 
         self._flight_thread.join(timeout=5)
+        if getattr(self, "ingest_worker", None) is not None:
+            try:
+                self.ingest_worker.close()
+            except Exception:
+                log.exception("ingestion worker: shutdown failed")
         if getattr(self, "metadata_service", None) is not None:
             try:
                 self.metadata_service.stop()

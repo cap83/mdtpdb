@@ -355,8 +355,7 @@ class MdtpFlightServer(flight.FlightServerBase):
         started = time.perf_counter()
 
         try:
-            data = reader.read_all()
-            result = self.server.ingest_table(payload, data, user=user)
+            result = self.server.ingest_reader(payload, reader, user=user)
         except Exception as exc:
             if metrics is not None:
                 metrics.ingest_finished(
@@ -369,8 +368,8 @@ class MdtpFlightServer(flight.FlightServerBase):
             metrics.ingest_finished(
                 "ok",
                 time.perf_counter() - started,
-                rows=int(getattr(data, "num_rows", 0) or 0),
-                bytes_=int(getattr(data, "nbytes", 0) or 0),
+                rows=int(result.get("rows") or 0),
+                bytes_=int(result.get("bytes") or 0),
             )
 
         writer.write(json.dumps(result).encode())
