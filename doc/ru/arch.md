@@ -726,7 +726,9 @@ session-процесс. Права файловой системы развёр�
 Формальные ADR ведутся в [doc/adr](adr/README.md). Эта таблица — краткий журнал
 текущей архитектуры; предложенные изменения фиксируются в ADR. Целевая
 процессная архитектура описана в
-[ADR-0001](adr/0001-target-process-architecture.md) (Proposed, не реализовано).
+[ADR-0001](adr/0001-target-process-architecture.md), а контракт
+catalog/transaction service — в
+[ADR-0002](adr/0002-catalog-transaction-service.md) (Proposed, не реализовано).
 Связанные проектные документы и контракты указаны ниже.
 
 | Решение | Обоснование | Ссылка |
