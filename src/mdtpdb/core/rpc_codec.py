@@ -22,19 +22,27 @@ from mdtpdb.core.resources import ResourceRequest
 _MARKER = "__mdtpdb_type__"
 
 
-def _encode_arrow_table(table: pa.Table) -> dict:
+def encode_arrow_ipc(table: pa.Table) -> bytes:
     sink = pa.BufferOutputStream()
     with pa.ipc.new_stream(sink, table.schema) as writer:
         writer.write_table(table)
+    return sink.getvalue().to_pybytes()
+
+
+def decode_arrow_ipc(data: bytes) -> pa.Table:
+    return pa.ipc.open_stream(pa.BufferReader(data)).read_all()
+
+
+def _encode_arrow_table(table: pa.Table) -> dict:
     return {
         _MARKER: "arrow_table",
-        "data": base64.b64encode(sink.getvalue().to_pybytes()).decode("ascii"),
+        "data": base64.b64encode(encode_arrow_ipc(table)).decode("ascii"),
     }
 
 
 def _decode_arrow_table(data: str) -> pa.Table:
     raw = base64.b64decode(data.encode("ascii"))
-    return pa.ipc.open_stream(pa.BufferReader(raw)).read_all()
+    return decode_arrow_ipc(raw)
 
 
 def encode_value(value):

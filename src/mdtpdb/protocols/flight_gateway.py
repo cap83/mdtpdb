@@ -13,12 +13,17 @@ from mdtpdb.protocols.flight_rpc import FlightRpcBackend
 from mdtpdb.protocols.flight_server import MdtpFlightServer
 
 
-def _gateway_main(ready_queue, config, endpoints) -> None:
+def _gateway_main(
+    ready_queue,
+    config,
+    endpoints,
+    data_endpoints,
+) -> None:
     start_parent_watchdog()
     backend = None
     listener = None
     try:
-        backend = FlightRpcBackend(endpoints)
+        backend = FlightRpcBackend(endpoints, data_endpoints)
         listener = MdtpFlightServer(
             backend,
             config.flight_location,
@@ -43,12 +48,17 @@ class FlightGatewayProcess(SupervisedGatewayProcess):
         self,
         config,
         endpoints: list[str],
+        data_endpoints: list[str] | None = None,
         startup_timeout: float = 30.0,
         restart_delay: float = 1.0,
     ) -> None:
         super().__init__(
             target=_gateway_main,
-            args=(config, list(endpoints)),
+            args=(
+                config,
+                list(endpoints),
+                list(data_endpoints or []),
+            ),
             name="mdtpdb-flight-gateway",
             label="Flight gateway",
             log_label="flight gateway",
