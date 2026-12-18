@@ -22,6 +22,7 @@ from mdtpdb.catalog.template import (
 )
 from mdtpdb.core.config import ServerConfig
 from mdtpdb.core.dml.executor import DmlExecutor
+from mdtpdb.core.dml.insert_worker import InsertWorkerProcess
 from mdtpdb.core.dml.queue import DmlQueue, DmlWal
 from mdtpdb.core.dml.settings import read_dml_runtime_settings
 from mdtpdb.core.errors import StartupError
@@ -137,7 +138,15 @@ def initialize_server(server, config: ServerConfig) -> None:
     server.bootstrap_from_env()
     server.refresh_metadata()
 
-    server.dml_executor = DmlExecutor(lambda: server.metadata, server.catalog)
+    try:
+        server.dml_insert_worker = InsertWorkerProcess()
+    except Exception as exc:
+        raise StartupError(f"Cannot start DML insert worker: {exc}") from exc
+    server.dml_executor = DmlExecutor(
+        lambda: server.metadata,
+        server.catalog,
+        insert_worker=server.dml_insert_worker,
+    )
 
     server.compaction = CompactionWorker(
         server.catalog,

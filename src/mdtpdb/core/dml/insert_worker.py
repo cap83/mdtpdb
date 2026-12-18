@@ -1,0 +1,246 @@
+"""Separate process for permanent INSERT execution.
+
+The coordinator keeps the DML WAL/queue and catalog commit. It sends a metadata
+snapshot, INSERT jobs and a prepared parquet destination to this worker. The
+worker evaluates the INSERT statements in DuckDB and writes the output file;
+it never opens the catalog DB or changes a manifest.
+"""
+
+from __future__ import annotations
+
+import json
+import multiprocessing as mp
+import threading
+
+import duckdb
+import pyarrow as pa
+import zmq
+
+from mdtpdb.catalog.errors import CatalogError
+from mdtpdb.catalog.metadata_codec import decode_metadata
+from mdtpdb.catalog.protocol import decode_request, encode_request
+from mdtpdb.core.dml.executor import DmlExecutor
+from mdtpdb.core.dml.queue import DmlJob, parse_dml
+from mdtpdb.storage.files import FileStore
+
+
+class InsertWorkerError(RuntimeError):
+    """The INSERT worker is unavailable or rejected a job."""
+
+
+def execute_insert_batch_payload(payload: dict) -> list[int]:
+    """Execute one INSERT batch and write one prepared parquet file."""
+    metadata = decode_metadata(payload.get("metadata"))
+    raw_jobs = payload.get("jobs")
+    file_path = payload.get("file_path")
+    if not isinstance(raw_jobs, list) or not raw_jobs:
+        raise ValueError("insert worker requires a non-empty jobs list")
+    if not isinstance(file_path, str) or not file_path:
+        raise ValueError("insert worker requires a prepared file path")
+
+    executor = DmlExecutor(lambda: metadata, None)
+    connection = duckdb.connect(":memory:")
+    try:
+        tables = []
+        for item in raw_jobs:
+            if not isinstance(item, dict):
+                raise ValueError("insert job must be an object")
+            sql = item.get("sql")
+            if not isinstance(sql, str) or not sql:
+                raise ValueError("insert job SQL is required")
+            user = item.get("user")
+            database = item.get("database")
+            operation_id = item.get("operation_id")
+            spec = parse_dml(
+                sql,
+                metadata,
+                user,
+                database,
+                temp_tables=None,
+            )
+            if spec is None or spec.kind != "insert":
+                raise CatalogError("worker received a non-INSERT DML job")
+            table = executor._dml_table(spec.parts)
+            if table is None:
+                raise CatalogError(
+                    f"table '{spec.schema}.{spec.table}' does not exist"
+                )
+            job = DmlJob(
+                operation_id=str(operation_id or ""),
+                spec=spec,
+                user=user,
+            )
+            tables.append(executor._insert_rows(connection, job, table))
+    finally:
+        connection.close()
+
+    if len(tables) == 1:
+        data = tables[0]
+    else:
+        data = pa.concat_tables(tables)
+    FileStore.write_parquet_atomic(data, file_path)
+    return [int(item.num_rows) for item in tables]
+
+
+def _worker_main(ready_queue) -> None:
+    context = zmq.Context()
+    socket = context.socket(zmq.REP)
+    socket.setsockopt(zmq.LINGER, 0)
+    port = socket.bind_to_random_port("tcp://127.0.0.1")
+    ready_queue.put(f"tcp://127.0.0.1:{port}")
+    try:
+        while True:
+            try:
+                request = json.loads(socket.recv().decode("utf-8"))
+            except Exception as exc:
+                response = {"ok": False, "error": f"invalid request: {exc}"}
+            else:
+                try:
+                    envelope = decode_request(request)
+                except Exception as exc:
+                    response = {"ok": False, "error": f"invalid envelope: {exc}"}
+                else:
+                    if envelope.op == "stop":
+                        socket.send(
+                            json.dumps(
+                                {
+                                    "protocol": 1,
+                                    "request_id": envelope.request_id,
+                                    "ok": True,
+                                }
+                            ).encode("utf-8")
+                        )
+                        break
+                    try:
+                        if envelope.op != "insert_batch":
+                            raise ValueError(
+                                f"unknown insert worker op: {envelope.op}"
+                            )
+                        rows = execute_insert_batch_payload(envelope.payload)
+                    except Exception as exc:
+                        response = {
+                            "protocol": 1,
+                            "request_id": envelope.request_id,
+                            "ok": False,
+                            "error": str(exc),
+                        }
+                    else:
+                        response = {
+                            "protocol": 1,
+                            "request_id": envelope.request_id,
+                            "ok": True,
+                            "rows": rows,
+                        }
+            try:
+                socket.send(json.dumps(response).encode("utf-8"))
+            except Exception:
+                break
+    finally:
+        try:
+            socket.close(linger=0)
+        except Exception:
+            pass
+        try:
+            context.term()
+        except Exception:
+            pass
+
+
+class InsertWorkerProcess:
+    """Coordinator-side handle for the separate INSERT worker process."""
+
+    def __init__(self, startup_timeout: float = 20.0, timeout_ms: int = 300_000) -> None:
+        self._context = mp.get_context("spawn")
+        self._ready = self._context.Queue()
+        self._process = self._context.Process(
+            target=_worker_main,
+            args=(self._ready,),
+            name="mdtpdb-dml-insert",
+            daemon=True,
+        )
+        self._process.start()
+        try:
+            self.endpoint = self._ready.get(timeout=startup_timeout)
+        except Exception:
+            self._process.terminate()
+            raise
+        self.timeout_ms = timeout_ms
+        self._lock = threading.Lock()
+        self._zmq = zmq.Context()
+        self._socket = self._connect()
+
+    def _connect(self):
+        socket = self._zmq.socket(zmq.REQ)
+        socket.setsockopt(zmq.LINGER, 0)
+        socket.setsockopt(zmq.RCVTIMEO, self.timeout_ms)
+        socket.setsockopt(zmq.SNDTIMEO, self.timeout_ms)
+        socket.connect(self.endpoint)
+        return socket
+
+    def execute_insert_batch(
+        self,
+        *,
+        metadata: dict,
+        jobs: list[dict],
+        file_path: str,
+    ) -> list[int]:
+        request = encode_request(
+            "insert_batch",
+            {
+                "metadata": metadata,
+                "jobs": jobs,
+                "file_path": file_path,
+            },
+        )
+        with self._lock:
+            try:
+                self._socket.send(json.dumps(request).encode("utf-8"))
+                payload = json.loads(self._socket.recv().decode("utf-8"))
+            except zmq.Again as exc:
+                self.close()
+                raise InsertWorkerError("insert worker timeout") from exc
+            except Exception as exc:
+                self.close()
+                raise InsertWorkerError(
+                    f"insert worker request failed: {exc}"
+                ) from exc
+            if not payload.get("ok"):
+                raise InsertWorkerError(
+                    str(payload.get("error") or "insert worker error")
+                )
+            rows = payload.get("rows")
+            if not isinstance(rows, list):
+                raise InsertWorkerError("insert worker returned invalid rows")
+            return [int(item) for item in rows]
+
+    def close(self) -> None:
+        try:
+            with self._lock:
+                self._socket.setsockopt(zmq.RCVTIMEO, 5000)
+                self._socket.setsockopt(zmq.SNDTIMEO, 5000)
+                self._socket.send(
+                    json.dumps(
+                        encode_request("stop", {})
+                    ).encode("utf-8")
+                )
+                self._socket.recv()
+        except Exception:
+            pass
+        try:
+            self._socket.close(linger=0)
+        except Exception:
+            pass
+        try:
+            self._zmq.term()
+        except Exception:
+            pass
+        self._process.join(timeout=5)
+        if self._process.is_alive():
+            self._process.terminate()
+            self._process.join(timeout=5)
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass

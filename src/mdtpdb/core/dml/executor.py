@@ -15,6 +15,7 @@ import pyarrow as pa
 from sqlglot import exp
 
 from mdtpdb.catalog.metadata import Metadata
+from mdtpdb.catalog.metadata_codec import encode_metadata
 from mdtpdb.catalog.service import CatalogError
 from mdtpdb.core.dml.queue import DmlJob
 from mdtpdb.core.logger import log
@@ -31,9 +32,15 @@ from mdtpdb.sql.rewrite import (
 class DmlExecutor:
     """Execute one permanent-DML job or a consecutive INSERT batch."""
 
-    def __init__(self, metadata_getter: Callable[[], Metadata], catalog) -> None:
+    def __init__(
+        self,
+        metadata_getter: Callable[[], Metadata],
+        catalog,
+        insert_worker=None,
+    ) -> None:
         self._metadata_getter = metadata_getter
         self.catalog = catalog
+        self.insert_worker = insert_worker
 
     @property
     def metadata(self) -> Metadata:
@@ -106,6 +113,52 @@ class DmlExecutor:
             "SELECT * FROM __dmp_insert"
         ).fetch_arrow_table()
 
+    def _try_remote_insert(
+        self,
+        spec,
+        jobs: list[DmlJob],
+        table,
+        *,
+        user: str | None,
+        operation_id: str,
+    ) -> list[int] | None:
+        """Run INSERT work in the dedicated worker when it is applicable."""
+        if self.insert_worker is None or table.partition_strategy:
+            return None
+        prepared = self.catalog.prepare_ingest(
+            spec.parts,
+            column_count=len(table.columns),
+            database_hint=spec.database,
+            user=user,
+            mode="append",
+            operation_id=operation_id,
+        )
+        if prepared.get("partitioned"):
+            return None
+        payload_jobs = [
+            {
+                "operation_id": job.operation_id,
+                "sql": job.spec.sql,
+                "user": job.user,
+                "database": job.spec.database,
+            }
+            for job in jobs
+        ]
+        rows = self.insert_worker.execute_insert_batch(
+            metadata=encode_metadata(self.metadata),
+            jobs=payload_jobs,
+            file_path=prepared["file_path"],
+        )
+        self.catalog.commit_ingest(
+            prepared,
+            rows=sum(rows),
+            column_count=len(table.columns),
+            user=user,
+            mode="append",
+            operation_id=operation_id,
+        )
+        return rows
+
     def _commit_insert_data(
         self,
         spec,
@@ -168,6 +221,16 @@ class DmlExecutor:
         expected_file = f"dml-{batch_id}.parquet"
         if expected_file in table.files:
             return [0] * len(jobs)
+
+        remote_rows = self._try_remote_insert(
+            spec,
+            jobs,
+            table,
+            user=jobs[0].user,
+            operation_id=batch_id,
+        )
+        if remote_rows is not None:
+            return remote_rows
 
         connection = duckdb.connect(":memory:")
         try:
@@ -415,6 +478,15 @@ class DmlExecutor:
                 return self._execute_partitioned_dml(connection, job, table)
 
             if spec.kind == "insert":
+                remote_rows = self._try_remote_insert(
+                    spec,
+                    [job],
+                    table,
+                    user=job.user,
+                    operation_id=job.operation_id,
+                )
+                if remote_rows is not None:
+                    return int(remote_rows[0])
                 rows = self._insert_rows(connection, job, table)
                 self._commit_insert_data(
                     spec,
