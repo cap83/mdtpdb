@@ -34,6 +34,7 @@ PostgreSQL wire endpoint для SQL и Arrow Flight endpoint для загруз
   - [5.4 Одиночные INSERT и массовая загрузка](#54-одиночные-insert-и-массовая-загрузка)
   - [5.5 Стоимость UPDATE/DELETE](#55-стоимость-updatedelete)
   - [5.6 Compaction и координация записи](#56-compaction-и-координация-записи)
+  - [5.7 Supervision и лимиты data workers](#57-supervision-и-лимиты-data-workers)
 - [6. Каталог и метаданные](#6-каталог-и-метаданные)
   - [6.1 Модель каталога и владение](#61-модель-каталога-и-владение)
   - [6.2 Snapshot и metadata service](#62-snapshot-и-metadata-service)
@@ -86,8 +87,10 @@ DuckDB.
 Для каждого клиентского подключения создаётся отдельная аналитическая сессия,
 а каждая сессия обслуживается **отдельным worker-процессом со своим
 экземпляром DuckDB**. Процесс координатора остаётся control plane: он владеет
-каталогом метаданных, сессиями, DML и compaction. Это разделение
-выбрано осознанно:
+каталогом метаданных, сессиями, очередью/WAL DML и координацией compaction.
+Тяжёлая работа DML, ingestion и compaction merge выполняется отдельными
+дочерними процессами; эти workers никогда не пишут состояние каталога. Это
+разделение выбрано осознанно:
 
 - SQL пишут пользователи, и стоимость запроса не ограничена качеством его
   формулировки: один запрос может дать патологический план, например cross
@@ -104,8 +107,9 @@ DuckDB.
   Windows.
 
 Глобальный лимит памяти на дочерние процессы пока не реализован и
-предполагается в ближайших версиях. Жизненный цикл сессий и reaper описаны в
-разделе 3; лимиты и наблюдаемость — в разделе 8.
+предполагается в ближайших версиях. У DML workers и compaction merge worker уже
+есть per-worker лимиты памяти/потоков DuckDB и parent-death watchdog. Жизненный
+цикл сессий и reaper описаны в разделе 3; лимиты и наблюдаемость — в разделе 8.
 
 ### 1.4 Non-goals до версии 1.0
 
@@ -133,9 +137,10 @@ PostgreSQL-клиенты ─────►│ PostgreSQL frontend ──► в
                          │                                                                    │
 Arrow Flight-клиенты ───►│ Flight server ──► session manager ──► процесс сессии                 │
                          │        │                                      │                     │
-                         │        ├──► DML queue / WAL                   ├──► DuckDB           │
-                         │        ├──► compaction worker                 ├──► parquet          │
-                         │        └──► admin actions                     └──► metadata         │
+                         │        ├──► DML queue / WAL ──► DML pool     ├──► DuckDB           │
+                         │        ├──► ingestion ──► ingestion worker   ├──► parquet          │
+                         │        ├──► compaction ──► merge worker      └──► metadata         │
+                         │        └──► admin actions                                         │
                          │                                                      ▲               │
                          │ catalog service ──► metadata DB                      │               │
                          │        │                                             │               │
@@ -146,6 +151,10 @@ Arrow Flight-клиенты ───►│ Flight server ──► session mana
                                      metadata service process
 ```
 
+Рамка координатора группирует ответственность за координацию; session worker,
+metadata service, DML workers, ingestion worker и compaction merge worker —
+отдельные дочерние процессы.
+
 | Компонент | Где выполняется | Ответственность |
 |---|---|---|
 | PostgreSQL frontend | процесс координатора | PostgreSQL wire protocol, аутентификация, разбор каталоговых и системных запросов, совместимость транзакций и DML, потоковая выдача результата. |
@@ -155,24 +164,31 @@ Arrow Flight-клиенты ───►│ Flight server ──► session mana
 | Session worker | дочерний процесс | Владеет локальным для сессии DuckDB, получает metadata subset, переписывает SQL, выполняет запрос и передаёт Arrow-батчи. |
 | Catalog service | процесс координатора | Владеет каталогом метаданных и его DuckDB-базой; выполняет DDL, изменения манифестов, партиции и recovery перемещений. |
 | Metadata service | отдельный процесс | Хранит версионируемую read model каталога, применяет закоммиченные change set и отвечает на запросы metadata subset по resolve-каналу. |
-| DML pipeline | процесс координатора | Проверяет permanent DML, пишет WAL, ставит задачи в очередь по таблицам и применяет изменения parquet/manifest. |
-| Compaction worker | процесс координатора (фоновый поток) | Склеивает мелкие parquet-файлы и удаляет неиспользуемые файлы после grace-периода. |
+| DML coordinator | процесс координатора | Проверяет permanent DML, пишет WAL, ставит задачи в очередь по таблицам, берёт partition leases и коммитит manifest. |
+| DML worker pool | дочерние процессы (`dml.max_parallel_workers`) | Выполняет permanent INSERT/UPDATE/DELETE и пишет prepared parquet; не открывает каталог. |
+| Ingestion worker | дочерний процесс | Потоково пишет Arrow-батчи Flight в prepared parquet; координатор готовит путь и коммитит manifest. |
+| Compaction coordinator | процесс координатора (фоновый поток) | Планирует merge-батчи, проверяет DML deferral, применяет manifest CAS и выполняет GC после commit. |
+| Compaction merge worker | дочерний процесс | Выполняет DuckDB COPY и fsync одного merge-батча; не открывает каталог. |
+| Worker supervision | процесс координатора | Заменяет упавшие DML/ingestion/compaction workers и останавливает дочерние процессы при гибели координатора. |
 | Observability | процесс координатора | Состояние сессий, progress, счётчики, системные view и метрики. |
 | Storage | файловая система | Каталог, parquet-данные, манифесты, DML WAL, временные DuckDB-файлы сессий и состояние recovery. |
 
-Координатор — это control plane. Session workers не пишут метаданные каталога и не
-общаются друг с другом напрямую; общая координация идёт через процесс координатора, snapshot
-каталога и metadata service.
+Координатор — это control plane. Session и data workers не пишут метаданные
+каталога и не общаются друг с другом напрямую; общая координация идёт через
+процесс координатора, snapshot каталога и metadata service.
 
 ## 3. Процессная модель и взаимодействие
 
 ### 3.1 Топология процессов
 
-MDTPDB запускает один процесс координатора, один metadata-service и по одному
-session worker на логическую сессию. Координатор владеет каталогом метаданных
-и соединением с его DuckDB-базой, а также запускает или останавливает
-workers. Metadata service — отдельный read-only сервис опубликованного
-snapshot; workers исполняют SQL.
+MDTPDB запускает один процесс координатора, один metadata-service, по одному
+session worker на логическую сессию, DML worker pool, один ingestion worker и
+один compaction merge worker. Координатор владеет каталогом метаданных и
+соединением с его DuckDB-базой, WAL/очередью DML, leases и коммитами manifest,
+а также запускает или останавливает workers. Data workers получают работу через
+явные request/reply-протоколы и пишут только prepared/staging/merged-файлы; они
+никогда не открывают каталог. Metadata service — отдельный read-only сервис
+опубликованного snapshot; session workers исполняют SQL.
 
 Владение разделено: координатор — единственный писатель каталога, metadata service —
 опубликованное представление этого состояния для сессий, а session workers
@@ -195,6 +211,11 @@ resolve. Прямого канала между двумя session workers не�
 | Координатор → metadata service | ZeroMQ request/reply по control-каналу | Публикация baseline snapshot или упорядоченного change set каталога. |
 | Session workers → metadata service | ZeroMQ request/reply по resolve-каналу | Получение metadata subset для конкретного запроса. |
 | Координатор ↔ session worker | ZeroMQ command/reply, разделяемая память для Arrow и общие значения состояния | Передача SQL, получение батчей, отмена, лимиты и progress. |
+| Координатор ↔ DML worker pool | ZeroMQ request/reply с metadata snapshot | Выполнение INSERT/UPDATE/DELETE и приём prepared/staged-файлов. |
+| Координатор ↔ ingestion worker | ZeroMQ request/reply с потоковыми Arrow IPC батчами | Преобразование Flight-потока в prepared parquet. |
+| Координатор ↔ compaction merge worker | ZeroMQ request/reply | Выполнение одного merge-батча и возврат имени merged-файла. |
+| Data workers ↔ storage | Файловая система | Запись prepared, staged и merged parquet; изменения manifest остаются за координатором. |
+| Worker → координатор parent watchdog | multiprocessing parent liveness | Дочерние процессы завершаются при исчезновении координатора. |
 | Catalog service ↔ metadata DB | Соединение DuckDB | Транзакционные чтения и записи таблиц каталога. |
 | Координатор ↔ storage | Файловая система | Parquet, манифесты, WAL, каталог и временные DuckDB-файлы сессий. |
 
@@ -238,7 +259,7 @@ PostgreSQL protocol и определяет, кто владеет каждым 
 - системные view `mdp.*` и эмуляция PostgreSQL-каталога (`pg_catalog`,
   `information_schema`) из текущего snapshot координатора;
 - транзакционные команды, принимаемые для совместимости с клиентами;
-- permanent `INSERT`/`UPDATE`/`DELETE` через DML pipeline координатора;
+- permanent `INSERT`/`UPDATE`/`DELETE` через DML-конвейер (очередь/WAL координатора и DML worker-процессы);
 - обычные аналитические запросы, которые отправляются локальному Flight server.
 
 Команды каталога не проходят через Flight и не запускают запрос в DuckDB-сессии.
@@ -321,8 +342,8 @@ Flight-путь сохраняет Arrow-представление.
 
 | Путь | Владелец | Поведение |
 |---|---|---|
-| Arrow Flight ingestion (`do_put`) | Координатор | Принимает Arrow-поток, пишет parquet и фиксирует manifest/регистрацию таблицы в каталоге. |
-| Permanent DML | Координатор | Разбирает и проверяет `INSERT`/`UPDATE`/`DELETE`, записывает задачу в WAL, ставит её в очередь по таблице и применяет изменения parquet/manifest через DML pipeline. |
+| Arrow Flight ingestion (`do_put`) | Координатор и ingestion worker | Координатор потоково передаёт Arrow-батчи ingestion worker, который пишет prepared parquet; координатор коммитит manifest/регистрацию таблицы. Partitioned ingestion пока использует legacy-путь координатора. |
+| Permanent DML | Координатор и DML worker pool | Координатор проверяет `INSERT`/`UPDATE`/`DELETE`, пишет WAL, ставит задачи в очередь по таблицам, берёт leases и коммитит manifest. DML worker-процессы переписывают или создают parquet. Partitioned INSERT пока использует legacy-путь координатора. |
 | `CREATE TABLE ... AS SELECT` / `CREATE OR REPLACE TABLE ... AS SELECT` | Координатор + session | Session worker пишет результат в staging parquet-файл; координатор promote-ит файл и обновляет manifest таблицы. |
 
 Permanent DML описан ниже. DML над временными таблицами сессии — это нативная
@@ -331,19 +352,23 @@ Permanent DML описан ниже. DML над временными табли�
 ### 5.2 Конвейер permanent DML
 
 Для permanent managed-таблиц PostgreSQL frontend разбирает и проверяет
-оператор, а исполнение принадлежит координатору. Путь:
+оператор; координатор владеет порядком, leases и коммитами manifest. Тяжёлая
+работа с файлами передаётся DML worker pool. Путь:
 
 1. Frontend проверяет statement, его цель, права и форму оператора, затем
    строит типизированную задачу DML.
 2. Задача дописывается в бинарный DML WAL до того, как клиент получит
    успешный ответ о постановке в очередь.
 3. Задача попадает в ограниченную in-memory очередь. Для одной таблицы задачи
-   обрабатывает один worker с сохранением порядка; разные таблицы могут
+   планирует один диспетчер с сохранением порядка; разные таблицы могут
    выполняться параллельно. Последовательные INSERT-задачи могут объединяться,
    чтобы не плодить мелкие parquet-файлы.
-4. Worker переписывает затронутые файлы или пишет новый файл, затем фиксирует
-   изменение manifest и публикует новый snapshot каталога.
-5. Статус операции виден в `mdp.dml_queue`. При постановке в очередь клиент
+4. Диспетчер выдаёт DML worker, передаёт metadata snapshot и задачу и получает
+   prepared/staged parquet-файлы. Worker никогда не открывает каталог.
+5. Координатор повторно проверяет table/partition leases, фиксирует manifest
+   через каталог и публикует новый snapshot. При ошибке worker отбрасывается,
+   а следующая работа может создать замену.
+6. Статус операции виден в `mdp.dml_queue`. При постановке в очередь клиент
    получает operation id; опциональный `WAIT` ждёт завершения этой задачи.
 
 DML над временными таблицами сессии — обычная работа DuckDB. Он синхронный,
@@ -420,13 +445,33 @@ manifest. Стоимость растёт с объёмом затронутых
 
 ### 5.6 Compaction и координация записи
 
-Фоновый compaction worker и ручной compaction action склеивают мелкие
-parquet-файлы, фиксируют новый manifest и удаляют старые файлы только после
-настроенного grace-периода. Compaction работает по таблице или по активной
-партиции и использует manifest CAS, сохраняя конкурентные изменения. Он
-следует той же дисциплине catalog lock и manifest, что и DML; координатор остаётся
-владельцем всех изменений манифестов и каталога. Жизненный цикл партиций и
-lease описаны в разделе 7.3.
+Фоновый compaction coordinator и ручной compaction action планируют слияние
+мелких parquet-файлов, фиксируют новый manifest и удаляют старые файлы только
+после настроенного grace-периода. Compaction работает по таблице или по
+активной партиции и использует manifest CAS, сохраняя конкурентные изменения.
+Тяжёлый COPY и fsync одного merge-батча выполняет отдельный supervised
+compaction merge worker; координатор по-прежнему владеет планированием, DML
+deferral, partition leases, manifest CAS и GC. Жизненный цикл партиций и lease
+описаны в разделе 7.3.
+
+### 5.7 Supervision и лимиты data workers
+
+Data workers — отдельные процессы с явными request/reply-протоколами. Они
+никогда не получают соединение с каталогом; координатор передаёт им metadata
+snapshot, описание работы и целевые пути, а затем сам проверяет leases и
+коммитит manifest.
+
+- DML worker pool содержит `dml.max_parallel_workers` процессов и заменяет
+  погибший worker при следующем запросе.
+- Ingestion worker получает Arrow-поток как IPC record batches и пишет только
+  prepared parquet-путь. Он supervised и заменяется после ошибки потока.
+- Compaction merge worker выполняет один merge-батч и supervised аналогично.
+- Все worker-процессы запускают parent-death watchdog и завершаются, если
+  координатор исчез. Это не даёт брошенным процессам удерживать память,
+  каталоговые handles или временные файлы.
+- DML workers и compaction merge worker получают per-worker настройки DuckDB
+  `memory_limit`/`threads`. Это переносимые engine-level лимиты; OS-level
+  cgroups/Job Objects и глобальный admission budget остаются будущей работой.
 
 ## 6. Каталог и метаданные
 
@@ -601,9 +646,13 @@ Resource manager координатора выдаёт лимиты памяти
 Лимиты применяются к DuckDB перед исполнением запроса. Отдельной очереди
 admission control в control plane нет: запрос стартует, когда его принимает
 protocol layer, а настроенные лимиты ограничивают исполнение в DuckDB.
-Глобальный лимит памяти на дочерние процессы пока не реализован; граница
-процесса — запланированная основа для него (например, cgroups или Job
-Objects).
+
+У фоновых data workers есть собственные лимиты DuckDB: `dml.worker_memory_mb` /
+`dml.worker_threads` для каждого DML worker и `compaction.merge_memory_mb` /
+`compaction.merge_threads` для merge worker. Глобальный лимит памяти на
+дочерние процессы и общий admission budget для сессий и workers пока не
+реализованы; граница процесса — запланированная основа для них (например,
+cgroups или Job Objects).
 
 ### 8.2 Progress запроса
 
@@ -662,11 +711,11 @@ superuser.
 
 ### 9.3 Границы процессов и файловой системы
 
-Session workers изолируют исполнение, но не являются жёсткой OS-границей
-безопасности: они работают под учётной записью сервера. Состояние каталога и
-manifest доступно серверной учётной записи, а не SQL-клиентам через
-session-процесс. Права файловой системы развёртывания поэтому остаются частью
-границы безопасности.
+Session и data workers изолируют исполнение, но не являются жёсткой OS-границей
+безопасности: они работают под учётной записью сервера. Data workers получают
+только рабочие payloads и пути и никогда не открывают каталог; состояние
+каталога и manifest меняет координатор. Права файловой системы развёртывания
+поэтому остаются частью границы безопасности.
 
 Сессии не могут вызывать произвольные файловые readers; доступ к данным идёт
 через catalog rewriter и опубликованный metadata subset. Это прикладная
@@ -689,6 +738,8 @@ session-процесс. Права файловой системы развёр�
   rename в пределах одной файловой системы.
 - Session workers изолированы процессами; отдельную сессию можно отменить или
   завершить, не останавливая другие сессии и процесс координатора.
+- Работа DML, ingestion и compaction merge выполняется в отдельных процессах;
+  ошибка worker не заставляет выполнять тяжёлую работу в координаторе.
 
 ### 10.2 Не гарантируется
 
@@ -706,7 +757,12 @@ session-процесс. Права файловой системы развёр�
   поведение и предлагаемый reload/fail-stop описаны в vision по metadata
   rollback.
 - Глобальный лимит памяти на дочерние процессы и отдельная admission queue
-  пока не реализованы.
+  пока не реализованы; DuckDB-лимиты data workers — только engine-level лимиты.
+- Catalog/transaction service и PostgreSQL/Flight frontends всё ещё работают в
+  процессе координатора; их разделение — целевая архитектурная работа.
+- Partitioned Flight ingestion и partitioned INSERT пока используют
+  coordinator-side legacy-пути; остальные DML/ingestion-пути работают через
+  workers.
 - Session process не является жёсткой OS-границей безопасности; все workers
   работают под учётной записью сервера.
 
@@ -730,8 +786,11 @@ session-процесс. Права файловой системы развёр�
 catalog/transaction service — в
 [ADR-0002](adr/0002-catalog-transaction-service.md), а протокол data-write
 transactions — в
-[ADR-0003](adr/0003-data-write-transaction-protocol.md) (Proposed, не
-реализовано). Связанные проектные документы и контракты указаны ниже.
+[ADR-0003](adr/0003-data-write-transaction-protocol.md). Предложение частично
+реализовано на `feature/process-isolation`: DML, ingestion и compaction merge
+workers уже отдельные процессы, тогда как catalog/transaction service и
+разделение frontend/координатора остаются целевой работой. Связанные проектные
+документы и контракты указаны ниже.
 
 | Решение | Обоснование | Ссылка |
 |---|---|---|
@@ -739,7 +798,7 @@ transactions — в
 | Сессия — отдельный процесс со своим DuckDB | Изолировать память, потоки, сбои и временное состояние движка от процесса координатора; локализовать патологические запросы; обеспечить отмену/завершение. | Разделы 1, 3 и 8. |
 | Каталог в процессе координатора и отдельный read-only metadata service | У каталога один писатель; сессии получают неизменяемые metadata subset вместо общего изменяемого каталога метаданных или соединения с каталогом. | Раздел 6; [storage contract](storage-compatibility-contract.md). |
 | Parquet-папки вместо внутренних таблиц DuckDB | Single-writer/файловые блокировки DuckDB несовместимы с множеством независимых session-движков; parquet-папки дают контроль над compaction, retention, manifest и recovery. | Раздел 7; [секционирование](partitioning.md). |
-| Постоянная запись в процессе координатора и асинхронный DML | Один писатель общих данных и каталога; WAL durability, порядок по таблицам, backpressure и отзывчивость клиента. | Раздел 5; [storage contract](storage-compatibility-contract.md). |
+| Постоянная запись координируется координатором, тяжёлая работа вынесена в data workers | Один писатель каталога; WAL durability, порядок по таблицам, backpressure и отзывчивость клиента; тяжёлая работа не блокирует control plane. | Раздел 5; [storage contract](storage-compatibility-contract.md). |
 | Переписывание SQL как контроль доступа | SQL работает с логическими таблицами, а прямой файловый доступ закрыт правилами каталога. | Разделы 4 и 9; SQL reference. |
 | Shared-memory Arrow streaming | Не копировать большие результаты через Python-объекты и дать backpressure медленным клиентам. | Раздел 4.4. |
 | Только один узел, без распределённой координации | Текущая архитектура рассчитана на один узел, один каталог и одного писателя каталога. | [Roadmap](../../ROADMAP.md) и будущая работа `ansodp`. |

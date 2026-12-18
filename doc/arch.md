@@ -34,6 +34,7 @@ guarantees and known gaps are in the storage compatibility contract.
   - [5.4 Single-row INSERT and bulk loading](#54-single-row-insert-and-bulk-loading)
   - [5.5 UPDATE and DELETE cost](#55-update-and-delete-cost)
   - [5.6 Compaction and write coordination](#56-compaction-and-write-coordination)
+  - [5.7 Data-worker supervision and limits](#57-data-worker-supervision-and-limits)
 - [6. Catalog and metadata](#6-catalog-and-metadata)
   - [6.1 Catalog model and ownership](#61-catalog-model-and-ownership)
   - [6.2 Snapshots and metadata service](#62-snapshots-and-metadata-service)
@@ -83,9 +84,11 @@ and adding new SQL capabilities from DuckDB.
 ### 1.3 Key execution principles
 
 Each client connection gets its own analytical session, and each session is
-served by a **separate worker process with its own DuckDB instance**. The coordinator
-process remains the control plane and owns the metadata catalog, sessions, DML
-and compaction. This separation is deliberate:
+served by a **separate worker process with its own DuckDB instance**. The
+coordinator process remains the control plane and owns the metadata catalog,
+sessions, the DML queue/WAL and compaction coordination. Heavy DML, ingestion
+and compaction merge work runs in separate child processes; those workers never
+write catalog state. This separation is deliberate:
 
 - SQL is supplied by users, and statement cost is not inherently bounded: a
   single query can produce a pathological plan, for example a cross join over
@@ -101,8 +104,10 @@ and compaction. This separation is deliberate:
   processes — for example via cgroups on Linux or Job Objects on Windows.
 
 The global per-child-process memory cap is not implemented yet and is planned
-for an upcoming version. The session lifecycle and reaper are described in
-section 3; resource limits and observability are in section 8.
+for an upcoming version. DML workers and the compaction merge worker already
+have per-worker DuckDB memory/thread limits and a parent-death watchdog. The
+session lifecycle and reaper are described in section 3; resource limits and
+observability are in section 8.
 
 ### 1.4 Non-goals before 1.0
 
@@ -130,9 +135,10 @@ PostgreSQL clients ─────►│ PostgreSQL frontend ──► internal 
                          │                                                               │
 Arrow Flight clients ───►│ Flight server ──► session manager ──► session worker process   │
                          │        │                                      │                │
-                         │        ├──► DML queue / WAL                   ├──► DuckDB      │
-                         │        ├──► compaction worker                 ├──► parquet     │
-                         │        └──► admin actions                     └──► metadata    │
+                         │        ├──► DML queue / WAL ──► DML pool     ├──► DuckDB      │
+                         │        ├──► ingestion ──► ingestion worker   ├──► parquet     │
+                         │        ├──► compaction ──► merge worker      └──► metadata    │
+                         │        └──► admin actions                                     │
                          │                                                      ▲         │
                          │ catalog service ──► metadata DB                      │         │
                          │        │                                             │         │
@@ -143,6 +149,10 @@ Arrow Flight clients ───►│ Flight server ──► session manager ─
                                      metadata service process
 ```
 
+The coordinator box groups coordination responsibilities; the session worker,
+metadata service, DML workers, ingestion worker and compaction merge worker are
+separate child processes.
+
 | Component | Execution location | Responsibility |
 |---|---|---|
 | PostgreSQL frontend | coordinator process | PostgreSQL wire protocol, authentication, catalog and system-query dispatch, transaction/DML compatibility, and streaming results. |
@@ -152,23 +162,31 @@ Arrow Flight clients ───►│ Flight server ──► session manager ─
 | Session worker | child process | Owns a session-local DuckDB engine, resolves catalog metadata, rewrites SQL, executes queries and streams Arrow batches. |
 | Catalog service | coordinator process | Owns the metadata catalog and its DuckDB database; performs DDL, manifest changes, partitions and move recovery. |
 | Metadata service | separate process | Maintains a versioned metadata read model, applies committed catalog change sets and answers per-query metadata subsets over its resolve channel. |
-| DML pipeline | coordinator process | Validates permanent DML, writes it to the WAL, queues it per table and applies parquet/manifest changes. |
-| Compaction worker | coordinator process (background thread) | Merges small parquet files and removes unreferenced files after the configured grace period. |
+| DML coordinator | coordinator process | Validates permanent DML, writes it to the WAL, queues it per table, takes partition leases and commits manifests. |
+| DML worker pool | child processes (`dml.max_parallel_workers`) | Evaluates permanent INSERT/UPDATE/DELETE and writes prepared parquet files; does not open the catalog. |
+| Ingestion worker | child process | Streams Flight Arrow batches into prepared parquet; the coordinator prepares the target and commits the manifest. |
+| Compaction coordinator | coordinator process (background thread) | Plans merge batches, checks DML deferral, applies manifest CAS and performs post-commit GC. |
+| Compaction merge worker | child process | Runs the DuckDB COPY and fsync for one merge batch; does not open the catalog. |
+| Worker supervision | coordinator process | Replaces failed DML, ingestion and compaction workers and stops child processes when the coordinator dies. |
 | Observability | coordinator process | Session state, progress, counters, system views and metrics. |
 | Storage | filesystem | Catalog database, parquet data, table manifests, DML WAL, session DuckDB files and recovery state. |
 
-The coordinator process is the control plane. Session workers never write catalog
-metadata or talk to each other directly; all shared coordination goes through
-the coordinator, the catalog snapshot and the metadata service.
+The coordinator process is the control plane. Session and data workers never
+write catalog metadata or talk to each other directly; all shared coordination
+goes through the coordinator, the catalog snapshot and the metadata service.
 
 ## 3. Process model and communication
 
 ### 3.1 Process topology
 
-MDTPDB runs one coordinator process, one metadata-service process and one session
-worker process per logical session. The coordinator owns the metadata catalog and
-its DuckDB connection, and starts or stops workers. The metadata service is a
-separate read-only snapshot service; workers execute SQL.
+MDTPDB runs one coordinator process, one metadata-service process, one session
+worker process per logical session, a DML worker pool, one ingestion worker and
+one compaction merge worker. The coordinator owns the metadata catalog and its
+DuckDB connection, the DML WAL/queue, leases and manifest commits, and starts or
+stops workers. Data workers receive work through explicit request/reply
+protocols and write only prepared staging/merged files; they never open the
+catalog. The metadata service is a separate read-only snapshot service; session
+workers execute SQL.
 
 Ownership is split: the coordinator is the only catalog writer, the metadata service
 is a published view of that state for sessions, and session workers consume
@@ -190,6 +208,11 @@ not block a metadata resolve. A worker has no direct channel to another worker.
 | Coordinator → metadata service | ZeroMQ request/reply over the control channel | Publish a baseline snapshot or an ordered catalog change set. |
 | Session workers → metadata service | ZeroMQ request/reply over the resolve channel | Resolve a query-specific metadata subset. |
 | Coordinator ↔ session worker | ZeroMQ command/reply channels, shared-memory Arrow slots and shared status values | Send SQL, receive Arrow batches, propagate cancellation, limits and progress. |
+| Coordinator ↔ DML worker pool | ZeroMQ request/reply with metadata snapshots | Execute INSERT/UPDATE/DELETE jobs and receive prepared/staged files. |
+| Coordinator ↔ ingestion worker | ZeroMQ request/reply with streaming Arrow IPC batches | Convert a Flight stream into the prepared parquet file. |
+| Coordinator ↔ compaction merge worker | ZeroMQ request/reply | Run one merge batch and return the merged file name. |
+| Data workers ↔ storage | Filesystem | Write prepared, staged and merged parquet files; manifest changes stay with the coordinator. |
+| Worker → coordinator parent watchdog | multiprocessing parent liveness | Child processes exit when the coordinator disappears. |
 | Catalog service ↔ metadata DB | DuckDB connection | Transactional reads and writes of catalog tables. |
 | Coordinator ↔ storage | Filesystem | Parquet files, manifests, WAL, catalog database and session databases. |
 
@@ -234,7 +257,7 @@ PostgreSQL protocol and decides which side owns each statement:
 - `mdp.*` system views and PostgreSQL catalog emulation (`pg_catalog`,
   `information_schema`) from the current coordinator snapshot;
 - transaction commands accepted for client compatibility;
-- permanent `INSERT`/`UPDATE`/`DELETE` through the coordinator-side DML pipeline;
+- permanent `INSERT`/`UPDATE`/`DELETE` through the DML pipeline (coordinator queue/WAL plus DML worker processes);
 - ordinary analytical queries, which are sent to the local Flight server.
 
 Catalog commands do not go through Flight and do not start a DuckDB session
@@ -318,8 +341,8 @@ There are three write paths:
 
 | Path | Owner | Behavior |
 |---|---|---|
-| Arrow Flight ingestion (`do_put`) | Coordinator | Receives an Arrow stream, writes parquet and commits the table manifest/registration in the catalog. |
-| Permanent DML | Coordinator | Parses and validates `INSERT`/`UPDATE`/`DELETE`, records the job in the WAL, queues it per table and applies parquet/manifest changes through the DML pipeline. |
+| Arrow Flight ingestion (`do_put`) | Coordinator plus ingestion worker | The coordinator streams Arrow batches to the ingestion worker, which writes the prepared parquet file; the coordinator commits the table manifest/registration. Partitioned ingestion still uses the coordinator-side legacy path. |
+| Permanent DML | Coordinator plus DML worker pool | The coordinator parses and validates `INSERT`/`UPDATE`/`DELETE`, records the job in the WAL, queues it per table, takes leases and commits manifests. DML worker processes rewrite or create parquet files. Partitioned INSERT still uses the coordinator-side legacy path. |
 | `CREATE TABLE ... AS SELECT` / `CREATE OR REPLACE TABLE ... AS SELECT` | Coordinator plus session | The session writes the query result to a staging parquet file; the coordinator promotes the file and updates the table manifest. |
 
 Permanent DML is covered in the rest of this section. DML on session-local
@@ -329,18 +352,23 @@ the durable DML queue.
 ### 5.2 Permanent DML pipeline
 
 For permanent managed tables, the PostgreSQL frontend parses and validates the
-statement, and the coordinator owns execution. The path is:
+statement; the coordinator owns ordering, leases and manifest commits. The
+heavy file work is delegated to the DML worker pool. The path is:
 
 1. The frontend validates the statement, its target, privileges and statement
    shape, and builds a typed DML job.
 2. The job is appended to the binary DML WAL before the client receives a
    successful enqueue response.
-3. The job enters a bounded in-memory queue. One ordered worker processes jobs
-   for a given table; different tables may proceed in parallel. Consecutive
+3. The job enters a bounded in-memory queue. One ordered dispatcher per table
+   schedules jobs; different tables may proceed in parallel. Consecutive
    INSERT jobs may be coalesced to avoid producing many tiny parquet files.
-4. A worker rewrites the affected files or writes a new file, then commits the
-   manifest change and publishes the new catalog snapshot.
-5. The operation status is visible in `mdp.dml_queue`. The client receives an
+4. The dispatcher lends a DML worker process, sends the metadata snapshot and
+   job and receives prepared or staged parquet files. The worker never opens
+   the catalog.
+5. The coordinator revalidates table/partition leases, commits the manifest
+   change through the catalog and publishes the new snapshot. On failure the
+   worker is discarded and a replacement may be created for later work.
+6. The operation status is visible in `mdp.dml_queue`. The client receives an
    operation id when the job is queued; an optional `WAIT` waits for that job
    to finish.
 
@@ -411,13 +439,34 @@ and track their progress and queue position through `mdp.dml_queue`.
 
 ### 5.6 Compaction and write coordination
 
-The background compaction worker and manual compaction action merge small
-parquet files, commit the new manifest and remove old files only after the
-configured grace period. Compaction works per table or per active partition
-and uses manifest CAS so concurrent writers are preserved. It follows the same
-catalog lock and manifest discipline as DML; the coordinator remains the owner of
-all manifest and catalog changes. Partition lifecycle and leases are described
-in section 7.3.
+The background compaction coordinator and manual compaction action plan merges
+of small parquet files, commit the new manifest and remove old files only after
+the configured grace period. Compaction works per table or per active partition
+and uses manifest CAS so concurrent writers are preserved. The heavy COPY and
+fsync for each merge batch runs in a supervised compaction merge worker; the
+coordinator still owns planning, DML deferral, partition leases, manifest CAS
+and GC. Partition lifecycle and leases are described in section 7.3.
+
+### 5.7 Data-worker supervision and limits
+
+Data workers are separate processes with explicit request/reply protocols. They
+never receive a catalog connection; the coordinator sends a metadata snapshot,
+work description and destination paths, then validates leases and commits the
+manifest itself.
+
+- The DML worker pool has `dml.max_parallel_workers` processes and replaces a
+  dead worker on its next request.
+- The ingestion worker receives an Arrow stream as IPC record batches and writes
+  only the prepared parquet path. It is supervised and replaced after a failed
+  stream.
+- The compaction merge worker runs a single merge batch and is supervised the
+  same way.
+- All worker processes start a parent-death watchdog and exit if the coordinator
+  disappears. This prevents abandoned processes from retaining memory, catalog
+  handles or temporary files.
+- DML workers and the compaction merge worker receive per-worker DuckDB
+  `memory_limit`/`threads` settings. These are portable engine-level limits;
+  OS-level cgroups/Job Objects and a global admission budget remain future work.
 
 ## 6. Catalog and metadata
 
@@ -591,9 +640,14 @@ between active queries. A user with the `CONNECT` privilege on the database
 
 Limits are applied to DuckDB before query execution. The control plane itself
 does not use a separate admission queue: a query starts when the protocol layer
-accepts it, and the configured limits constrain its DuckDB execution. A global
-per-child-process memory cap is not implemented yet; the process boundary is
-the planned basis for it (for example cgroups or Job Objects).
+accepts it, and the configured limits constrain its DuckDB execution.
+
+Background data workers have their own DuckDB limits: `dml.worker_memory_mb` /
+`dml.worker_threads` for each DML worker and `compaction.merge_memory_mb` /
+`compaction.merge_threads` for the merge worker. A global per-child-process
+memory cap and an admission budget shared by sessions and workers are not
+implemented yet; the process boundary is the planned basis for them (for
+example cgroups or Job Objects).
 
 ### 8.2 Query progress
 
@@ -651,11 +705,11 @@ privilege views require superuser access.
 
 ### 9.3 Process and filesystem boundaries
 
-Session workers are execution-isolated processes, not a hard OS security
-boundary: they run under the server account. Catalog and manifest state is
-accessed by the server account, not directly by SQL clients through the
-session process. Deployment filesystem permissions therefore remain part of
-the security boundary.
+Session and data workers are execution-isolated processes, not a hard OS
+security boundary: they run under the server account. Data workers receive
+only work-specific payloads and paths and never open the catalog; catalog and
+manifest state is changed by the coordinator. Deployment filesystem
+permissions therefore remain part of the security boundary.
 
 Sessions cannot call arbitrary file readers; data access goes through the
 catalog rewriter and the published metadata subset. This is an application-level
@@ -678,6 +732,8 @@ boundary, not a substitute for OS-level isolation of untrusted users.
   rename is required.
 - Session workers are isolated processes; an individual session can be
   cancelled or terminated without stopping other sessions or the coordinator.
+- DML, ingestion and compaction merge work runs in separate processes; a
+  worker failure does not make it perform heavy work in the coordinator.
 
 ### 10.2 Non-guarantees
 
@@ -695,7 +751,11 @@ boundary, not a substitute for OS-level isolation of untrusted users.
   current failure behavior and proposed reload/fail-stop design are documented
   in the metadata rollback vision.
 - A global per-child-process memory cap and separate admission queue are not
-  implemented yet.
+  implemented yet; data-worker DuckDB limits are only engine-level limits.
+- The catalog/transaction service and PostgreSQL/Flight frontends still run in
+  the coordinator process; separating them is target architecture work.
+- Partitioned Flight ingestion and partitioned INSERT still use
+  coordinator-side legacy paths; the other DML and ingestion paths use workers.
 - A session process is not a hard OS security boundary; all workers run under
   the server account.
 
@@ -717,8 +777,11 @@ as ADRs. The target process architecture is described in
 [ADR-0001](adr/0001-target-process-architecture.md), the catalog/transaction
 service contract in [ADR-0002](adr/0002-catalog-transaction-service.md), and the
 data-write transaction protocol in
-[ADR-0003](adr/0003-data-write-transaction-protocol.md)
-(Proposed, not implemented). Related design records and contracts are linked
+[ADR-0003](adr/0003-data-write-transaction-protocol.md). The proposal is
+partially implemented on `feature/process-isolation`: DML, ingestion and
+compaction merge workers are separate processes, while the catalog/transaction
+service and the frontend/coordinator split are still target work. Related
+design records and contracts are linked
 below.
 
 | Decision | Rationale | Reference |
