@@ -106,6 +106,8 @@ compaction:
   grace_seconds: 300
   max_run_seconds: 120
   max_batch_seconds: 30
+  merge_memory_mb: 512
+  merge_threads: 1
   defer_if_dml_pending: true
 
 dml:
@@ -113,6 +115,8 @@ dml:
   insert_batch_jobs: 64
   insert_batch_wait_ms: 250
   max_parallel_workers: 4
+  worker_memory_mb: 512
+  worker_threads: 1
   group_fsync: false
   group_fsync_window_ms: 5
   group_fsync_max_records: 256
@@ -283,7 +287,10 @@ startup. The dispatcher limit is `dml.queue_size` /
 `MDTPDB_DML_QUEUE_SIZE` (default 10000); when it is full, new submissions wait.
 DML workers are per-table; `dml.max_parallel_workers` /
 `MDTPDB_DML_MAX_PARALLEL_WORKERS` caps how many tables execute concurrently
-(default 4). The WAL is binary v2; `dml.group_fsync` /
+(default 4). Each DML worker gets its own DuckDB connection; `worker_memory_mb`
+and `worker_threads` set its `memory_limit` and `threads` (defaults 512 MiB and
+1; `0` disables that limit). These are DuckDB limits, not OS process caps.
+The WAL is binary v2; `dml.group_fsync` /
 `MDTPDB_DML_GROUP_FSYNC` batches concurrent fsyncs into one durability barrier
 (default false). The group is bounded by `group_fsync_window_ms` (default 5),
 `group_fsync_max_records` (256) and `group_fsync_max_bytes` (8 MiB). `WAIT` waits for the job to finish; see the
@@ -540,7 +547,9 @@ server is running.
 Small parquet files are merged by a background worker. The default thresholds
 are 32 MiB per small file, at least 4 files, target 128 MiB, grace 300 s.
 A background/manual run stops before the next table or merge batch after
-`max_run_seconds`; one merge is interrupted after `max_batch_seconds`. Completed
+`max_run_seconds`; one merge is interrupted after `max_batch_seconds`. The
+separate merge worker applies `merge_memory_mb` and `merge_threads` to its
+DuckDB connection (defaults 512 MiB and 1; `0` disables that limit). Completed
 batches are committed, unfinished ones remain for the next run. `0` disables
 the corresponding time limit. With `defer_if_dml_pending: true`, background
 compaction stops before the next table/batch while permanent DML is queued or

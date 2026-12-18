@@ -142,7 +142,9 @@ def initialize_server(server, config: ServerConfig) -> None:
     dml_settings = read_dml_runtime_settings(server.config.dml)
     try:
         server.dml_worker_pool = DmlWorkerPool(
-            dml_settings.max_parallel_workers
+            dml_settings.max_parallel_workers,
+            memory_limit_mb=dml_settings.worker_memory_mb,
+            threads=dml_settings.worker_threads,
         )
     except Exception as exc:
         raise StartupError(f"Cannot start DML worker pool: {exc}") from exc
@@ -153,7 +155,10 @@ def initialize_server(server, config: ServerConfig) -> None:
     )
 
     try:
-        server.compaction_merge_worker = CompactionMergeWorkerProcess()
+        server.compaction_merge_worker = CompactionMergeWorkerProcess(
+            memory_limit_mb=config.compaction.merge_memory_mb,
+            threads=config.compaction.merge_threads,
+        )
     except Exception as exc:
         raise StartupError(
             f"Cannot start compaction merge worker: {exc}"

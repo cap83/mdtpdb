@@ -18,6 +18,7 @@ import zmq
 
 from mdtpdb.catalog.protocol import decode_request, encode_request
 from mdtpdb.core.sqltext import quote_string_literal
+from mdtpdb.core.worker_limits import configure_duckdb_connection
 from mdtpdb.storage.files import fsync_directory, fsync_file
 
 
@@ -25,7 +26,12 @@ class CompactionMergeWorkerError(RuntimeError):
     """The compaction merge worker is unavailable or rejected a batch."""
 
 
-def execute_merge_batch(payload: dict) -> dict:
+def execute_merge_batch(
+    payload: dict,
+    *,
+    memory_limit_mb: int = 0,
+    threads: int = 0,
+) -> dict:
     folder = Path(payload["folder"])
     files = payload["files"]
     max_batch_seconds = float(payload.get("max_batch_seconds") or 0)
@@ -34,6 +40,11 @@ def execute_merge_batch(payload: dict) -> dict:
     out_name = f"merged-{uuid4().hex[:12]}.parquet"
     out_path = folder / out_name
     connection = duckdb.connect(":memory:")
+    configure_duckdb_connection(
+        connection,
+        memory_limit_mb=memory_limit_mb,
+        threads=threads,
+    )
     interrupted = threading.Event()
     timer = None
 
@@ -77,7 +88,11 @@ def execute_merge_batch(payload: dict) -> dict:
     }
 
 
-def _worker_main(ready_queue) -> None:
+def _worker_main(
+    ready_queue,
+    memory_limit_mb: int = 0,
+    threads: int = 0,
+) -> None:
     context = zmq.Context()
     socket = context.socket(zmq.REP)
     socket.setsockopt(zmq.LINGER, 0)
@@ -111,7 +126,11 @@ def _worker_main(ready_queue) -> None:
                             raise ValueError(
                                 f"unknown compaction worker op: {envelope.op}"
                             )
-                        result = execute_merge_batch(envelope.payload)
+                        result = execute_merge_batch(
+                            envelope.payload,
+                            memory_limit_mb=memory_limit_mb,
+                            threads=threads,
+                        )
                     except Exception as exc:
                         response = {
                             "protocol": 1,
@@ -144,12 +163,18 @@ def _worker_main(ready_queue) -> None:
 class CompactionMergeWorkerProcess:
     """Coordinator-side handle for the compaction merge worker process."""
 
-    def __init__(self, startup_timeout: float = 20.0, timeout_ms: int = 300_000) -> None:
+    def __init__(
+        self,
+        startup_timeout: float = 20.0,
+        timeout_ms: int = 300_000,
+        memory_limit_mb: int = 0,
+        threads: int = 0,
+    ) -> None:
         self._context = mp.get_context("spawn")
         self._ready = self._context.Queue()
         self._process = self._context.Process(
             target=_worker_main,
-            args=(self._ready,),
+            args=(self._ready, memory_limit_mb, threads),
             name="mdtpdb-compaction-merge",
             daemon=True,
         )

@@ -4,9 +4,10 @@ from mdtpdb.core.dml import insert_worker_pool
 class _FakeWorker:
     instances = []
 
-    def __init__(self):
+    def __init__(self, **kwargs):
         self.calls = []
         self.closed = False
+        self.kwargs = kwargs
         self.instances.append(self)
 
     def is_alive(self):

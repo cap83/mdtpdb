@@ -22,6 +22,7 @@ from mdtpdb.catalog.metadata_codec import decode_metadata
 from mdtpdb.catalog.protocol import decode_request, encode_request
 from mdtpdb.core.dml.executor import DmlExecutor
 from mdtpdb.core.dml.queue import DmlJob, parse_dml
+from mdtpdb.core.worker_limits import configure_duckdb_connection
 from mdtpdb.storage.files import FileStore
 
 
@@ -29,7 +30,12 @@ class InsertWorkerError(RuntimeError):
     """The INSERT worker is unavailable or rejected a job."""
 
 
-def execute_insert_batch_payload(payload: dict) -> list[int]:
+def execute_insert_batch_payload(
+    payload: dict,
+    *,
+    memory_limit_mb: int = 0,
+    threads: int = 0,
+) -> list[int]:
     """Execute one INSERT batch and write one prepared parquet file."""
     metadata = decode_metadata(payload.get("metadata"))
     raw_jobs = payload.get("jobs")
@@ -41,6 +47,11 @@ def execute_insert_batch_payload(payload: dict) -> list[int]:
 
     executor = DmlExecutor(lambda: metadata, None)
     connection = duckdb.connect(":memory:")
+    configure_duckdb_connection(
+        connection,
+        memory_limit_mb=memory_limit_mb,
+        threads=threads,
+    )
     try:
         tables = []
         for item in raw_jobs:
@@ -83,7 +94,12 @@ def execute_insert_batch_payload(payload: dict) -> list[int]:
     return [int(item.num_rows) for item in tables]
 
 
-def execute_dml_rewrite_payload(payload: dict) -> dict:
+def execute_dml_rewrite_payload(
+    payload: dict,
+    *,
+    memory_limit_mb: int = 0,
+    threads: int = 0,
+) -> dict:
     """Run a non-partitioned UPDATE/DELETE and prepare staged files."""
     metadata = decode_metadata(payload.get("metadata"))
     raw_job = payload.get("job")
@@ -131,6 +147,11 @@ def execute_dml_rewrite_payload(payload: dict) -> dict:
         folder = str(Path(db.location) / spec.schema / spec.table)
 
     connection = duckdb.connect(":memory:")
+    configure_duckdb_connection(
+        connection,
+        memory_limit_mb=memory_limit_mb,
+        threads=threads,
+    )
     try:
         prepared = executor.prepare_nonpartitioned_dml(
             connection,
@@ -160,7 +181,12 @@ def execute_dml_rewrite_payload(payload: dict) -> dict:
     }
 
 
-def execute_partitioned_dml_payload(payload: dict) -> dict:
+def execute_partitioned_dml_payload(
+    payload: dict,
+    *,
+    memory_limit_mb: int = 0,
+    threads: int = 0,
+) -> dict:
     """Run a partitioned UPDATE/DELETE and prepare staged files."""
     metadata = decode_metadata(payload.get("metadata"))
     raw_job = payload.get("job")
@@ -222,6 +248,11 @@ def execute_partitioned_dml_payload(payload: dict) -> dict:
         folder = str(Path(db.location) / spec.schema / spec.table)
 
     connection = duckdb.connect(":memory:")
+    configure_duckdb_connection(
+        connection,
+        memory_limit_mb=memory_limit_mb,
+        threads=threads,
+    )
     try:
         rows, replacements, staging = executor.prepare_partitioned_dml(
             connection,
@@ -259,7 +290,11 @@ def execute_partitioned_dml_payload(payload: dict) -> dict:
     }
 
 
-def _worker_main(ready_queue) -> None:
+def _worker_main(
+    ready_queue,
+    memory_limit_mb: int = 0,
+    threads: int = 0,
+) -> None:
     context = zmq.Context()
     socket = context.socket(zmq.REP)
     socket.setsockopt(zmq.LINGER, 0)
@@ -290,13 +325,23 @@ def _worker_main(ready_queue) -> None:
                         break
                     try:
                         if envelope.op == "insert_batch":
-                            rows = execute_insert_batch_payload(envelope.payload)
+                            rows = execute_insert_batch_payload(
+                                envelope.payload,
+                                memory_limit_mb=memory_limit_mb,
+                                threads=threads,
+                            )
                             result = {"rows": rows}
                         elif envelope.op == "dml_rewrite":
-                            result = execute_dml_rewrite_payload(envelope.payload)
+                            result = execute_dml_rewrite_payload(
+                                envelope.payload,
+                                memory_limit_mb=memory_limit_mb,
+                                threads=threads,
+                            )
                         elif envelope.op == "partitioned_rewrite":
                             result = execute_partitioned_dml_payload(
-                                envelope.payload
+                                envelope.payload,
+                                memory_limit_mb=memory_limit_mb,
+                                threads=threads,
                             )
                         else:
                             raise ValueError(
@@ -334,12 +379,18 @@ def _worker_main(ready_queue) -> None:
 class InsertWorkerProcess:
     """Coordinator-side handle for the separate INSERT worker process."""
 
-    def __init__(self, startup_timeout: float = 20.0, timeout_ms: int = 300_000) -> None:
+    def __init__(
+        self,
+        startup_timeout: float = 20.0,
+        timeout_ms: int = 300_000,
+        memory_limit_mb: int = 0,
+        threads: int = 0,
+    ) -> None:
         self._context = mp.get_context("spawn")
         self._ready = self._context.Queue()
         self._process = self._context.Process(
             target=_worker_main,
-            args=(self._ready,),
+            args=(self._ready, memory_limit_mb, threads),
             name="mdtpdb-dml-insert",
             daemon=True,
         )

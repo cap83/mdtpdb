@@ -136,7 +136,10 @@ permanent-задачи
 `MDTPDB_DML_QUEUE_SIZE` (по умолчанию 10000); при переполнении новые задачи
 ждут. DML workers — по одному на таблицу; `dml.max_parallel_workers` /
 `MDTPDB_DML_MAX_PARALLEL_WORKERS` задаёт максимум одновременных таблиц
-(по умолчанию 4). WAL теперь бинарный v2; `dml.group_fsync` /
+(по умолчанию 4). Каждый DML worker получает собственное DuckDB-соединение;
+`worker_memory_mb` и `worker_threads` задают его `memory_limit` и `threads`
+(по умолчанию 512 МиБ и 1; `0` отключает соответствующий лимит). Это лимиты
+DuckDB, а не жёсткие лимиты процесса ОС. WAL теперь бинарный v2; `dml.group_fsync` /
 `MDTPDB_DML_GROUP_FSYNC` объединяет fsync нескольких enqueue в один барьер
 (по умолчанию выключен). Границы группы: `group_fsync_window_ms` (5 мс),
 `group_fsync_max_records` (256) и `group_fsync_max_bytes` (8 МиБ). INSERT-коалесинг по умолчанию — 64 job и окно 250 мс. `WAIT` ждёт завершения своей задачи; контракт асинхронного DML описан в SQL reference. Для
@@ -400,6 +403,8 @@ compaction:
   grace_seconds: 300
   max_run_seconds: 120
   max_batch_seconds: 30
+  merge_memory_mb: 512
+  merge_threads: 1
   defer_if_dml_pending: true
 
 dml:
@@ -407,6 +412,8 @@ dml:
   insert_batch_jobs: 64
   insert_batch_wait_ms: 250
   max_parallel_workers: 4
+  worker_memory_mb: 512
+  worker_threads: 1
   group_fsync: false
   group_fsync_window_ms: 5
   group_fsync_max_records: 256
@@ -421,7 +428,9 @@ client.compact(database="demo", table="sales", force=True)
 
 Старые файлы после слияния ждут `grace_seconds`, затем удаляются. Один run
 останавливается перед следующей таблицей/батчем после `max_run_seconds`;
-один merge прерывается после `max_batch_seconds`. Завершённые батчи
+один merge прерывается после `max_batch_seconds`. Отдельный merge-worker
+применяет к своему DuckDB-соединению `merge_memory_mb` и `merge_threads`
+(по умолчанию 512 МиБ и 1; `0` отключает соответствующий лимит). Завершённые батчи
 коммитятся, незавершённые остаются на следующий запуск. `0` отключает
 соответствующий лимит. При `defer_if_dml_pending: true` background compaction
 останавливается перед следующей таблицей/батчем, пока permanent DML стоит в

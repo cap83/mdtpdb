@@ -33,6 +33,8 @@ DEFAULT_COMPACTION_TARGET_FILE_SIZE_MB = 128
 DEFAULT_COMPACTION_GRACE_SECONDS = 300
 DEFAULT_COMPACTION_MAX_RUN_SECONDS = 120
 DEFAULT_COMPACTION_MAX_BATCH_SECONDS = 30
+DEFAULT_COMPACTION_MERGE_MEMORY_MB = 512
+DEFAULT_COMPACTION_MERGE_THREADS = 1
 
 DEFAULT_MAX_SESSIONS = 8
 DEFAULT_RESOURCE_SHARES = 5
@@ -44,6 +46,8 @@ DEFAULT_DML_QUEUE_SIZE = 10000
 DEFAULT_DML_INSERT_BATCH_JOBS = 64
 DEFAULT_DML_INSERT_BATCH_WAIT_MS = 250
 DEFAULT_DML_MAX_PARALLEL_WORKERS = 4
+DEFAULT_DML_WORKER_MEMORY_MB = 512
+DEFAULT_DML_WORKER_THREADS = 1
 DEFAULT_DML_GROUP_FSYNC = False
 DEFAULT_DML_GROUP_FSYNC_WINDOW_MS = 5.0
 DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS = 256
@@ -152,6 +156,8 @@ class DmlConfig:
     insert_batch_jobs: int = DEFAULT_DML_INSERT_BATCH_JOBS
     insert_batch_wait_ms: float = DEFAULT_DML_INSERT_BATCH_WAIT_MS
     max_parallel_workers: int = DEFAULT_DML_MAX_PARALLEL_WORKERS
+    worker_memory_mb: int = DEFAULT_DML_WORKER_MEMORY_MB
+    worker_threads: int = DEFAULT_DML_WORKER_THREADS
     group_fsync: bool = DEFAULT_DML_GROUP_FSYNC
     group_fsync_window_ms: float = DEFAULT_DML_GROUP_FSYNC_WINDOW_MS
     group_fsync_max_records: int = DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS
@@ -245,6 +251,12 @@ def _dml_config(data: dict, config_path) -> DmlConfig:
         max_parallel_workers=_int(
             "max_parallel_workers", DEFAULT_DML_MAX_PARALLEL_WORKERS, 1
         ),
+        worker_memory_mb=_int(
+            "worker_memory_mb", DEFAULT_DML_WORKER_MEMORY_MB, 0
+        ),
+        worker_threads=_int(
+            "worker_threads", DEFAULT_DML_WORKER_THREADS, 0
+        ),
         group_fsync=group_fsync,
         group_fsync_window_ms=group_fsync_window_ms,
         group_fsync_max_records=group_fsync_max_records,
@@ -266,6 +278,9 @@ class CompactionConfig:
     max_run_seconds: int = DEFAULT_COMPACTION_MAX_RUN_SECONDS
     # Hard budget for one COPY/merge; 0 disables interruption.
     max_batch_seconds: int = DEFAULT_COMPACTION_MAX_BATCH_SECONDS
+    # DuckDB limits for the separate merge worker (0 disables that limit).
+    merge_memory_mb: int = DEFAULT_COMPACTION_MERGE_MEMORY_MB
+    merge_threads: int = DEFAULT_COMPACTION_MERGE_THREADS
     # Background compaction yields while permanent DML is queued/running.
     defer_if_dml_pending: bool = True
 
@@ -337,6 +352,12 @@ def _compaction_config(data: dict, config_path) -> CompactionConfig:
         ),
         max_batch_seconds=_int(
             "max_batch_seconds", DEFAULT_COMPACTION_MAX_BATCH_SECONDS, 0
+        ),
+        merge_memory_mb=_int(
+            "merge_memory_mb", DEFAULT_COMPACTION_MERGE_MEMORY_MB, 0
+        ),
+        merge_threads=_int(
+            "merge_threads", DEFAULT_COMPACTION_MERGE_THREADS, 0
         ),
         defer_if_dml_pending=defer_if_dml_pending,
     )

@@ -19,6 +19,8 @@ class DmlRuntimeSettings:
     insert_batch_jobs: int
     insert_batch_wait_ms: float
     max_parallel_workers: int
+    worker_memory_mb: int
+    worker_threads: int
 
 
 def _env_int(
@@ -107,5 +109,17 @@ def read_dml_runtime_settings(
             "MDTPDB_DML_MAX_PARALLEL_WORKERS",
             dml.max_parallel_workers,
             1,
+        ),
+        worker_memory_mb=_env_int(
+            env,
+            "MDTPDB_DML_WORKER_MEMORY_MB",
+            dml.worker_memory_mb,
+            0,
+        ),
+        worker_threads=_env_int(
+            env,
+            "MDTPDB_DML_WORKER_THREADS",
+            dml.worker_threads,
+            0,
         ),
     )

@@ -13,6 +13,8 @@ def _config():
         insert_batch_jobs=64,
         insert_batch_wait_ms=250.0,
         max_parallel_workers=4,
+        worker_memory_mb=512,
+        worker_threads=1,
     )
 
 
@@ -26,6 +28,8 @@ def test_defaults_come_from_config():
     assert settings.insert_batch_jobs == 64
     assert settings.insert_batch_wait_ms == 250.0
     assert settings.max_parallel_workers == 4
+    assert settings.worker_memory_mb == 512
+    assert settings.worker_threads == 1
 
 
 def test_environment_overrides_config():
@@ -40,6 +44,8 @@ def test_environment_overrides_config():
             "MDTPDB_DML_INSERT_BATCH_JOBS": "3",
             "MDTPDB_DML_INSERT_BATCH_WAIT_MS": "2.5",
             "MDTPDB_DML_MAX_PARALLEL_WORKERS": "8",
+            "MDTPDB_DML_WORKER_MEMORY_MB": "768",
+            "MDTPDB_DML_WORKER_THREADS": "2",
         },
     )
     assert settings.queue_size == 7
@@ -50,6 +56,8 @@ def test_environment_overrides_config():
     assert settings.insert_batch_jobs == 3
     assert settings.insert_batch_wait_ms == 2.5
     assert settings.max_parallel_workers == 8
+    assert settings.worker_memory_mb == 768
+    assert settings.worker_threads == 2
 
 
 def test_invalid_numeric_values_fall_back_to_config():
@@ -77,6 +85,8 @@ def test_minimum_values_are_clamped():
             "MDTPDB_DML_INSERT_BATCH_JOBS": "0",
             "MDTPDB_DML_INSERT_BATCH_WAIT_MS": "-1",
             "MDTPDB_DML_MAX_PARALLEL_WORKERS": "0",
+            "MDTPDB_DML_WORKER_MEMORY_MB": "-1",
+            "MDTPDB_DML_WORKER_THREADS": "-1",
         },
     )
     assert settings.queue_size == 1
@@ -86,3 +96,5 @@ def test_minimum_values_are_clamped():
     assert settings.insert_batch_jobs == 1
     assert settings.insert_batch_wait_ms == 0.0
     assert settings.max_parallel_workers == 1
+    assert settings.worker_memory_mb == 0
+    assert settings.worker_threads == 0

@@ -20,18 +20,28 @@ class DmlWorkerPool:
     whose process disappeared after a transport/runtime failure.
     """
 
-    def __init__(self, size: int) -> None:
+    def __init__(
+        self,
+        size: int,
+        memory_limit_mb: int = 0,
+        threads: int = 0,
+    ) -> None:
         size = int(size)
         if size < 1:
             raise ValueError("DML worker pool size must be >= 1")
         self.size = size
+        self.memory_limit_mb = int(memory_limit_mb or 0)
+        self.threads = int(threads or 0)
         self._closed = False
         self._free: queue.Queue = queue.Queue()
         self._workers: list[InsertWorkerProcess] = []
         self._lock = threading.Lock()
         try:
             for _ in range(size):
-                worker = InsertWorkerProcess()
+                worker = InsertWorkerProcess(
+                    memory_limit_mb=self.memory_limit_mb,
+                    threads=self.threads,
+                )
                 self._workers.append(worker)
                 self._free.put(worker)
         except Exception:
@@ -58,7 +68,10 @@ class DmlWorkerPool:
             if worker in self._workers:
                 self._workers.remove(worker)
             try:
-                replacement = InsertWorkerProcess()
+                replacement = InsertWorkerProcess(
+                    memory_limit_mb=self.memory_limit_mb,
+                    threads=self.threads,
+                )
             except Exception:
                 log.exception("dml: cannot replace failed worker")
                 return

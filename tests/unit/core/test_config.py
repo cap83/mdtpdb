@@ -1,6 +1,8 @@
 import pytest
 
 from mdtpdb.core.config import (
+    DEFAULT_COMPACTION_MERGE_MEMORY_MB,
+    DEFAULT_COMPACTION_MERGE_THREADS,
     DEFAULT_COMPACTION_MIN_FILES,
     DEFAULT_DML_INSERT_BATCH_JOBS,
     DEFAULT_DML_INSERT_BATCH_WAIT_MS,
@@ -10,6 +12,8 @@ from mdtpdb.core.config import (
     DEFAULT_DML_GROUP_FSYNC_WINDOW_MS,
     DEFAULT_DML_MAX_PARALLEL_WORKERS,
     DEFAULT_DML_QUEUE_SIZE,
+    DEFAULT_DML_WORKER_MEMORY_MB,
+    DEFAULT_DML_WORKER_THREADS,
     DEFAULT_FLIGHT_PORT,
     DEFAULT_HOST,
     DEFAULT_METADATA_DB,
@@ -83,6 +87,8 @@ def test_compaction_defaults(workdir):
 
     assert cfg.compaction.enabled is True
     assert cfg.compaction.min_files == DEFAULT_COMPACTION_MIN_FILES
+    assert cfg.compaction.merge_memory_mb == DEFAULT_COMPACTION_MERGE_MEMORY_MB
+    assert cfg.compaction.merge_threads == DEFAULT_COMPACTION_MERGE_THREADS
 
 
 def test_compaction_is_parsed(workdir):
@@ -98,6 +104,8 @@ def test_compaction_is_parsed(workdir):
             "  grace_seconds: 0\n"
             "  max_run_seconds: 7\n"
             "  max_batch_seconds: 3\n"
+            "  merge_memory_mb: 768\n"
+            "  merge_threads: 2\n"
             "  defer_if_dml_pending: false\n",
         )
     )
@@ -110,6 +118,8 @@ def test_compaction_is_parsed(workdir):
     assert cfg.compaction.grace_seconds == 0
     assert cfg.compaction.max_run_seconds == 7
     assert cfg.compaction.max_batch_seconds == 3
+    assert cfg.compaction.merge_memory_mb == 768
+    assert cfg.compaction.merge_threads == 2
     assert cfg.compaction.defer_if_dml_pending is False
 
 
@@ -275,6 +285,8 @@ def test_dml_defaults(workdir):
     assert cfg.dml.insert_batch_jobs == DEFAULT_DML_INSERT_BATCH_JOBS
     assert cfg.dml.insert_batch_wait_ms == DEFAULT_DML_INSERT_BATCH_WAIT_MS
     assert cfg.dml.max_parallel_workers == DEFAULT_DML_MAX_PARALLEL_WORKERS
+    assert cfg.dml.worker_memory_mb == DEFAULT_DML_WORKER_MEMORY_MB
+    assert cfg.dml.worker_threads == DEFAULT_DML_WORKER_THREADS
     assert cfg.dml.group_fsync is DEFAULT_DML_GROUP_FSYNC
     assert cfg.dml.group_fsync_window_ms == DEFAULT_DML_GROUP_FSYNC_WINDOW_MS
     assert cfg.dml.group_fsync_max_records == DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS
@@ -290,6 +302,8 @@ def test_dml_is_parsed(workdir):
             "  insert_batch_jobs: 128\n"
             "  insert_batch_wait_ms: 50\n"
             "  max_parallel_workers: 3\n"
+            "  worker_memory_mb: 768\n"
+            "  worker_threads: 2\n"
             "  group_fsync: true\n"
             "  group_fsync_window_ms: 12.5\n"
             "  group_fsync_max_records: 7\n"
@@ -301,6 +315,8 @@ def test_dml_is_parsed(workdir):
     assert cfg.dml.insert_batch_jobs == 128
     assert cfg.dml.insert_batch_wait_ms == 50.0
     assert cfg.dml.max_parallel_workers == 3
+    assert cfg.dml.worker_memory_mb == 768
+    assert cfg.dml.worker_threads == 2
     assert cfg.dml.group_fsync is True
     assert cfg.dml.group_fsync_window_ms == 12.5
     assert cfg.dml.group_fsync_max_records == 7
