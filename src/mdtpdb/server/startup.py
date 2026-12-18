@@ -24,6 +24,7 @@ from mdtpdb.core.config import ServerConfig
 from mdtpdb.core.dml.executor import DmlExecutor
 from mdtpdb.core.dml.insert_worker_pool import DmlWorkerPool
 from mdtpdb.core.dml.queue import DmlQueue, DmlWal
+from mdtpdb.core.worker_supervisor import WorkerProcessSupervisor
 from mdtpdb.core.dml.settings import read_dml_runtime_settings
 from mdtpdb.core.errors import StartupError
 from mdtpdb.core.host_metrics import HostMetricsSampler
@@ -156,14 +157,20 @@ def initialize_server(server, config: ServerConfig) -> None:
     )
 
     try:
-        server.ingest_worker = IngestionWorkerProcess()
+        server.ingest_worker = WorkerProcessSupervisor(
+            IngestionWorkerProcess,
+            name="ingestion",
+        )
     except Exception as exc:
         raise StartupError(f"Cannot start ingestion worker: {exc}") from exc
 
     try:
-        server.compaction_merge_worker = CompactionMergeWorkerProcess(
-            memory_limit_mb=config.compaction.merge_memory_mb,
-            threads=config.compaction.merge_threads,
+        server.compaction_merge_worker = WorkerProcessSupervisor(
+            lambda: CompactionMergeWorkerProcess(
+                memory_limit_mb=config.compaction.merge_memory_mb,
+                threads=config.compaction.merge_threads,
+            ),
+            name="compaction merge",
         )
     except Exception as exc:
         raise StartupError(
