@@ -78,7 +78,7 @@ DuckDB.
 | Интерфейс | Направление | Назначение |
 |---|---|---|
 | PostgreSQL wire | Клиент → PostgreSQL frontend | Аутентификация, SQL, DDL каталога, permanent DML, результаты и команды совместимости. |
-| Arrow Flight | Клиент → Flight server | Login, SQL-запросы, загрузка, health, compaction, backup и административные действия. |
+| Arrow Flight | Клиент → Flight gateway | Login, SQL-запросы, загрузка, health, compaction, backup и административные действия. |
 | Parquet-папки и manifest | Сервер и файловая система | Durable-данные таблиц; видимость определяется manifest каталога. |
 | Каталог | Catalog service и файловая система | Durable-состояние каталога; один писатель в процессе catalog service. |
 
@@ -136,10 +136,11 @@ compaction merge worker и сессий также есть DuckDB-лимиты 
 
 ```text
 PostgreSQL-клиенты ─► процесс PostgreSQL gateway ─► внутренний Flight client
-                              │  gateway RPC
+Flight-клиенты ─────► процесс Flight gateway
+                              │  gateway RPC / flight session RPC
                               ▼
                     ┌──────────────────── процесс координатора ───────────────────┐
-                    │ gateway RPC, Flight server                                 │
+                    │ gateway RPC, flight session RPC, Flight session service    │
                     │ session manager, DML execution, merge worker supervision   │
                     │ catalog RPC client, read-only mirror каталога              │
                     └───────┬───────────────┬───────────────┬──────────────┬─────┘
@@ -151,19 +152,21 @@ PostgreSQL-клиенты ─► процесс PostgreSQL gateway ─► вну
                                                                              compaction merge)
 ```
 
-Рамка координатора группирует ответственность за координацию. PostgreSQL
-protocol работает в gateway-процессе; catalog service, metadata service,
-session workers, compaction maintenance service и data workers — отдельные
-процессы. Catalog service содержит DML WAL/очередь scheduler и просит
-координатор исполнять принятые задачи. Только catalog service открывает
-DuckDB-каталог и только он публикует изменения каталога в metadata service.
+Рамка координатора группирует ответственность за координацию. PostgreSQL и
+Arrow Flight protocol работают в отдельных gateway-процессах; catalog service,
+metadata service, session workers, compaction maintenance service и data
+workers — отдельные процессы. Catalog service содержит DML WAL/очередь
+scheduler и просит координатор исполнять принятые задачи. Только catalog
+service открывает DuckDB-каталог и только он публикует изменения каталога в
+metadata service.
 
 | Компонент | Где выполняется | Ответственность |
 |---|---|---|
-| PostgreSQL frontend | процесс PostgreSQL gateway | PostgreSQL wire protocol, аутентификация через coordinator RPC, разбор каталоговых и системных запросов, совместимость транзакций и DML, потоковая выдача результата; открывает Flight-сессии к координатору; перезапускается координатором после неожиданного завершения. |
+| PostgreSQL frontend | процесс PostgreSQL gateway | PostgreSQL wire protocol, аутентификация через coordinator RPC, разбор каталоговых и системных запросов, совместимость транзакций и DML, потоковая выдача результата; открывает Flight-сессии к Flight gateway; перезапускается координатором после неожиданного завершения. |
 | Gateway RPC | процесс координатора | JSON/Arrow request/reply для metadata snapshot, аутентификации, системных запросов, DML и администрирования сессий/каталога со стороны gateway; также обслуживает compaction maintenance операциями merge, DML-pending и mirror-refresh. |
 | DML execution RPC | процесс координатора | Отдельный пул JSON/Arrow endpoints для execution-callback'ов write scheduler, чтобы WAIT-вызов, занимающий gateway endpoint, не мог заблокировать callback, завершающий ту же задачу. |
-| Flight server | процесс координатора | Arrow Flight protocol adapter: transport запросов, do_put, ticket streaming и actions. Семантику сессий, запросов и загрузки делегирует Flight session service. |
+| Flight server | процесс Flight gateway (supervised) | Arrow Flight protocol adapter: transport запросов, do_put, ticket streaming и actions. Семантику сессий, запросов и загрузки делегирует coordinator Flight session service; перезапускается координатором после неожиданного завершения. |
+| Flight session RPC | процесс координатора | JSON/Arrow request/reply для Flight gateway: login/actions, query start/next, pending result tickets и ingestion stream operations. |
 | Flight session service | процесс координатора | Владеет созданием сессий, семантикой actions, query tickets и ingestion streams; проверяет authentication, password-change и лимит сессий до создания session worker. |
 | Session manager | процесс координатора | Владеет реестром сессий и токенами, соблюдает лимит сессий, хранит pending result tickets и назначает ресурсы на запрос. |
 | Session reaper | процесс координатора (фоновый поток) | Останавливает простаивающие session workers по таймауту и удаляет устаревшие каталоги сессий. |
@@ -178,7 +181,7 @@ DuckDB-каталог и только он публикует изменения
 | Ingestion worker pool | дочерние процессы (`ingestion.worker_processes`) | Потоково пишет Arrow-батчи Flight в prepared parquet; каждый worker supervised, координатор готовит путь и коммитит manifest. |
 | Compaction maintenance service | отдельный процесс (фоновый поток, supervised) | Планирует merge-батчи, проверяет DML deferral через координатор, берёт partition leases, применяет manifest CAS и выполняет GC после commit; держит собственный read-only mirror и перезапускается после неожиданного завершения. |
 | Compaction merge worker | дочерний процесс | Выполняет DuckDB COPY и fsync одного merge-батча; не открывает каталог. |
-| Worker supervision | процесс координатора | Заменяет упавшие DML/ingestion/compaction merge workers и останавливает дочерние процессы при гибели координатора. |
+| Worker supervision | процесс координатора | Заменяет упавшие DML/ingestion/compaction merge workers, а также PostgreSQL/Flight gateway процессы, и останавливает дочерние процессы при гибели координатора. |
 | Observability | процесс координатора | Состояние сессий, progress, счётчики, системные view и метрики. |
 | Storage | файловая система | Каталог, parquet-данные, манифесты, DML WAL, временные DuckDB-файлы сессий и состояние recovery. |
 
@@ -219,13 +222,14 @@ DuckDB-каталогом. Он получает baseline snapshot, а зате�
 | Канал | Транспорт | Назначение |
 |---|---|---|
 | PostgreSQL-клиент → PostgreSQL gateway | PostgreSQL wire | Аутентификация, SQL, транзакционные и DML-команды, поток результата. |
-| PostgreSQL gateway → Flight server | Внутренний Arrow Flight client через loopback | Передача обычных запросов в слой сессий и получение Arrow-потока. |
+| PostgreSQL gateway → Flight gateway | Внутренний Arrow Flight client через loopback | Передача обычных запросов в слой сессий и получение Arrow-потока. |
 | PostgreSQL gateway ↔ coordinator gateway RPC | ZeroMQ request/reply с JSON/Arrow значениями | Metadata version/snapshot, аутентификация, системные запросы, DML и администрирование каталога/сессий. |
 | Coordinator ↔ catalog write scheduler RPC | ZeroMQ request/reply с JSON/Arrow значениями | Передача DML, чтение queue snapshot/pending state и сброс WAL; scheduler владеет WAL recovery и порядком по таблицам внутри catalog service. |
 | Catalog write scheduler ↔ coordinator DML execution RPC | ZeroMQ request/reply с JSON/Arrow значениями | Исполнение recovered/accepted DML и INSERT-батчей через coordinator DmlExecutor на отдельном пуле endpoints. |
 | Compaction maintenance ↔ coordinator gateway RPC | ZeroMQ request/reply с JSON/Arrow значениями | Запрос merge-батчей, чтение DML pending state и обновление coordinator mirror после catalog-коммитов. |
 | Compaction maintenance ↔ catalog service | ZeroMQ catalog RPC | Загрузка mirror/change log, partition leases, apply compaction/prune и commit manifest. |
-| Flight-клиент → Flight server | Arrow Flight | Login, запросы, загрузка, health, compaction, backup и отмена. |
+| Flight-клиент → Flight gateway | Arrow Flight | Login, запросы, загрузка, health, compaction, backup и отмена. |
+| Flight gateway ↔ coordinator Flight session RPC | ZeroMQ request/reply с JSON/Arrow значениями | Проверка session token, login/actions, запуск и чтение query tickets, потоковая передача ingestion-батчей через coordinator session service. |
 | Координатор ↔ catalog service | ZeroMQ request/reply с типизированными командами, путями и Arrow snapshot | Выполнение операций каталога и получение закоммиченных change set для read-only mirror. |
 | Координатор → metadata service | ZeroMQ request/reply по control-каналу | Публикация baseline snapshot или упорядоченного change set каталога. |
 | Session workers → metadata service | ZeroMQ request/reply по resolve-каналу | Получение metadata subset для конкретного запроса. |
@@ -285,7 +289,7 @@ PostgreSQL frontend работает в собственном gateway-проц�
 - permanent `INSERT`/`UPDATE`/`DELETE` через write scheduler и DML
   worker-процессы;
 - обычные аналитические запросы, которые открывают Flight-сессию к Flight
-  server координатора.
+  gateway process.
 
 Gateway не владеет соединением с каталогом, DML scheduler, реестром сессий или
 data workers. Команды каталога не проходят через Flight и не запускают запрос
@@ -298,7 +302,8 @@ worker-процесс.
 ```text
 PostgreSQL-клиент
   -> процесс PostgreSQL gateway
-  -> Flight server координатора
+  -> процесс Flight gateway
+  -> coordinator Flight session service
   -> session worker
        -> получает metadata snapshot для этого SQL
        -> заменяет таблицы/view каталога на чтение parquet
@@ -326,9 +331,12 @@ Flight-вызовам. Реестр сессий и проверка токен�
 координатора; Flight protocol server разрешает сессии через него, а не хранит
 сессионное состояние сам. Flight protocol adapter отделён от coordinator-side
 Flight session service: adapter отвечает за wire API и streaming, а service —
-за login/action/query/ingestion semantics и tickets. Сейчас adapter ещё
-работает внутри координатора; вынос его в отдельный Flight gateway process
-остаётся целевой работой.
+за login/action/query/ingestion semantics и tickets. Adapter работает в
+supervised Flight gateway process; он обращается к координатору через Flight
+session RPC и не хранит сессионное состояние, результаты или ingestion-буферы.
+Перезапуск gateway обрывает публичные Flight-потоки, а coordinator-owned
+session workers и pending tickets остаются под управлением session manager и
+reaper.
 
 Flight также несёт операции, которые не являются SQL: загрузку данных, health,
 ручной compaction, backup метаданных, отмену, завершение сессии и
@@ -582,6 +590,10 @@ Catalog service работает в отдельном процессе; коо�
    последующим запросам; координатор независимо применяет тот же
    закоммиченный хвост change log к read-only mirror.
 
+Session manager координатора владеет реестром сессий, токенами, pending result
+tickets и выдачей ресурсов; Flight gateway — только protocol adapter над Flight
+session RPC.
+
 Session worker получает metadata после получения команды, поэтому видит
 последний опубликованный snapshot для каждого запроса. DDL каталога не
 отправляется в session worker и не предоставляется как Flight SQL.
@@ -833,8 +845,9 @@ Session и data workers изолируют исполнение, но не яв�
   Windows Job Object; DuckDB-лимиты data workers остаются engine-level.
   Windows Job Objects дают containment жизненного цикла, но не Linux cgroup
   enforcement.
-- PostgreSQL frontend работает в gateway-процессе; Flight frontend всё ещё
-  работает в процессе координатора, его выделение остаётся целевой работой.
+- Оба публичных frontend работают в supervised gateway-процессах; перезапуск
+  gateway обрывает существующие клиентские потоки, а coordinator-owned session
+  workers остаются под управлением session manager и reaper.
 - Партиционированные DML- и Flight-пути работают через workers с атомарным
   partition commit. Прямой catalog ingest fallback остаётся для
   совместимости/пустых потоков и для запусков без настроенного data worker.
@@ -866,8 +879,8 @@ transactions — в
 planning/GC и compaction merge работают в отдельных процессах, а authoritative
 catalog service работает в собственном процессе, содержит DML WAL/queue
 scheduler, публикует metadata напрямую и оставляет координатору только
-read-only mirror. PostgreSQL frontend работает в gateway-процессе;
-выделение Flight frontend из координатора остаётся целевой работой. Связанные проектные документы и контракты указаны ниже.
+read-only mirror. PostgreSQL и Flight frontend работают в отдельных supervised
+gateway-процессах. Связанные проектные документы и контракты указаны ниже.
 
 | Решение | Обоснование | Ссылка |
 |---|---|---|

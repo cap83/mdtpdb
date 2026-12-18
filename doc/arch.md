@@ -77,7 +77,7 @@ and adding new SQL capabilities from DuckDB.
 | Interface | Direction | Purpose |
 |---|---|---|
 | PostgreSQL wire | Client to PostgreSQL frontend | Authentication, SQL, catalog DDL, permanent DML, query results and compatibility commands. |
-| Arrow Flight | Client to Flight server | Session login, SQL queries, ingestion, health, compaction, backup and administrative actions. |
+| Arrow Flight | Client to Flight gateway | Session login, SQL queries, ingestion, health, compaction, backup and administrative actions. |
 | Parquet folders and manifests | Server and filesystem | Durable table data; visibility is defined by catalog manifests. |
 | Catalog database | Catalog service process and filesystem | Durable catalog state; one writer in the catalog service process. |
 
@@ -136,10 +136,11 @@ be revisited after 1.0.
 
 ```text
 PostgreSQL clients ─► PostgreSQL gateway process ─► internal Flight client
-                              │  gateway RPC
+Flight clients ─────► Flight gateway process
+                              │  gateway RPC / flight session RPC
                               ▼
                     ┌──────────────────── coordinator process ────────────────────┐
-                    │ gateway RPC, Flight server                                 │
+                    │ gateway RPC, flight session RPC, Flight session service    │
                     │ session manager, DML execution, merge worker supervision   │
                     │ catalog RPC client, read-only catalog mirror               │
                     └───────┬───────────────┬───────────────┬──────────────┬──────┘
@@ -151,20 +152,21 @@ PostgreSQL clients ─► PostgreSQL gateway process ─► internal Flight clie
                                                                              compaction merge)
 ```
 
-The coordinator box groups coordination responsibilities. PostgreSQL protocol
-handling runs in a gateway process; the catalog service, metadata service,
-session workers, compaction maintenance service and data workers are separate
-processes. The catalog service hosts the DML WAL/queue scheduler and asks the
-coordinator to execute accepted jobs. The catalog service is the only process
-that opens the catalog database and the only process that publishes catalog
-changes to the metadata service.
+The coordinator box groups coordination responsibilities. PostgreSQL and Arrow
+Flight protocol handling run in separate gateway processes; the catalog service,
+metadata service, session workers, compaction maintenance service and data
+workers are separate processes. The catalog service hosts the DML WAL/queue
+scheduler and asks the coordinator to execute accepted jobs. The catalog service
+is the only process that opens the catalog database and the only process that
+publishes catalog changes to the metadata service.
 
 | Component | Execution location | Responsibility |
 |---|---|---|
-| PostgreSQL frontend | PostgreSQL gateway process | PostgreSQL wire protocol, authentication handshake through the coordinator RPC, catalog/system-query dispatch, transaction/DML compatibility, and streaming results; opens Flight sessions against the coordinator; restarted by the coordinator after an unexpected exit. |
+| PostgreSQL frontend | PostgreSQL gateway process | PostgreSQL wire protocol, authentication handshake through the coordinator RPC, catalog/system-query dispatch, transaction/DML compatibility, and streaming results; opens Flight sessions against the Flight gateway; restarted by the coordinator after an unexpected exit. |
 | Gateway RPC | coordinator process | JSON/Arrow request/reply surface for gateway metadata snapshots, authentication, system queries, DML submission and session/catalog administration; it also serves compaction maintenance with merge, DML-pending and mirror-refresh operations. |
 | DML execution RPC | coordinator process | Dedicated JSON/Arrow endpoint pool used by the write scheduler for DML execution callbacks, so a WAIT call holding a gateway endpoint cannot starve the callback that completes it. |
-| Flight server | coordinator process | Arrow Flight protocol adapter: query, do_put, ticket streaming and action transport. It delegates session, query and ingestion semantics to the Flight session service. |
+| Flight server | Flight gateway process (supervised) | Arrow Flight protocol adapter: query, do_put, ticket streaming and action transport. It delegates session, query and ingestion semantics to the coordinator Flight session service; restarted by the coordinator after an unexpected exit. |
+| Flight session RPC | coordinator process | JSON/Arrow request/reply surface used by the Flight gateway for login/actions, query start/next, pending result tickets and ingestion stream operations. |
 | Flight session service | coordinator process | Owns session creation, action semantics, query tickets and ingestion streams; enforces authentication, password-change and session limits before creating a session worker. |
 | Session manager | coordinator process | Owns the session registry and tokens, enforces the session limit, tracks pending result tickets and assigns per-query resources. |
 | Session reaper | coordinator process (background thread) | Suspends idle session workers after the configured timeout and removes stale session directories. |
@@ -179,7 +181,7 @@ changes to the metadata service.
 | Ingestion worker pool | child processes (`ingestion.worker_processes`) | Streams Flight Arrow batches into prepared parquet; each worker is supervised and the coordinator prepares the target and commits the manifest. |
 | Compaction maintenance service | separate process (background thread, supervised) | Plans merge batches, checks DML deferral through the coordinator, takes partition leases, applies manifest CAS and performs post-commit GC; keeps its own read-only mirror and is restarted after an unexpected exit. |
 | Compaction merge worker | child process | Runs the DuckDB COPY and fsync for one merge batch; does not open the catalog. |
-| Worker supervision | coordinator process | Replaces failed DML, ingestion and compaction merge workers and stops child processes when the coordinator dies. |
+| Worker supervision | coordinator process | Replaces failed DML, ingestion and compaction merge workers and PostgreSQL/Flight gateway processes, and stops child processes when the coordinator dies. |
 | Observability | coordinator process | Session state, progress, counters, system views and metrics. |
 | Storage | filesystem | Catalog database, parquet data, table manifests, DML WAL, session DuckDB files and recovery state. |
 
@@ -219,13 +221,14 @@ not block a metadata resolve. A worker has no direct channel to another worker.
 | Link | Transport | Purpose |
 |---|---|---|
 | PostgreSQL client → PostgreSQL gateway | PostgreSQL wire | Authentication, SQL, transaction and DML commands, result streaming. |
-| PostgreSQL gateway → Flight server | Internal Arrow Flight client over loopback | Sends ordinary queries to the session layer and receives Arrow streams. |
+| PostgreSQL gateway → Flight gateway | Internal Arrow Flight client over loopback | Sends ordinary queries to the session layer and receives Arrow streams. |
 | PostgreSQL gateway ↔ coordinator gateway RPC | ZeroMQ request/reply with JSON/Arrow values | Metadata version/snapshot, authentication, system queries, DML submission, catalog and session administration. |
 | Coordinator ↔ catalog write scheduler RPC | ZeroMQ request/reply with JSON/Arrow values | Submit DML, read queue snapshots/pending state and reset the WAL; the scheduler owns WAL recovery and per-table ordering inside the catalog service. |
 | Catalog write scheduler ↔ coordinator DML execution RPC | ZeroMQ request/reply with JSON/Arrow values | Execute recovered or accepted DML jobs and INSERT batches through the coordinator DmlExecutor on a dedicated endpoint pool. |
 | Compaction maintenance ↔ coordinator gateway RPC | ZeroMQ request/reply with JSON/Arrow values | Request merge batches, read DML pending state and refresh the coordinator mirror after catalog commits. |
 | Compaction maintenance ↔ catalog service | ZeroMQ catalog RPC | Load mirror/change log, take partition leases, apply compaction/prune operations and commit manifests. |
-| Flight client → Flight server | Arrow Flight | Session login, queries, ingestion, health, compaction, backup and cancellation. |
+| Flight client → Flight gateway | Arrow Flight | Session login, queries, ingestion, health, compaction, backup and cancellation. |
+| Flight gateway ↔ coordinator Flight session RPC | ZeroMQ request/reply with JSON/Arrow values | Resolve session tokens, run login/actions, start and advance query tickets, and stream ingestion batches through the coordinator session service. |
 | Coordinator ↔ catalog service | ZeroMQ request/reply with typed commands, paths and Arrow snapshots | Execute catalog operations and fetch committed change sets for the read-only mirror. |
 | Coordinator → metadata service | ZeroMQ request/reply over the control channel | Publish a baseline snapshot or an ordered catalog change set. |
 | Session workers → metadata service | ZeroMQ request/reply over the resolve channel | Resolve a query-specific metadata subset. |
@@ -286,7 +289,7 @@ owns each statement:
 - permanent `INSERT`/`UPDATE`/`DELETE` through the write scheduler and DML
   worker processes;
 - ordinary analytical queries, which open a Flight session against the
-  coordinator's Flight server.
+  Flight gateway process.
 
 The gateway owns no catalog connection, DML scheduler, session registry or data
 worker. Catalog commands do not go through Flight and do not start a DuckDB
@@ -299,7 +302,8 @@ A regular query is executed along this path:
 ```text
 PostgreSQL client
   -> PostgreSQL gateway process
-  -> coordinator Flight server
+  -> Flight gateway process
+  -> coordinator Flight session service
   -> session worker
        -> resolve metadata snapshot for this SQL
        -> rewrite catalog tables/views into parquet reads
@@ -328,9 +332,11 @@ and token validation in its session manager; the Flight protocol server resolves
 sessions through that manager rather than owning session state itself. The
 Flight protocol adapter is separate from the coordinator's Flight session
 service: the adapter owns the wire API and streaming, while the service owns
-login/action/query/ingestion semantics and tickets. Today the adapter still runs
-inside the coordinator; extracting it into a Flight gateway process remains
-target work.
+login/action/query/ingestion semantics and tickets. The adapter runs in a
+supervised Flight gateway process; it reaches the coordinator through the Flight
+session RPC and keeps no session state, results or ingestion buffers. A gateway
+restart drops public Flight streams, while coordinator-owned session workers
+and pending tickets remain governed by the session manager and reaper.
 
 Flight also carries operations that are not SQL: data ingestion, health,
 manual compaction, metadata backup, cancellation, session termination and
@@ -582,6 +588,10 @@ RPC and maintains a read-only mirror of committed changes. A DDL operation:
    to subsequent queries; the coordinator independently applies the same
    committed change-log tail to its read-only mirror.
 
+The coordinator session manager owns the session registry, tokens, pending
+result tickets and resource assignment; the Flight gateway is only a protocol
+adapter above the Flight session RPC.
+
 A session resolves metadata after it receives a command, so it observes the
 latest published snapshot for each query. Catalog DDL is not sent to session
 workers and is not exposed as Flight SQL.
@@ -829,8 +839,9 @@ boundary, not a substitute for OS-level isolation of untrusted users.
   Windows Job Object cap; data-worker DuckDB limits remain engine-level limits.
   Windows Job Objects provide worker lifecycle containment, not Linux cgroup
   enforcement.
-- The PostgreSQL frontend runs in a gateway process; the Flight frontend still
-  runs in the coordinator process and its separation remains target work.
+- Both public frontends run in supervised gateway processes; gateway restarts
+  drop existing client streams while coordinator-owned session workers remain
+  governed by the session manager and reaper.
 - DML and Flight partitioned data paths run through workers with atomic
   partition commits. The direct catalog ingest fallback remains for
   compatibility/empty-stream callers and for runs without a configured data
@@ -861,9 +872,9 @@ partially implemented on `feature/process-isolation`: DML, ingestion,
 compaction planning/GC and compaction merge work runs in separate processes,
 and the authoritative catalog service runs in its own process, hosts the DML
 WAL/queue scheduler, publishes to the metadata service directly and the
-coordinator keeps only a read-only mirror. The PostgreSQL frontend runs in
-a gateway process; splitting the Flight frontend from the coordinator remains
-target work. Related design records and contracts are linked below.
+coordinator keeps only a read-only mirror. The PostgreSQL and Flight frontends
+run in separate supervised gateway processes. Related design records and
+contracts are linked below.
 
 | Decision | Rationale | Reference |
 |---|---|---|
