@@ -23,6 +23,44 @@ class CatalogClient:
     def __init__(self, service) -> None:
         self._service = service
 
+    def users_configured(self) -> bool:
+        return self._service.users_configured()
+
+    def is_superuser(self, user: str | None) -> bool:
+        return self._service.is_superuser(user)
+
+    def user_must_change_password(self, user: str | None) -> bool:
+        return self._service.user_must_change_password(user)
+
+    def create_user(
+        self,
+        name: str,
+        password: str,
+        is_superuser: bool = False,
+        update: bool = False,
+    ) -> dict:
+        return self._service.create_user(
+            name,
+            password,
+            is_superuser=is_superuser,
+            update=update,
+        )
+
+    def change_password(
+        self,
+        target: str,
+        new_password: str,
+        requester: str | None,
+    ) -> dict:
+        return self._service.change_password(
+            target,
+            new_password,
+            requester,
+        )
+
+    def authenticate(self, user: str, password: str) -> bool:
+        return self._service.authenticate(user, password)
+
     def execute(
         self,
         command,

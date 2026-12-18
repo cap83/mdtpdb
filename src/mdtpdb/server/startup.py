@@ -47,7 +47,6 @@ def initialize_server(server, config: ServerConfig) -> None:
     server._lock = threading.RLock()
     server._pg_connections: dict[tuple[str, int], object] = {}
     server._pg_connections_lock = threading.Lock()
-    server._auth_open_warned = False
 
     server.resource_manager = ResourceManager(config.sessions)
     server.host_metrics = HostMetricsSampler()

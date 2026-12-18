@@ -14,6 +14,7 @@ import pyarrow as pa
 
 from mdtpdb.catalog.ddl import CatalogDDLService
 from mdtpdb.catalog.errors import CatalogError
+from mdtpdb.catalog.identity import CatalogIdentityService
 from mdtpdb.catalog.lifecycle import CatalogLifecycleService
 from mdtpdb.catalog.lock import CatalogLock
 from mdtpdb.catalog.move_journal import CatalogMoveJournal
@@ -112,6 +113,7 @@ class CatalogService:
         self._lock = CatalogLock()
         self._duck = duckdb.connect(":memory:")
         self.transfer = CatalogTransferService(self)
+        self.identity = CatalogIdentityService(self)
         self.permissions = CatalogPermissionsService(self)
         self.partitions = CatalogPartitionService(self)
         self.writes = CatalogWriteService(self)
@@ -132,6 +134,24 @@ class CatalogService:
 
     def change_log_after(self, version: int) -> list[tuple[int, dict]]:
         return self.repository.change_log_after(version)
+
+    def users_configured(self) -> bool:
+        return self.identity.users_configured()
+
+    def is_superuser(self, user: str | None) -> bool:
+        return self.identity.is_superuser(user)
+
+    def user_must_change_password(self, user: str | None) -> bool:
+        return self.identity.user_must_change_password(user)
+
+    def create_user(self, *args, **kwargs) -> dict:
+        return self.identity.create_user(*args, **kwargs)
+
+    def change_password(self, *args, **kwargs) -> dict:
+        return self.identity.change_password(*args, **kwargs)
+
+    def authenticate(self, user: str, password: str) -> bool:
+        return self.identity.authenticate(user, password)
 
     # --- backup -----------------------------------------------------------
 
