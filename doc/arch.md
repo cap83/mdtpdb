@@ -508,8 +508,9 @@ parallel.
 
 The catalog database is the catalog's durable state, but it is not a
 replacement for an operational backup. The storage contract documents the
-current guarantees and the remaining gaps, including reader leases, metadata
-reload behavior and catalog checkpoint/backup drills.
+current guarantees and the remaining gaps, including reader leases, rollback
+of in-memory metadata after a failed persist (still a proposed design, not
+implemented), and catalog checkpoint/backup drills.
 
 ## 9. Key design decisions
 

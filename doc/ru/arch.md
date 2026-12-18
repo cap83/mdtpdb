@@ -514,8 +514,8 @@ in-memory очередь, а startup воспроизводит незаверш
 
 DuckDB-каталог — durable-состояние каталога, но он не заменяет операционный
 backup. Storage Contract документирует текущие гарантии и оставшиеся разрывы,
-включая reader leases, поведение reload метаданных и проверку
-checkpoint/backup каталога.
+включая reader leases, rollback in-memory metadata после ошибки persist (пока
+проект, не реализовано) и проверку checkpoint/backup каталога.
 
 ## 9. Ключевые проектные решения
 
