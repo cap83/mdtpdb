@@ -22,6 +22,7 @@ from mdtpdb.catalog.metadata_codec import decode_metadata
 from mdtpdb.catalog.protocol import decode_request, encode_request
 from mdtpdb.core.dml.executor import DmlExecutor
 from mdtpdb.core.dml.queue import DmlJob, parse_dml
+from mdtpdb.core.process_watchdog import start_parent_watchdog
 from mdtpdb.core.worker_limits import configure_duckdb_connection
 from mdtpdb.storage.files import FileStore
 
@@ -295,6 +296,7 @@ def _worker_main(
     memory_limit_mb: int = 0,
     threads: int = 0,
 ) -> None:
+    start_parent_watchdog()
     context = zmq.Context()
     socket = context.socket(zmq.REP)
     socket.setsockopt(zmq.LINGER, 0)
@@ -401,7 +403,7 @@ class InsertWorkerProcess:
             self._process.terminate()
             raise
         self.timeout_ms = timeout_ms
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._zmq = zmq.Context()
         self._socket = self._connect()
 

@@ -8,6 +8,8 @@ import threading
 
 import zmq
 
+from mdtpdb.core.process_watchdog import start_parent_watchdog
+
 from .client import MetadataServiceClient
 from .read_model import MetadataReadModel
 from .subset import build_query_metadata
@@ -196,6 +198,7 @@ class MetadataService:
 
 
 def _service_main(ready_queue) -> None:
+    start_parent_watchdog()
     service = MetadataService()
     ready_queue.put((service.endpoint, service.control_endpoint))
     service.serve_forever()

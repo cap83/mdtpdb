@@ -18,6 +18,7 @@ import pyarrow as pa
 import pyarrow.flight as flight
 import zmq
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
+from mdtpdb.core.process_watchdog import start_parent_watchdog
 from mdtpdb.metadata_service import MetadataServiceClient, MetadataServiceError
 from mdtpdb.core.pg_types import (
     annotate_bit_batch,
@@ -674,6 +675,7 @@ class SQLSessionWorker:
         db_path,
         s3_config=None,
     ):
+        start_parent_watchdog()
         context = SessionContext(user=user, database=database, schema=schema)
         metadata_client = MetadataServiceClient(metadata_endpoint)
 

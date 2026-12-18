@@ -17,6 +17,7 @@ import duckdb
 import zmq
 
 from mdtpdb.catalog.protocol import decode_request, encode_request
+from mdtpdb.core.process_watchdog import start_parent_watchdog
 from mdtpdb.core.sqltext import quote_string_literal
 from mdtpdb.core.worker_limits import configure_duckdb_connection
 from mdtpdb.storage.files import fsync_directory, fsync_file
@@ -93,6 +94,7 @@ def _worker_main(
     memory_limit_mb: int = 0,
     threads: int = 0,
 ) -> None:
+    start_parent_watchdog()
     context = zmq.Context()
     socket = context.socket(zmq.REP)
     socket.setsockopt(zmq.LINGER, 0)
@@ -185,7 +187,7 @@ class CompactionMergeWorkerProcess:
             self._process.terminate()
             raise
         self.timeout_ms = timeout_ms
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self._zmq = zmq.Context()
         self._socket = self._connect()
 
