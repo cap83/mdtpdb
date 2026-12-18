@@ -248,3 +248,4 @@ have been applied by the metadata service.
 - [ADR-0002: Catalog/transaction service contract](0002-catalog-transaction-service.md)
 - [Architecture](../arch.md)
 - [Storage Compatibility Contract](../ru/storage-compatibility-contract.md)
+- [Typed data-write protocol](../../src/mdtpdb/catalog/write_protocol.py)

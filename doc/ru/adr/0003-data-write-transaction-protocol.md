@@ -250,3 +250,4 @@ Metadata service узнаёт новую версию каталога чере�
 - [ADR-0002: Контракт catalog/transaction service](0002-catalog-transaction-service.md)
 - [Архитектура](../arch.md)
 - [Storage Compatibility Contract](../storage-compatibility-contract.md)
+- [Типизированный data-write protocol](../../../src/mdtpdb/catalog/write_protocol.py)
