@@ -23,16 +23,52 @@ class ServerDmlMixin:
         queue = getattr(self, "dml_queue", None)
         return bool(queue is not None and queue.has_pending())
 
-    def _recover_dml_spec(self, record: dict):
+    def execute_queued_dml(self, payload: dict) -> int:
+        """Execute one permanent job queued by the write scheduler."""
         spec = parse_dml(
-            record["sql"],
+            str(payload.get("sql") or ""),
             self.metadata,
-            record.get("user"),
-            record.get("database"),
+            payload.get("user"),
+            payload.get("database"),
         )
         if spec is None:
-            raise RuntimeError("recovered DML target is no longer available")
-        return spec
+            raise RewriteError(
+                "DML target is no longer available",
+                "XX000",
+            )
+        job = DmlJob(
+            operation_id=str(payload.get("operation_id") or ""),
+            spec=spec,
+            user=payload.get("user"),
+        )
+        return int(self.dml_executor.execute_job(job) or 0)
+
+    def execute_queued_dml_batch(self, payloads: list[dict]) -> list[int]:
+        """Execute an INSERT batch queued by the write scheduler."""
+        jobs = []
+        for payload in payloads:
+            spec = parse_dml(
+                str(payload.get("sql") or ""),
+                self.metadata,
+                payload.get("user"),
+                payload.get("database"),
+            )
+            if spec is None:
+                raise RewriteError(
+                    "DML target is no longer available",
+                    "XX000",
+                )
+            jobs.append(
+                DmlJob(
+                    operation_id=str(payload.get("operation_id") or ""),
+                    spec=spec,
+                    user=payload.get("user"),
+                )
+            )
+        return [
+            int(value or 0)
+            for value in self.dml_executor.execute_insert_batch(jobs)
+        ]
 
     def reset_dml_wal(self, user: str | None = None) -> dict:
         """Superuser-only emergency reset of the DML queue/WAL."""

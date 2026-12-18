@@ -157,6 +157,10 @@ class GatewayRpcServer:
                 *args,
                 **kwargs,
             )
+        if method == "execute_dml_job":
+            return self._server.execute_queued_dml(args[0])
+        if method == "execute_dml_batch":
+            return self._server.execute_queued_dml_batch(args[0])
         allowed = {
             "apply_session_resources",
             "authenticate",

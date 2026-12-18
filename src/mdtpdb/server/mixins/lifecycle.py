@@ -115,14 +115,10 @@ class ServerLifecycleMixin:
             self.reaper.stop()
             self.reaper.join(timeout=5)
 
-        if getattr(self, "dml_queue", None) is not None:
-            self.dml_queue.stop()
-
-        if getattr(self, "dml_worker_pool", None) is not None:
-            try:
-                self.dml_worker_pool.close()
-            except Exception:
-                log.exception("dml worker pool: shutdown failed")
+        try:
+            self.pg_server.stop()
+        except Exception:
+            log.exception("pg: shutdown failed")
 
         if getattr(self, "compaction", None) is not None:
             try:
@@ -136,19 +132,29 @@ class ServerLifecycleMixin:
             except Exception:
                 log.exception("compaction merge worker: shutdown failed")
 
-        if getattr(self, "metrics_server", None) is not None:
-            self.metrics_server.stop()
+        if getattr(self, "dml_queue", None) is not None:
+            self.dml_queue.stop()
 
-        try:
-            self.pg_server.stop()
-        except Exception:
-            log.exception("pg: shutdown failed")
+        if getattr(self, "dml_worker_pool", None) is not None:
+            try:
+                self.dml_worker_pool.close()
+            except Exception:
+                log.exception("dml worker pool: shutdown failed")
+
+        if getattr(self, "dml_rpc", None) is not None:
+            try:
+                self.dml_rpc.close()
+            except Exception:
+                log.exception("DML execution RPC: shutdown failed")
 
         if getattr(self, "gateway_rpc", None) is not None:
             try:
                 self.gateway_rpc.close()
             except Exception:
                 log.exception("gateway RPC: shutdown failed")
+
+        if getattr(self, "metrics_server", None) is not None:
+            self.metrics_server.stop()
 
         try:
             self.flight_server.shutdown()

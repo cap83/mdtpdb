@@ -14,7 +14,7 @@ from mdtpdb.catalog.service_process import CatalogServiceProcess
 from mdtpdb.core.config import ServerConfig
 from mdtpdb.core.dml.executor import DmlExecutor
 from mdtpdb.core.dml.insert_worker_pool import DmlWorkerPool
-from mdtpdb.core.dml.queue import DmlQueue, DmlWal
+from mdtpdb.core.dml.write_service import WriteSchedulerProcess
 from mdtpdb.core.worker_supervisor import WorkerProcessSupervisor
 from mdtpdb.core.dml.settings import read_dml_runtime_settings
 from mdtpdb.core.errors import StartupError
@@ -123,28 +123,6 @@ def initialize_server(server, config: ServerConfig) -> None:
         raise StartupError(
             f"Cannot start compaction merge worker: {exc}"
         ) from exc
-    wal_path = Path(server.config.metadata_db).parent / "dml.wal"
-    server.dml_wal = DmlWal(
-        wal_path,
-        group_fsync=dml_settings.group_fsync,
-        group_fsync_window_ms=dml_settings.group_fsync_window_ms,
-        group_fsync_max_records=dml_settings.group_fsync_max_records,
-        group_fsync_max_bytes=dml_settings.group_fsync_max_bytes,
-    )
-    server.dml_queue = DmlQueue(
-        server.dml_executor.execute_job,
-        batch_execute=server.dml_executor.execute_insert_batch,
-        insert_batch_max=dml_settings.insert_batch_jobs,
-        insert_batch_wait_ms=dml_settings.insert_batch_wait_ms,
-        wal=server.dml_wal,
-        maxsize=dml_settings.queue_size,
-        max_parallel_workers=dml_settings.max_parallel_workers,
-    )
-    server.dml_queue.start()
-    recovered = server.dml_queue.recover(server._recover_dml_spec)
-    if recovered:
-        log.info("dml: recovered %d queued job(s) from WAL", recovered)
-
     server.sessions_dir = Path(config.sessions.storage_dir)
     ensure_writable_dir(server.sessions_dir, "sessions directory")
     removed = cleanup_session_storage(server.sessions_dir)
@@ -188,7 +166,22 @@ def initialize_server(server, config: ServerConfig) -> None:
             ) from e
         log.info("metrics: listening on %s", server.metrics_server.address)
 
-    server.gateway_rpc = GatewayRpcServer(server, endpoint_count=4)
+    server.gateway_rpc = GatewayRpcServer(server, endpoint_count=8)
+    server.dml_rpc = GatewayRpcServer(server, endpoint_count=4)
+    wal_path = Path(server.config.metadata_db).parent / "dml.wal"
+    try:
+        server.dml_queue = WriteSchedulerProcess(
+            dml_settings,
+            wal_path,
+            server.catalog_service_process.endpoint,
+            server.dml_rpc.endpoints,
+        )
+    except Exception as exc:
+        server.dml_rpc.close()
+        server.gateway_rpc.close()
+        raise StartupError(
+            f"Cannot start DML write scheduler: {exc}"
+        ) from exc
     try:
         server.compaction = CompactionServiceProcess(
             config,

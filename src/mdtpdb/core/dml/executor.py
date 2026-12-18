@@ -1,7 +1,8 @@
-"""Permanent DML execution for the parent process.
+"""Permanent DML execution for the coordinator process.
 
-The DML queue calls this class from its per-table worker threads; the queue
-and WAL remain in core.dml_queue.
+The write-scheduler process owns the durable DML queue/WAL and calls the
+coordinator RPC, which invokes this executor; the executor uses the DML worker
+pool for the heavy file work.
 """
 
 from __future__ import annotations
