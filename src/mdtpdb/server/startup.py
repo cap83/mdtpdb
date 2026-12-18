@@ -8,6 +8,7 @@ from pathlib import Path
 
 import duckdb
 
+from mdtpdb.catalog.client import CatalogClient
 from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
 from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA, MetadataVersion
@@ -129,11 +130,13 @@ def initialize_server(server, config: ServerConfig) -> None:
     server.bootstrap_from_env()
     server.refresh_metadata()
 
-    server.catalog = CatalogService(
-        server.repository,
-        server.publish_metadata,
-        default_database=config.default_db_name,
-        default_schema=DEFAULT_SCHEMA,
+    server.catalog = CatalogClient(
+        CatalogService(
+            server.repository,
+            server.publish_metadata,
+            default_database=config.default_db_name,
+            default_schema=DEFAULT_SCHEMA,
+        )
     )
     server.dml_executor = DmlExecutor(lambda: server.metadata, server.catalog)
 

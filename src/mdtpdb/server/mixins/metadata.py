@@ -33,7 +33,14 @@ class ServerMetadataMixin:
         those keep the legacy in-memory bump. Production catalogs always expose
         the durable change-log version.
         """
-        current_version = getattr(self.repository, "current_version", None)
+        catalog = getattr(self, "catalog", None)
+        current_version = getattr(catalog, "current_version", None)
+        if not callable(current_version):
+            current_version = getattr(
+                self.repository,
+                "current_version",
+                None,
+            )
         if callable(current_version):
             version = int(current_version())
             sync = getattr(self.metadata_store, "sync", None)
@@ -61,11 +68,18 @@ class ServerMetadataMixin:
                     service.publish(self.metadata, version)
                     self._metadata_published_version = version
                 elif version > published:
+                    catalog = getattr(self, "catalog", None)
                     change_log_after = getattr(
-                        self.repository,
+                        catalog,
                         "change_log_after",
                         None,
                     )
+                    if not callable(change_log_after):
+                        change_log_after = getattr(
+                            self.repository,
+                            "change_log_after",
+                            None,
+                        )
                     apply_changes = getattr(service, "apply_changes", None)
                     applied = False
                     if callable(change_log_after) and callable(apply_changes):

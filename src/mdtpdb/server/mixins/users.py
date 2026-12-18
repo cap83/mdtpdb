@@ -32,7 +32,11 @@ class ServerUserMixin:
     def _metadata_write_lock(self):
         """All metadata writers take catalog lock first, then server lock."""
         catalog = getattr(self, "catalog", None)
-        catalog_lock = getattr(catalog, "_lock", None)
+        catalog_lock = getattr(catalog, "write_lock", None)
+        if callable(catalog_lock):
+            catalog_lock = catalog_lock()
+        else:
+            catalog_lock = getattr(catalog, "_lock", None)
         if catalog_lock is None:
             with self._lock:
                 yield

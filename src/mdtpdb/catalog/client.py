@@ -1,0 +1,284 @@
+"""Catalog client facade.
+
+Today the service implementation is still in-process, but all coordinator,
+gateway, DML and compaction calls use this facade. DDL commands are encoded and
+decoded through the versioned catalog command codec, so the same API can later
+be backed by a remote request/reply transport.
+"""
+
+from __future__ import annotations
+
+from contextlib import AbstractContextManager
+from pathlib import Path
+from typing import Any
+
+import pyarrow as pa
+
+from .protocol import decode_command, encode_command
+
+
+class CatalogClient:
+    """Client-side facade over the catalog/transaction service."""
+
+    def __init__(self, service) -> None:
+        self._service = service
+
+    def execute(
+        self,
+        command,
+        database_hint: str | None = None,
+        user: str | None = None,
+    ) -> pa.Table | None:
+        # Exercise the process-neutral command contract even while the
+        # implementation is local. The remote client will send this payload.
+        encoded = encode_command(command)
+        decoded = decode_command(encoded)
+        return self._service.execute(
+            decoded,
+            database_hint=database_hint,
+            user=user,
+        )
+
+    def current_version(self) -> int:
+        return self._service.current_version()
+
+    def change_log_after(self, version: int) -> list[tuple[int, dict]]:
+        return self._service.change_log_after(version)
+
+    def lock_snapshot(self) -> dict:
+        return self._service.lock_snapshot()
+
+    def write_lock(self):
+        return self._service.write_lock()
+
+    def backup_metadata(
+        self,
+        target,
+        metadata_db: str | None = None,
+    ) -> dict:
+        return self._service.backup_metadata(target, metadata_db)
+
+    def import_duckdb(
+        self,
+        source_path: str,
+        name: str | None = None,
+        user: str | None = None,
+    ) -> dict:
+        return self._service.import_duckdb(
+            source_path,
+            name,
+            user=user,
+        )
+
+    def table_exists(
+        self,
+        parts: list[str],
+        database_hint: str | None = None,
+    ) -> bool:
+        return self._service.table_exists(parts, database_hint)
+
+    def check_create_access(
+        self,
+        parts: list[str],
+        database_hint: str | None = None,
+        user: str | None = None,
+    ) -> None:
+        return self._service.check_create_access(
+            parts,
+            database_hint,
+            user=user,
+        )
+
+    def create_role(
+        self,
+        name: str,
+        user: str | None = None,
+    ) -> dict:
+        return self._service.create_role(name, user=user)
+
+    def drop_role(
+        self,
+        name: str,
+        if_exists: bool = False,
+        user: str | None = None,
+    ) -> dict:
+        return self._service.drop_role(
+            name,
+            if_exists=if_exists,
+            user=user,
+        )
+
+    def grant_role(
+        self,
+        role_name: str,
+        user_name: str,
+        user: str | None = None,
+    ) -> dict:
+        return self._service.grant_role(
+            role_name,
+            user_name,
+            user=user,
+        )
+
+    def revoke_role(
+        self,
+        role_name: str,
+        user_name: str,
+        user: str | None = None,
+    ) -> dict:
+        return self._service.revoke_role(
+            role_name,
+            user_name,
+            user=user,
+        )
+
+    def begin_promotion(
+        self,
+        parts: list[str],
+        database_hint: str | None = None,
+        user: str | None = None,
+        replace: bool = False,
+        if_not_exists: bool = False,
+    ) -> dict:
+        return self._service.begin_promotion(
+            parts,
+            database_hint,
+            user=user,
+            replace=replace,
+            if_not_exists=if_not_exists,
+        )
+
+    def finish_promotion(self, state: dict) -> dict:
+        return self._service.finish_promotion(state)
+
+    def ingest(
+        self,
+        parts: list[str],
+        data: pa.Table,
+        database_hint: str | None = None,
+        user: str | None = None,
+        mode: str = "append",
+        operation_id: str | None = None,
+    ) -> dict:
+        return self._service.ingest(
+            parts,
+            data,
+            database_hint=database_hint,
+            user=user,
+            mode=mode,
+            operation_id=operation_id,
+        )
+
+    def replace_table_files(
+        self,
+        parts: list[str],
+        expected_files: list[str],
+        new_files: list[str],
+        staged_files: dict[str, Path],
+        database_hint: str | None = None,
+        user: str | None = None,
+        privilege: str = "UPDATE",
+    ) -> dict:
+        return self._service.replace_table_files(
+            parts,
+            expected_files,
+            new_files,
+            staged_files,
+            database_hint=database_hint,
+            user=user,
+            privilege=privilege,
+        )
+
+    def apply_compaction(
+        self,
+        database: str,
+        schema: str,
+        table: str,
+        merged_from: list[str],
+        merged_to: list[str],
+    ) -> bool:
+        return self._service.apply_compaction(
+            database,
+            schema,
+            table,
+            merged_from,
+            merged_to,
+        )
+
+    def acquire_partition_lease(
+        self,
+        database: str,
+        schema: str,
+        table: str,
+        partition: str,
+        *,
+        owner: str,
+        ttl_seconds: float = 3600.0,
+    ) -> str:
+        return self._service.acquire_partition_lease(
+            database,
+            schema,
+            table,
+            partition,
+            owner=owner,
+            ttl_seconds=ttl_seconds,
+        )
+
+    def release_partition_lease(self, token: str | None) -> None:
+        return self._service.release_partition_lease(token)
+
+    def partition_lease(
+        self,
+        database: str,
+        schema: str,
+        table: str,
+        partition: str,
+        *,
+        owner: str,
+        ttl_seconds: float = 3600.0,
+    ) -> AbstractContextManager[Any]:
+        return self._service.partition_lease(
+            database,
+            schema,
+            table,
+            partition,
+            owner=owner,
+            ttl_seconds=ttl_seconds,
+        )
+
+    def replace_partition_files(
+        self,
+        parts: list[str],
+        replacements: dict[str, dict],
+        database_hint: str | None = None,
+        user: str | None = None,
+        privilege: str = "UPDATE",
+    ) -> dict:
+        return self._service.replace_partition_files(
+            parts,
+            replacements,
+            database_hint=database_hint,
+            user=user,
+            privilege=privilege,
+        )
+
+    def apply_partition_compaction(
+        self,
+        database: str,
+        schema: str,
+        table: str,
+        partition_name: str,
+        merged_from: list[str],
+        merged_to: list[str],
+    ) -> bool:
+        return self._service.apply_partition_compaction(
+            database,
+            schema,
+            table,
+            partition_name,
+            merged_from,
+            merged_to,
+        )
+
+    def prune_expired_partitions(self, now=None) -> dict:
+        return self._service.prune_expired_partitions(now)

@@ -123,6 +123,16 @@ class CatalogService:
         """Owner/waiters for mdp.sessions diagnostics."""
         return self._lock.snapshot()
 
+    def write_lock(self):
+        """Short-lived catalog write lock for metadata writers."""
+        return self._lock
+
+    def current_version(self) -> int:
+        return self.repository.current_version()
+
+    def change_log_after(self, version: int) -> list[tuple[int, dict]]:
+        return self.repository.change_log_after(version)
+
     # --- backup -----------------------------------------------------------
 
 
