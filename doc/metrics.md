@@ -2,7 +2,7 @@
 
 MDTPDB exposes a small Prometheus-compatible endpoint from the parent process.
 It binds to `127.0.0.1` by default. An optional bearer token and HTTPS (when
-`tls.enabled` is true) protect it; see [Security review](arch.md#16-security-review).
+`tls.enabled` is true) protect it; see [Security boundaries](arch.md#security-boundaries).
 
 ## Endpoint
 

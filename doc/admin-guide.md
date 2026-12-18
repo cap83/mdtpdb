@@ -7,7 +7,7 @@ still early-stage, so keep the deployment small and keep backups.
 Related documents:
 
 - [Deployment](deployment.md)
-- [Security review](arch.md#16-security-review) — TLS, auth model and known gaps;
+- [Security boundaries](arch.md#security-boundaries) — TLS, auth model and known gaps;
 - [Backup manifest](backup.md) — exact file list and restore procedure;
 - [Metrics](metrics.md) — Prometheus endpoint;
 - [Data loading](data-loading.md) — Flight and parquet-folder ingestion;
