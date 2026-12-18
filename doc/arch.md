@@ -167,7 +167,8 @@ publishes catalog changes to the metadata service.
 | Gateway RPC | coordinator process | JSON/Arrow request/reply surface for gateway metadata snapshots, authentication, system queries, DML submission and session/catalog administration; it also serves compaction maintenance with merge, DML-pending and mirror-refresh operations. |
 | DML execution RPC | coordinator process | Dedicated JSON/Arrow endpoint pool used by the write scheduler for DML execution callbacks, so a WAIT call holding a gateway endpoint cannot starve the callback that completes it. |
 | Flight server | Flight gateway process (supervised) | Arrow Flight protocol adapter: query, do_put, ticket streaming and action transport. It delegates session, query and ingestion semantics to the coordinator Flight session service; restarted by the coordinator after an unexpected exit. |
-| Flight session RPC | coordinator process | JSON/Arrow request/reply surface used by the Flight gateway for login/actions, query start/next, pending result tickets and ingestion stream operations. |
+| Flight session RPC | coordinator process | JSON/Arrow control surface used by the Flight gateway for login/actions, query start, pending result tickets and ingestion stream begin/finish/abort. |
+| Flight data RPC | coordinator process | Binary Arrow IPC channel for query result batches (`query_next`) and ingestion batches (`ingest_batch`); control metadata stays on the Flight session RPC. |
 | Flight session service | coordinator process | Owns session creation, action semantics, query tickets and ingestion streams; enforces authentication, password-change and session limits before creating a session worker. |
 | Session manager | coordinator process | Owns the session registry and tokens, enforces the session limit, tracks pending result tickets and assigns per-query resources. |
 | Session reaper | coordinator process (background thread) | Suspends idle session workers after the configured timeout and removes stale session directories. |
@@ -229,7 +230,8 @@ not block a metadata resolve. A worker has no direct channel to another worker.
 | Compaction maintenance ↔ coordinator gateway RPC | ZeroMQ request/reply with JSON/Arrow values | Request merge batches, read DML pending state and refresh the coordinator mirror after catalog commits. |
 | Compaction maintenance ↔ catalog service | ZeroMQ catalog RPC | Load mirror/change log, take partition leases, apply compaction/prune operations and commit manifests. |
 | Flight client → Flight gateway | Arrow Flight | Session login, queries, ingestion, health, compaction, backup and cancellation. |
-| Flight gateway ↔ coordinator Flight session RPC | ZeroMQ request/reply with JSON/Arrow values | Resolve session tokens, run login/actions, start and advance query tickets, and stream ingestion batches through the coordinator session service. |
+| Flight gateway ↔ coordinator Flight session RPC | ZeroMQ request/reply with JSON/Arrow values | Resolve session tokens, run login/actions, start query tickets and begin/finish/abort ingestion streams. |
+| Flight gateway ↔ coordinator Flight data RPC | ZeroMQ request/reply with binary Arrow IPC payloads | Fetch result batches by ticket and stream ingestion batches through the coordinator session service. |
 | Coordinator ↔ catalog service | ZeroMQ request/reply with typed commands, paths and Arrow snapshots | Execute catalog operations and fetch committed change sets for the read-only mirror. |
 | Coordinator → metadata service | ZeroMQ request/reply over the control channel | Publish a baseline snapshot or an ordered catalog change set. |
 | Session workers → metadata service | ZeroMQ request/reply over the resolve channel | Resolve a query-specific metadata subset. |
@@ -337,7 +339,9 @@ login/action/query/ingestion semantics and tickets. The adapter runs in a
 supervised Flight gateway process; it reaches the coordinator through the Flight
 session RPC and keeps no session state, results or ingestion buffers. A gateway
 restart drops public Flight streams, while coordinator-owned session workers
-and pending tickets remain governed by the session manager and reaper.
+and pending tickets remain governed by the session manager and reaper. Control
+calls use the Flight session RPC; query result and ingestion batches use a
+separate binary Arrow IPC data RPC under the coordinator session service.
 
 Flight also carries operations that are not SQL: data ingestion, health,
 manual compaction, metadata backup, cancellation, session termination and
@@ -847,11 +851,10 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 - Both public frontends run in supervised gateway processes; gateway restarts
   drop existing client streams while coordinator-owned session workers remain
   governed by the session manager and reaper.
-- The Flight gateway is a protocol adapter, but query result and ingestion
-  batches currently cross the coordinator Flight session RPC as Arrow IPC
-  values inside the typed control codec. Moving bulk Arrow streams onto a binary
-  side channel and, for query results, directly from session workers to
-  gateways remains target work.
+- The Flight gateway is a protocol adapter and bulk Arrow batches use a
+  separate binary IPC data RPC, but those batches still pass through the
+  coordinator session service. Streaming query results directly from session
+  workers to gateways remains target work.
 - DML and Flight partitioned data paths run through workers with atomic
   partition commits. The direct catalog ingest fallback remains for
   compatibility/empty-stream callers and for runs without a configured data
