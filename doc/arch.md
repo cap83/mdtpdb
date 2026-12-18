@@ -342,7 +342,7 @@ There are three write paths:
 | Path | Owner | Behavior |
 |---|---|---|
 | Arrow Flight ingestion (`do_put`) | Coordinator plus ingestion worker pool | The coordinator streams Arrow batches to an ingestion worker, which writes the prepared parquet file; for partitioned tables the worker groups rows and writes per-partition staged files, and the catalog service commits partition manifests/registration atomically. |
-| Permanent DML | Coordinator plus DML worker pool | The coordinator parses and validates `INSERT`/`UPDATE`/`DELETE`, records the job in the WAL, queues it per table, takes leases and commits manifests. DML worker processes rewrite or create parquet files. Partitioned INSERT still uses the coordinator/catalog legacy path. |
+| Permanent DML | Coordinator plus DML worker pool | The coordinator parses and validates `INSERT`/`UPDATE`/`DELETE`, records the job in the WAL, queues it per table, takes leases and commits manifests. DML workers rewrite or create parquet files and stage partitioned INSERT groups; the catalog service commits partition changes atomically. |
 | `CREATE TABLE ... AS SELECT` / `CREATE OR REPLACE TABLE ... AS SELECT` | Coordinator plus session | The session writes the query result to a staging parquet file; the coordinator promotes the file and updates the table manifest. |
 
 Permanent DML is covered in the rest of this section. DML on session-local
@@ -766,9 +766,10 @@ boundary, not a substitute for OS-level isolation of untrusted users.
   enforcement.
 - PostgreSQL/Flight frontends still run in the coordinator process; separating
   them from the control plane is target architecture work.
-- Partitioned INSERT still uses the legacy DML path; partitioned Flight
-  ingestion now runs through the ingestion worker and an atomic partition
-  commit.
+- DML and Flight partitioned data paths run through workers with atomic
+  partition commits. The direct catalog ingest fallback remains for
+  compatibility/empty-stream callers and for runs without a configured data
+  worker.
 - A session process is not a hard OS security boundary; all workers run under
   the server account.
 

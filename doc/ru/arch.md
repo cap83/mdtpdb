@@ -343,7 +343,7 @@ Flight-путь сохраняет Arrow-представление.
 | Путь | Владелец | Поведение |
 |---|---|---|
 | Arrow Flight ingestion (`do_put`) | Координатор и ingestion worker pool | Координатор потоково передаёт Arrow-батчи ingestion worker, который пишет prepared parquet; для partitioned-таблиц worker группирует строки и пишет staged-файлы по партициям, а catalog service атомарно коммитит partition manifests/регистрацию. |
-| Permanent DML | Координатор и DML worker pool | Координатор проверяет `INSERT`/`UPDATE`/`DELETE`, пишет WAL, ставит задачи в очередь по таблицам, берёт leases и коммитит manifest. DML worker-процессы переписывают или создают parquet. Partitioned INSERT пока использует legacy-путь координатора/catalog. |
+| Permanent DML | Координатор и DML worker pool | Координатор проверяет `INSERT`/`UPDATE`/`DELETE`, пишет WAL, ставит задачи в очередь по таблицам, берёт leases и коммитит manifest. DML worker-процессы переписывают или создают parquet и пишут staged-группы partitioned INSERT; catalog service атомарно коммитит изменения партиций. |
 | `CREATE TABLE ... AS SELECT` / `CREATE OR REPLACE TABLE ... AS SELECT` | Координатор + session | Session worker пишет результат в staging parquet-файл; координатор promote-ит файл и обновляет manifest таблицы. |
 
 Permanent DML описан ниже. DML над временными таблицами сессии — это нативная
@@ -773,9 +773,9 @@ Session и data workers изолируют исполнение, но не яв�
   enforcement.
 - PostgreSQL/Flight frontends всё ещё работают в процессе координатора; их
   разделение — целевая архитектурная работа.
-- Partitioned INSERT пока использует legacy-путь DML; partitioned Flight
-  ingestion теперь проходит через ingestion worker и атомарный partition
-  commit.
+- Партиционированные DML- и Flight-пути работают через workers с атомарным
+  partition commit. Прямой catalog ingest fallback остаётся для
+  совместимости/пустых потоков и для запусков без настроенного data worker.
 - Session process не является жёсткой OS-границей безопасности; все workers
   работают под учётной записью сервера.
 
