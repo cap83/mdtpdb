@@ -15,31 +15,52 @@ class MetadataServiceError(RuntimeError):
 
 
 class MetadataServiceClient:
-    """One REQ socket per session worker (and one in the parent)."""
+    """REQ sockets for metadata resolution and optional publication control.
 
-    def __init__(self, endpoint: str, timeout_ms: int = 30_000) -> None:
+    Session workers only need the resolve endpoint. The coordinator passes a
+    separate control endpoint for publish/apply requests so snapshot updates
+    cannot block query metadata resolution.
+    """
+
+    def __init__(
+        self,
+        endpoint: str,
+        timeout_ms: int = 30_000,
+        *,
+        control_endpoint: str | None = None,
+    ) -> None:
         self.endpoint = endpoint
+        self.control_endpoint = control_endpoint or endpoint
         self.timeout_ms = timeout_ms
         self._context = zmq.Context()
-        self._socket = self._connect()
+        self._resolve_socket = self._connect(self.endpoint)
+        self._control_socket = (
+            self._resolve_socket
+            if self.control_endpoint == self.endpoint
+            else self._connect(self.control_endpoint)
+        )
 
-    def _connect(self):
+    def _connect(self, endpoint: str):
         socket = self._context.socket(zmq.REQ)
         socket.setsockopt(zmq.LINGER, 0)
         socket.setsockopt(zmq.RCVTIMEO, self.timeout_ms)
         socket.setsockopt(zmq.SNDTIMEO, self.timeout_ms)
-        socket.connect(self.endpoint)
+        socket.connect(endpoint)
         return socket
 
-    def _call(self, request: dict[str, Any]) -> dict[str, Any]:
+    def _call(
+        self,
+        request: dict[str, Any],
+        *,
+        control: bool = False,
+    ) -> dict[str, Any]:
+        socket = self._control_socket if control else self._resolve_socket
         try:
-            self._socket.send(pickle.dumps(request, protocol=pickle.HIGHEST_PROTOCOL))
-            payload = self._socket.recv()
+            socket.send(pickle.dumps(request, protocol=pickle.HIGHEST_PROTOCOL))
+            payload = socket.recv()
         except zmq.Again as exc:
             self.close()
-            raise MetadataServiceError(
-                "metadata service timeout"
-            ) from exc
+            raise MetadataServiceError("metadata service timeout") from exc
         except Exception as exc:
             self.close()
             raise MetadataServiceError(
@@ -73,7 +94,8 @@ class MetadataServiceClient:
                 "op": "publish",
                 "snapshot": snapshot,
                 "version": int(version),
-            }
+            },
+            control=True,
         )
 
     def apply_changes(self, version: int, changes: dict) -> None:
@@ -82,7 +104,8 @@ class MetadataServiceClient:
                 "op": "apply_changes",
                 "version": int(version),
                 "changes": changes,
-            }
+            },
+            control=True,
         )
 
     def resolve(
@@ -106,15 +129,17 @@ class MetadataServiceClient:
 
     def stop(self) -> None:
         try:
-            self._call({"op": "stop"})
+            self._call({"op": "stop"}, control=True)
         except MetadataServiceError:
             pass
 
     def close(self) -> None:
-        try:
-            self._socket.close(linger=0)
-        except Exception:
-            pass
+        sockets = {self._resolve_socket, self._control_socket}
+        for socket in sockets:
+            try:
+                socket.close(linger=0)
+            except Exception:
+                pass
         try:
             self._context.term()
         except Exception:

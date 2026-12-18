@@ -1,4 +1,4 @@
-"""Metadata service process: one REP socket, one published read-model snapshot."""
+"""Metadata service process: published read model plus separate control and resolve channels."""
 
 from __future__ import annotations
 
@@ -17,22 +17,29 @@ class MetadataService:
     """REQ/REP metadata service.
 
     It can run in a thread (tests) or in a separate process
-    (``MetadataServiceProcess``). A single REP socket handles both
-    ``publish`` from the parent and ``resolve`` from session workers.
+    (``MetadataServiceProcess``). Publication/control requests and query
+    metadata resolution use separate REP sockets, so applying a catalog version
+    cannot block metadata resolution on the same socket.
     """
 
     def __init__(self) -> None:
         self.context = zmq.Context()
-        self.socket = self.context.socket(zmq.REP)
-        self.socket.setsockopt(zmq.LINGER, 0)
-        port = self.socket.bind_to_random_port("tcp://127.0.0.1")
-        self.endpoint = f"tcp://127.0.0.1:{port}"
+        self.control_socket, self.control_endpoint = self._bind()
+        self.resolve_socket, self.endpoint = self._bind()
         self.metadata = None
         self.version = 0
         self._read_model = MetadataReadModel()
+        self._snapshot_lock = threading.Lock()
         self._stop = threading.Event()
 
-    def _handle(self, request: dict) -> dict:
+    def _bind(self):
+        socket = self.context.socket(zmq.REP)
+        socket.setsockopt(zmq.LINGER, 0)
+        socket.setsockopt(zmq.RCVTIMEO, 100)
+        port = socket.bind_to_random_port("tcp://127.0.0.1")
+        return socket, f"tcp://127.0.0.1:{port}"
+
+    def _handle_control(self, request: dict) -> dict:
         op = request.get("op")
         if op == "stop":
             self._stop.set()
@@ -56,8 +63,9 @@ class MetadataService:
                     "ok": False,
                     "error": f"invalid metadata snapshot: {exc}",
                 }
-            self.metadata = metadata
-            self.version = version
+            with self._snapshot_lock:
+                self.metadata = metadata
+                self.version = version
             return {"ok": True, "version": self.version}
         if op == "apply_changes":
             version = int(request.get("version") or 0)
@@ -82,68 +90,105 @@ class MetadataService:
                     "ok": False,
                     "error": f"invalid metadata change set: {exc}",
                 }
-            self.metadata = metadata
-            self.version = version
+            with self._snapshot_lock:
+                self.metadata = metadata
+                self.version = version
             return {"ok": True, "version": self.version}
-        if op == "resolve":
-            if self.metadata is None:
-                return {"ok": False, "error": "metadata is not ready"}
-            try:
-                subset = build_query_metadata(
-                    self.metadata,
-                    str(request.get("sql") or ""),
-                    database=request.get("database"),
-                    schema=request.get("schema"),
-                    user=request.get("user"),
-                )
-            except Exception as exc:
-                return {"ok": False, "error": f"metadata resolve failed: {exc}"}
-            return {
-                "ok": True,
-                "version": self.version,
-                "metadata": subset,
-            }
         return {"ok": False, "error": f"unknown metadata operation: {op}"}
 
-    def serve_forever(self) -> None:
+    def _handle_resolve(self, request: dict) -> dict:
+        if request.get("op") != "resolve":
+            return {
+                "ok": False,
+                "error": "resolve channel accepts only metadata resolve requests",
+            }
+        with self._snapshot_lock:
+            metadata = self.metadata
+            version = self.version
+        if metadata is None:
+            return {"ok": False, "error": "metadata is not ready"}
         try:
-            while not self._stop.is_set():
-                try:
-                    payload = self.socket.recv()
-                except zmq.ContextTerminated:
-                    break
-                try:
-                    request = pickle.loads(payload)
-                except Exception as exc:
+            subset = build_query_metadata(
+                metadata,
+                str(request.get("sql") or ""),
+                database=request.get("database"),
+                schema=request.get("schema"),
+                user=request.get("user"),
+            )
+        except Exception as exc:
+            return {"ok": False, "error": f"metadata resolve failed: {exc}"}
+        return {
+            "ok": True,
+            "version": version,
+            "metadata": subset,
+        }
+
+    def _handle(self, request: dict) -> dict:
+        """Route a request for in-process tests or simple callers."""
+        if request.get("op") == "resolve":
+            return self._handle_resolve(request)
+        return self._handle_control(request)
+
+    def _serve_socket(self, socket, handler) -> None:
+        while not self._stop.is_set():
+            try:
+                payload = socket.recv()
+            except zmq.Again:
+                continue
+            except zmq.ContextTerminated:
+                break
+            try:
+                request = pickle.loads(payload)
+            except Exception as exc:
+                response = {
+                    "ok": False,
+                    "error": f"invalid metadata request: {exc}",
+                }
+            else:
+                if not isinstance(request, dict):
                     response = {
                         "ok": False,
-                        "error": f"invalid metadata request: {exc}",
+                        "error": "metadata request must be a dict",
                     }
                 else:
-                    if not isinstance(request, dict):
-                        response = {
-                            "ok": False,
-                            "error": "metadata request must be a dict",
-                        }
-                    else:
-                        response = self._handle(request)
-                try:
-                    self.socket.send(
-                        pickle.dumps(
-                            response,
-                            protocol=pickle.HIGHEST_PROTOCOL,
-                        )
+                    response = handler(request)
+            try:
+                socket.send(
+                    pickle.dumps(
+                        response,
+                        protocol=pickle.HIGHEST_PROTOCOL,
                     )
-                except zmq.ContextTerminated:
-                    break
+                )
+            except zmq.ContextTerminated:
+                break
+
+    def serve_forever(self) -> None:
+        control_thread = threading.Thread(
+            target=self._serve_socket,
+            args=(self.control_socket, self._handle_control),
+            name="metadata-control",
+            daemon=True,
+        )
+        resolve_thread = threading.Thread(
+            target=self._serve_socket,
+            args=(self.resolve_socket, self._handle_resolve),
+            name="metadata-resolve",
+            daemon=True,
+        )
+        control_thread.start()
+        resolve_thread.start()
+        try:
+            control_thread.join()
+            resolve_thread.join()
         finally:
             self.close()
 
     def close(self) -> None:
-        try:
-            self.socket.close(linger=0)
-        except Exception:
-            pass
+        for socket in (self.control_socket, self.resolve_socket):
+            try:
+                socket.close(linger=0)
+            except Exception:
+                pass
         try:
             self.context.term()
         except Exception:
@@ -152,7 +197,7 @@ class MetadataService:
 
 def _service_main(ready_queue) -> None:
     service = MetadataService()
-    ready_queue.put(service.endpoint)
+    ready_queue.put((service.endpoint, service.control_endpoint))
     service.serve_forever()
 
 
@@ -170,12 +215,19 @@ class MetadataServiceProcess:
         )
         self._process.start()
         try:
-            self.endpoint = self._ready.get(timeout=startup_timeout)
+            ready = self._ready.get(timeout=startup_timeout)
         except Exception:
             self._process.terminate()
             raise
+        if isinstance(ready, tuple):
+            self.endpoint, self.control_endpoint = ready
+        else:
+            self.endpoint = self.control_endpoint = ready
 
-        self.client = MetadataServiceClient(self.endpoint)
+        self.client = MetadataServiceClient(
+            self.endpoint,
+            control_endpoint=self.control_endpoint,
+        )
 
     def publish(self, metadata, version: int) -> None:
         self.client.publish(metadata, version)

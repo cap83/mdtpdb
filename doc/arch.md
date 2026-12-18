@@ -151,7 +151,7 @@ Arrow Flight clients ───►│ Flight server ──► session manager ─
 | Session reaper | coordinator process (background thread) | Suspends idle session workers after the configured timeout and removes stale session directories. |
 | Session worker | child process | Owns a session-local DuckDB engine, resolves catalog metadata, rewrites SQL, executes queries and streams Arrow batches. |
 | Catalog service | coordinator process | Owns the metadata catalog and its DuckDB database; performs DDL, manifest changes, partitions and move recovery. |
-| Metadata service | separate process | Holds the latest published catalog snapshot and answers per-query metadata subset requests. |
+| Metadata service | separate process | Maintains a versioned metadata read model, applies committed catalog change sets and answers per-query metadata subsets over its resolve channel. |
 | DML pipeline | coordinator process | Validates permanent DML, writes it to the WAL, queues it per table and applies parquet/manifest changes. |
 | Compaction worker | coordinator process (background thread) | Merges small parquet files and removes unreferenced files after the configured grace period. |
 | Observability | coordinator process | Session state, progress, counters, system views and metrics. |
@@ -175,8 +175,10 @@ is a published view of that state for sessions, and session workers consume
 query-specific subsets. The metadata service is separate so that a session
 never needs a mutable reference to the coordinator's metadata catalog or a second
 writer connection to the catalog database. It does not open the catalog
-database; it receives complete published snapshots and returns only the part
-needed by one query. A worker has no direct channel to another worker.
+database; it receives a baseline snapshot and then ordered committed change
+sets, and returns only the part needed by one query. Publication/control and
+query resolution use separate channels, so applying a new catalog version does
+not block a metadata resolve. A worker has no direct channel to another worker.
 
 ### 3.2 Communication channels
 
@@ -185,7 +187,8 @@ needed by one query. A worker has no direct channel to another worker.
 | PostgreSQL client → PostgreSQL frontend | PostgreSQL wire | Authentication, SQL, transaction and DML commands, result streaming. |
 | PostgreSQL frontend → Flight server | Internal Arrow Flight client over loopback | Sends ordinary queries to the session layer and receives Arrow streams. |
 | Flight client → Flight server | Arrow Flight | Session login, queries, ingestion, health, compaction, backup and cancellation. |
-| Coordinator → metadata service | ZeroMQ request/reply | Publish a complete catalog snapshot; resolve a query-specific subset. |
+| Coordinator → metadata service | ZeroMQ request/reply over the control channel | Publish a baseline snapshot or an ordered catalog change set. |
+| Session workers → metadata service | ZeroMQ request/reply over the resolve channel | Resolve a query-specific metadata subset. |
 | Coordinator ↔ session worker | ZeroMQ command/reply channels, shared-memory Arrow slots and shared status values | Send SQL, receive Arrow batches, propagate cancellation, limits and progress. |
 | Catalog service ↔ metadata DB | DuckDB connection | Transactional reads and writes of catalog tables. |
 | Coordinator ↔ storage | Filesystem | Parquet files, manifests, WAL, catalog database and session databases. |
@@ -437,8 +440,10 @@ not on every DDL.
 
 ### 6.2 Snapshots and metadata service
 
-The metadata service holds a published, session-facing snapshot of the catalog.
-For each query, the service builds a small subset:
+The metadata service holds a versioned, session-facing read model of the
+catalog. After a baseline snapshot it applies ordered committed change sets from
+the catalog change log; if an applied version is invalid, the previous snapshot
+remains in place. For each query, the service builds a small subset:
 
 - tables and views referenced by the SQL, including view dependencies;
 - the user, roles and relevant grants;
@@ -464,8 +469,10 @@ The catalog service runs in the coordinator process. A DDL operation:
 1. validates names, privileges, ownership and object state;
 2. acquires the catalog write lock;
 3. changes the in-memory metadata catalog;
-4. commits the changed catalog objects in one DuckDB transaction;
-5. publishes a new immutable snapshot to the metadata service.
+4. commits the changed catalog objects and the change-log entry in one DuckDB
+   transaction;
+5. sends the committed change set to the metadata service, which applies it
+   atomically and makes that catalog version visible to subsequent queries.
 
 A session resolves metadata after it receives a command, so it observes the
 latest published snapshot for each query. Catalog DDL is not sent to session

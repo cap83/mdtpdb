@@ -83,7 +83,7 @@ def test_resolve_only_referenced_table_and_grant(metadata):
     service = MetadataService()
     thread = threading.Thread(target=service.serve_forever, daemon=True)
     thread.start()
-    client = MetadataServiceClient(service.endpoint)
+    client = MetadataServiceClient(service.endpoint, control_endpoint=service.control_endpoint)
     try:
         client.publish(metadata, 1)
         subset = client.resolve(
@@ -109,7 +109,7 @@ def test_apply_change_set_updates_snapshot_and_is_idempotent(metadata):
     service = MetadataService()
     thread = threading.Thread(target=service.serve_forever, daemon=True)
     thread.start()
-    client = MetadataServiceClient(service.endpoint)
+    client = MetadataServiceClient(service.endpoint, control_endpoint=service.control_endpoint)
     try:
         client.publish(metadata, 1)
         MetadataObject.catalog.clear_changes()
@@ -143,6 +143,55 @@ def test_apply_change_set_updates_snapshot_and_is_idempotent(metadata):
     finally:
         client.stop()
         client.close()
+        thread.join(timeout=3)
+
+
+def test_control_channel_does_not_block_resolution(metadata, monkeypatch):
+    service = MetadataService()
+    thread = threading.Thread(target=service.serve_forever, daemon=True)
+    thread.start()
+    control = MetadataServiceClient(
+        service.endpoint,
+        control_endpoint=service.control_endpoint,
+        timeout_ms=5000,
+    )
+    resolver = MetadataServiceClient(service.endpoint, timeout_ms=5000)
+    entered = threading.Event()
+    release = threading.Event()
+    original = service._read_model.apply_change_set
+
+    def slow_apply(payload):
+        entered.set()
+        release.wait(timeout=5)
+        return original(payload)
+
+    monkeypatch.setattr(service._read_model, "apply_change_set", slow_apply)
+    try:
+        control.publish(metadata, 1)
+        applier = threading.Thread(
+            target=control.apply_changes,
+            args=(2, {"format": 1, "entities": [], "deleted": []}),
+            daemon=True,
+        )
+        applier.start()
+        assert entered.wait(timeout=2)
+
+        subset = resolver.resolve(
+            "select * from orders",
+            user="alice",
+            database="main",
+            schema="public",
+        )
+        assert "orders" in subset.databases["main"].schemas["public"].tables
+
+        release.set()
+        applier.join(timeout=5)
+        assert not applier.is_alive()
+    finally:
+        release.set()
+        control.stop()
+        control.close()
+        resolver.close()
         thread.join(timeout=3)
 
 
@@ -186,7 +235,7 @@ def test_resolve_view_includes_base_table(metadata):
     service = MetadataService()
     thread = threading.Thread(target=service.serve_forever, daemon=True)
     thread.start()
-    client = MetadataServiceClient(service.endpoint)
+    client = MetadataServiceClient(service.endpoint, control_endpoint=service.control_endpoint)
     try:
         client.publish(metadata, 1)
         subset = client.resolve(
@@ -209,7 +258,7 @@ def test_resolve_without_tables_returns_empty_slice(metadata):
     service = MetadataService()
     thread = threading.Thread(target=service.serve_forever, daemon=True)
     thread.start()
-    client = MetadataServiceClient(service.endpoint)
+    client = MetadataServiceClient(service.endpoint, control_endpoint=service.control_endpoint)
     try:
         client.publish(metadata, 1)
         subset = client.resolve(
@@ -228,7 +277,7 @@ def test_cte_name_does_not_pull_catalog_table(metadata):
     service = MetadataService()
     thread = threading.Thread(target=service.serve_forever, daemon=True)
     thread.start()
-    client = MetadataServiceClient(service.endpoint)
+    client = MetadataServiceClient(service.endpoint, control_endpoint=service.control_endpoint)
     try:
         client.publish(metadata, 1)
         subset = client.resolve(
@@ -247,7 +296,7 @@ def test_missing_object_keeps_database_context(metadata):
     service = MetadataService()
     thread = threading.Thread(target=service.serve_forever, daemon=True)
     thread.start()
-    client = MetadataServiceClient(service.endpoint)
+    client = MetadataServiceClient(service.endpoint, control_endpoint=service.control_endpoint)
     try:
         client.publish(metadata, 1)
         subset = client.resolve(
