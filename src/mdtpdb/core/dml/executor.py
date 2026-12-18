@@ -159,6 +159,54 @@ class DmlExecutor:
         )
         return rows
 
+    def _try_remote_dml_rewrite(
+        self,
+        job: DmlJob,
+        table,
+    ) -> int | None:
+        """Run non-partitioned UPDATE/DELETE in the DML worker."""
+        spec = job.spec
+        if (
+            self.insert_worker is None
+            or table.partition_strategy
+            or spec.kind not in ("update", "delete")
+            or not table.files
+        ):
+            return None
+        prefix = f"dml-{job.operation_id}-"
+        if any(name.startswith(prefix) for name in table.files):
+            return 0
+        result = self.insert_worker.execute_dml_rewrite(
+            metadata=encode_metadata(self.metadata),
+            job={
+                "operation_id": job.operation_id,
+                "sql": spec.sql,
+                "user": job.user,
+                "database": spec.database,
+            },
+        )
+        if result.get("already_applied"):
+            return 0
+        staged = {
+            str(item["name"]): Path(str(item["path"]))
+            for item in result.get("staged", [])
+        }
+        staging = Path(str(result["staging"]))
+        rows = int(result.get("rows") or 0)
+        try:
+            self.catalog.replace_table_files(
+                spec.parts,
+                list(table.files),
+                list(result.get("new_files") or []),
+                staged,
+                database_hint=spec.database,
+                user=job.user,
+                privilege=spec.kind.upper(),
+            )
+            return rows
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+
     def _commit_insert_data(
         self,
         spec,
@@ -462,6 +510,90 @@ class DmlExecutor:
                 self.catalog.release_partition_lease(token)
             shutil.rmtree(staging, ignore_errors=True)
 
+    def prepare_nonpartitioned_dml(
+        self,
+        connection,
+        job: DmlJob,
+        table,
+        folder_path: Path,
+    ) -> tuple[int, list[str], dict[str, Path], Path] | None:
+        """Rewrite a non-partitioned table and prepare staged files.
+
+        Returns ``None`` when the operation is already reflected in the table
+        manifest. No catalog commit is performed here; the caller validates
+        the manifest CAS and commits the returned replacement.
+        """
+        spec = job.spec
+        if not table.files:
+            raise CatalogError(
+                "permanent DML requires a managed table with a file manifest"
+            )
+        prefix = f"dml-{job.operation_id}-"
+        if any(name.startswith(prefix) for name in table.files):
+            return None
+
+        dml_sql = self._rewrite_dml_statement(spec, job)
+        staging = folder_path / ".dml-staging" / job.operation_id
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True, exist_ok=True)
+
+        new_files: list[str] = []
+        staged: dict[str, Path] = {}
+        rows_affected = 0
+        try:
+            for index, name in enumerate(table.files):
+                source_path = folder_path / name
+                connection.execute(
+                    "CREATE OR REPLACE TABLE __dmp_file AS "
+                    f"SELECT * FROM read_parquet("
+                    f"{exp.Literal.string(str(source_path)).sql(dialect=MdtpDuckDB)})"
+                )
+                affected = connection.execute(
+                    dml_sql + " RETURNING 1"
+                ).fetchall()
+                if not affected:
+                    new_files.append(name)
+                    continue
+                rows_affected += len(affected)
+
+                if spec.kind == "delete":
+                    remaining = connection.execute(
+                        "SELECT count(*) FROM __dmp_file"
+                    ).fetchone()[0]
+                    if remaining == 0:
+                        continue
+
+                data = connection.execute(
+                    "SELECT * FROM __dmp_file"
+                ).fetch_arrow_table()
+                new_name = f"{prefix}{index:06d}.parquet"
+                staged_path = staging / new_name
+                FileStore.write_parquet_atomic(data, staged_path)
+                staged[new_name] = staged_path
+                new_files.append(new_name)
+
+            if not new_files:
+                definitions = ", ".join(
+                    f"{self._q(column.name)} {column.data_type}"
+                    for column in table.columns
+                )
+                connection.execute(
+                    f"CREATE OR REPLACE TABLE __dmp_file ({definitions})"
+                )
+                data = connection.execute(
+                    "SELECT * FROM __dmp_file"
+                ).fetch_arrow_table()
+                new_name = f"{prefix}empty.parquet"
+                staged_path = staging / new_name
+                FileStore.write_parquet_atomic(data, staged_path)
+                staged[new_name] = staged_path
+                new_files.append(new_name)
+        except Exception:
+            shutil.rmtree(staging, ignore_errors=True)
+            raise
+
+        return rows_affected, new_files, staged, staging
+
     def execute_job(self, job: DmlJob) -> int:
         spec = job.spec
         table = self._dml_table(spec.parts)
@@ -496,78 +628,24 @@ class DmlExecutor:
                 )
                 return int(rows.num_rows)
 
-            if not table.files:
-                from mdtpdb.catalog.service import CatalogError
+            remote_rows = self._try_remote_dml_rewrite(job, table)
+            if remote_rows is not None:
+                return remote_rows
 
-                raise CatalogError(
-                    "permanent DML requires a managed table with a file manifest"
-                )
             folder = table.location
             if not folder:
                 database = self.metadata.databases[spec.database]
                 folder = str(Path(database.location) / spec.schema / spec.table)
-            folder_path = Path(folder)
-            prefix = f"dml-{job.operation_id}-"
-            if any(name.startswith(prefix) for name in table.files):
+            prepared = self.prepare_nonpartitioned_dml(
+                connection,
+                job,
+                table,
+                Path(folder),
+            )
+            if prepared is None:
                 return 0
-
-            dml_sql = self._rewrite_dml_statement(spec, job)
-
-            staging = folder_path / ".dml-staging" / job.operation_id
-            shutil.rmtree(staging, ignore_errors=True)
-            staging.mkdir(parents=True, exist_ok=True)
-
-            new_files: list[str] = []
-            staged: dict[str, Path] = {}
-            rows_affected = 0
+            rows_affected, new_files, staged, staging = prepared
             try:
-                for index, name in enumerate(table.files):
-                    source_path = folder_path / name
-                    connection.execute(
-                        "CREATE OR REPLACE TABLE __dmp_file AS "
-                        f"SELECT * FROM read_parquet({exp.Literal.string(str(source_path)).sql(dialect=MdtpDuckDB)})"
-                    )
-                    affected = connection.execute(
-                        dml_sql + " RETURNING 1"
-                    ).fetchall()
-                    if not affected:
-                        new_files.append(name)
-                        continue
-                    rows_affected += len(affected)
-
-                    if spec.kind == "delete":
-                        remaining = connection.execute(
-                            "SELECT count(*) FROM __dmp_file"
-                        ).fetchone()[0]
-                        if remaining == 0:
-                            continue
-
-                    data = connection.execute(
-                        "SELECT * FROM __dmp_file"
-                    ).fetch_arrow_table()
-                    new_name = f"{prefix}{index:06d}.parquet"
-                    staged_path = staging / new_name
-                    FileStore.write_parquet_atomic(data, staged_path)
-                    staged[new_name] = staged_path
-                    new_files.append(new_name)
-
-                if not new_files:
-                    definitions = ", ".join(
-                        f"{self._q(column.name)} {column.data_type}"
-                        for column in table.columns
-                    )
-                    connection.execute(
-                        f"CREATE OR REPLACE TABLE __dmp_file ({definitions})"
-                    )
-                    data = connection.execute(
-                        "SELECT * FROM __dmp_file"
-                    ).fetch_arrow_table()
-                    new_name = f"{prefix}empty.parquet"
-                    staged_path = staging / new_name
-                    FileStore.write_parquet_atomic(data, staged_path)
-                    staged[new_name] = staged_path
-                    new_files.append(new_name)
-
                 self.catalog.replace_table_files(
                     spec.parts,
                     list(table.files),

@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import multiprocessing as mp
 import threading
+from pathlib import Path
 
 import duckdb
 import pyarrow as pa
@@ -82,6 +83,83 @@ def execute_insert_batch_payload(payload: dict) -> list[int]:
     return [int(item.num_rows) for item in tables]
 
 
+def execute_dml_rewrite_payload(payload: dict) -> dict:
+    """Run a non-partitioned UPDATE/DELETE and prepare staged files."""
+    metadata = decode_metadata(payload.get("metadata"))
+    raw_job = payload.get("job")
+    if not isinstance(raw_job, dict):
+        raise ValueError("rewrite job must be an object")
+    sql = raw_job.get("sql")
+    if not isinstance(sql, str) or not sql:
+        raise ValueError("rewrite job SQL is required")
+    user = raw_job.get("user")
+    database = raw_job.get("database")
+    operation_id = str(raw_job.get("operation_id") or "")
+    spec = parse_dml(
+        sql,
+        metadata,
+        user,
+        database,
+        temp_tables=None,
+    )
+    if spec is None or spec.kind not in ("update", "delete"):
+        raise CatalogError("worker received a non-UPDATE/DELETE DML job")
+    executor = DmlExecutor(lambda: metadata, None)
+    table = executor._dml_table(spec.parts)
+    if table is None:
+        raise CatalogError(
+            f"table '{spec.schema}.{spec.table}' does not exist"
+        )
+    if table.partition_strategy:
+        raise CatalogError(
+            "partitioned UPDATE/DELETE is not supported by the worker yet"
+        )
+    folder = table.location
+    if not folder:
+        db = metadata.databases.get(spec.database)
+        if db is None:
+            db = next(
+                (
+                    candidate
+                    for candidate in metadata.databases.values()
+                    if candidate.name.lower() == spec.database.lower()
+                ),
+                None,
+            )
+        if db is None:
+            raise CatalogError(f"database '{spec.database}' does not exist")
+        folder = str(Path(db.location) / spec.schema / spec.table)
+
+    connection = duckdb.connect(":memory:")
+    try:
+        prepared = executor.prepare_nonpartitioned_dml(
+            connection,
+            DmlJob(
+                operation_id=operation_id,
+                spec=spec,
+                user=user,
+            ),
+            table,
+            Path(folder),
+        )
+    finally:
+        connection.close()
+
+    if prepared is None:
+        return {"already_applied": True}
+    rows, new_files, staged, staging = prepared
+    return {
+        "already_applied": False,
+        "rows": rows,
+        "new_files": new_files,
+        "staged": [
+            {"name": name, "path": str(path)}
+            for name, path in staged.items()
+        ],
+        "staging": str(staging),
+    }
+
+
 def _worker_main(ready_queue) -> None:
     context = zmq.Context()
     socket = context.socket(zmq.REP)
@@ -112,11 +190,15 @@ def _worker_main(ready_queue) -> None:
                         )
                         break
                     try:
-                        if envelope.op != "insert_batch":
+                        if envelope.op == "insert_batch":
+                            rows = execute_insert_batch_payload(envelope.payload)
+                            result = {"rows": rows}
+                        elif envelope.op == "dml_rewrite":
+                            result = execute_dml_rewrite_payload(envelope.payload)
+                        else:
                             raise ValueError(
-                                f"unknown insert worker op: {envelope.op}"
+                                f"unknown DML worker op: {envelope.op}"
                             )
-                        rows = execute_insert_batch_payload(envelope.payload)
                     except Exception as exc:
                         response = {
                             "protocol": 1,
@@ -129,7 +211,7 @@ def _worker_main(ready_queue) -> None:
                             "protocol": 1,
                             "request_id": envelope.request_id,
                             "ok": True,
-                            "rows": rows,
+                            **result,
                         }
             try:
                 socket.send(json.dumps(response).encode("utf-8"))
@@ -212,6 +294,37 @@ class InsertWorkerProcess:
             if not isinstance(rows, list):
                 raise InsertWorkerError("insert worker returned invalid rows")
             return [int(item) for item in rows]
+
+    def execute_dml_rewrite(
+        self,
+        *,
+        metadata: dict,
+        job: dict,
+    ) -> dict:
+        request = encode_request(
+            "dml_rewrite",
+            {
+                "metadata": metadata,
+                "job": job,
+            },
+        )
+        with self._lock:
+            try:
+                self._socket.send(json.dumps(request).encode("utf-8"))
+                payload = json.loads(self._socket.recv().decode("utf-8"))
+            except zmq.Again as exc:
+                self.close()
+                raise InsertWorkerError("DML worker timeout") from exc
+            except Exception as exc:
+                self.close()
+                raise InsertWorkerError(
+                    f"DML worker request failed: {exc}"
+                ) from exc
+            if not payload.get("ok"):
+                raise InsertWorkerError(
+                    str(payload.get("error") or "DML worker error")
+                )
+            return payload
 
     def close(self) -> None:
         try:
