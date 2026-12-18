@@ -82,12 +82,7 @@ def test_flight_gateway_restarts_after_crash(in_process_server):
         del result
         gc.collect()
     finally:
-        try:
-            client.close()
-        except Exception:
-            # pyarrow may still hold a result buffer when the session is
-            # closed; the session service cleans the worker on server stop.
-            pass
+        client.close()
 
     old = server.flight_gateway._process
     old.terminate()
@@ -121,7 +116,4 @@ def test_flight_gateway_restarts_after_crash(in_process_server):
         del result
         gc.collect()
     finally:
-        try:
-            new_client.close()
-        except Exception:
-            pass
+        new_client.close()

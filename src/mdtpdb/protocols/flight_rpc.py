@@ -153,6 +153,10 @@ class FlightDataRpcServer:
                     response_body = (
                         encode_arrow_ipc(batch) if batch is not None else b""
                     )
+                    # Drop the shared-memory view before serving the next
+                    # request; otherwise a later session close cannot release
+                    # the shared-memory segment.
+                    batch = None
                 elif method == "ingest_batch":
                     if len(args) != 1:
                         raise ValueError(
@@ -160,6 +164,7 @@ class FlightDataRpcServer:
                         )
                     table = decode_arrow_ipc(body) if body else None
                     self._service.ingest_batch(args[0], table)
+                    table = None
                     result = None
                     response_body = b""
                 else:
