@@ -104,18 +104,21 @@ merge выполняется дочерними процессами; эти wor
   их процессов, даже если встроенного учёта памяти DuckDB недостаточно.
 - ОС предоставляет счётчики I/O, CPU и памяти по каждому процессу; они
   используются для мониторинга сессий и запросов.
-- Граница процесса — основа для per-process и будущих агрегированных лимитов
-  памяти, например через cgroups в Linux или Job Objects в Windows.
+- Граница процесса — основа для per-process лимитов и, в Linux при настройке,
+  агрегированного лимита памяти child-cgroup; программная admission queue
+  остаётся будущей работой.
 
 `workers.process_memory_mb` (по умолчанию 0, отключено) опционально задаёт
 per-process лимит памяти для execution workers (DML, ingestion, compaction
 merge и SQL session workers): Windows Job Object или, в Linux, leaf-cgroup v2,
-если `workers.cgroup_root` указывает на delegated cgroup v2 directory. Если
+если `workers.cgroup_root` указывает на delegated cgroup v2 directory. В Linux
+`workers.cgroup_memory_mb` (по умолчанию 0) дополнительно создаёт общий
+parent-cgroup с `memory.max`, содержащий все child leaf-cgroups. Если
 настроенную cgroup использовать нельзя, процесс продолжает работать под
-parent-death watchdog, а ошибка пишется в лог. Глобальный агрегированный
-лимит и admission queue пока не реализованы. У DML workers, compaction merge
-worker и сессий также есть DuckDB-лимиты памяти/потоков. Жизненный цикл сессий
-и reaper описаны в разделе 3; лимиты и наблюдаемость — в разделе 8.
+parent-death watchdog, а ошибка пишется в лог. Программная admission queue пока
+не реализована. У DML workers, compaction merge worker и сессий также есть
+DuckDB-лимиты памяти/потоков. Жизненный цикл сессий и reaper описаны в
+разделе 3; лимиты и наблюдаемость — в разделе 8.
 
 ### 1.4 Non-goals до версии 1.0
 
@@ -536,8 +539,9 @@ snapshot, описание работы и целевые пути, а зате�
 - DML workers и compaction merge worker получают per-worker настройки DuckDB
   `memory_limit`/`threads`. Это переносимые engine-level лимиты.
   `workers.process_memory_mb` добавляет OS per-process лимит для execution
-  workers через Windows Job Objects и, в Linux, через cgroup leaves. Глобальный
-  агрегированный admission budget остаётся будущей работой.
+  workers через Windows Job Objects и, в Linux, через cgroup leaves; в Linux
+  `workers.cgroup_memory_mb` ограничивает общий parent-cgroup всех child leaves.
+  Программная admission queue остаётся будущей работой.
 
 ## 6. Каталог и метаданные
 
@@ -733,10 +737,11 @@ protocol layer, а настроенные лимиты ограничивают 
 `compaction.merge_threads` для merge worker. `workers.process_memory_mb`
 опционально добавляет per-process лимит памяти ОС для execution workers через
 Windows Job Objects или, в Linux, через leaf-cgroup v2 под
-`workers.cgroup_root`. Глобальный агрегированный лимит памяти и общий admission
-budget для сессий и workers пока не реализованы; граница процесса —
-запланированная основа для них. Windows Job Objects и Linux cgroup leaves с
-`cgroup.kill` дают containment жизненного цикла там, где настроены.
+`workers.cgroup_root`; в Linux `workers.cgroup_memory_mb` ограничивает общий
+parent-cgroup всех child leaves. Общий admission budget для сессий и workers
+пока не реализован; граница процесса — запланированная основа для него.
+Windows Job Objects и Linux cgroup leaves с `cgroup.kill` дают containment
+жизненного цикла там, где настроены.
 
 ### 8.2 Progress запроса
 
@@ -847,9 +852,10 @@ Session и data workers изолируют исполнение, но не яв�
 - Rollback in-memory metadata после ошибки persist не реализован; текущее
   поведение и предлагаемый reload/fail-stop описаны в vision по metadata
   rollback.
-- Глобальный агрегированный лимит памяти и отдельная admission queue пока не
-  реализованы. `workers.process_memory_mb` даёт опциональный per-process лимит
-  через Windows Job Object или Linux leaf-cgroup v2 под `workers.cgroup_root`;
+- Отдельная admission queue пока не реализована. `workers.process_memory_mb`
+  даёт опциональный per-process лимит через Windows Job Object или Linux
+  leaf-cgroup v2 под `workers.cgroup_root`; в Linux `workers.cgroup_memory_mb`
+  добавляет агрегированный лимит общего parent-cgroup для всех child leaves.
   DuckDB-лимиты data workers остаются engine-level. Для Linux cgroup нужен
   delegated cgroup v2 directory с доступным memory controller; иначе supervisor
   откатывается на watchdog.

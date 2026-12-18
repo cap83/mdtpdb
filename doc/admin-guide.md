@@ -128,6 +128,7 @@ ingestion:
 workers:
   process_memory_mb: 0
   cgroup_root: ""
+  cgroup_memory_mb: 0
 
 metrics:
   enabled: true
@@ -301,8 +302,10 @@ and `worker_threads` set its `memory_limit` and `threads` (defaults 512 MiB and
 OS memory cap for DML, ingestion, compaction merge and SQL session workers. On
 Windows it uses Job Objects; on Linux it uses cgroup v2 leaves under
 `workers.cgroup_root` (a delegated cgroup v2 directory with the memory
-controller available). Without a usable cgroup the parent-death watchdog remains
-the fallback. The WAL is binary v2; `dml.group_fsync` /
+controller available). `workers.cgroup_memory_mb` (Linux, default 0) adds an
+aggregate `memory.max` on the shared parent cgroup containing all child leaves.
+Without a usable cgroup the parent-death watchdog remains the fallback. The WAL
+is binary v2; `dml.group_fsync` /
 `MDTPDB_DML_GROUP_FSYNC` batches concurrent fsyncs into one durability barrier
 (default false). The group is bounded by `group_fsync_window_ms` (default 5),
 `group_fsync_max_records` (256) and `group_fsync_max_bytes` (8 MiB). `WAIT` waits for the job to finish; see the

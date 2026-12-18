@@ -143,8 +143,10 @@ DuckDB, а не жёсткие лимиты процесса ОС. `workers.proc
 (по умолчанию 0, отключено) задаёт опциональный per-process лимит памяти ОС для
 DML, ingestion, compaction merge и SQL session workers. В Windows он
 использует Job Objects; в Linux — leaf-cgroup v2 под `workers.cgroup_root`
-(delegated cgroup v2 directory с доступным memory controller). Без доступной
-cgroup остаётся fallback на parent-death watchdog. WAL теперь бинарный v2; `dml.group_fsync` /
+(delegated cgroup v2 directory с доступным memory controller).
+`workers.cgroup_memory_mb` (Linux, по умолчанию 0) добавляет агрегированный
+`memory.max` на общий parent-cgroup всех child leaves. Без доступной cgroup
+остаётся fallback на parent-death watchdog. WAL теперь бинарный v2; `dml.group_fsync` /
 `MDTPDB_DML_GROUP_FSYNC` объединяет fsync нескольких enqueue в один барьер
 (по умолчанию выключен). Границы группы: `group_fsync_window_ms` (5 мс),
 `group_fsync_max_records` (256) и `group_fsync_max_bytes` (8 МиБ). INSERT-коалесинг по умолчанию — 64 job и окно 250 мс. `WAIT` ждёт завершения своей задачи; контракт асинхронного DML описан в SQL reference. Для
@@ -432,6 +434,7 @@ ingestion:
 workers:
   process_memory_mb: 0
   cgroup_root: ""
+  cgroup_memory_mb: 0
 ```
 
 Ручной запуск (superuser, Flight):
