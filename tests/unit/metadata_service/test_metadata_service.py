@@ -102,6 +102,42 @@ def test_resolve_only_referenced_table_and_grant(metadata):
         thread.join(timeout=3)
 
 
+def test_invalid_snapshot_does_not_replace_current_snapshot(metadata):
+    from mdtpdb.catalog.metadata_codec import encode_metadata
+
+    service = MetadataService()
+    published = service._handle(
+        {
+            "op": "publish",
+            "snapshot": encode_metadata(metadata),
+            "version": 1,
+        }
+    )
+    assert published["ok"] is True
+
+    rejected = service._handle(
+        {
+            "op": "publish",
+            "snapshot": {
+                "format": 1,
+                "entities": [{"kind": "NoSuchMetadata", "data": {}}],
+            },
+            "version": 2,
+        }
+    )
+    assert rejected["ok"] is False
+    assert "invalid metadata snapshot" in rejected["error"]
+
+    subset = build_query_metadata(
+        service.metadata,
+        "select * from orders",
+        database="main",
+        schema="public",
+        user="alice",
+    )
+    assert "orders" in subset.databases["main"].schemas["public"].tables
+
+
 def test_resolve_view_includes_base_table(metadata):
     service = MetadataService()
     thread = threading.Thread(target=service.serve_forever, daemon=True)
