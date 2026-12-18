@@ -322,7 +322,9 @@ A Flight client creates a session with `login`, then sends SQL through the
 Flight query API. The server returns the schema and a ticket; result batches
 are consumed from the ticket. Queries use the same session metadata resolution,
 SQL rewrite and DuckDB execution as PostgreSQL queries. Session tokens are
-attached to subsequent Flight calls.
+attached to subsequent Flight calls. The coordinator owns the session registry
+and token validation in its session manager; the Flight protocol server resolves
+sessions through that manager rather than owning session state itself.
 
 Flight also carries operations that are not SQL: data ingestion, health,
 manual compaction, metadata backup, cancellation, session termination and
