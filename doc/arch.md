@@ -448,6 +448,12 @@ SQL rewriter a consistent snapshot for one statement. A snapshot version
 identifies the published state; catalog changes do not mutate a snapshot that
 a query has already resolved.
 
+It is a published read model rather than an on-demand cache: the parent
+explicitly publishes new snapshots after catalog commits, the service has no
+catalog database connection and does not populate itself lazily on a miss or
+evict snapshots. A metadata resolve reads the last published snapshot; it is
+not a cache fill from the source database.
+
 ### 6.3 Catalog mutation path
 
 The catalog service runs in the parent process. A DDL operation:
