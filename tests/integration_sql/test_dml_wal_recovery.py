@@ -71,3 +71,74 @@ def test_dml_wal_recovers_after_restart():
         assert row == ("succeeded", 1)
     finally:
         server.close()
+
+
+def _wait_for_result(server, database, operation_id):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        with server.connect(database=database) as conn:
+            count = conn.execute(
+                "SELECT count(*) FROM public.recovered"
+            ).fetchone()[0]
+            row = conn.execute(
+                "SELECT status, rows_affected FROM mdp.dml_queue "
+                f"WHERE operation_id = '{operation_id}'"
+            ).fetchone()
+            if count and row and row[0] == "succeeded":
+                return count, row
+        time.sleep(0.1)
+    raise AssertionError(f"DML job {operation_id} did not finish")
+
+
+def test_duplicate_dml_delivery_after_commit_does_not_duplicate_rows():
+    server = LiveServer(max_sessions=2)
+    try:
+        server.start()
+        admin = server.connect_admin()
+        database = "duplicate_" + uuid.uuid4().hex[:8]
+        admin.execute(f"CREATE DATABASE {database}")
+        with server.connect(database=database) as conn:
+            conn.execute(
+                "CREATE TABLE public.recovered (id BIGINT)"
+            )
+        admin.close()
+        server.stop()
+
+        operation_id = "dml_duplicate_" + uuid.uuid4().hex[:8]
+        sql = "INSERT INTO public.recovered VALUES (7)"
+        spec = DmlSpec(
+            kind="insert",
+            sql=sql,
+            database=database,
+            schema="public",
+            table="recovered",
+            parts=[database, "public", "recovered"],
+        )
+
+        def append_wal():
+            wal = DmlWal(server.root / "dml.wal")
+            try:
+                wal.append_enqueue(
+                    DmlJob(
+                        operation_id=operation_id,
+                        spec=spec,
+                        user="admin",
+                    )
+                )
+            finally:
+                wal.close()
+
+        append_wal()
+        server.restart()
+        count, row = _wait_for_result(server, database, operation_id)
+        assert count == 1
+        assert row[0] == "succeeded"
+
+        server.stop()
+        append_wal()
+        server.restart()
+        count, row = _wait_for_result(server, database, operation_id)
+        assert count == 1
+        assert row[0] == "succeeded"
+    finally:
+        server.close()

@@ -1,0 +1,127 @@
+"""Failure injection for coordinator-owned process boundaries."""
+
+from __future__ import annotations
+
+import gc
+import socket
+import threading
+import time
+
+import pytest
+
+psycopg = pytest.importorskip("psycopg")
+
+from mdtpdb.core.config import ServerConfig
+from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb.server.server import MdtpServer
+
+from live_server import INITIAL_PASSWORD, LiveServer
+
+pytestmark = pytest.mark.integration
+
+
+def _wait_port(port, timeout=30.0):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+                return
+        except OSError:
+            time.sleep(0.1)
+    raise RuntimeError(f"port {port} did not open")
+
+
+@pytest.fixture
+def in_process_server(monkeypatch):
+    harness = LiveServer(max_sessions=2)
+    monkeypatch.setenv("MDTPDB_USER", "admin")
+    monkeypatch.setenv("MDTPDB_PASSWORD", INITIAL_PASSWORD)
+    config = ServerConfig.load(str(harness.config))
+    server = MdtpServer(config)
+    thread = threading.Thread(
+        target=server.run,
+        name="mdtpdb-test-run",
+        daemon=True,
+    )
+    thread.start()
+    try:
+        _wait_port(harness.pg_port)
+        _wait_port(harness.flight_port)
+        yield harness, server
+    finally:
+        server.stop()
+        thread.join(timeout=20)
+        assert not thread.is_alive(), "coordinator run thread did not stop"
+        harness.close()
+
+
+def test_metadata_publication_failure_is_visible_to_ddl(in_process_server):
+    harness, server = in_process_server
+    admin = harness.connect_admin()
+    try:
+        server.metadata_service.close()
+        with pytest.raises(psycopg.Error):
+            admin.execute(
+                "CREATE TABLE public.publication_failure (id BIGINT)"
+            )
+    finally:
+        admin.close()
+
+
+def test_flight_gateway_restarts_after_crash(in_process_server):
+    harness, server = in_process_server
+    client = MdtpFlightClient(harness.flight_uri)
+    try:
+        client.login(
+            user="admin",
+            password=INITIAL_PASSWORD,
+            database="main",
+        )
+        result = client.query("SELECT 1 AS value")
+        assert result.to_pydict() == {"value": [1]}
+        del result
+        gc.collect()
+    finally:
+        try:
+            client.close()
+        except Exception:
+            # pyarrow may still hold a result buffer when the session is
+            # closed; the session service cleans the worker on server stop.
+            pass
+
+    old = server.flight_gateway._process
+    old.terminate()
+    deadline = time.monotonic() + 30
+    replaced = None
+    while time.monotonic() < deadline:
+        current = server.flight_gateway._process
+        if current is not None and current is not old and current.is_alive():
+            replaced = current
+            break
+        time.sleep(0.1)
+    assert replaced is not None, "Flight gateway did not restart"
+
+    new_client = MdtpFlightClient(harness.flight_uri)
+    try:
+        deadline = time.monotonic() + 30
+        while True:
+            try:
+                new_client.login(
+                    user="admin",
+                    password=INITIAL_PASSWORD,
+                    database="main",
+                )
+                break
+            except Exception:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.1)
+        result = new_client.query("SELECT 2 AS value")
+        assert result.to_pydict() == {"value": [2]}
+        del result
+        gc.collect()
+    finally:
+        try:
+            new_client.close()
+        except Exception:
+            pass
