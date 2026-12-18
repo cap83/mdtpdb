@@ -43,7 +43,10 @@ from mdtpdb.storage.ingest_worker_pool import IngestionWorkerPool
 
 def initialize_server(server, config: ServerConfig) -> None:
     server.config = config
-    configure_cgroup_root(config.workers.cgroup_root)
+    configure_cgroup_root(
+        config.workers.cgroup_root,
+        config.workers.cgroup_memory_mb,
+    )
 
     server.metadata_store = MetadataVersion()
     server.metadata_service = None

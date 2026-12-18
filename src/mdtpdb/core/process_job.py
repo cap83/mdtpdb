@@ -23,14 +23,45 @@ from mdtpdb.core.logger import log
 _WINDOWS = sys.platform == "win32"
 _LINUX = sys.platform == "linux"
 _CGROUP_ROOT: Path | None = None
+_CGROUP_PARENT: Path | None = None
 _CGROUP_WARNING: str | None = None
 
 
-def configure_cgroup_root(path: str | None) -> None:
-    """Set the delegated cgroup v2 directory used for future attachments."""
-    global _CGROUP_ROOT, _CGROUP_WARNING
+def configure_cgroup_root(
+    path: str | None,
+    memory_limit_mb: int = 0,
+) -> None:
+    """Set the cgroup attachment root and optional aggregate memory cap."""
+    global _CGROUP_ROOT, _CGROUP_PARENT, _CGROUP_WARNING
     _CGROUP_ROOT = Path(path) if path else None
+    _CGROUP_PARENT = None
     _CGROUP_WARNING = None
+    if not _LINUX or _CGROUP_ROOT is None or int(memory_limit_mb or 0) <= 0:
+        return
+    try:
+        parent = CgroupV2Job.prepare_root(
+            _CGROUP_ROOT,
+            int(memory_limit_mb),
+        )
+    except Exception as exc:
+        log.warning(
+            "cgroup: aggregate memory cap unavailable; using per-process leaves: %s",
+            exc,
+        )
+        return
+    _CGROUP_ROOT = parent
+    _CGROUP_PARENT = parent
+
+
+def close_cgroup_root() -> None:
+    """Remove the shared parent cgroup after all child processes stopped."""
+    global _CGROUP_ROOT, _CGROUP_PARENT, _CGROUP_WARNING
+    parent = _CGROUP_PARENT
+    _CGROUP_ROOT = None
+    _CGROUP_PARENT = None
+    _CGROUP_WARNING = None
+    if parent is not None:
+        CgroupV2Job(parent).close()
 
 
 class ProcessJob:

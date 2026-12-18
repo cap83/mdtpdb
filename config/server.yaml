@@ -48,6 +48,8 @@ dml:
 workers:
   process_memory_mb: 0
   cgroup_root: ""
+  # Linux only: aggregate memory cap for all child cgroup leaves (0 = off).
+  cgroup_memory_mb: 0
 
 # User sessions and their resources.
 # A session is created on the first query of a connection.

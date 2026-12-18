@@ -6,6 +6,7 @@ import os
 import threading
 
 from mdtpdb.core.logger import log
+from mdtpdb.core.process_job import close_cgroup_root
 from mdtpdb.core.session.reaper import SessionReaper
 
 
@@ -208,3 +209,5 @@ class ServerLifecycleMixin:
                 self.catalog_service_process.close()
             except Exception:
                 log.exception("catalog service process: shutdown failed")
+
+        close_cgroup_root()

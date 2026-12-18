@@ -31,6 +31,18 @@ def test_cgroup_v2_attach_sets_memory_limit_and_procs(tmp_path):
     assert (group / "cgroup.kill").read_text().strip() == "1"
 
 
+def test_cgroup_v2_prepare_root_sets_shared_memory_limit(tmp_path):
+    root = _cgroup_root(tmp_path)
+    (root / "cgroup.subtree_control").write_text("")
+    parent = CgroupV2Job.prepare_root(root, 512)
+    assert parent == root / "mdtpdb"
+    assert (root / "cgroup.subtree_control").read_text().strip() == "+memory"
+    assert (parent / "memory.max").read_text().strip() == str(512 * 1024 * 1024)
+    assert (
+        parent / "cgroup.subtree_control"
+    ).read_text().strip() == "+memory"
+
+
 def test_cgroup_v2_rejects_non_cgroup_directory(tmp_path):
     with pytest.raises(RuntimeError, match="not a cgroup v2 directory"):
         CgroupV2Job.attach(tmp_path, pid=1)

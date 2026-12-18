@@ -55,6 +55,7 @@ DEFAULT_DML_GROUP_FSYNC_MAX_BYTES = 8 * 1024 * 1024
 DEFAULT_INGESTION_WORKER_PROCESSES = 2
 DEFAULT_WORKER_PROCESS_MEMORY_MB = 0
 DEFAULT_WORKER_CGROUP_ROOT = ""
+DEFAULT_WORKER_CGROUP_MEMORY_MB = 0
 
 DEFAULT_METRICS_ENABLED = True
 DEFAULT_METRICS_HOST = "127.0.0.1"
@@ -160,6 +161,8 @@ class WorkersConfig:
     process_memory_mb: int = DEFAULT_WORKER_PROCESS_MEMORY_MB
     # Linux only: delegated cgroup v2 directory for worker leaf groups.
     cgroup_root: str = DEFAULT_WORKER_CGROUP_ROOT
+    # Linux only: aggregate memory cap for all child leaf groups (0 = off).
+    cgroup_memory_mb: int = DEFAULT_WORKER_CGROUP_MEMORY_MB
 
 
 def _workers_config(data: dict, config_path) -> WorkersConfig:
@@ -190,9 +193,24 @@ def _workers_config(data: dict, config_path) -> WorkersConfig:
             f"Config file '{config_path}': "
             "'workers.cgroup_root' must be a string"
         )
+    try:
+        cgroup_memory_mb = int(
+            raw.get("cgroup_memory_mb", DEFAULT_WORKER_CGROUP_MEMORY_MB)
+        )
+    except (TypeError, ValueError) as exc:
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'workers.cgroup_memory_mb' must be an integer"
+        ) from exc
+    if cgroup_memory_mb < 0:
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'workers.cgroup_memory_mb' must be >= 0"
+        )
     return WorkersConfig(
         process_memory_mb=memory_mb,
         cgroup_root=cgroup_root.strip(),
+        cgroup_memory_mb=cgroup_memory_mb,
     )
 
 

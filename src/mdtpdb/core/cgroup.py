@@ -19,6 +19,51 @@ class CgroupV2Job:
         self._path = Path(path)
 
     @classmethod
+    def prepare_root(cls, root: Path, memory_limit_mb: int) -> Path:
+        """Create the shared parent cgroup for an aggregate memory cap."""
+        root = Path(root)
+        if not (root / "cgroup.controllers").is_file():
+            raise RuntimeError(
+                f"'{root}' is not a cgroup v2 directory"
+            )
+        controllers = (root / "cgroup.controllers").read_text().split()
+        if "memory" not in controllers:
+            raise RuntimeError(
+                "the delegated cgroup does not expose the memory controller"
+            )
+        subtree = root / "cgroup.subtree_control"
+        if not subtree.exists() or "memory" not in subtree.read_text().split():
+            try:
+                subtree.write_text("+memory")
+            except OSError as exc:
+                raise RuntimeError(
+                    "the delegated cgroup has no enabled memory subtree"
+                ) from exc
+
+        parent = root / "mdtpdb"
+        parent.mkdir(exist_ok=True)
+        parent_subtree = parent / "cgroup.subtree_control"
+        if (
+            not parent_subtree.exists()
+            or "memory" not in parent_subtree.read_text().split()
+        ):
+            try:
+                parent_subtree.write_text("+memory")
+            except OSError as exc:
+                raise RuntimeError(
+                    "cannot enable memory for the shared cgroup"
+                ) from exc
+        try:
+            (parent / "memory.max").write_text(
+                str(int(memory_limit_mb) * 1024 * 1024)
+            )
+        except OSError as exc:
+            raise RuntimeError(
+                "cannot set the shared cgroup memory limit"
+            ) from exc
+        return parent
+
+    @classmethod
     def attach(
         cls,
         root: Path,

@@ -317,6 +317,16 @@ def test_worker_process_memory_defaults_and_parsing(workdir):
         )
     )
     assert cfg.workers.cgroup_root == "/sys/fs/cgroup/mdtpdb"
+    assert cfg.workers.cgroup_memory_mb == 0
+
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "workers:\n  cgroup_root: /sys/fs/cgroup/mdtpdb\n"
+            "  cgroup_memory_mb: 8192\n",
+        )
+    )
+    assert cfg.workers.cgroup_memory_mb == 8192
 
     with pytest.raises(StartupError):
         ServerConfig.load(
@@ -330,6 +340,13 @@ def test_worker_process_memory_defaults_and_parsing(workdir):
             write_config(
                 workdir,
                 "workers:\n  cgroup_root: 5\n",
+            )
+        )
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(
+                workdir,
+                "workers:\n  cgroup_memory_mb: -1\n",
             )
         )
     with pytest.raises(StartupError):
