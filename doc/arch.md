@@ -64,14 +64,12 @@ guarantees and known gaps are in the storage compatibility contract.
 
 ### 1.1 Purpose and scope
 
-MDTPDB is an analytical SQL layer around DuckDB and parquet for a single node.
-It provides a catalog, PostgreSQL wire access, Arrow Flight ingestion and
-queries, per-user privilege checks, session isolation, table compaction and
-partition lifecycle management.
-
-The catalog is the authority for logical tables and file manifests. Query
-sessions are execution environments, not catalog writers. Shared table data is
-stored as parquet folders and published through catalog manifests.
+MDTPDB is an analytical DBMS with a PostgreSQL interface for users and an
+extensible Arrow Flight interface for data loading, service operations and
+API-driven automation. Storage is based on parquet, and DuckDB is the query
+engine. The project aims to bring the benefits of columnar storage and
+analytical processing to PostgreSQL users while keeping the familiar tooling
+and adding new SQL capabilities from DuckDB.
 
 ### 1.2 Main interfaces
 
