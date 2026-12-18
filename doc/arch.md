@@ -704,9 +704,11 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 
 ## 11. Architecture decisions
 
-Formal ADR files are not yet maintained separately; this table is the current
-architecture decision log. Related design records and contracts are linked
-below.
+Formal ADR files are maintained in [doc/adr](adr/README.md). This table is the
+compact decision log for the current architecture; proposed changes are recorded
+as ADRs. The target process architecture is described in
+[ADR-0001](adr/0001-target-process-architecture.md) (Proposed, not implemented).
+Related design records and contracts are linked below.
 
 | Decision | Rationale | Reference |
 |---|---|---|

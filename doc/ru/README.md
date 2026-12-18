@@ -7,6 +7,7 @@
 - [Руководство пользователя](user-guide.md)
 - [Руководство администратора](admin-guide.md)
 - [Архитектура](arch.md)
+- [Architecture Decision Records](adr/README.md)
 - [Принципы рефакторинга](refactoring.md)
 - [Секционирование (экспериментально)](partitioning.md)
 - [SQL reference](sql-reference.md)
