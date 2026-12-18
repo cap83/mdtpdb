@@ -7,6 +7,8 @@ from typing import Any
 
 import zmq
 
+from mdtpdb.catalog.metadata_codec import encode_metadata
+
 
 class MetadataServiceError(RuntimeError):
     """The metadata service is unavailable or rejected a request."""
@@ -60,10 +62,16 @@ class MetadataServiceClient:
         return response
 
     def publish(self, metadata, version: int) -> None:
+        try:
+            snapshot = encode_metadata(metadata)
+        except Exception as exc:
+            raise MetadataServiceError(
+                f"invalid metadata snapshot: {exc}"
+            ) from exc
         self._call(
             {
                 "op": "publish",
-                "metadata": metadata,
+                "snapshot": snapshot,
                 "version": int(version),
             }
         )

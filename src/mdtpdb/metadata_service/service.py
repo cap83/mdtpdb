@@ -1,4 +1,4 @@
-"""Metadata service process: one REP socket, one authoritative snapshot copy."""
+"""Metadata service process: one REP socket, one published read-model snapshot."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import pickle
 import threading
 
 import zmq
+
+from mdtpdb.catalog.metadata_codec import decode_metadata
 
 from .client import MetadataServiceClient
 from .subset import build_query_metadata
@@ -36,7 +38,14 @@ class MetadataService:
             self._stop.set()
             return {"ok": True}
         if op == "publish":
-            self.metadata = request.get("metadata")
+            try:
+                metadata = decode_metadata(request.get("snapshot"))
+            except Exception as exc:
+                return {
+                    "ok": False,
+                    "error": f"invalid metadata snapshot: {exc}",
+                }
+            self.metadata = metadata
             self.version = int(request.get("version") or 0)
             return {"ok": True, "version": self.version}
         if op == "resolve":
