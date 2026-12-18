@@ -121,11 +121,11 @@ class ServerLifecycleMixin:
         if getattr(self, "dml_queue", None) is not None:
             self.dml_queue.stop()
 
-        if getattr(self, "dml_insert_worker", None) is not None:
+        if getattr(self, "dml_worker_pool", None) is not None:
             try:
-                self.dml_insert_worker.close()
+                self.dml_worker_pool.close()
             except Exception:
-                log.exception("dml insert worker: shutdown failed")
+                log.exception("dml worker pool: shutdown failed")
 
         self.compaction.stop()
         self.compaction.join(timeout=5)

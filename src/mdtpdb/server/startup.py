@@ -22,7 +22,7 @@ from mdtpdb.catalog.template import (
 )
 from mdtpdb.core.config import ServerConfig
 from mdtpdb.core.dml.executor import DmlExecutor
-from mdtpdb.core.dml.insert_worker import InsertWorkerProcess
+from mdtpdb.core.dml.insert_worker_pool import DmlWorkerPool
 from mdtpdb.core.dml.queue import DmlQueue, DmlWal
 from mdtpdb.core.dml.settings import read_dml_runtime_settings
 from mdtpdb.core.errors import StartupError
@@ -138,14 +138,17 @@ def initialize_server(server, config: ServerConfig) -> None:
     server.bootstrap_from_env()
     server.refresh_metadata()
 
+    dml_settings = read_dml_runtime_settings(server.config.dml)
     try:
-        server.dml_insert_worker = InsertWorkerProcess()
+        server.dml_worker_pool = DmlWorkerPool(
+            dml_settings.max_parallel_workers
+        )
     except Exception as exc:
-        raise StartupError(f"Cannot start DML insert worker: {exc}") from exc
+        raise StartupError(f"Cannot start DML worker pool: {exc}") from exc
     server.dml_executor = DmlExecutor(
         lambda: server.metadata,
         server.catalog,
-        insert_worker=server.dml_insert_worker,
+        insert_worker=server.dml_worker_pool,
     )
 
     server.compaction = CompactionWorker(
@@ -154,7 +157,6 @@ def initialize_server(server, config: ServerConfig) -> None:
         config.compaction,
         dml_pending=lambda: server._dml_queue_pending(),
     )
-    dml_settings = read_dml_runtime_settings(server.config.dml)
     wal_path = Path(server.config.metadata_db).parent / "dml.wal"
     server.dml_wal = DmlWal(
         wal_path,

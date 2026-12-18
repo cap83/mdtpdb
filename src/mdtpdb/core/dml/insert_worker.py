@@ -354,6 +354,9 @@ class InsertWorkerProcess:
         self._zmq = zmq.Context()
         self._socket = self._connect()
 
+    def is_alive(self) -> bool:
+        return self._process.is_alive()
+
     def _connect(self):
         socket = self._zmq.socket(zmq.REQ)
         socket.setsockopt(zmq.LINGER, 0)

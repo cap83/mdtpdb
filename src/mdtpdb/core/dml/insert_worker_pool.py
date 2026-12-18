@@ -1,0 +1,105 @@
+"""Pool of supervised DML worker processes."""
+
+from __future__ import annotations
+
+import queue
+import threading
+
+from mdtpdb.core.dml.insert_worker import (
+    InsertWorkerError,
+    InsertWorkerProcess,
+)
+from mdtpdb.core.logger import log
+
+
+class DmlWorkerPool:
+    """Borrow a DML worker for one job and return it to the pool.
+
+    The coordinator's DML queue already enforces per-table order. This pool
+    supplies parallel workers for independent tables and replaces a worker
+    whose process disappeared after a transport/runtime failure.
+    """
+
+    def __init__(self, size: int) -> None:
+        size = int(size)
+        if size < 1:
+            raise ValueError("DML worker pool size must be >= 1")
+        self.size = size
+        self._closed = False
+        self._free: queue.Queue = queue.Queue()
+        self._workers: list[InsertWorkerProcess] = []
+        self._lock = threading.Lock()
+        try:
+            for _ in range(size):
+                worker = InsertWorkerProcess()
+                self._workers.append(worker)
+                self._free.put(worker)
+        except Exception:
+            self.close()
+            raise
+
+    def _acquire(self) -> InsertWorkerProcess:
+        if self._closed:
+            raise InsertWorkerError("DML worker pool is closed")
+        return self._free.get()
+
+    def _release(self, worker: InsertWorkerProcess) -> None:
+        if self._closed:
+            try:
+                worker.close()
+            except Exception:
+                pass
+            return
+        if worker.is_alive():
+            self._free.put(worker)
+            return
+        log.warning("dml worker process died; starting a replacement")
+        with self._lock:
+            if worker in self._workers:
+                self._workers.remove(worker)
+            try:
+                replacement = InsertWorkerProcess()
+            except Exception:
+                log.exception("dml: cannot replace failed worker")
+                return
+            self._workers.append(replacement)
+            self._free.put(replacement)
+
+    def _call(self, method: str, **kwargs):
+        worker = self._acquire()
+        try:
+            result = getattr(worker, method)(**kwargs)
+        except Exception:
+            self._release(worker)
+            raise
+        self._release(worker)
+        return result
+
+    def execute_insert_batch(self, **kwargs) -> list[int]:
+        return self._call("execute_insert_batch", **kwargs)
+
+    def execute_dml_rewrite(self, **kwargs) -> dict:
+        return self._call("execute_dml_rewrite", **kwargs)
+
+    def execute_partitioned_dml(self, **kwargs) -> dict:
+        return self._call("execute_partitioned_dml", **kwargs)
+
+    def close(self) -> None:
+        self._closed = True
+        for worker in list(self._workers):
+            try:
+                worker.close()
+            except Exception:
+                pass
+        self._workers.clear()
+        while True:
+            try:
+                self._free.get_nowait()
+            except queue.Empty:
+                break
+
+    def __del__(self):
+        try:
+            self.close()
+        except Exception:
+            pass
