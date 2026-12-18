@@ -48,6 +48,7 @@ class CompactionWorker(threading.Thread):
         snapshot,
         config: CompactionConfig,
         dml_pending=None,
+        merge_worker=None,
     ) -> None:
         super().__init__(name="mdtpdb-compaction", daemon=True)
 
@@ -55,6 +56,7 @@ class CompactionWorker(threading.Thread):
         self.snapshot = snapshot
         self.config = config
         self._dml_pending = dml_pending
+        self.merge_worker = merge_worker
 
         self._stop = threading.Event()
         self._run_lock = threading.Lock()
@@ -739,6 +741,19 @@ class CompactionWorker(threading.Thread):
         partition=None,
     ) -> tuple[list[str], list[str]]:
         """Merge selected batches; return (merged_from, merged_to)."""
+        if self.merge_worker is not None:
+            return self._merge_batches_remote(
+                database,
+                schema,
+                table,
+                folder,
+                batches,
+                sizes,
+                outcome,
+                respect_dml=respect_dml,
+                deadline=deadline,
+                partition=partition,
+            )
         merged_from: list[str] = []
         merged_to: list[str] = []
         label = f"{database.name}.{schema.name}.{table.name}"
@@ -822,6 +837,85 @@ class CompactionWorker(threading.Thread):
 
             merged_from.extend(batch)
             merged_to.append(out_name)
+            if self._timed_out(deadline):
+                outcome["timeout"] = True
+                break
+
+        if respect_dml and self._dml_deferred():
+            outcome["deferred"] = True
+        return merged_from, merged_to
+
+    def _merge_batches_remote(
+        self,
+        database,
+        schema,
+        table,
+        folder: Path,
+        batches: list[list[str]],
+        sizes: dict[str, int],
+        outcome: dict,
+        *,
+        respect_dml: bool,
+        deadline: float | None,
+        partition=None,
+    ) -> tuple[list[str], list[str]]:
+        """Merge via the maintenance worker; parent still owns all commits."""
+        merged_from: list[str] = []
+        merged_to: list[str] = []
+        label = f"{database.name}.{schema.name}.{table.name}"
+        if partition is not None:
+            label += f"/{partition.name}"
+
+        for batch in batches:
+            if len(batch) < 2:
+                continue
+            if respect_dml and self._dml_deferred():
+                outcome["deferred"] = True
+                break
+            if self._stop.is_set() or self._timed_out(deadline):
+                outcome["timeout"] = True
+                break
+            try:
+                result = self.merge_worker.merge_batch(
+                    folder=str(folder),
+                    files=list(batch),
+                    max_batch_seconds=self.config.max_batch_seconds,
+                )
+            except Exception as exc:
+                with self._stats_lock:
+                    current_run = self._current.get("run_id", "current")
+                self._record_error(
+                    current_run,
+                    database.name,
+                    schema.name,
+                    table.name,
+                    "merge",
+                    exc,
+                )
+                if partition is not None:
+                    log.warning(
+                        "compaction: partition merge failed for %s: %s",
+                        folder,
+                        exc,
+                    )
+                else:
+                    log.warning("compaction: merge failed for %s: %s", folder, exc)
+                continue
+
+            if result.get("timeout"):
+                outcome["timeout"] = True
+                if partition is not None:
+                    log.info(
+                        "compaction: partition merge timed out for %s",
+                        label,
+                    )
+                else:
+                    log.info("compaction: merge timed out for %s", label)
+                break
+            if not result.get("merged"):
+                continue
+            merged_from.extend(batch)
+            merged_to.append(str(result["name"]))
             if self._timed_out(deadline):
                 outcome["timeout"] = True
                 break

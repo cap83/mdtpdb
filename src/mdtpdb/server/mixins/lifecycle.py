@@ -130,6 +130,12 @@ class ServerLifecycleMixin:
         self.compaction.stop()
         self.compaction.join(timeout=5)
 
+        if getattr(self, "compaction_merge_worker", None) is not None:
+            try:
+                self.compaction_merge_worker.close()
+            except Exception:
+                log.exception("compaction merge worker: shutdown failed")
+
         if getattr(self, "metrics_server", None) is not None:
             self.metrics_server.stop()
 
