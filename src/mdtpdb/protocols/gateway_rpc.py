@@ -147,6 +147,16 @@ class GatewayRpcServer:
             if callable(current_version):
                 return int(current_version())
             return int(self._server.metadata_store.version)
+        if method == "dml_pending":
+            return bool(self._server._dml_queue_pending())
+        if method == "mirror_refresh":
+            self._server.catalog_mutation_applied()
+            return None
+        if method == "merge_batch":
+            return self._server.compaction_merge_worker.merge_batch(
+                *args,
+                **kwargs,
+            )
         allowed = {
             "apply_session_resources",
             "authenticate",
@@ -195,7 +205,7 @@ class GatewayRpcServer:
             pass
 
 
-class _GatewayRpcClient:
+class RpcClient:
     def __init__(self, endpoint: str, timeout_ms: int) -> None:
         self.endpoint = endpoint
         self.timeout_ms = int(timeout_ms)
@@ -233,6 +243,35 @@ class _GatewayRpcClient:
             self._context.term()
         except Exception:
             pass
+
+
+class RpcClientPool:
+    """Lease a few request/reply sockets for concurrent service calls."""
+
+    def __init__(self, endpoints: list[str], timeout_ms: int = 600_000) -> None:
+        if not endpoints:
+            raise ValueError("RPC client pool requires at least one endpoint")
+        self._clients = queue.Queue()
+        for endpoint in endpoints:
+            self._clients.put(RpcClient(endpoint, timeout_ms))
+
+    def call(self, method: str, *args, **kwargs):
+        client = self._clients.get()
+        try:
+            result = client.call(method, list(args), kwargs)
+        except Exception:
+            self._clients.put(client)
+            raise
+        self._clients.put(client)
+        return result
+
+    def close(self) -> None:
+        while True:
+            try:
+                client = self._clients.get_nowait()
+            except queue.Empty:
+                break
+            client.close()
 
 
 def _raise_gateway_error(payload: dict):
@@ -322,7 +361,7 @@ class GatewayServerProxy:
         self._pg_connections: dict[tuple[str, int], object] = {}
         self._pg_connections_lock = threading.Lock()
         for endpoint in endpoints:
-            self._clients.put(_GatewayRpcClient(endpoint, timeout_ms))
+            self._clients.put(RpcClient(endpoint, timeout_ms))
 
     def _call(self, method: str, *args, **kwargs):
         client = self._clients.get()
@@ -345,7 +384,7 @@ class GatewayServerProxy:
             except Exception:
                 pass
             try:
-                replacement = _GatewayRpcClient(
+                replacement = RpcClient(
                     client.endpoint,
                     client.timeout_ms,
                 )

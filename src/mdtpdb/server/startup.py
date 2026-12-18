@@ -28,8 +28,8 @@ from mdtpdb.metadata_service import MetadataServiceProcess
 from mdtpdb.protocols.flight_server import MdtpFlightServer
 from mdtpdb.protocols.gateway_rpc import GatewayRpcServer
 from mdtpdb.protocols.pg.gateway import PgGatewayProcess
-from mdtpdb.storage.compaction import CompactionWorker
 from mdtpdb.storage.compaction_merge_worker import CompactionMergeWorkerProcess
+from mdtpdb.storage.compaction_service import CompactionServiceProcess
 from mdtpdb.storage.ingest_worker_pool import IngestionWorkerPool
 
 
@@ -123,13 +123,6 @@ def initialize_server(server, config: ServerConfig) -> None:
         raise StartupError(
             f"Cannot start compaction merge worker: {exc}"
         ) from exc
-    server.compaction = CompactionWorker(
-        server.catalog,
-        server.snapshot,
-        config.compaction,
-        dml_pending=lambda: server._dml_queue_pending(),
-        merge_worker=server.compaction_merge_worker,
-    )
     wal_path = Path(server.config.metadata_db).parent / "dml.wal"
     server.dml_wal = DmlWal(
         wal_path,
@@ -196,6 +189,17 @@ def initialize_server(server, config: ServerConfig) -> None:
         log.info("metrics: listening on %s", server.metrics_server.address)
 
     server.gateway_rpc = GatewayRpcServer(server, endpoint_count=4)
+    try:
+        server.compaction = CompactionServiceProcess(
+            config,
+            server.catalog_service_process.endpoint,
+            server.gateway_rpc.endpoints,
+        )
+    except Exception as exc:
+        server.gateway_rpc.close()
+        raise StartupError(
+            f"Cannot start compaction service: {exc}"
+        ) from exc
     try:
         server.pg_server = PgGatewayProcess(
             config,

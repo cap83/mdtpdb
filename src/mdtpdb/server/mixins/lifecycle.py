@@ -85,9 +85,6 @@ class ServerLifecycleMixin:
         if self.metrics_server is not None:
             log.info("mdtpdb: metrics=%s", self.metrics_server.address)
 
-        if self.config.compaction.enabled:
-            self.compaction.start()
-
         idle_timeout = self.config.sessions.idle_timeout_seconds
         interval = max(1, min(30, idle_timeout // 4)) if idle_timeout else 30
         self.reaper = SessionReaper(
@@ -127,8 +124,11 @@ class ServerLifecycleMixin:
             except Exception:
                 log.exception("dml worker pool: shutdown failed")
 
-        self.compaction.stop()
-        self.compaction.join(timeout=5)
+        if getattr(self, "compaction", None) is not None:
+            try:
+                self.compaction.close()
+            except Exception:
+                log.exception("compaction service: shutdown failed")
 
         if getattr(self, "compaction_merge_worker", None) is not None:
             try:

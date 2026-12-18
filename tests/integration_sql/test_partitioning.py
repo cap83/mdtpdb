@@ -300,6 +300,45 @@ def test_partitioned_compaction_via_flight(live_server):
             "SELECT count(*) FROM events"
         ).fetchone()[0] == 4
 
+def test_nonpartitioned_compaction_via_flight(live_server):
+    database = _database(live_server)
+    client = MdtpFlightClient(live_server.flight_uri)
+    try:
+        client.login(
+            user="admin",
+            password=ADMIN_PASSWORD,
+            database=database,
+        )
+        client.put(
+            pa.table({"id": [1, 2]}),
+            "events",
+            database=database,
+            schema="public",
+            mode="append",
+        )
+        client.put(
+            pa.table({"id": [3]}),
+            "events",
+            database=database,
+            schema="public",
+            mode="append",
+        )
+        result = client.compact(database=database, table="events")
+        assert result["compacted"] == 1
+    finally:
+        client.logout()
+
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        assert conn.execute(
+            "SELECT count(*) FROM mdp.compaction_files "
+            "WHERE table_name = 'events' AND state = 'manifest'"
+        ).fetchone()[0] == 1
+        assert conn.execute(
+            "SELECT id FROM public.events ORDER BY id"
+        ).fetchall() == [(1,), (2,), (3,)]
+
+
 def test_explain_shows_selected_partitions(live_server):
     database = _database(live_server)
     with live_server.connect(database=database) as conn:
