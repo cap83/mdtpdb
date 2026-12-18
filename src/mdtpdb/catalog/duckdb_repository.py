@@ -19,8 +19,18 @@ from dataclasses import fields
 from typing import Union, get_args, get_origin
 
 from mdtpdb.catalog.metadata import Metadata, MetadataEntity, MetadataObject
+from mdtpdb.catalog.metadata_codec import encode_change_set
 from mdtpdb.catalog.move_journal import MOVE_TABLE_DDL, MOVE_TABLE_NAME
 from mdtpdb.catalog.repository import MetadataRepository
+
+CHANGE_LOG_TABLE = "catalog_change_log"
+CHANGE_LOG_DDL = f"""
+CREATE TABLE IF NOT EXISTS {CHANGE_LOG_TABLE} (
+    version BIGINT PRIMARY KEY,
+    payload VARCHAR NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+)
+""".strip()
 
 SCALAR_TYPES = {
     int: "INTEGER",
@@ -194,6 +204,8 @@ class DuckDBMetadataRepository(MetadataRepository):
             con.execute(SQLGenerator.create_table(metadata_cls))
         con.execute(f"DROP TABLE IF EXISTS {MOVE_TABLE_NAME}")
         con.execute(MOVE_TABLE_DDL)
+        con.execute(f"DROP TABLE IF EXISTS {CHANGE_LOG_TABLE}")
+        con.execute(CHANGE_LOG_DDL)
 
     @classmethod
     def ensure_catalog_db(cls, con) -> tuple[list[str], list[str]]:
@@ -248,6 +260,14 @@ class DuckDBMetadataRepository(MetadataRepository):
             con.execute(MOVE_TABLE_DDL)
             created.append(MOVE_TABLE_NAME)
 
+        change_log_exists = con.execute(
+            "SELECT count(*) FROM information_schema.tables WHERE table_name = ?",
+            [CHANGE_LOG_TABLE],
+        ).fetchone()[0] > 0
+        if not change_log_exists:
+            con.execute(CHANGE_LOG_DDL)
+            created.append(CHANGE_LOG_TABLE)
+
         return created, altered
 
     # --- data -------------------------------------------------------------
@@ -293,22 +313,37 @@ class DuckDBMetadataRepository(MetadataRepository):
             raise
         catalog.clear_changes()
 
-    def save_changes(self, *, finish_move_id: str | None = None) -> None:
-        """Persist only objects marked dirty/deleted in one transaction.
+    def current_version(self) -> int:
+        """Committed catalog version; zero for a catalog without commits."""
+        row = self.con.execute(
+            f"SELECT COALESCE(MAX(version), 0) FROM {CHANGE_LOG_TABLE}"
+        ).fetchone()
+        return int(row[0] or 0)
 
-        When ``finish_move_id`` is given, the catalog move intent is removed in
-        the same transaction. A crash can therefore never leave both committed
-        metadata and a pending move journal row.
+    def save_changes(
+        self,
+        *,
+        finish_move_id: str | None = None,
+    ) -> int | None:
+        """Persist changed objects and their change-log entry atomically.
+
+        The catalog version is allocated and the change-set payload is appended
+        in the same transaction as the catalog rows. A failed transaction
+        therefore leaves neither a new catalog version nor a change-log record.
+        When ``finish_move_id`` is given, the move intent is removed in that same
+        transaction.
         """
         catalog = MetadataObject.catalog
         if catalog is None:
             if finish_move_id is None:
-                return
+                return None
             changed, deleted = {}, {}
         else:
             changed, deleted = catalog.changes()
             if not changed and not deleted and finish_move_id is None:
-                return
+                return None
+
+        payload = encode_change_set(changed, deleted)
 
         self.con.execute("BEGIN TRANSACTION")
         try:
@@ -325,12 +360,23 @@ class DuckDBMetadataRepository(MetadataRepository):
                     f"DELETE FROM {MOVE_TABLE_NAME} WHERE operation_id = ?",
                     [finish_move_id],
                 )
+            version = self.current_version() + 1
+            encoded_payload = json.dumps(
+                payload,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            self.con.execute(
+                f"INSERT INTO {CHANGE_LOG_TABLE} (version, payload) VALUES (?, ?)",
+                [version, encoded_payload],
+            )
             self.con.execute("COMMIT")
         except Exception:
             self.con.execute("ROLLBACK")
             raise
         if catalog is not None:
             catalog.clear_changes()
+        return version
 
     def load(self) -> Metadata:
         metadata = Metadata.reset()
@@ -346,6 +392,8 @@ class DuckDBMetadataRepository(MetadataRepository):
 
 # Backward compatibility: old code imported these names from this module.
 __all__ = [
+    "CHANGE_LOG_DDL",
+    "CHANGE_LOG_TABLE",
     "DuckDBMetadataRepository",
     "SQLGenerator",
     "column_type",

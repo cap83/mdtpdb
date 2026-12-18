@@ -26,10 +26,28 @@ class ServerMetadataMixin:
     def load_metadata(self) -> None:
         self.metadata = self.repository.load()
 
+    def _published_catalog_version(self) -> int:
+        """Use the committed catalog version when the repository exposes it.
+
+        Repositories used by focused unit tests may only provide ``load``;
+        those keep the legacy in-memory bump. Production catalogs always expose
+        the durable change-log version.
+        """
+        current_version = getattr(self.repository, "current_version", None)
+        if callable(current_version):
+            version = int(current_version())
+            sync = getattr(self.metadata_store, "sync", None)
+            if callable(sync):
+                sync(version)
+            else:
+                self.metadata_store.version = version
+            return version
+        return self.metadata_store.bump()
+
     def publish_metadata(self) -> None:
         """Publish the current in-memory snapshot without reloading it."""
         with self._lock:
-            version = self.metadata_store.bump()
+            version = self._published_catalog_version()
             if self.metadata_service is not None:
                 self.metadata_service.publish(self.metadata, version)
 
@@ -43,7 +61,7 @@ class ServerMetadataMixin:
         """Explicit/startup reload and republish; never used by normal DDL."""
         with self._metadata_write_lock():
             self.metadata = self.repository.load()
-            version = self.metadata_store.bump()
+            version = self._published_catalog_version()
             if self.metadata_service is not None:
                 self.metadata_service.publish(self.metadata, version)
 

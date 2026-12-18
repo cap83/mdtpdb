@@ -165,6 +165,55 @@ def encode_metadata(metadata: Metadata) -> dict[str, Any]:
     }
 
 
+def encode_change_set(changed, deleted) -> dict[str, Any]:
+    """Serialize changed and deleted catalog entities for the change log."""
+    changed_entities: list[dict[str, Any]] = []
+    for cls in sorted(changed, key=lambda item: item.__name__):
+        for obj in changed.get(cls, ()):
+            changed_entities.append(encode_entity(obj))
+
+    deleted_entities: list[dict[str, Any]] = []
+    for cls in sorted(deleted, key=lambda item: item.__name__):
+        for obj_id in deleted.get(cls, ()):
+            deleted_entities.append(
+                {"kind": cls.__name__, "id": int(obj_id)}
+            )
+    return {
+        "format": SNAPSHOT_FORMAT,
+        "entities": changed_entities,
+        "deleted": deleted_entities,
+    }
+
+
+def decode_change_set(payload: dict[str, Any]) -> dict[str, Any]:
+    """Decode a change-set payload into independent entity objects.
+
+    Deletions are returned as ``{kind, id}`` records; the caller applies the
+    records to its own read-model store.
+    """
+    if not isinstance(payload, dict):
+        raise TypeError("metadata change set must be an object")
+    if payload.get("format") != SNAPSHOT_FORMAT:
+        raise ValueError(
+            f"unsupported metadata change-set format: {payload.get('format')!r}"
+        )
+    deleted = payload.get("deleted") or []
+    if not isinstance(deleted, list):
+        raise TypeError("metadata change-set deletions must be a list")
+    deleted_records: list[dict[str, Any]] = []
+    for record in deleted:
+        if not isinstance(record, dict):
+            raise TypeError("encoded deletion must be an object")
+        kind = record.get("kind")
+        if kind not in _ENTITY_TYPES:
+            raise ValueError(f"unknown metadata entity kind: {kind!r}")
+        deleted_records.append({"kind": kind, "id": int(record["id"])})
+    return {
+        "entities": decode_entities(payload.get("entities") or []),
+        "deleted": deleted_records,
+    }
+
+
 def _entities_by_type(
     entities: list[MetadataEntity],
 ) -> dict[type, list[MetadataEntity]]:
@@ -244,9 +293,11 @@ def decode_metadata(payload: dict[str, Any]) -> Metadata:
 
 __all__ = [
     "SNAPSHOT_FORMAT",
+    "decode_change_set",
     "decode_entities",
     "decode_entity",
     "decode_metadata",
+    "encode_change_set",
     "encode_entity",
     "encode_metadata",
     "iter_metadata_entities",

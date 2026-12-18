@@ -486,3 +486,13 @@ class MetadataVersion:
     def bump(self) -> int:
         self._version += 1
         return self._version
+
+    def sync(self, version: int) -> int:
+        """Advance the published version to a committed catalog version."""
+        version = int(version)
+        if version < self._version:
+            raise ValueError(
+                f"catalog version went backwards: {version} < {self._version}"
+            )
+        self._version = version
+        return self._version

@@ -80,10 +80,14 @@ manifest commit в пути записи parquet не было. После 2026-
 
 ### Catalog schema
 
-- `CATALOG_SCHEMA_VERSION = 3` (`catalog_meta.schema_version`).
+- `CATALOG_SCHEMA_VERSION = 4` (`catalog_meta.schema_version`).
 - При старте более новая версия каталога отвергается до миграции.
-- `ensure_catalog_db()` добавляет недостающие колонки и служебную таблицу
-  `catalog_move`; полноценная стратегия downgrade между версиями не описана.
+- `ensure_catalog_db()` добавляет недостающие колонки и служебные таблицы
+  `catalog_move` и `catalog_change_log`; полноценная стратегия downgrade
+  между версиями не описана.
+- `catalog_change_log` хранит версию и change set каждого commit. Запись
+  change log и изменения каталога выполняются в одной DuckDB-транзакции;
+  версия snapshot берётся из этого журнала.
 - `catalog_move` хранит durable intent для `ALTER ... SET SCHEMA`, `DETACH
   TABLE` и `DETACH PARTITION`: intent коммитится до rename, финальный
   metadata commit удаляет его в той же транзакции. Startup recovery
