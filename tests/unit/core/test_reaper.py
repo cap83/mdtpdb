@@ -65,6 +65,19 @@ def test_sweep_removes_orphan_dirs(tmp_path):
     assert active.suspended is False
 
 
+def test_reaper_thread_can_stop_and_join(tmp_path):
+    reaper = SessionReaper(
+        FakeFlightServer([]),
+        tmp_path,
+        idle_timeout_seconds=3600,
+        interval_seconds=60,
+    )
+    reaper.start()
+    reaper.stop()
+    reaper.join(timeout=2)
+    assert not reaper.is_alive()
+
+
 def test_cleanup_session_storage_removes_everything(tmp_path):
     (tmp_path / "one").mkdir()
     (tmp_path / "file").write_text("x")

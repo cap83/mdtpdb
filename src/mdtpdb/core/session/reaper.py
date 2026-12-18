@@ -52,13 +52,13 @@ class SessionReaper(threading.Thread):
         self.idle_timeout_seconds = idle_timeout_seconds
         self.interval_seconds = interval_seconds
         self.orphan_grace_seconds = orphan_grace_seconds
-        self._stop = threading.Event()
+        self._stop_event = threading.Event()
 
     def stop(self) -> None:
-        self._stop.set()
+        self._stop_event.set()
 
     def run(self) -> None:
-        while not self._stop.wait(self.interval_seconds):
+        while not self._stop_event.wait(self.interval_seconds):
             try:
                 self.sweep()
             except Exception:
