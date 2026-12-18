@@ -84,8 +84,8 @@ and adding new SQL capabilities from DuckDB.
 
 Each client connection gets its own analytical session, and each session is
 served by a **separate worker process with its own DuckDB instance**. The parent
-process remains the control plane and owns the catalog, sessions, DML and
-compaction. This separation is deliberate:
+process remains the control plane and owns the authoritative catalog state,
+sessions, DML and compaction. This separation is deliberate:
 
 - SQL is supplied by users, and statement cost is not inherently bounded: a
   single query can produce a pathological plan, for example a cross join over
@@ -163,15 +163,17 @@ the parent, the catalog snapshot and the metadata service.
 ### 3.1 Process topology
 
 MDTPDB runs one parent process, one metadata-service process and one session
-worker process per logical session. The parent owns the catalog and starts or
-stops workers; the metadata service serves catalog snapshots; workers execute
-SQL.
+worker process per logical session. The parent owns the authoritative catalog
+state and its DuckDB connection, and starts or stops workers. The metadata
+service is a separate read-only snapshot service; workers execute SQL.
 
-The metadata service is a separate process so that a session never needs a
-mutable reference to the parent's catalog graph or a second writer connection
-to the catalog database. It receives complete published snapshots and returns
-only the part needed by one query. A worker has no direct channel to another
-worker.
+Ownership is split: the parent is the only catalog writer, the metadata service
+is a published view of that state for sessions, and session workers consume
+query-specific subsets. The metadata service is separate so that a session
+never needs a mutable reference to the parent's catalog graph or a second
+writer connection to the catalog database. It does not open the catalog
+database; it receives complete published snapshots and returns only the part
+needed by one query. A worker has no direct channel to another worker.
 
 ### 3.2 Communication channels
 
@@ -701,7 +703,7 @@ below.
 |---|---|---|
 | PostgreSQL frontend over Arrow Flight | One execution path for SQL clients and Flight clients; Flight remains the internal and future node-to-node protocol. | This document, section 4; SQL reference. |
 | Session per process with its own DuckDB | Isolate engine memory, threads, crashes and temporary state from the parent; contain pathological queries; allow cancellation/termination. | Sections 1, 3 and 8. |
-| Parent-owned catalog with a separate metadata service | Catalog has a single writer; sessions receive immutable, query-sized snapshots instead of sharing a mutable graph or catalog connection. | Section 6; [storage contract](ru/storage-compatibility-contract.md). |
+| Parent-owned catalog with a read-only metadata service | Catalog has a single writer; sessions receive immutable, query-sized snapshots instead of sharing a mutable graph or catalog connection. | Section 6; [storage contract](ru/storage-compatibility-contract.md). |
 | Parquet folders instead of internal DuckDB tables | DuckDB's single-writer/file-locking model is incompatible with many independent session engines; parquet folders give control over compaction, retention, manifests and recovery. | Section 7; [partitioning](partitioning.md). |
 | Parent-side permanent writes and async DML | One writer for shared data and catalog; WAL durability, per-table ordering, backpressure and a responsive client connection. | Section 5; [storage contract](ru/storage-compatibility-contract.md). |
 | Rewrite-based access control | SQL can reference logical tables while direct file access stays behind catalog rules. | Sections 4 and 9; SQL reference. |
