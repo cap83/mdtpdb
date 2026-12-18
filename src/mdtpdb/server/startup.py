@@ -28,6 +28,7 @@ from mdtpdb.core.session.manager import SessionManager
 from mdtpdb.core.session.reaper import cleanup_session_storage
 from mdtpdb.metadata_service import MetadataServiceProcess
 from mdtpdb.protocols.flight_server import MdtpFlightServer
+from mdtpdb.protocols.flight_session_service import FlightSessionService
 from mdtpdb.protocols.gateway_rpc import GatewayRpcServer
 from mdtpdb.protocols.pg.gateway import PgGatewayProcess
 from mdtpdb.storage.compaction_merge_worker import CompactionMergeWorkerProcess
@@ -132,11 +133,12 @@ def initialize_server(server, config: ServerConfig) -> None:
         log.info("sessions: removed %d stale session dir(s)", removed)
 
     server.session_manager = SessionManager()
+    server.flight_service = FlightSessionService(server)
     try:
         server.flight_server = MdtpFlightServer(
-            server,
+            server.flight_service,
             config.flight_location,
-            manager=server.session_manager,
+            tls_config=config.tls,
         )
     except (OSError, RuntimeError) as e:
         raise StartupError(

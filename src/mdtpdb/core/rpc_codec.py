@@ -40,10 +40,22 @@ def _decode_arrow_table(data: str) -> pa.Table:
 def encode_value(value):
     if value is None or isinstance(value, (str, int, float, bool)):
         return value
+    if isinstance(value, (bytes, bytearray)):
+        return {
+            _MARKER: "bytes",
+            "value": base64.b64encode(bytes(value)).decode("ascii"),
+        }
     if isinstance(value, Path):
         return {_MARKER: "path", "value": str(value)}
     if isinstance(value, datetime):
         return {_MARKER: "datetime", "value": value.isoformat()}
+    if isinstance(value, pa.Schema):
+        return {
+            _MARKER: "schema",
+            "value": base64.b64encode(
+                value.serialize().to_pybytes()
+            ).decode("ascii"),
+        }
     if isinstance(value, pa.Table):
         return _encode_arrow_table(value)
     if isinstance(value, Metadata):
@@ -78,6 +90,14 @@ def decode_value(value):
             return Path(value["value"])
         if marker == "datetime":
             return datetime.fromisoformat(value["value"])
+        if marker == "bytes":
+            return base64.b64decode(value["value"].encode("ascii"))
+        if marker == "schema":
+            return pa.ipc.read_schema(
+                pa.BufferReader(
+                    base64.b64decode(value["value"].encode("ascii"))
+                )
+            )
         if marker == "arrow_table":
             return _decode_arrow_table(value["data"])
         if marker == "metadata":

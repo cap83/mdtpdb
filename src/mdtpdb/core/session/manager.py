@@ -25,6 +25,7 @@ class SessionManager:
         self.lock = threading.RLock()
         self.workers = {}
         self.session_tokens = {}
+        self.pending = {}
 
     def register(self, worker, token: str) -> None:
         session_id = worker.session.session_id
@@ -36,7 +37,28 @@ class SessionManager:
         with self.lock:
             worker = self.workers.pop(session_id, None)
             self.session_tokens.pop(session_id, None)
+            for ticket in [
+                key
+                for key, entry in self.pending.items()
+                if entry[0] == session_id
+            ]:
+                self.pending.pop(ticket, None)
         return worker
+
+    def add_pending(self, ticket: str, session_id: str, generator) -> None:
+        with self.lock:
+            self.pending[ticket] = (session_id, generator)
+
+    def get_pending(self, session_id: str, ticket: str):
+        with self.lock:
+            entry = self.pending.get(ticket)
+        if entry is None or entry[0] != session_id:
+            return None
+        return entry[1]
+
+    def drop_pending(self, ticket: str) -> None:
+        with self.lock:
+            self.pending.pop(ticket, None)
 
     def get(self, session_id: str | None):
         if not session_id:

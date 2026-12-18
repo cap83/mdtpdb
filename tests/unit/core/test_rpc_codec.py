@@ -19,6 +19,8 @@ def test_rpc_codec_round_trips_supported_values():
             clear_memory=True,
         ),
         "table": pa.table({"id": [1, 2]}),
+        "schema": pa.schema([("id", pa.int64())]),
+        "bytes": b"\x00\x01raw",
         "metadata": Metadata(name="catalog"),
     }
 
@@ -31,4 +33,6 @@ def test_rpc_codec_round_trips_supported_values():
     assert decoded["request"].threads == 2
     assert decoded["request"].clear_memory is True
     assert decoded["table"].to_pydict() == {"id": [1, 2]}
+    assert decoded["schema"].equals(value["schema"])
+    assert decoded["bytes"] == b"\x00\x01raw"
     assert decoded["metadata"].name == "catalog"

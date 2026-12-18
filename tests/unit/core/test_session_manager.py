@@ -26,3 +26,17 @@ def test_session_manager_registers_validates_and_removes_sessions():
     assert manager.remove("session-1") is worker
     assert manager.count() == 0
     assert manager.get("session-1") is None
+
+
+def test_session_manager_drops_pending_results_with_the_session():
+    manager = SessionManager()
+    worker = SimpleNamespace(session=SimpleNamespace(session_id="session-1"))
+    manager.register(worker, "token-1")
+    generator = iter(["batch"])
+    manager.add_pending("ticket-1", "session-1", generator)
+
+    assert manager.get_pending("session-1", "ticket-1") is generator
+    assert manager.get_pending("other", "ticket-1") is None
+
+    manager.remove("session-1")
+    assert manager.get_pending("session-1", "ticket-1") is None
