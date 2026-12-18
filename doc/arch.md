@@ -463,6 +463,30 @@ The cost is that MDTPDB owns the visibility and consistency machinery:
 manifests, garbage collection, crash recovery and catalog publication have to
 be implemented and maintained explicitly.
 
+### Planned extension: richer table model
+
+Today's table object in the catalog is essentially a schema plus a parquet
+location and manifest (and, for partitioned tables, partition policies and
+manifests). The architecture is intended to evolve this model further:
+
+- **Column statistics** — min/max, null counts, cardinality and other
+  planner/optimizer statistics stored as catalog-managed table metadata.
+- **Separate field indexes** — independently managed index structures for
+  selected fields, referenced by the table rather than treated as an
+  unrelated external cache.
+- **Planner and rewriter integration** — statistics and indexes should help
+  pruning and access-path selection while preserving the same snapshot and
+  visibility rules as table manifests.
+- **Lifecycle coupling** — DML, compaction, retention, moves and backup must
+  update or invalidate statistics and indexes together with the data they
+  describe. A stale index must never expose rows that are not visible through
+  the current table snapshot.
+
+This is a planned direction, not current functionality. The important
+architectural point is that the catalog already owns the table definition and
+its data manifest, so statistics and per-field indexes can be added as
+catalog-managed artifacts instead of being bolted onto session processes.
+
 Write visibility follows one rule: a file is atomically published before a
 manifest references it. A new parquet file is written to a temporary sibling,
 synced, renamed, and the parent directory is synced where the platform
