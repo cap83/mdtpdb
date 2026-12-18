@@ -71,6 +71,9 @@ class _MetadataPublisher:
             if strict:
                 raise
 
+    def publish_strict(self) -> None:
+        self.publish(strict=True)
+
     def close(self) -> None:
         try:
             self._client.close()
@@ -156,7 +159,7 @@ def _open_catalog(config, metadata_control_endpoint: str):
     publisher = _MetadataPublisher(repository, metadata_control_endpoint)
     service = CatalogService(
         repository,
-        publisher.publish,
+        publisher.publish_strict,
         default_database=config.default_db_name,
         default_schema=DEFAULT_SCHEMA,
     )
