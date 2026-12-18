@@ -238,6 +238,39 @@ The permanent path is:
    operation id when the job is queued; an optional `WAIT` waits for that job
    to finish.
 
+### Single-row INSERT and bulk loading
+
+A single-row `INSERT` is the least efficient way to load permanent data. Each
+statement becomes a separate DML job; unless it is coalesced, it produces a
+separate tiny parquet file. Many small files:
+
+- add file-open and manifest overhead and sharply degrade scan performance;
+- produce small row groups where parquet columnar compression and dictionary
+  encodings lose most of their benefit;
+- create extra work for compaction, which later has to merge those files.
+
+The current queue tries to mitigate bursts of small INSERTs. For one table it
+collects consecutive INSERT jobs into a batch, up to `insert_batch_jobs`
+(default 64) within an `insert_batch_wait_ms` window (default 250 ms), and the
+batch executor writes the combined rows into one parquet file. Only
+consecutive INSERTs for the same table participate; UPDATE/DELETE on that
+table breaks the batch, while another table is handled by its own ordered
+worker. This improves bursts of small changes, but it does not turn
+row-at-a-time loading into a bulk-load strategy.
+
+Use Arrow Flight for bulk ingestion, or multi-row `INSERT ... SELECT` for
+moderate batches. Single-row INSERT is acceptable only for genuinely small
+changes. The DML queue is not an ingestion fast path.
+
+### UPDATE and DELETE cost
+
+Permanent `UPDATE` and `DELETE` are not in-place row operations. They must read
+the affected parquet files, rewrite them and publish a new manifest. The cost
+therefore scales with the amount of affected data and can be very long for a
+large table or many partitions. Such a job can also hold up later jobs for the
+same table. Plan large UPDATE/DELETE operations as explicit maintenance work
+and track their progress and queue position through `mdp.dml_queue`.
+
 ### Why permanent DML is asynchronous
 
 The asynchronous contract follows from how the data is stored and owned:
