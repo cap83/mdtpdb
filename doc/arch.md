@@ -161,7 +161,7 @@ catalog changes to the metadata service.
 
 | Component | Execution location | Responsibility |
 |---|---|---|
-| PostgreSQL frontend | PostgreSQL gateway process | PostgreSQL wire protocol, authentication handshake through the coordinator RPC, catalog/system-query dispatch, transaction/DML compatibility, and streaming results; opens Flight sessions against the coordinator. |
+| PostgreSQL frontend | PostgreSQL gateway process | PostgreSQL wire protocol, authentication handshake through the coordinator RPC, catalog/system-query dispatch, transaction/DML compatibility, and streaming results; opens Flight sessions against the coordinator; restarted by the coordinator after an unexpected exit. |
 | Gateway RPC | coordinator process | JSON/Arrow request/reply surface for gateway metadata snapshots, authentication, system queries, DML submission and session/catalog administration; it also serves compaction maintenance with merge, DML-pending and mirror-refresh operations. |
 | DML execution RPC | coordinator process | Dedicated JSON/Arrow endpoint pool used by the write scheduler for DML execution callbacks, so a WAIT call holding a gateway endpoint cannot starve the callback that completes it. |
 | Flight server | coordinator process | Arrow Flight API: sessions, queries, ingestion, health, compaction, backup and administrative actions. |
@@ -312,7 +312,10 @@ PostgreSQL client
 
 The PostgreSQL gateway forwards the Arrow stream rather than materializing the
 whole result. This keeps large result sets streaming and lets the same session
-execution path serve both PostgreSQL and Arrow Flight clients.
+execution path serve both PostgreSQL and Arrow Flight clients. If the gateway
+child exits unexpectedly, the coordinator restarts it; existing client
+connections drop, while session workers remain governed by the Flight session
+manager and reaper.
 
 ### 4.2 Arrow Flight
 
@@ -791,6 +794,9 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 - The DML WAL and per-table queue currently run in a dedicated write-scheduler
   process. Moving that ownership into the catalog/transaction service remains
   target work.
+- Restart supervision is implemented for the compaction merge, DML, ingestion
+  and PostgreSQL gateway processes; equivalent supervision for the write
+  scheduler and compaction maintenance service remains target work.
 
 ### 10.2 Non-guarantees
 

@@ -161,7 +161,7 @@ DuckDB-каталог и только он публикует изменения
 
 | Компонент | Где выполняется | Ответственность |
 |---|---|---|
-| PostgreSQL frontend | процесс PostgreSQL gateway | PostgreSQL wire protocol, аутентификация через coordinator RPC, разбор каталоговых и системных запросов, совместимость транзакций и DML, потоковая выдача результата; открывает Flight-сессии к координатору. |
+| PostgreSQL frontend | процесс PostgreSQL gateway | PostgreSQL wire protocol, аутентификация через coordinator RPC, разбор каталоговых и системных запросов, совместимость транзакций и DML, потоковая выдача результата; открывает Flight-сессии к координатору; перезапускается координатором после неожиданного завершения. |
 | Gateway RPC | процесс координатора | JSON/Arrow request/reply для metadata snapshot, аутентификации, системных запросов, DML и администрирования сессий/каталога со стороны gateway; также обслуживает compaction maintenance операциями merge, DML-pending и mirror-refresh. |
 | DML execution RPC | процесс координатора | Отдельный пул JSON/Arrow endpoints для execution-callback'ов write scheduler, чтобы WAIT-вызов, занимающий gateway endpoint, не мог заблокировать callback, завершающий ту же задачу. |
 | Flight server | процесс координатора | Arrow Flight API: сессии, запросы, загрузка, health, compaction, backup и административные действия. |
@@ -313,7 +313,10 @@ PostgreSQL-клиент
 
 PostgreSQL gateway передаёт Arrow-поток дальше, не материализуя весь
 результат. Поэтому большие результаты остаются потоковыми, а один и тот же
-путь исполнения обслуживает PostgreSQL- и Arrow Flight-клиентов.
+путь исполнения обслуживает PostgreSQL- и Arrow Flight-клиентов. Если
+gateway-процесс неожиданно завершился, координатор перезапускает его;
+существующие клиентские соединения обрываются, а session workers остаются под
+управлением Flight session manager и reaper.
 
 ### 4.2 Arrow Flight
 
@@ -798,6 +801,9 @@ Session и data workers изолируют исполнение, но не яв�
 - DML WAL и очередь по таблицам сейчас работают в отдельном write-scheduler
   процессе. Перенос этого владения в catalog/transaction service остаётся
   целевой работой.
+- Restart supervision реализован для compaction merge, DML, ingestion и
+  PostgreSQL gateway процессов; аналогичный supervision для write scheduler и
+  compaction maintenance service остаётся целевой работой.
 
 ### 10.2 Не гарантируется
 
