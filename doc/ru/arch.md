@@ -134,8 +134,11 @@ compaction merge worker и сессий также есть DuckDB-лимиты 
 ## 2. Компонентная архитектура
 
 ```text
+PostgreSQL-клиенты ─► процесс PostgreSQL gateway ─► внутренний Flight client
+                              │  gateway RPC
+                              ▼
                     ┌──────────────────── процесс координатора ───────────────────┐
-PostgreSQL-клиенты ─►│ PostgreSQL frontend ──► внутренний Flight client           │
+                    │ gateway RPC, Flight server                                 │
                     │ session manager, DML WAL/очередь, compaction coordinator  │
                     │ catalog RPC client, read-only mirror каталога              │
                     └───────┬───────────────┬───────────────┬──────────────┬─────┘
@@ -147,14 +150,16 @@ PostgreSQL-клиенты ─►│ PostgreSQL frontend ──► внутрен
                                                                              compaction merge)
 ```
 
-Рамка координатора группирует ответственность за координацию. Catalog
-service, metadata service, session workers и data workers — отдельные
-процессы; только catalog service открывает DuckDB-каталог и только он
-публикует изменения каталога в metadata service.
+Рамка координатора группирует ответственность за координацию. PostgreSQL
+protocol работает в gateway-процессе; catalog service, metadata service,
+session workers и data workers — отдельные процессы. Только catalog service
+открывает DuckDB-каталог и только он публикует изменения каталога в metadata
+service.
 
 | Компонент | Где выполняется | Ответственность |
 |---|---|---|
-| PostgreSQL frontend | процесс координатора | PostgreSQL wire protocol, аутентификация, разбор каталоговых и системных запросов, совместимость транзакций и DML, потоковая выдача результата. |
+| PostgreSQL frontend | процесс PostgreSQL gateway | PostgreSQL wire protocol, аутентификация через coordinator RPC, разбор каталоговых и системных запросов, совместимость транзакций и DML, потоковая выдача результата; открывает Flight-сессии к координатору. |
+| Gateway RPC | процесс координатора | JSON/Arrow request/reply для metadata snapshot, аутентификации, системных запросов, DML и администрирования сессий/каталога со стороны gateway. |
 | Flight server | процесс координатора | Arrow Flight API: сессии, запросы, загрузка, health, compaction, backup и административные действия. |
 | Session manager | процесс координатора | Создаёт и учитывает session workers, проверяет лимит сессий и выдаёт ресурсы на запрос. |
 | Session reaper | процесс координатора (фоновый поток) | Останавливает простаивающие session workers по таймауту и удаляет устаревшие каталоги сессий. |
@@ -181,15 +186,18 @@ workers через metadata service.
 
 ### 3.1 Топология процессов
 
-MDTPDB запускает один процесс координатора, один catalog-service, один
-metadata-service, по одному session worker на логическую сессию, DML worker
-pool, ingestion worker pool и один compaction merge worker. Catalog service
-владеет каталогом метаданных и соединением с его DuckDB-базой; координатор
-держит read-only mirror, WAL/очередь DML, leases и коммиты manifest, а также
-запускает или останавливает workers. Data workers получают работу через явные
-request/reply-протоколы и пишут только prepared/staging/merged-файлы; они
-никогда не открывают каталог. Metadata service — отдельный read-only сервис
-опубликованного snapshot; session workers исполняют SQL.
+MDTPDB запускает один процесс координатора, один процесс PostgreSQL gateway,
+один catalog-service, один metadata-service, по одному session worker на
+логическую сессию, DML worker pool, ingestion worker pool и один compaction
+merge worker. Catalog service владеет каталогом метаданных и соединением с его
+DuckDB-базой; координатор держит read-only mirror, WAL/очередь DML, leases,
+коммиты manifest и gateway RPC, а также запускает или останавливает gateway и
+workers. PostgreSQL gateway владеет только protocol и конфигурацией; за
+control-операциями он обращается через gateway RPC. Data workers получают
+работу через явные request/reply-протоколы и пишут только
+prepared/staging/merged-файлы; они никогда не открывают каталог. Metadata
+service — отдельный read-only сервис опубликованного snapshot; session workers
+исполняют SQL.
 
 Владение разделено: catalog service — единственный писатель каталога, metadata
 service — опубликованное представление этого состояния для сессий, а session
@@ -205,8 +213,9 @@ DuckDB-каталогом. Он получает baseline snapshot, а зате�
 
 | Канал | Транспорт | Назначение |
 |---|---|---|
-| PostgreSQL-клиент → PostgreSQL frontend | PostgreSQL wire | Аутентификация, SQL, транзакционные и DML-команды, поток результата. |
-| PostgreSQL frontend → Flight server | Внутренний Arrow Flight client через loopback | Передача обычных запросов в слой сессий и получение Arrow-потока. |
+| PostgreSQL-клиент → PostgreSQL gateway | PostgreSQL wire | Аутентификация, SQL, транзакционные и DML-команды, поток результата. |
+| PostgreSQL gateway → Flight server | Внутренний Arrow Flight client через loopback | Передача обычных запросов в слой сессий и получение Arrow-потока. |
+| PostgreSQL gateway ↔ coordinator gateway RPC | ZeroMQ request/reply с JSON/Arrow значениями | Metadata version/snapshot, аутентификация, системные запросы, DML и администрирование каталога/сессий. |
 | Flight-клиент → Flight server | Arrow Flight | Login, запросы, загрузка, health, compaction, backup и отмена. |
 | Координатор ↔ catalog service | ZeroMQ request/reply с типизированными командами, путями и Arrow snapshot | Выполнение операций каталога и получение закоммиченных change set для read-only mirror. |
 | Координатор → metadata service | ZeroMQ request/reply по control-каналу | Публикация baseline snapshot или упорядоченного change set каталога. |
@@ -252,38 +261,46 @@ shared memory. Это не механизм отмены запроса: акт�
 
 ### 4.1 PostgreSQL frontend
 
-PostgreSQL frontend намеренно не является движком запросов. Он отвечает за
-PostgreSQL protocol и определяет, кто владеет каждым оператором:
+PostgreSQL frontend работает в собственном gateway-процессе и намеренно не
+является движком запросов. Он отвечает за PostgreSQL protocol и определяет,
+кто владеет каждым оператором:
 
-- аутентификация и метаданные соединения/сессии;
-- DDL каталога и администрирование каталога через процесс catalog service;
+- аутентификация и метаданные соединения/сессии через аутентификацию и
+  администрирование пользователей координатора по gateway RPC;
+- DDL каталога и администрирование каталога через coordinator gateway RPC,
+  который передаёт операцию в процесс catalog service;
 - системные view `mdp.*` и эмуляция PostgreSQL-каталога (`pg_catalog`,
-  `information_schema`) из текущего snapshot координатора;
+  `information_schema`) из coordinator snapshot, полученного по gateway RPC и
+  кэшированного по версии каталога;
 - транзакционные команды, принимаемые для совместимости с клиентами;
-- permanent `INSERT`/`UPDATE`/`DELETE` через DML-конвейер (очередь/WAL координатора и DML worker-процессы);
-- обычные аналитические запросы, которые отправляются локальному Flight server.
+- permanent `INSERT`/`UPDATE`/`DELETE` через очередь/WAL DML координатора и
+  DML worker-процессы;
+- обычные аналитические запросы, которые открывают Flight-сессию к Flight
+  server координатора.
 
-Команды каталога не проходят через Flight и не запускают запрос в DuckDB-сессии.
-Когда PostgreSQL-соединению нужно выполнить данные, оно лениво открывает
-Flight-сессию. Одна логическая сессия — это один worker-процесс.
+Gateway не владеет соединением с каталогом, DML-очередью, реестром сессий или
+data workers. Команды каталога не проходят через Flight и не запускают запрос
+в DuckDB-сессии. Когда PostgreSQL-соединению нужно выполнить данные, оно
+лениво открывает Flight-сессию. Одна логическая сессия — это один
+worker-процесс.
 
 Обычный запрос проходит так:
 
 ```text
 PostgreSQL-клиент
-  -> PostgreSQL frontend
-  -> локальный Flight server
+  -> процесс PostgreSQL gateway
+  -> Flight server координатора
   -> session worker
        -> получает metadata snapshot для этого SQL
        -> заменяет таблицы/view каталога на чтение parquet
        -> выполняет запрос в DuckDB
        -> передаёт Arrow-батчи через shared-memory слоты
   -> Flight stream
-  -> PostgreSQL frontend
+  -> процесс PostgreSQL gateway
   -> PostgreSQL-клиент
 ```
 
-PostgreSQL frontend передаёт Arrow-поток дальше, не материализуя весь
+PostgreSQL gateway передаёт Arrow-поток дальше, не материализуя весь
 результат. Поэтому большие результаты остаются потоковыми, а один и тот же
 путь исполнения обслуживает PostgreSQL- и Arrow Flight-клиентов.
 
@@ -352,11 +369,11 @@ Permanent DML описан ниже. DML над временными табли�
 
 ### 5.2 Конвейер permanent DML
 
-Для permanent managed-таблиц PostgreSQL frontend разбирает и проверяет
-оператор; координатор владеет порядком, leases и коммитами manifest. Тяжёлая
-работа с файлами передаётся DML worker pool. Путь:
+Для permanent managed-таблиц PostgreSQL gateway передаёт оператор в coordinator
+gateway RPC; координатор разбирает и проверяет его и владеет порядком, leases и
+коммитами manifest. Тяжёлая работа с файлами передаётся DML worker pool. Путь:
 
-1. Frontend проверяет statement, его цель, права и форму оператора, затем
+1. Координатор проверяет statement, его цель, права и форму оператора, затем
    строит типизированную задачу DML.
 2. Задача дописывается в бинарный DML WAL до того, как клиент получит
    успешный ответ о постановке в очередь.
@@ -691,10 +708,11 @@ CPU/I/O и памятью запроса. Если DuckDB не даёт оцен
 
 Системные view, такие как `mdp.sessions`, `mdp.active_queries`,
 `mdp.dml_queue`, `mdp.compaction_tables`, а также storage/privilege view,
-собираются процессом координатора из живого runtime-состояния. PostgreSQL frontend
-перехватывает системные запросы `mdp.*` и выполняет их в процессе координатора по
-Arrow-таблицам, построенным из текущего snapshot. Поэтому progress и
-мониторинг доступны, даже когда session worker занят выполнением запроса.
+собираются процессом координатора из живого runtime-состояния. PostgreSQL
+gateway передаёт системные запросы `mdp.*` по gateway RPC; координатор
+выполняет их по Arrow-таблицам, построенным из текущего snapshot. Поэтому
+progress и мониторинг доступны, даже когда session worker занят выполнением
+запроса.
 
 Сервер также предоставляет health и Prometheus-метрики (включая host, сессии,
 запросы, DML и compaction). Эмуляция PostgreSQL-каталога (`pg_catalog`,
@@ -709,9 +727,9 @@ DuckDB-каталога сессии.
 
 PostgreSQL и Flight аутентифицируют пользователей по каталогу. Когда
 пользователи существуют, Flight требует user/password при login, а
-последующие вызовы используют session token. PostgreSQL frontend проверяет
-пароль при подключении; bootstrap-пользователь создаётся только на пустом
-каталоге.
+последующие вызовы используют session token. PostgreSQL gateway проверяет
+пароль при подключении через координатор; bootstrap-пользователь создаётся
+только на пустом каталоге.
 
 PostgreSQL- и Flight-листенеры могут работать через TLS; metrics также может
 быть защищён TLS и опциональным bearer token.
@@ -776,8 +794,8 @@ Session и data workers изолируют исполнение, но не яв�
   Windows Job Object; DuckDB-лимиты data workers остаются engine-level.
   Windows Job Objects дают containment жизненного цикла, но не Linux cgroup
   enforcement.
-- PostgreSQL/Flight frontends всё ещё работают в процессе координатора; их
-  разделение — целевая архитектурная работа.
+- PostgreSQL frontend работает в gateway-процессе; Flight frontend всё ещё
+  работает в процессе координатора, его выделение остаётся целевой работой.
 - Партиционированные DML- и Flight-пути работают через workers с атомарным
   partition commit. Прямой catalog ingest fallback остаётся для
   совместимости/пустых потоков и для запусков без настроенного data worker.
@@ -808,8 +826,8 @@ transactions — в
 реализовано на `feature/process-isolation`: DML, ingestion и compaction merge
 workers уже отдельные процессы, а authoritative catalog service работает в
 собственном процессе, публикует metadata напрямую и оставляет координатору
-только read-only mirror. Разделение frontend/координатора остаётся целевой
-работой. Связанные проектные документы и контракты указаны ниже.
+только read-only mirror. PostgreSQL frontend работает в gateway-процессе;
+выделение Flight frontend из координатора остаётся целевой работой. Связанные проектные документы и контракты указаны ниже.
 
 | Решение | Обоснование | Ссылка |
 |---|---|---|
