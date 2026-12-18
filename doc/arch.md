@@ -10,7 +10,7 @@ This document describes the high-level architecture and the reasons behind its
 main design choices. Detailed SQL behavior is in the SQL reference; durability
 guarantees and known gaps are in the storage compatibility contract.
 
-## Key idea: process-isolated sessions
+## Session execution model
 
 Each client connection gets its own analytical session, and each session is
 served by a **separate worker process with its own DuckDB instance**. The
@@ -259,26 +259,7 @@ earlier by the parent and is not part of the session rewrite surface.
 
 ## 6. Sessions, execution and resources
 
-### 6.1 Why one process per session
-
-Each session has its own worker process and its own DuckDB engine, with a
-session-local DuckDB file for temporary tables. The worker does the SQL
-rewrite and execution; the parent does not run analytical queries.
-
-This separation provides:
-
-- independent DuckDB memory and thread limits for each session;
-- isolation of a slow, cancelled or crashed session from the parent control
-  plane;
-- per-session temporary state that can survive an idle suspend;
-- a clear ownership boundary: sessions read data, the parent owns catalog and
-  shared writes.
-
-The cost is process startup, shared-memory coordination and a more complex
-lifecycle. The parent tracks workers so that idle sessions, disconnects,
-cancellation and server shutdown can be handled deterministically.
-
-### 6.2 Lifecycle
+### 6.1 Lifecycle
 
 The parent keeps a session registry and a worker handle. A new session
 allocates its own DuckDB file. When an idle session reaches its timeout, the
@@ -287,7 +268,7 @@ reopens it. On disconnect or server shutdown, the session is closed and its
 temporary database is removed. Stale session directories are cleaned up by
 the parent's reaper and on server startup.
 
-### 6.3 Query progress
+### 6.2 Query progress
 
 DuckDB reports progress inside the session process. A session worker runs a
 watcher thread that polls `query_progress()` while a query is active and writes
@@ -301,7 +282,7 @@ in the parent against Arrow tables built from the current session snapshot.
 This is why progress and session monitoring remain available while a session
 is busy executing a query.
 
-### 6.4 Cancellation
+### 6.3 Cancellation
 
 Cancellation crosses the process boundary through shared state. The parent
 sets a cancellation event for the target session; a watcher thread in the
@@ -310,7 +291,7 @@ returns an interrupted-query error, the client receives SQLSTATE `57014`, and
 the session remains usable for the next query. The parent checks that the
 caller owns the session or is a superuser.
 
-### 6.5 Result transport and backpressure
+### 6.4 Result transport and backpressure
 
 Large results are never copied through Python objects one row at a time. The
 worker writes Arrow IPC batches into fixed slots of a shared-memory segment.
@@ -323,7 +304,7 @@ The parent passes the stream through the protocol layer as Arrow batches. The
 PostgreSQL path normalizes types and aligns buffers for the PostgreSQL/Arrow
 transport; the Flight path keeps the Arrow representation.
 
-### 6.6 Resource model
+### 6.5 Resource model
 
 The parent's resource manager assigns per-query memory and thread limits based
 on the configured session shares and the number of running queries. When the
