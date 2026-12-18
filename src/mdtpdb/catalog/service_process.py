@@ -31,6 +31,7 @@ from mdtpdb.catalog.template import (
 from mdtpdb.core.errors import StartupError
 from mdtpdb.core.logger import log
 from mdtpdb.core.paths import ensure_writable_dir
+from mdtpdb.core.process_job import ProcessJob
 from mdtpdb.core.process_watchdog import start_parent_watchdog
 from mdtpdb.metadata_service.client import MetadataServiceClient
 from mdtpdb.storage.s3 import configure_duckdb_s3
@@ -206,10 +207,13 @@ class CatalogServiceProcess:
             daemon=True,
         )
         self._process.start()
+        self._job = ProcessJob.attach(self._process)
         try:
             status, value = self._ready.get(timeout=startup_timeout)
         except Exception as exc:
             self._process.terminate()
+            if self._job is not None:
+                self._job.close()
             raise StartupError("Catalog service did not start") from exc
         if status != "ok":
             self._process.join(timeout=5)
@@ -245,6 +249,9 @@ class CatalogServiceProcess:
         if self._process.is_alive():
             self._process.terminate()
             self._process.join(timeout=5)
+        if getattr(self, "_job", None) is not None:
+            self._job.close()
+            self._job = None
 
     def __del__(self):
         try:
