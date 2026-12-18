@@ -185,15 +185,9 @@ There are three write paths:
 | Permanent DML | Parent | Parses and validates `INSERT`/`UPDATE`/`DELETE`, records the job in the WAL, queues it per table and applies parquet/manifest changes through the DML pipeline. |
 | `CREATE TABLE ... AS SELECT` / `CREATE OR REPLACE TABLE ... AS SELECT` | Parent plus session | The session writes the query result to a staging parquet file; the parent promotes the file and updates the table manifest. |
 
-Permanent DML is asynchronous: PostgreSQL returns a queued operation and an
-optional `WAIT` waits for that operation. DML on session-local temporary
-tables is native DuckDB work inside the session and does not use the durable
-DML queue.
-
-The parent ownership of permanent writes has two reasons: the catalog and
-manifests have one writer, and a session worker stays read-only with respect
-to shared table data. A session can still create temporary tables and query
-them without touching the catalog.
+Permanent DML is covered separately in section 4. DML on session-local
+temporary tables is native DuckDB work inside the session and does not use
+the durable DML queue.
 
 ### 3.5 Partitioning and maintenance
 
@@ -209,7 +203,72 @@ parquet files, commit the new manifest, and remove old files only after the
 configured grace period. The parent remains the owner of all manifest and
 catalog changes.
 
-## 4. Catalog and metadata design
+## 4. DML
+
+MDTPDB has two DML paths with different ownership and guarantees.
+
+| Target | Execution | Visibility |
+|---|---|---|
+| Session temporary table | Synchronously in the session worker's DuckDB. | Only in that session. It is not in the catalog, WAL or shared queue. |
+| Permanent managed table | Parent-side DML pipeline, asynchronously through a durable queue. | Shared. Visible after the manifest commit and the resulting catalog snapshot. |
+
+Temporary-table DML is ordinary DuckDB work inside the session. The parent is
+not involved, and the operation may use DuckDB's native `RETURNING` and other
+session-local behavior. These tables live in the per-session DuckDB file and
+are removed with the session.
+
+Permanent DML is handled by the parent because shared parquet files and their
+manifests have a single writer. A session worker is deliberately read-only
+with respect to shared table data: if sessions rewrote shared files directly,
+manifest updates, partition leases, retention and catalog publication could
+race without a common owner.
+
+The permanent path is:
+
+1. The PostgreSQL frontend validates the statement, its target, privileges and
+   statement shape, and builds a typed DML job.
+2. The job is appended to the binary DML WAL before the client receives a
+   successful enqueue response.
+3. The job enters a bounded in-memory queue. One ordered worker processes jobs
+   for a given table; different tables may proceed in parallel. Consecutive
+   INSERT jobs may be coalesced to avoid producing many tiny parquet files.
+4. A worker rewrites the affected files or writes a new file, then commits the
+   manifest change and publishes the new catalog snapshot.
+5. The operation status is visible in `mdp.dml_queue`. The client receives an
+   operation id when the job is queued; an optional `WAIT` waits for that job
+   to finish.
+
+### Why permanent DML is asynchronous
+
+The asynchronous contract follows from how the data is stored and owned:
+
+- **Parquet files are immutable.** `UPDATE` and `DELETE` rewrite affected
+  files; `INSERT` creates files and may later be compacted. The amount of work
+  depends on the data volume and can be much longer than a row lookup.
+- **Shared data has one writer.** The parent must serialize manifest changes
+  per table and coordinate them with compaction, retention and partition
+  leases. Running permanent DML inside a read-only session worker would
+  duplicate that coordination and create multi-writer races.
+- **Backpressure and ordering are explicit.** A bounded queue limits how much
+  accepted work can accumulate; per-table workers preserve order while
+  independent tables can use parallelism.
+- **A client connection should not be held by a background rewrite.** A
+  PostgreSQL client receives a durable `queued` acknowledgement and can keep
+  working with the connection. `WAIT` opts into synchronous behavior when the
+  client wants it.
+- **Accepted work must survive restart.** The WAL records jobs before they are
+  acknowledged; startup replays unfinished work instead of losing a job that
+  was already accepted.
+- **Reads should not wait for writes.** Sessions continue using published
+  snapshots while the parent prepares and commits a new manifest. Data becomes
+  visible at the manifest commit, not at enqueue time.
+
+Permanent DML has per-table ordering, not a global multi-statement transaction:
+each job is an independent unit. Temporary DML remains synchronous because it
+is private to one session and does not need catalog, manifest or cross-session
+coordination.
+
+## 5. Catalog and metadata design
 
 The catalog is the source of truth for the logical database: databases,
 schemas, tables, views, columns, partitions, owners, roles and grants. It is
@@ -235,7 +294,7 @@ The catalog write lock serializes DDL, manifest updates, partition changes and
 other catalog mutations. Session workers read published snapshots, while the
 parent remains the only process that writes catalog state.
 
-## 5. Query rewriting and privileges
+## 6. Query rewriting and privileges
 
 The SQL received by a session worker is ordinary DuckDB SQL. Before execution,
 the worker parses it and rewrites catalog references:
@@ -257,9 +316,9 @@ the parent does not need to inspect or rewrite every query at execution time,
 while the worker still cannot read arbitrary files. Catalog DDL is handled
 earlier by the parent and is not part of the session rewrite surface.
 
-## 6. Sessions, execution and resources
+## 7. Sessions, execution and resources
 
-### 6.1 Lifecycle
+### 7.1 Lifecycle
 
 The parent keeps a session registry and a worker handle. A new session
 allocates its own DuckDB file. When an idle session reaches its timeout, the
@@ -268,7 +327,7 @@ reopens it. On disconnect or server shutdown, the session is closed and its
 temporary database is removed. Stale session directories are cleaned up by
 the parent's reaper and on server startup.
 
-### 6.2 Query progress
+### 7.2 Query progress
 
 DuckDB reports progress inside the session process. A session worker runs a
 watcher thread that polls `query_progress()` while a query is active and writes
@@ -282,7 +341,7 @@ in the parent against Arrow tables built from the current session snapshot.
 This is why progress and session monitoring remain available while a session
 is busy executing a query.
 
-### 6.3 Cancellation
+### 7.3 Cancellation
 
 Cancellation crosses the process boundary through shared state. The parent
 sets a cancellation event for the target session; a watcher thread in the
@@ -291,7 +350,7 @@ returns an interrupted-query error, the client receives SQLSTATE `57014`, and
 the session remains usable for the next query. The parent checks that the
 caller owns the session or is a superuser.
 
-### 6.4 Result transport and backpressure
+### 7.4 Result transport and backpressure
 
 Large results are never copied through Python objects one row at a time. The
 worker writes Arrow IPC batches into fixed slots of a shared-memory segment.
@@ -304,7 +363,7 @@ The parent passes the stream through the protocol layer as Arrow batches. The
 PostgreSQL path normalizes types and aligns buffers for the PostgreSQL/Arrow
 transport; the Flight path keeps the Arrow representation.
 
-### 6.5 Resource model
+### 7.5 Resource model
 
 The parent's resource manager assigns per-query memory and thread limits based
 on the configured session shares and the number of running queries. When the
@@ -317,7 +376,7 @@ Limits are applied to DuckDB before query execution. The control plane itself
 does not use a separate admission queue: a query starts when the protocol
 layer accepts it, and the configured limits constrain its DuckDB execution.
 
-## 7. Storage and data lifecycle
+## 8. Storage and data lifecycle
 
 A managed table is a catalog object with a parquet location and a file
 manifest. The logical table name is not a filesystem path visible to SQL
@@ -348,7 +407,7 @@ replacement for an operational backup. The storage contract documents the
 current guarantees and the remaining gaps, including reader leases, metadata
 reload behavior and catalog checkpoint/backup drills.
 
-## 8. Key design decisions
+## 9. Key design decisions
 
 | Decision | Why | Consequence |
 |---|---|---|
@@ -361,7 +420,7 @@ reload behavior and catalog checkpoint/backup drills.
 | Shared-memory Arrow streaming | Avoid copying large results through Python objects and provide backpressure to slow clients. | Parent and workers need compatible IPC, shared-memory sizing and lifecycle handling. |
 | No distributed coordinator | The current architecture targets one node and one catalog writer. | No HA, replication, cross-node transactions or multi-node snapshot isolation. |
 
-## 9. Scope and current limits
+## 10. Scope and current limits
 
 - One server process owns one catalog; there is no multi-node coordination,
   replication or automatic failover.
@@ -383,7 +442,7 @@ reload behavior and catalog checkpoint/backup drills.
 - MDTPDB is an OLAP derived store. Keep source data or backups for recovery;
   see the storage compatibility contract for the detailed durability model.
 
-## 10. Security boundaries
+## 11. Security boundaries
 
 - PostgreSQL and Flight authenticate against catalog users. Once users exist,
   Flight requires a user/password login and subsequent calls use a session
@@ -401,7 +460,7 @@ reload behavior and catalog checkpoint/backup drills.
 
 See the administrator guide for deployment, TLS and operational hardening.
 
-## 11. Related documents
+## 12. Related documents
 
 - [SQL reference](sql-reference.md)
 - [User guide](user-guide.md)
