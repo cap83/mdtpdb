@@ -19,6 +19,7 @@ from mdtpdb.core.config import (
     DEFAULT_INGESTION_WORKER_PROCESSES,
     DEFAULT_METADATA_DB,
     DEFAULT_PG_PORT,
+    DEFAULT_WORKER_PROCESS_MEMORY_MB,
     ServerConfig,
 )
 from mdtpdb.core.errors import StartupError
@@ -292,6 +293,32 @@ def test_ingestion_defaults_and_parsing(workdir):
         ServerConfig.load(
             write_config(workdir, "ingestion:\n  worker_processes: 0\n")
         )
+
+
+def test_worker_process_memory_defaults_and_parsing(workdir):
+    cfg = ServerConfig.load(str(workdir / "missing.yaml"))
+    assert (
+        cfg.workers.process_memory_mb
+        == DEFAULT_WORKER_PROCESS_MEMORY_MB
+    )
+
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "workers:\n  process_memory_mb: 1536\n",
+        )
+    )
+    assert cfg.workers.process_memory_mb == 1536
+
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(
+                workdir,
+                "workers:\n  process_memory_mb: -1\n",
+            )
+        )
+    with pytest.raises(StartupError):
+        ServerConfig.load(write_config(workdir, "workers: 5\n"))
 
 
 def test_dml_defaults(workdir):

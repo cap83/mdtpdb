@@ -93,6 +93,7 @@ def initialize_server(server, config: ServerConfig) -> None:
             dml_settings.max_parallel_workers,
             memory_limit_mb=dml_settings.worker_memory_mb,
             threads=dml_settings.worker_threads,
+            process_memory_mb=config.workers.process_memory_mb,
         )
     except Exception as exc:
         raise StartupError(f"Cannot start DML worker pool: {exc}") from exc
@@ -105,6 +106,7 @@ def initialize_server(server, config: ServerConfig) -> None:
     try:
         server.ingest_worker = IngestionWorkerPool(
             config.ingestion.worker_processes,
+            process_memory_mb=config.workers.process_memory_mb,
         )
     except Exception as exc:
         raise StartupError(f"Cannot start ingestion worker pool: {exc}") from exc
@@ -114,6 +116,7 @@ def initialize_server(server, config: ServerConfig) -> None:
             lambda: CompactionMergeWorkerProcess(
                 memory_limit_mb=config.compaction.merge_memory_mb,
                 threads=config.compaction.merge_threads,
+                process_memory_mb=config.workers.process_memory_mb,
             ),
             name="compaction merge",
         )

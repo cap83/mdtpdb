@@ -11,17 +11,20 @@ from mdtpdb.storage.ingest_worker import IngestionWorkerProcess
 class IngestionWorkerPool:
     """Borrow one supervised ingestion worker per Flight upload."""
 
-    def __init__(self, size: int) -> None:
+    def __init__(self, size: int, process_memory_mb: int = 0) -> None:
         size = int(size)
         if size < 1:
             raise ValueError("ingestion worker pool size must be >= 1")
         self.size = size
+        self.process_memory_mb = int(process_memory_mb or 0)
         self._free: queue.Queue = queue.Queue()
         self._supervisors: list[WorkerProcessSupervisor] = []
         try:
             for index in range(size):
                 supervisor = WorkerProcessSupervisor(
-                    IngestionWorkerProcess,
+                    lambda: IngestionWorkerProcess(
+                        process_memory_mb=self.process_memory_mb,
+                    ),
                     name=f"ingestion-{index}",
                 )
                 self._supervisors.append(supervisor)

@@ -226,7 +226,12 @@ def _close_state(state: dict, *, commit: bool) -> None:
 class IngestionWorkerProcess:
     """Coordinator-side handle for the streaming ingestion worker."""
 
-    def __init__(self, startup_timeout: float = 20.0, timeout_ms: int = 600_000) -> None:
+    def __init__(
+        self,
+        startup_timeout: float = 20.0,
+        timeout_ms: int = 600_000,
+        process_memory_mb: int = 0,
+    ) -> None:
         self._context = mp.get_context("spawn")
         self._ready = self._context.Queue()
         self._process = self._context.Process(
@@ -236,7 +241,10 @@ class IngestionWorkerProcess:
             daemon=True,
         )
         self._process.start()
-        self._job = ProcessJob.attach(self._process)
+        self._job = ProcessJob.attach(
+            self._process,
+            memory_limit_mb=process_memory_mb,
+        )
         try:
             self.endpoint = self._ready.get(timeout=startup_timeout)
         except Exception:

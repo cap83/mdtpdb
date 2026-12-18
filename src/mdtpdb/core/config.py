@@ -53,6 +53,7 @@ DEFAULT_DML_GROUP_FSYNC_WINDOW_MS = 5.0
 DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS = 256
 DEFAULT_DML_GROUP_FSYNC_MAX_BYTES = 8 * 1024 * 1024
 DEFAULT_INGESTION_WORKER_PROCESSES = 2
+DEFAULT_WORKER_PROCESS_MEMORY_MB = 0
 
 DEFAULT_METRICS_ENABLED = True
 DEFAULT_METRICS_HOST = "127.0.0.1"
@@ -147,6 +148,40 @@ def _sessions_config(data: dict, config_path) -> SessionsConfig:
         ),
         storage_dir=storage_dir,
     )
+
+
+@dataclass
+class WorkersConfig:
+    """OS-level limits for execution worker processes."""
+
+    # Zero disables the OS cap. DuckDB memory limits are configured per
+    # worker class (dml.*, compaction.*, sessions.*).
+    process_memory_mb: int = DEFAULT_WORKER_PROCESS_MEMORY_MB
+
+
+def _workers_config(data: dict, config_path) -> WorkersConfig:
+    raw = data.get("workers")
+    if raw is None:
+        return WorkersConfig()
+    if not isinstance(raw, dict):
+        raise StartupError(
+            f"Config file '{config_path}': 'workers' must be a mapping"
+        )
+    try:
+        memory_mb = int(
+            raw.get("process_memory_mb", DEFAULT_WORKER_PROCESS_MEMORY_MB)
+        )
+    except (TypeError, ValueError) as exc:
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'workers.process_memory_mb' must be an integer"
+        ) from exc
+    if memory_mb < 0:
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'workers.process_memory_mb' must be >= 0"
+        )
+    return WorkersConfig(process_memory_mb=memory_mb)
 
 
 @dataclass
@@ -610,6 +645,7 @@ class ServerConfig:
     flight_port: int = DEFAULT_FLIGHT_PORT
     compaction: CompactionConfig = field(default_factory=CompactionConfig)
     dml: DmlConfig = field(default_factory=DmlConfig)
+    workers: WorkersConfig = field(default_factory=WorkersConfig)
     ingestion: IngestionConfig = field(default_factory=IngestionConfig)
     sessions: SessionsConfig = field(default_factory=SessionsConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
@@ -698,6 +734,7 @@ class ServerConfig:
             flight_port=flight_port,
             compaction=_compaction_config(data, config_path),
             dml=_dml_config(data, config_path),
+            workers=_workers_config(data, config_path),
             ingestion=_ingestion_config(data, config_path),
             sessions=_sessions_config(data, config_path),
             metrics=_metrics_config(data, config_path),

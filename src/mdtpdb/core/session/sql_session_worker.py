@@ -145,7 +145,9 @@ class SQLSessionWorker:
         threads: int = 0,
         sessions_dir: str | None = None,
         s3_config=None,
+        process_memory_mb: int = 0,
     ):
+        self.process_memory_mb = int(process_memory_mb or 0)
         self.session = SQLSession(
             user=user,
             database=database,
@@ -265,7 +267,10 @@ class SQLSessionWorker:
         )
 
         self.worker.start()
-        self._job = ProcessJob.attach(self.worker)
+        self._job = ProcessJob.attach(
+            self.worker,
+            memory_limit_mb=self.process_memory_mb,
+        )
 
     def _stop_process(self) -> None:
         worker = self.worker

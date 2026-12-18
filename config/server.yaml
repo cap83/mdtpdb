@@ -40,6 +40,13 @@ dml:
   group_fsync_max_records: 256
   group_fsync_max_bytes: 8388608
 
+# Optional OS-level memory cap for execution worker processes
+# (DML, ingestion, compaction merge and SQL sessions). 0 disables the cap.
+# On Windows it is enforced by a Job Object; Linux cgroup enforcement is future
+# work. DuckDB memory limits are configured per worker class.
+workers:
+  process_memory_mb: 0
+
 # User sessions and their resources.
 # A session is created on the first query of a connection.
 # Memory and threads are applied to the session's DuckDB connection.

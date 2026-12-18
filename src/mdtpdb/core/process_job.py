@@ -3,7 +3,8 @@
 On Windows each worker is attached to its own Job Object with
 ``KILL_ON_JOB_CLOSE``. The parent keeps the job handle; an abrupt coordinator
 exit closes it and the OS kills the worker tree. An optional per-process memory
-limit can be set when a caller supplies one.
+limit can be set when a caller supplies one; execution workers receive
+``workers.process_memory_mb`` through this API.
 
 Linux cgroup enforcement is not implemented here yet; workers still use the
 portable parent-death watchdog.

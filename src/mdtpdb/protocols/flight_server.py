@@ -110,6 +110,7 @@ class MdtpFlightServer(flight.FlightServerBase):
                 threads=plan.threads_per_share,
                 sessions_dir=str(self.server.sessions_dir),
                 s3_config=self.server.config.s3,
+                process_memory_mb=self.server.config.workers.process_memory_mb,
             )
 
             session_id = worker.session.session_id

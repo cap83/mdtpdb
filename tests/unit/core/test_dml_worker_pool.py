@@ -25,6 +25,29 @@ class _FakeWorker:
         return {"rows": 1}
 
 
+def test_pool_passes_process_memory_limit_to_workers(monkeypatch):
+    _FakeWorker.instances = []
+    monkeypatch.setattr(
+        insert_worker_pool,
+        "InsertWorkerProcess",
+        _FakeWorker,
+    )
+    pool = insert_worker_pool.DmlWorkerPool(
+        1,
+        memory_limit_mb=256,
+        threads=3,
+        process_memory_mb=1024,
+    )
+    try:
+        assert _FakeWorker.instances[0].kwargs == {
+            "memory_limit_mb": 256,
+            "threads": 3,
+            "process_memory_mb": 1024,
+        }
+    finally:
+        pool.close()
+
+
 def test_pool_returns_workers_after_success(monkeypatch):
     _FakeWorker.instances = []
     monkeypatch.setattr(

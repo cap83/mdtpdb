@@ -172,6 +172,7 @@ class CompactionMergeWorkerProcess:
         timeout_ms: int = 300_000,
         memory_limit_mb: int = 0,
         threads: int = 0,
+        process_memory_mb: int = 0,
     ) -> None:
         self._context = mp.get_context("spawn")
         self._ready = self._context.Queue()
@@ -182,7 +183,10 @@ class CompactionMergeWorkerProcess:
             daemon=True,
         )
         self._process.start()
-        self._job = ProcessJob.attach(self._process)
+        self._job = ProcessJob.attach(
+            self._process,
+            memory_limit_mb=process_memory_mb,
+        )
         try:
             self.endpoint = self._ready.get(timeout=startup_timeout)
         except Exception:

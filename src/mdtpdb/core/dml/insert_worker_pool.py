@@ -25,6 +25,7 @@ class DmlWorkerPool:
         size: int,
         memory_limit_mb: int = 0,
         threads: int = 0,
+        process_memory_mb: int = 0,
     ) -> None:
         size = int(size)
         if size < 1:
@@ -32,6 +33,7 @@ class DmlWorkerPool:
         self.size = size
         self.memory_limit_mb = int(memory_limit_mb or 0)
         self.threads = int(threads or 0)
+        self.process_memory_mb = int(process_memory_mb or 0)
         self._closed = False
         self._free: queue.Queue = queue.Queue()
         self._workers: list[InsertWorkerProcess] = []
@@ -41,6 +43,7 @@ class DmlWorkerPool:
                 worker = InsertWorkerProcess(
                     memory_limit_mb=self.memory_limit_mb,
                     threads=self.threads,
+                    process_memory_mb=self.process_memory_mb,
                 )
                 self._workers.append(worker)
                 self._free.put(worker)
@@ -75,6 +78,7 @@ class DmlWorkerPool:
                 replacement = InsertWorkerProcess(
                     memory_limit_mb=self.memory_limit_mb,
                     threads=self.threads,
+                    process_memory_mb=self.process_memory_mb,
                 )
             except Exception:
                 log.exception("dml: cannot replace failed worker")
