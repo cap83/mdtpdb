@@ -240,11 +240,25 @@ def decode_metadata(payload: dict[str, Any]) -> Metadata:
             f"unsupported metadata snapshot format: {payload.get('format')!r}"
         )
     entities = decode_entities(payload.get("entities") or [])
+    return build_metadata(
+        entities,
+        name=str(payload.get("name") or ""),
+        version=str(payload.get("version") or "1.0"),
+    )
+
+
+def build_metadata(
+    entities: list[MetadataEntity],
+    *,
+    name: str = "",
+    version: str = "1.0",
+) -> Metadata:
+    """Build an independent Metadata tree from already-decoded entities."""
     grouped = _entities_by_type(entities)
 
     metadata = Metadata()
-    metadata.name = str(payload.get("name") or "")
-    metadata.version = str(payload.get("version") or "1.0")
+    metadata.name = name
+    metadata.version = version
 
     databases = _by_id(grouped.get(DatabaseMetadata, []))
     schemas = _by_id(grouped.get(SchemaMetadata, []))
@@ -291,8 +305,10 @@ def decode_metadata(payload: dict[str, Any]) -> Metadata:
     return metadata
 
 
+
 __all__ = [
     "SNAPSHOT_FORMAT",
+    "build_metadata",
     "decode_change_set",
     "decode_entities",
     "decode_entity",

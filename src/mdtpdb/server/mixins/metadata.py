@@ -45,11 +45,45 @@ class ServerMetadataMixin:
         return self.metadata_store.bump()
 
     def publish_metadata(self) -> None:
-        """Publish the current in-memory snapshot without reloading it."""
+        """Publish committed changes without reloading the catalog."""
         with self._lock:
             version = self._published_catalog_version()
-            if self.metadata_service is not None:
-                self.metadata_service.publish(self.metadata, version)
+            service = self.metadata_service
+            if service is None:
+                self._metadata_published_version = version
+            else:
+                published = getattr(
+                    self,
+                    "_metadata_published_version",
+                    None,
+                )
+                if published is None or version < published:
+                    service.publish(self.metadata, version)
+                    self._metadata_published_version = version
+                elif version > published:
+                    change_log_after = getattr(
+                        self.repository,
+                        "change_log_after",
+                        None,
+                    )
+                    apply_changes = getattr(service, "apply_changes", None)
+                    applied = False
+                    if callable(change_log_after) and callable(apply_changes):
+                        try:
+                            changes = change_log_after(published)
+                            for change_version, payload in changes:
+                                apply_changes(change_version, payload)
+                                self._metadata_published_version = change_version
+                            applied = bool(changes)
+                        except Exception:
+                            log.warning(
+                                "catalog: incremental metadata publication failed; "
+                                "sending a full snapshot",
+                                exc_info=True,
+                            )
+                    if not applied:
+                        service.publish(self.metadata, version)
+                        self._metadata_published_version = version
 
         log.info(
             "catalog: %d database(s), snapshot version %d",
@@ -64,6 +98,7 @@ class ServerMetadataMixin:
             version = self._published_catalog_version()
             if self.metadata_service is not None:
                 self.metadata_service.publish(self.metadata, version)
+            self._metadata_published_version = version
 
         log.info(
             "catalog: reloaded %d database(s), snapshot version %d",

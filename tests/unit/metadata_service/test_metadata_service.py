@@ -102,6 +102,50 @@ def test_resolve_only_referenced_table_and_grant(metadata):
         thread.join(timeout=3)
 
 
+def test_apply_change_set_updates_snapshot_and_is_idempotent(metadata):
+    from mdtpdb.catalog.metadata import MetadataObject, TableMetadata
+    from mdtpdb.catalog.metadata_codec import encode_change_set
+
+    service = MetadataService()
+    thread = threading.Thread(target=service.serve_forever, daemon=True)
+    thread.start()
+    client = MetadataServiceClient(service.endpoint)
+    try:
+        client.publish(metadata, 1)
+        MetadataObject.catalog.clear_changes()
+        schema = metadata.get_database("main").schemas["public"]
+        schema.add_table(
+            TableMetadata(
+                schema_id=schema.id,
+                name="events",
+                location="/tmp/main/public/events",
+            )
+        )
+        changed, deleted = MetadataObject.catalog.changes()
+        changes = encode_change_set(changed, deleted)
+        client.apply_changes(2, changes)
+
+        subset = client.resolve(
+            "select * from events",
+            user="alice",
+            database="main",
+            schema="public",
+        )
+        assert "events" in subset.databases["main"].schemas["public"].tables
+
+        # Re-delivery of the same version is a no-op.
+        assert service._handle(
+            {"op": "apply_changes", "version": 2, "changes": changes}
+        )["ok"] is True
+        assert service._handle(
+            {"op": "apply_changes", "version": 4, "changes": changes}
+        )["ok"] is False
+    finally:
+        client.stop()
+        client.close()
+        thread.join(timeout=3)
+
+
 def test_invalid_snapshot_does_not_replace_current_snapshot(metadata):
     from mdtpdb.catalog.metadata_codec import encode_metadata
 

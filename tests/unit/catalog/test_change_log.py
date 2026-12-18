@@ -78,6 +78,7 @@ def test_save_changes_assigns_monotonic_version_and_logs_changes():
     )
     assert payload["entities"] == []
     assert payload["deleted"] == [{"kind": "TableMetadata", "id": first.id}]
+    assert [version for version, _ in repository.change_log_after(1)] == [2, 3]
     con.close()
 
 

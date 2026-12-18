@@ -42,6 +42,7 @@ def initialize_server(server, config: ServerConfig) -> None:
 
     server.metadata_store = MetadataVersion()
     server.metadata_service = None
+    server._metadata_published_version = None
     server._lock = threading.RLock()
     server._pg_connections: dict[tuple[str, int], object] = {}
     server._pg_connections_lock = threading.Lock()

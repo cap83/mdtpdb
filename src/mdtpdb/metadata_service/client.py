@@ -76,6 +76,15 @@ class MetadataServiceClient:
             }
         )
 
+    def apply_changes(self, version: int, changes: dict) -> None:
+        self._call(
+            {
+                "op": "apply_changes",
+                "version": int(version),
+                "changes": changes,
+            }
+        )
+
     def resolve(
         self,
         sql: str,

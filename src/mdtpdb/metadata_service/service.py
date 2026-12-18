@@ -8,9 +8,8 @@ import threading
 
 import zmq
 
-from mdtpdb.catalog.metadata_codec import decode_metadata
-
 from .client import MetadataServiceClient
+from .read_model import MetadataReadModel
 from .subset import build_query_metadata
 
 
@@ -30,6 +29,7 @@ class MetadataService:
         self.endpoint = f"tcp://127.0.0.1:{port}"
         self.metadata = None
         self.version = 0
+        self._read_model = MetadataReadModel()
         self._stop = threading.Event()
 
     def _handle(self, request: dict) -> dict:
@@ -38,15 +38,52 @@ class MetadataService:
             self._stop.set()
             return {"ok": True}
         if op == "publish":
+            version = int(request.get("version") or 0)
+            if self.metadata is not None and version < self.version:
+                return {
+                    "ok": False,
+                    "error": (
+                        "metadata snapshot version "
+                        f"{version} is older than {self.version}"
+                    ),
+                }
             try:
-                metadata = decode_metadata(request.get("snapshot"))
+                metadata = self._read_model.load_snapshot(
+                    request.get("snapshot")
+                )
             except Exception as exc:
                 return {
                     "ok": False,
                     "error": f"invalid metadata snapshot: {exc}",
                 }
             self.metadata = metadata
-            self.version = int(request.get("version") or 0)
+            self.version = version
+            return {"ok": True, "version": self.version}
+        if op == "apply_changes":
+            version = int(request.get("version") or 0)
+            if self.metadata is None:
+                return {"ok": False, "error": "metadata is not ready"}
+            if version == self.version:
+                return {"ok": True, "version": self.version}
+            if version != self.version + 1:
+                return {
+                    "ok": False,
+                    "error": (
+                        "metadata version gap: "
+                        f"expected {self.version + 1}, got {version}"
+                    ),
+                }
+            try:
+                metadata = self._read_model.apply_change_set(
+                    request.get("changes")
+                )
+            except Exception as exc:
+                return {
+                    "ok": False,
+                    "error": f"invalid metadata change set: {exc}",
+                }
+            self.metadata = metadata
+            self.version = version
             return {"ok": True, "version": self.version}
         if op == "resolve":
             if self.metadata is None:
@@ -142,6 +179,9 @@ class MetadataServiceProcess:
 
     def publish(self, metadata, version: int) -> None:
         self.client.publish(metadata, version)
+
+    def apply_changes(self, version: int, changes: dict) -> None:
+        self.client.apply_changes(version, changes)
 
     def close(self) -> None:
         try:

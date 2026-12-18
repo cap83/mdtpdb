@@ -320,6 +320,15 @@ class DuckDBMetadataRepository(MetadataRepository):
         ).fetchone()
         return int(row[0] or 0)
 
+    def change_log_after(self, version: int) -> list[tuple[int, dict]]:
+        """Return ordered change sets newer than the given version."""
+        rows = self.con.execute(
+            f"SELECT version, payload FROM {CHANGE_LOG_TABLE} "
+            "WHERE version > ? ORDER BY version",
+            [int(version)],
+        ).fetchall()
+        return [(int(row[0]), json.loads(row[1])) for row in rows]
+
     def save_changes(
         self,
         *,
