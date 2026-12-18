@@ -88,10 +88,9 @@ DuckDB.
 а каждая сессия обслуживается **отдельным worker-процессом со своим
 экземпляром DuckDB**. Процесс координатора остаётся control plane: он владеет
 сессиями, DML execution и worker-pool supervision, а также coordinator RPC.
-DML WAL и очередь per-table записи живут в отдельном процессе write
-scheduler. Catalog service — отдельный процесс и единственный писатель
-состояния каталога; координатор держит read-only mirror закоммиченных
-изменений. Тяжёлая работа DML, ingestion, compaction planning/GC и compaction
+DML WAL и очередь per-table записи принадлежат catalog service внутри его
+процесса. Catalog service — отдельный процесс и единственный писатель состояния
+каталога; координатор держит read-only mirror закоммиченных изменений. Тяжёлая работа DML, ingestion, compaction planning/GC и compaction
 merge выполняется дочерними процессами; эти workers никогда не открывают
 каталоговую БД. Это разделение выбрано осознанно:
 
@@ -153,10 +152,10 @@ PostgreSQL-клиенты ─► процесс PostgreSQL gateway ─► вну
 ```
 
 Рамка координатора группирует ответственность за координацию. PostgreSQL
-protocol работает в gateway-процессе; write scheduler, catalog service,
-metadata service, session workers, compaction maintenance service и data
-workers — отдельные процессы. Write scheduler владеет DML WAL/очередью и
-просит координатор исполнять принятые задачи. Только catalog service открывает
+protocol работает в gateway-процессе; catalog service, metadata service,
+session workers, compaction maintenance service и data workers — отдельные
+процессы. Catalog service содержит DML WAL/очередь scheduler и просит
+координатор исполнять принятые задачи. Только catalog service открывает
 DuckDB-каталог и только он публикует изменения каталога в metadata service.
 
 | Компонент | Где выполняется | Ответственность |
@@ -168,11 +167,11 @@ DuckDB-каталог и только он публикует изменения
 | Session manager | процесс координатора | Создаёт и учитывает session workers, проверяет лимит сессий и выдаёт ресурсы на запрос. |
 | Session reaper | процесс координатора (фоновый поток) | Останавливает простаивающие session workers по таймауту и удаляет устаревшие каталоги сессий. |
 | Session worker | дочерний процесс | Владеет локальным для сессии DuckDB, получает metadata subset, переписывает SQL, выполняет запрос и передаёт Arrow-батчи. |
-| Catalog service | отдельный процесс | Владеет каталогом метаданных и его DuckDB-базой; выполняет DDL, изменения манифестов, партиции и recovery перемещений. |
+| Catalog service | отдельный процесс | Владеет каталогом метаданных и его DuckDB-базой; выполняет DDL, изменения манифестов, партиции и recovery перемещений; содержит DML WAL/очередь scheduler. |
 | Metadata service | отдельный процесс | Хранит версионируемую read model каталога, применяет закоммиченные change set и отвечает на запросы metadata subset по resolve-каналу. |
 | Catalog mirror | процесс координатора | Держит read-only snapshot для системных view, разбора DML и compaction; применяет закоммиченные change set и никогда не открывает каталоговую БД. |
 | Catalog metadata publisher | процесс catalog service | Публикует baseline/incremental изменения каталога в metadata service из закоммиченного change log. |
-| Write scheduler | отдельный процесс (supervised) | Владеет durable DML WAL, порядком и bounded queue по таблицам, batch coalescing и recovery WAL; просит координатор исполнять задачи через coordinator RPC; перезапускается координатором после неожиданного завершения. |
+| Write scheduler | процесс catalog service (фоновые потоки и отдельные RPC endpoints) | Владеет durable DML WAL, порядком и bounded queue по таблицам, batch coalescing и recovery WAL; просит координатор исполнять задачи через coordinator RPC. |
 | DML execution | процесс координатора | Проверяет permanent DML, передаёт задачи write scheduler, исполняет queued-задачи через DML worker pool, берёт partition leases и коммитит manifest. |
 | DML worker pool | дочерние процессы (`dml.max_parallel_workers`) | Выполняет permanent INSERT/UPDATE/DELETE и пишет prepared parquet; не открывает каталог. |
 | Ingestion worker pool | дочерние процессы (`ingestion.worker_processes`) | Потоково пишет Arrow-батчи Flight в prepared parquet; каждый worker supervised, координатор готовит путь и коммитит manifest. |
@@ -192,13 +191,12 @@ workers через metadata service.
 ### 3.1 Топология процессов
 
 MDTPDB запускает один процесс координатора, один процесс PostgreSQL gateway,
-один write scheduler, один catalog-service, один metadata-service, по одному
-session worker на логическую сессию, DML worker pool, ingestion worker pool,
-один процесс compaction maintenance и один compaction merge worker. Catalog
-service владеет каталогом метаданных и соединением с его DuckDB-базой; write
-scheduler владеет DML WAL и очередью по таблицам; координатор держит read-only
-mirror, leases, коммиты manifest, gateway RPC и DML execution, а также
-запускает или останавливает gateway и workers. PostgreSQL gateway владеет только protocol и конфигурацией; за
+один catalog-service, один metadata-service, по одному session worker на
+логическую сессию, DML worker pool, ingestion worker pool, один процесс
+compaction maintenance и один compaction merge worker. Catalog service владеет
+каталогом метаданных, соединением с его DuckDB-базой и DML WAL/scheduler'ом;
+координатор держит read-only mirror, leases, коммиты manifest, gateway RPC и
+DML execution, а также запускает или останавливает gateway и workers. PostgreSQL gateway владеет только protocol и конфигурацией; за
 control-операциями он обращается через gateway RPC. Data workers получают
 работу через явные request/reply-протоколы и пишут только
 prepared/staging/merged-файлы; они никогда не открывают каталог. Metadata
@@ -222,9 +220,8 @@ DuckDB-каталогом. Он получает baseline snapshot, а зате�
 | PostgreSQL-клиент → PostgreSQL gateway | PostgreSQL wire | Аутентификация, SQL, транзакционные и DML-команды, поток результата. |
 | PostgreSQL gateway → Flight server | Внутренний Arrow Flight client через loopback | Передача обычных запросов в слой сессий и получение Arrow-потока. |
 | PostgreSQL gateway ↔ coordinator gateway RPC | ZeroMQ request/reply с JSON/Arrow значениями | Metadata version/snapshot, аутентификация, системные запросы, DML и администрирование каталога/сессий. |
-| Coordinator ↔ write scheduler | ZeroMQ request/reply с JSON/Arrow значениями | Передача DML, чтение queue snapshot/pending state и сброс WAL; scheduler владеет WAL recovery и порядком по таблицам. |
-| Write scheduler ↔ coordinator DML execution RPC | ZeroMQ request/reply с JSON/Arrow значениями | Исполнение recovered/accepted DML и INSERT-батчей через coordinator DmlExecutor на отдельном пуле endpoints. |
-| Write scheduler ↔ catalog service | ZeroMQ catalog RPC | Загрузка/обновление read-only metadata mirror для DML parsing и recovery. |
+| Coordinator ↔ catalog write scheduler RPC | ZeroMQ request/reply с JSON/Arrow значениями | Передача DML, чтение queue snapshot/pending state и сброс WAL; scheduler владеет WAL recovery и порядком по таблицам внутри catalog service. |
+| Catalog write scheduler ↔ coordinator DML execution RPC | ZeroMQ request/reply с JSON/Arrow значениями | Исполнение recovered/accepted DML и INSERT-батчей через coordinator DmlExecutor на отдельном пуле endpoints. |
 | Compaction maintenance ↔ coordinator gateway RPC | ZeroMQ request/reply с JSON/Arrow значениями | Запрос merge-батчей, чтение DML pending state и обновление coordinator mirror после catalog-коммитов. |
 | Compaction maintenance ↔ catalog service | ZeroMQ catalog RPC | Загрузка mirror/change log, partition leases, apply compaction/prune и commit manifest. |
 | Flight-клиент → Flight server | Arrow Flight | Login, запросы, загрузка, health, compaction, backup и отмена. |
@@ -385,13 +382,13 @@ Permanent DML описан ниже. DML над временными табли�
 
 Для permanent managed-таблиц PostgreSQL gateway передаёт оператор в coordinator
 gateway RPC. Координатор разбирает и проверяет его и владеет leases и коммитами
-manifest; write scheduler владеет WAL, порядком и очередью по таблицам; тяжёлая
-работа с файлами передаётся DML worker pool. Путь:
+manifest; write scheduler внутри catalog service владеет WAL, порядком и
+очередью по таблицам; тяжёлая работа с файлами передаётся DML worker pool. Путь:
 
 1. Координатор проверяет statement, его цель, права и форму оператора и
    передаёт типизированную задачу DML в write scheduler.
-2. Write scheduler дописывает задачу в бинарный DML WAL до того, как клиент
-   получит успешный ответ о постановке в очередь.
+2. Catalog-hosted write scheduler дописывает задачу в бинарный DML WAL до
+   того, как клиент получит успешный ответ о постановке в очередь.
 3. Задача попадает в ограниченную in-memory очередь scheduler'а. Для одной
    таблицы задачи планирует один диспетчер с сохранением порядка; разные
    таблицы могут выполняться параллельно. Последовательные INSERT-задачи могут
@@ -798,13 +795,10 @@ Session и data workers изолируют исполнение, но не яв�
 - Работа DML, ingestion, compaction planning/GC и compaction merge выполняется
   в отдельных процессах; ошибка worker не заставляет координатор выполнять
   тяжёлую работу.
-- DML WAL и очередь по таблицам сейчас работают в отдельном write-scheduler
-  процессе. Перенос этого владения в catalog/transaction service остаётся
-  целевой работой.
 - Restart supervision реализован для compaction merge, DML, ingestion,
-  write-scheduler, compaction-maintenance и PostgreSQL gateway процессов;
-  restart/failover policy для catalog и metadata services остаётся целевой
-  работой.
+  compaction-maintenance и PostgreSQL gateway процессов; restart/failover policy
+  для catalog service (в котором работает DML scheduler) и metadata service
+  остаётся целевой работой.
 
 ### 10.2 Не гарантируется
 
@@ -857,9 +851,9 @@ transactions — в
 [ADR-0003](adr/0003-data-write-transaction-protocol.md). Предложение частично
 реализовано на `feature/process-isolation`: DML, ingestion, compaction
 planning/GC и compaction merge работают в отдельных процессах, а authoritative
-catalog service работает в собственном процессе, публикует metadata напрямую и
-оставляет координатору
-только read-only mirror. PostgreSQL frontend работает в gateway-процессе;
+catalog service работает в собственном процессе, содержит DML WAL/queue
+scheduler, публикует metadata напрямую и оставляет координатору только
+read-only mirror. PostgreSQL frontend работает в gateway-процессе;
 выделение Flight frontend из координатора остаётся целевой работой. Связанные проектные документы и контракты указаны ниже.
 
 | Решение | Обоснование | Ссылка |

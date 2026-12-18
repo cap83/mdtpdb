@@ -86,8 +86,8 @@ and adding new SQL capabilities from DuckDB.
 Each client connection gets its own analytical session, and each session is
 served by a **separate worker process with its own DuckDB instance**. The
 coordinator process remains the control plane and owns sessions, DML execution
-and worker-pool supervision, and the coordinator RPC. The DML WAL and per-table
-write queue live in a separate write-scheduler process. The catalog service is
+and worker-pool supervision, and the coordinator RPC. The catalog service owns
+the DML WAL and per-table write queue inside its process. The catalog service is
 a separate process and the only writer of catalog state; the coordinator keeps a
 read-only mirror of committed catalog changes. Heavy DML, ingestion, compaction
 planning/GC and compaction merge work runs in child processes; those workers
@@ -152,12 +152,12 @@ PostgreSQL clients ─► PostgreSQL gateway process ─► internal Flight clie
 ```
 
 The coordinator box groups coordination responsibilities. PostgreSQL protocol
-handling runs in a gateway process; the write scheduler, catalog service,
-metadata service, session workers, compaction maintenance service and data
-workers are separate processes. The write scheduler owns the DML WAL/queue and
-asks the coordinator to execute accepted jobs. The catalog service is the only
-process that opens the catalog database and the only process that publishes
-catalog changes to the metadata service.
+handling runs in a gateway process; the catalog service, metadata service,
+session workers, compaction maintenance service and data workers are separate
+processes. The catalog service hosts the DML WAL/queue scheduler and asks the
+coordinator to execute accepted jobs. The catalog service is the only process
+that opens the catalog database and the only process that publishes catalog
+changes to the metadata service.
 
 | Component | Execution location | Responsibility |
 |---|---|---|
@@ -168,11 +168,11 @@ catalog changes to the metadata service.
 | Session manager | coordinator process | Creates and tracks session workers, enforces the session limit and assigns per-query resources. |
 | Session reaper | coordinator process (background thread) | Suspends idle session workers after the configured timeout and removes stale session directories. |
 | Session worker | child process | Owns a session-local DuckDB engine, resolves catalog metadata, rewrites SQL, executes queries and streams Arrow batches. |
-| Catalog service | separate process | Owns the metadata catalog and its DuckDB database; performs DDL, manifest changes, partitions and move recovery. |
+| Catalog service | separate process | Owns the metadata catalog and its DuckDB database; performs DDL, manifest changes, partitions and move recovery; hosts the DML WAL/per-table queue scheduler. |
 | Metadata service | separate process | Maintains a versioned metadata read model, applies committed catalog change sets and answers per-query metadata subsets over its resolve channel. |
 | Catalog mirror | coordinator process | Keeps a read-only snapshot for system views, DML parsing and compaction; applies committed change-log sets and never opens the catalog DB. |
 | Catalog metadata publisher | catalog service process | Publishes baseline/incremental catalog changes to the metadata service from the committed change log. |
-| Write scheduler | separate process (supervised) | Owns the durable DML WAL, per-table ordering and bounded queue, batch coalescing and WAL recovery; asks the coordinator to execute queued jobs through the coordinator RPC; restarted by the coordinator after an unexpected exit. |
+| Write scheduler | catalog service process (background threads and dedicated RPC endpoints) | Owns the durable DML WAL, per-table ordering and bounded queue, batch coalescing and WAL recovery; asks the coordinator to execute queued jobs through the coordinator RPC. |
 | DML execution | coordinator process | Validates permanent DML, submits jobs to the write scheduler, executes queued jobs through the DML worker pool, takes partition leases and commits manifests. |
 | DML worker pool | child processes (`dml.max_parallel_workers`) | Evaluates permanent INSERT/UPDATE/DELETE and writes prepared parquet files; does not open the catalog. |
 | Ingestion worker pool | child processes (`ingestion.worker_processes`) | Streams Flight Arrow batches into prepared parquet; each worker is supervised and the coordinator prepares the target and commits the manifest. |
@@ -193,12 +193,12 @@ service and reflected to workers through the metadata service.
 
 MDTPDB runs one coordinator process, one PostgreSQL gateway process, one
 catalog-service process, one metadata-service process, one session worker
-process per logical session, one write scheduler process, a DML worker pool, an
-ingestion worker pool, one compaction maintenance process and one compaction
-merge worker. The catalog service owns the metadata catalog and its DuckDB
-connection; the write scheduler owns the DML WAL and per-table queue; the
-coordinator keeps a read-only mirror, leases and manifest commits, the gateway
-RPC, DML execution, and starts or stops the gateway and workers. The PostgreSQL gateway owns only protocol handling and
+process per logical session, a DML worker pool, an ingestion worker pool, one
+compaction maintenance process and one compaction merge worker. The catalog
+service owns the metadata catalog, its DuckDB connection and the DML WAL/queue
+scheduler; the coordinator keeps a read-only mirror, leases and manifest
+commits, the gateway RPC, DML execution, and starts or stops the gateway and
+workers. The PostgreSQL gateway owns only protocol handling and
 configuration; it reaches control operations through the gateway RPC. Data
 workers receive work through explicit request/reply protocols and write only
 prepared staging/merged files; they never open the catalog. The metadata
@@ -220,9 +220,8 @@ not block a metadata resolve. A worker has no direct channel to another worker.
 | PostgreSQL client → PostgreSQL gateway | PostgreSQL wire | Authentication, SQL, transaction and DML commands, result streaming. |
 | PostgreSQL gateway → Flight server | Internal Arrow Flight client over loopback | Sends ordinary queries to the session layer and receives Arrow streams. |
 | PostgreSQL gateway ↔ coordinator gateway RPC | ZeroMQ request/reply with JSON/Arrow values | Metadata version/snapshot, authentication, system queries, DML submission, catalog and session administration. |
-| Coordinator ↔ write scheduler | ZeroMQ request/reply with JSON/Arrow values | Submit DML, read queue snapshots/pending state and reset the WAL; the scheduler owns WAL recovery and per-table ordering. |
-| Write scheduler ↔ coordinator DML execution RPC | ZeroMQ request/reply with JSON/Arrow values | Execute recovered or accepted DML jobs and INSERT batches through the coordinator DmlExecutor on a dedicated endpoint pool. |
-| Write scheduler ↔ catalog service | ZeroMQ catalog RPC | Load/refresh a read-only metadata mirror for DML parsing and recovery. |
+| Coordinator ↔ catalog write scheduler RPC | ZeroMQ request/reply with JSON/Arrow values | Submit DML, read queue snapshots/pending state and reset the WAL; the scheduler owns WAL recovery and per-table ordering inside the catalog service. |
+| Catalog write scheduler ↔ coordinator DML execution RPC | ZeroMQ request/reply with JSON/Arrow values | Execute recovered or accepted DML jobs and INSERT batches through the coordinator DmlExecutor on a dedicated endpoint pool. |
 | Compaction maintenance ↔ coordinator gateway RPC | ZeroMQ request/reply with JSON/Arrow values | Request merge batches, read DML pending state and refresh the coordinator mirror after catalog commits. |
 | Compaction maintenance ↔ catalog service | ZeroMQ catalog RPC | Load mirror/change log, take partition leases, apply compaction/prune operations and commit manifests. |
 | Flight client → Flight server | Arrow Flight | Session login, queries, ingestion, health, compaction, backup and cancellation. |
@@ -385,14 +384,14 @@ the durable DML queue.
 
 For permanent managed tables, the PostgreSQL gateway sends the statement to the
 coordinator gateway RPC. The coordinator parses and validates it and owns
-leases and manifest commits; the write scheduler owns WAL, per-table ordering
-and queueing; the heavy file work is delegated to the DML worker pool. The
-path is:
+leases and manifest commits; the catalog-hosted write scheduler owns WAL,
+per-table ordering and queueing; the heavy file work is delegated to the DML
+worker pool. The path is:
 
 1. The coordinator validates the statement, its target, privileges and
    statement shape and submits a typed DML job to the write scheduler.
-2. The write scheduler appends the job to the binary DML WAL before the client
-   receives a successful enqueue response.
+2. The catalog-hosted write scheduler appends the job to the binary DML WAL
+   before the client receives a successful enqueue response.
 3. The job enters the scheduler's bounded in-memory queue. One ordered
    dispatcher per table schedules jobs; different tables may proceed in
    parallel. Consecutive INSERT jobs may be coalesced to avoid producing many
@@ -791,13 +790,10 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 - DML, ingestion, compaction planning/GC and compaction merge work runs in
   separate processes; a worker failure does not make the coordinator perform
   heavy work.
-- The DML WAL and per-table queue currently run in a dedicated write-scheduler
-  process. Moving that ownership into the catalog/transaction service remains
-  target work.
 - Restart supervision is implemented for the compaction merge, DML, ingestion,
-  write-scheduler, compaction-maintenance and PostgreSQL gateway processes;
-  restart/failover policy for the catalog and metadata services remains target
-  work.
+  compaction-maintenance and PostgreSQL gateway processes; restart/failover
+  policy for the catalog service (which hosts the DML scheduler) and metadata
+  service remains target work.
 
 ### 10.2 Non-guarantees
 
@@ -849,9 +845,9 @@ data-write transaction protocol in
 [ADR-0003](adr/0003-data-write-transaction-protocol.md). The proposal is
 partially implemented on `feature/process-isolation`: DML, ingestion,
 compaction planning/GC and compaction merge work runs in separate processes,
-and the authoritative catalog service runs in its own process, publishes to the
-metadata service directly and
-the coordinator keeps only a read-only mirror. The PostgreSQL frontend runs in
+and the authoritative catalog service runs in its own process, hosts the DML
+WAL/queue scheduler, publishes to the metadata service directly and the
+coordinator keeps only a read-only mirror. The PostgreSQL frontend runs in
 a gateway process; splitting the Flight frontend from the coordinator remains
 target work. Related design records and contracts are linked below.
 
