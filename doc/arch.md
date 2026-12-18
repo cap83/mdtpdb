@@ -172,11 +172,11 @@ catalog changes to the metadata service.
 | Metadata service | separate process | Maintains a versioned metadata read model, applies committed catalog change sets and answers per-query metadata subsets over its resolve channel. |
 | Catalog mirror | coordinator process | Keeps a read-only snapshot for system views, DML parsing and compaction; applies committed change-log sets and never opens the catalog DB. |
 | Catalog metadata publisher | catalog service process | Publishes baseline/incremental catalog changes to the metadata service from the committed change log. |
-| Write scheduler | separate process | Owns the durable DML WAL, per-table ordering and bounded queue, batch coalescing and WAL recovery; asks the coordinator to execute queued jobs through the coordinator RPC. |
+| Write scheduler | separate process (supervised) | Owns the durable DML WAL, per-table ordering and bounded queue, batch coalescing and WAL recovery; asks the coordinator to execute queued jobs through the coordinator RPC; restarted by the coordinator after an unexpected exit. |
 | DML execution | coordinator process | Validates permanent DML, submits jobs to the write scheduler, executes queued jobs through the DML worker pool, takes partition leases and commits manifests. |
 | DML worker pool | child processes (`dml.max_parallel_workers`) | Evaluates permanent INSERT/UPDATE/DELETE and writes prepared parquet files; does not open the catalog. |
 | Ingestion worker pool | child processes (`ingestion.worker_processes`) | Streams Flight Arrow batches into prepared parquet; each worker is supervised and the coordinator prepares the target and commits the manifest. |
-| Compaction maintenance service | separate process (background thread) | Plans merge batches, checks DML deferral through the coordinator, takes partition leases, applies manifest CAS and performs post-commit GC; keeps its own read-only mirror. |
+| Compaction maintenance service | separate process (background thread, supervised) | Plans merge batches, checks DML deferral through the coordinator, takes partition leases, applies manifest CAS and performs post-commit GC; keeps its own read-only mirror and is restarted after an unexpected exit. |
 | Compaction merge worker | child process | Runs the DuckDB COPY and fsync for one merge batch; does not open the catalog. |
 | Worker supervision | coordinator process | Replaces failed DML, ingestion and compaction merge workers and stops child processes when the coordinator dies. |
 | Observability | coordinator process | Session state, progress, counters, system views and metrics. |
@@ -794,9 +794,10 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 - The DML WAL and per-table queue currently run in a dedicated write-scheduler
   process. Moving that ownership into the catalog/transaction service remains
   target work.
-- Restart supervision is implemented for the compaction merge, DML, ingestion
-  and PostgreSQL gateway processes; equivalent supervision for the write
-  scheduler and compaction maintenance service remains target work.
+- Restart supervision is implemented for the compaction merge, DML, ingestion,
+  write-scheduler, compaction-maintenance and PostgreSQL gateway processes;
+  restart/failover policy for the catalog and metadata services remains target
+  work.
 
 ### 10.2 Non-guarantees
 

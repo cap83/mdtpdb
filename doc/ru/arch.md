@@ -172,11 +172,11 @@ DuckDB-каталог и только он публикует изменения
 | Metadata service | отдельный процесс | Хранит версионируемую read model каталога, применяет закоммиченные change set и отвечает на запросы metadata subset по resolve-каналу. |
 | Catalog mirror | процесс координатора | Держит read-only snapshot для системных view, разбора DML и compaction; применяет закоммиченные change set и никогда не открывает каталоговую БД. |
 | Catalog metadata publisher | процесс catalog service | Публикует baseline/incremental изменения каталога в metadata service из закоммиченного change log. |
-| Write scheduler | отдельный процесс | Владеет durable DML WAL, порядком и bounded queue по таблицам, batch coalescing и recovery WAL; просит координатор исполнять задачи через coordinator RPC. |
+| Write scheduler | отдельный процесс (supervised) | Владеет durable DML WAL, порядком и bounded queue по таблицам, batch coalescing и recovery WAL; просит координатор исполнять задачи через coordinator RPC; перезапускается координатором после неожиданного завершения. |
 | DML execution | процесс координатора | Проверяет permanent DML, передаёт задачи write scheduler, исполняет queued-задачи через DML worker pool, берёт partition leases и коммитит manifest. |
 | DML worker pool | дочерние процессы (`dml.max_parallel_workers`) | Выполняет permanent INSERT/UPDATE/DELETE и пишет prepared parquet; не открывает каталог. |
 | Ingestion worker pool | дочерние процессы (`ingestion.worker_processes`) | Потоково пишет Arrow-батчи Flight в prepared parquet; каждый worker supervised, координатор готовит путь и коммитит manifest. |
-| Compaction maintenance service | отдельный процесс (фоновый поток) | Планирует merge-батчи, проверяет DML deferral через координатор, берёт partition leases, применяет manifest CAS и выполняет GC после commit; держит собственный read-only mirror. |
+| Compaction maintenance service | отдельный процесс (фоновый поток, supervised) | Планирует merge-батчи, проверяет DML deferral через координатор, берёт partition leases, применяет manifest CAS и выполняет GC после commit; держит собственный read-only mirror и перезапускается после неожиданного завершения. |
 | Compaction merge worker | дочерний процесс | Выполняет DuckDB COPY и fsync одного merge-батча; не открывает каталог. |
 | Worker supervision | процесс координатора | Заменяет упавшие DML/ingestion/compaction merge workers и останавливает дочерние процессы при гибели координатора. |
 | Observability | процесс координатора | Состояние сессий, progress, счётчики, системные view и метрики. |
@@ -801,9 +801,10 @@ Session и data workers изолируют исполнение, но не яв�
 - DML WAL и очередь по таблицам сейчас работают в отдельном write-scheduler
   процессе. Перенос этого владения в catalog/transaction service остаётся
   целевой работой.
-- Restart supervision реализован для compaction merge, DML, ingestion и
-  PostgreSQL gateway процессов; аналогичный supervision для write scheduler и
-  compaction maintenance service остаётся целевой работой.
+- Restart supervision реализован для compaction merge, DML, ingestion,
+  write-scheduler, compaction-maintenance и PostgreSQL gateway процессов;
+  restart/failover policy для catalog и metadata services остаётся целевой
+  работой.
 
 ### 10.2 Не гарантируется
 
