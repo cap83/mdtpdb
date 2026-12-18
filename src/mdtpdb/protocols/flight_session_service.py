@@ -398,3 +398,22 @@ class FlightSessionService:
 
     def _ingest_reader(self, payload: dict, reader, user: str | None) -> dict:
         return self.server.ingest_reader(payload, reader, user=user)
+
+    def close(self) -> None:
+        with self._lock:
+            streams = list(self._ingest.values())
+            self._ingest.clear()
+        for stream in streams:
+            try:
+                stream.abort()
+            except Exception:
+                log.exception("flight: ingest abort failed during shutdown")
+        for worker in self.manager.snapshot():
+            session_id = worker.session.session_id
+            self.manager.remove(session_id)
+            try:
+                worker.close()
+            except Exception:
+                log.exception(
+                    "flight: session close failed during shutdown"
+                )

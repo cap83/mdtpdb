@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import threading
 
 from mdtpdb.core.logger import log
 from mdtpdb.core.session.reaper import SessionReaper
@@ -67,11 +68,11 @@ class ServerLifecycleMixin:
             must_change_password=must_change_password,
         )
 
-    def _serve_flight(self) -> None:
+    def _serve_flight_gateway(self) -> None:
         try:
-            self.flight_server.serve()
+            self.flight_gateway.serve()
         except Exception:
-            log.exception("flight: server loop stopped unexpectedly")
+            log.exception("flight gateway: supervisor loop stopped unexpectedly")
 
     def run(self) -> None:
         log.info(
@@ -95,7 +96,12 @@ class ServerLifecycleMixin:
         )
         self.reaper.start()
 
-        self._flight_thread.start()
+        self._flight_gateway_thread = threading.Thread(
+            target=self._serve_flight_gateway,
+            name="mdtpdb-flight-gateway-supervisor",
+            daemon=True,
+        )
+        self._flight_gateway_thread.start()
 
         try:
             self.pg_server.serve()
@@ -119,6 +125,25 @@ class ServerLifecycleMixin:
             self.pg_server.stop()
         except Exception:
             log.exception("pg: shutdown failed")
+
+        if getattr(self, "flight_gateway", None) is not None:
+            try:
+                self.flight_gateway.stop()
+            except Exception:
+                log.exception("flight gateway: shutdown failed")
+        thread = getattr(self, "_flight_gateway_thread", None)
+        if thread is not None:
+            thread.join(timeout=5)
+        if getattr(self, "flight_rpc", None) is not None:
+            try:
+                self.flight_rpc.close()
+            except Exception:
+                log.exception("flight RPC: shutdown failed")
+        if getattr(self, "flight_service", None) is not None:
+            try:
+                self.flight_service.close()
+            except Exception:
+                log.exception("flight session service: shutdown failed")
 
         if getattr(self, "compaction", None) is not None:
             try:
@@ -156,12 +181,6 @@ class ServerLifecycleMixin:
         if getattr(self, "metrics_server", None) is not None:
             self.metrics_server.stop()
 
-        try:
-            self.flight_server.shutdown()
-        except Exception:
-            log.exception("flight: shutdown failed")
-
-        self._flight_thread.join(timeout=5)
         if getattr(self, "ingest_worker", None) is not None:
             try:
                 self.ingest_worker.close()

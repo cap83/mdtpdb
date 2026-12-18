@@ -27,7 +27,8 @@ from mdtpdb.core.resources import ResourceManager
 from mdtpdb.core.session.manager import SessionManager
 from mdtpdb.core.session.reaper import cleanup_session_storage
 from mdtpdb.metadata_service import MetadataServiceProcess
-from mdtpdb.protocols.flight_server import MdtpFlightServer
+from mdtpdb.protocols.flight_gateway import FlightGatewayProcess
+from mdtpdb.protocols.flight_rpc import FlightRpcServer
 from mdtpdb.protocols.flight_session_service import FlightSessionService
 from mdtpdb.protocols.gateway_rpc import GatewayRpcServer
 from mdtpdb.protocols.pg.gateway import PgGatewayProcess
@@ -134,22 +135,6 @@ def initialize_server(server, config: ServerConfig) -> None:
 
     server.session_manager = SessionManager()
     server.flight_service = FlightSessionService(server)
-    try:
-        server.flight_server = MdtpFlightServer(
-            server.flight_service,
-            config.flight_location,
-            tls_config=config.tls,
-        )
-    except (OSError, RuntimeError) as e:
-        raise StartupError(
-            f"Cannot start flight server on {config.flight_location}: {e}"
-        ) from e
-
-    server._flight_thread = threading.Thread(
-        target=server._serve_flight,
-        name="mdtpdb-flight",
-        daemon=True,
-    )
     server._stopped = threading.Event()
 
     server._stats_lock = threading.Lock()
@@ -174,6 +159,22 @@ def initialize_server(server, config: ServerConfig) -> None:
                 f"{config.metrics.host}:{config.metrics.port}: {e}"
             ) from e
         log.info("metrics: listening on %s", server.metrics_server.address)
+
+    server.flight_rpc = FlightRpcServer(
+        server.flight_service,
+        endpoint_count=8,
+    )
+    try:
+        server.flight_gateway = FlightGatewayProcess(
+            config,
+            server.flight_rpc.endpoints,
+        )
+    except Exception as exc:
+        server.flight_rpc.close()
+        raise StartupError(
+            f"Cannot start flight gateway on "
+            f"{config.flight_location}: {exc}"
+        ) from exc
 
     server.gateway_rpc = GatewayRpcServer(server, endpoint_count=8)
     server.dml_rpc = GatewayRpcServer(server, endpoint_count=4)
