@@ -145,9 +145,8 @@ PostgreSQL clients ─►│ PostgreSQL frontend ──► internal Flight clien
 
 The coordinator box groups coordination responsibilities. The catalog service,
 metadata service, session workers and data workers are separate processes;
-the catalog service is the only process that opens the catalog database. The
-catalog service currently publishes through the coordinator's metadata-publisher
-path; direct catalog-to-metadata publication is a target improvement.
+the catalog service is the only process that opens the catalog database and the
+only process that publishes catalog changes to the metadata service.
 
 | Component | Execution location | Responsibility |
 |---|---|---|
@@ -159,7 +158,7 @@ path; direct catalog-to-metadata publication is a target improvement.
 | Catalog service | separate process | Owns the metadata catalog and its DuckDB database; performs DDL, manifest changes, partitions and move recovery. |
 | Metadata service | separate process | Maintains a versioned metadata read model, applies committed catalog change sets and answers per-query metadata subsets over its resolve channel. |
 | Catalog mirror | coordinator process | Keeps a read-only snapshot for system views, DML parsing and compaction; applies committed change-log sets and never opens the catalog DB. |
-| Metadata publisher | coordinator process (transitional) | Publishes baseline/incremental catalog changes to the metadata service; the target catalog service will publish directly. |
+| Catalog metadata publisher | catalog service process | Publishes baseline/incremental catalog changes to the metadata service from the committed change log. |
 | DML coordinator | coordinator process | Validates permanent DML, writes it to the WAL, queues it per table, takes partition leases and commits manifests. |
 | DML worker pool | child processes (`dml.max_parallel_workers`) | Evaluates permanent INSERT/UPDATE/DELETE and writes prepared parquet files; does not open the catalog. |
 | Ingestion worker pool | child processes (`ingestion.worker_processes`) | Streams Flight Arrow batches into prepared parquet; each worker is supervised and the coordinator prepares the target and commits the manifest. |
@@ -507,12 +506,11 @@ SQL rewriter a consistent snapshot for one statement. A snapshot version
 identifies the published state; catalog changes do not mutate a snapshot that
 a query has already resolved.
 
-It is a published read model rather than an on-demand cache: the coordinator
-currently publishes new snapshots after catalog commits (the target is for the
-catalog service to publish directly), the service has no catalog database
-connection and does not populate itself lazily on a miss or evict snapshots. A
-metadata resolve reads the last published snapshot; it is not a cache fill from
-the source database.
+It is a published read model rather than an on-demand cache: the catalog
+service publishes new snapshots after catalog commits, the service has no
+catalog database connection and does not populate itself lazily on a miss or
+evict snapshots. A metadata resolve reads the last published snapshot; it is not
+a cache fill from the source database.
 
 ### 6.3 Catalog mutation path
 
@@ -525,9 +523,10 @@ RPC and maintains a read-only mirror of committed changes. A DDL operation:
 3. changes the in-memory metadata catalog;
 4. commits the changed catalog objects and the change-log entry in one DuckDB
    transaction;
-5. the coordinator applies the committed change-log tail to its mirror and
-   publishes the change set to the metadata service, which applies it atomically
-   and makes that catalog version visible to subsequent queries.
+5. the catalog service publishes the committed change set to the metadata
+   service, which applies it atomically and makes that catalog version visible
+   to subsequent queries; the coordinator independently applies the same
+   committed change-log tail to its read-only mirror.
 
 A session resolves metadata after it receives a command, so it observes the
 latest published snapshot for each query. Catalog DDL is not sent to session
@@ -760,9 +759,7 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 - A global per-child-process memory cap and separate admission queue are not
   implemented yet; data-worker DuckDB limits are only engine-level limits.
 - PostgreSQL/Flight frontends still run in the coordinator process; separating
-  them from the control plane is target architecture work. Metadata publication
-  is currently driven by the coordinator after catalog commits rather than
-  directly by the catalog service.
+  them from the control plane is target architecture work.
 - Partitioned Flight ingestion and partitioned INSERT still use
   coordinator-side legacy paths; the other DML and ingestion paths use workers.
 - A session process is not a hard OS security boundary; all workers run under
@@ -789,9 +786,9 @@ data-write transaction protocol in
 [ADR-0003](adr/0003-data-write-transaction-protocol.md). The proposal is
 partially implemented on `feature/process-isolation`: DML, ingestion and
 compaction merge workers are separate processes, and the authoritative catalog
-service runs in its own process with a coordinator-side read-only mirror. The
-frontend/coordinator split and direct catalog-to-metadata publication remain
-target work. Related design records and contracts are linked below.
+service runs in its own process, publishes to the metadata service directly and
+the coordinator keeps only a read-only mirror. The frontend/coordinator split
+remains target work. Related design records and contracts are linked below.
 
 | Decision | Rationale | Reference |
 |---|---|---|

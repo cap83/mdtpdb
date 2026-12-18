@@ -146,9 +146,8 @@ PostgreSQL-клиенты ─►│ PostgreSQL frontend ──► внутрен
 
 Рамка координатора группирует ответственность за координацию. Catalog
 service, metadata service, session workers и data workers — отдельные
-процессы; только catalog service открывает DuckDB-каталог. Сейчас catalog
-service публикует изменения через metadata-publisher координатора; прямая
-публикация из catalog service — целевое улучшение.
+процессы; только catalog service открывает DuckDB-каталог и только он
+публикует изменения каталога в metadata service.
 
 | Компонент | Где выполняется | Ответственность |
 |---|---|---|
@@ -160,7 +159,7 @@ service публикует изменения через metadata-publisher ко
 | Catalog service | отдельный процесс | Владеет каталогом метаданных и его DuckDB-базой; выполняет DDL, изменения манифестов, партиции и recovery перемещений. |
 | Metadata service | отдельный процесс | Хранит версионируемую read model каталога, применяет закоммиченные change set и отвечает на запросы metadata subset по resolve-каналу. |
 | Catalog mirror | процесс координатора | Держит read-only snapshot для системных view, разбора DML и compaction; применяет закоммиченные change set и никогда не открывает каталоговую БД. |
-| Metadata publisher | процесс координатора (переходно) | Публикует baseline/incremental изменения каталога в metadata service; целевая модель — прямая публикация catalog service. |
+| Catalog metadata publisher | процесс catalog service | Публикует baseline/incremental изменения каталога в metadata service из закоммиченного change log. |
 | DML coordinator | процесс координатора | Проверяет permanent DML, пишет WAL, ставит задачи в очередь по таблицам, берёт partition leases и коммитит manifest. |
 | DML worker pool | дочерние процессы (`dml.max_parallel_workers`) | Выполняет permanent INSERT/UPDATE/DELETE и пишет prepared parquet; не открывает каталог. |
 | Ingestion worker pool | дочерние процессы (`ingestion.worker_processes`) | Потоково пишет Arrow-батчи Flight в prepared parquet; каждый worker supervised, координатор готовит путь и коммитит manifest. |
@@ -511,11 +510,11 @@ change set из change log; при ошибке применения преды�
 согласованный snapshot одного оператора. Публикация имеет версию; изменение
 каталога не меняет snapshot, который уже получил запрос.
 
-Это опубликованная read model, а не on-demand cache: сейчас новый snapshot после
-commit каталога публикует координатор (целевая модель — прямая публикация из
-catalog service), у сервиса нет соединения с DuckDB-каталогом, он не
-подгружает данные по miss и не вытесняет snapshot. Metadata resolve читает
-последний опубликованный snapshot, а не выполняет cache fill из исходной базы.
+Это опубликованная read model, а не on-demand cache: новый snapshot после
+commit каталога публикует catalog service, у сервиса нет соединения с
+DuckDB-каталогом, он не подгружает данные по miss и не вытесняет snapshot.
+Metadata resolve читает последний опубликованный snapshot, а не выполняет
+cache fill из исходной базы.
 
 ### 6.3 Путь изменения каталога
 
@@ -527,9 +526,10 @@ Catalog service работает в отдельном процессе; коо�
 3. изменяет каталог метаданных в памяти;
 4. фиксирует изменённые объекты каталога и запись change log в одной
    DuckDB-транзакции;
-5. координатор применяет закоммиченный хвост change log к mirror и публикует
-   change set в metadata service, который атомарно применяет его и делает эту
-   версию каталога видимой последующим запросам.
+5. catalog service публикует закоммиченный change set в metadata service,
+   который атомарно применяет его и делает эту версию каталога видимой
+   последующим запросам; координатор независимо применяет тот же
+   закоммиченный хвост change log к read-only mirror.
 
 Session worker получает metadata после получения команды, поэтому видит
 последний опубликованный snapshot для каждого запроса. DDL каталога не
@@ -765,9 +765,7 @@ Session и data workers изолируют исполнение, но не яв�
 - Глобальный лимит памяти на дочерние процессы и отдельная admission queue
   пока не реализованы; DuckDB-лимиты data workers — только engine-level лимиты.
 - PostgreSQL/Flight frontends всё ещё работают в процессе координатора; их
-  разделение — целевая архитектурная работа. Публикация metadata пока
-  выполняется координатором после commit каталога, а не напрямую catalog
-  service.
+  разделение — целевая архитектурная работа.
 - Partitioned Flight ingestion и partitioned INSERT пока используют
   coordinator-side legacy-пути; остальные DML/ingestion-пути работают через
   workers.
@@ -797,9 +795,9 @@ transactions — в
 [ADR-0003](adr/0003-data-write-transaction-protocol.md). Предложение частично
 реализовано на `feature/process-isolation`: DML, ingestion и compaction merge
 workers уже отдельные процессы, а authoritative catalog service работает в
-собственном процессе с read-only mirror в координаторе. Разделение
-frontend/координатора и прямая публикация metadata из catalog service остаются
-целевой работой. Связанные проектные документы и контракты указаны ниже.
+собственном процессе, публикует metadata напрямую и оставляет координатору
+только read-only mirror. Разделение frontend/координатора остаётся целевой
+работой. Связанные проектные документы и контракты указаны ниже.
 
 | Решение | Обоснование | Ссылка |
 |---|---|---|
