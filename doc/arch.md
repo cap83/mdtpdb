@@ -341,8 +341,8 @@ There are three write paths:
 
 | Path | Owner | Behavior |
 |---|---|---|
-| Arrow Flight ingestion (`do_put`) | Coordinator plus ingestion worker pool | The coordinator streams Arrow batches to an ingestion worker, which writes the prepared parquet file; the coordinator commits the table manifest/registration. Partitioned ingestion still uses the coordinator-side legacy path. |
-| Permanent DML | Coordinator plus DML worker pool | The coordinator parses and validates `INSERT`/`UPDATE`/`DELETE`, records the job in the WAL, queues it per table, takes leases and commits manifests. DML worker processes rewrite or create parquet files. Partitioned INSERT still uses the coordinator-side legacy path. |
+| Arrow Flight ingestion (`do_put`) | Coordinator plus ingestion worker pool | The coordinator streams Arrow batches to an ingestion worker, which writes the prepared parquet file; for partitioned tables the worker groups rows and writes per-partition staged files, and the catalog service commits partition manifests/registration atomically. |
+| Permanent DML | Coordinator plus DML worker pool | The coordinator parses and validates `INSERT`/`UPDATE`/`DELETE`, records the job in the WAL, queues it per table, takes leases and commits manifests. DML worker processes rewrite or create parquet files. Partitioned INSERT still uses the coordinator/catalog legacy path. |
 | `CREATE TABLE ... AS SELECT` / `CREATE OR REPLACE TABLE ... AS SELECT` | Coordinator plus session | The session writes the query result to a staging parquet file; the coordinator promotes the file and updates the table manifest. |
 
 Permanent DML is covered in the rest of this section. DML on session-local
@@ -766,8 +766,9 @@ boundary, not a substitute for OS-level isolation of untrusted users.
   enforcement.
 - PostgreSQL/Flight frontends still run in the coordinator process; separating
   them from the control plane is target architecture work.
-- Partitioned Flight ingestion and partitioned INSERT still use
-  coordinator-side legacy paths; the other DML and ingestion paths use workers.
+- Partitioned INSERT still uses the legacy DML path; partitioned Flight
+  ingestion now runs through the ingestion worker and an atomic partition
+  commit.
 - A session process is not a hard OS security boundary; all workers run under
   the server account.
 

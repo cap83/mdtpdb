@@ -342,8 +342,8 @@ Flight-путь сохраняет Arrow-представление.
 
 | Путь | Владелец | Поведение |
 |---|---|---|
-| Arrow Flight ingestion (`do_put`) | Координатор и ingestion worker pool | Координатор потоково передаёт Arrow-батчи ingestion worker, который пишет prepared parquet; координатор коммитит manifest/регистрацию таблицы. Partitioned ingestion пока использует legacy-путь координатора. |
-| Permanent DML | Координатор и DML worker pool | Координатор проверяет `INSERT`/`UPDATE`/`DELETE`, пишет WAL, ставит задачи в очередь по таблицам, берёт leases и коммитит manifest. DML worker-процессы переписывают или создают parquet. Partitioned INSERT пока использует legacy-путь координатора. |
+| Arrow Flight ingestion (`do_put`) | Координатор и ingestion worker pool | Координатор потоково передаёт Arrow-батчи ingestion worker, который пишет prepared parquet; для partitioned-таблиц worker группирует строки и пишет staged-файлы по партициям, а catalog service атомарно коммитит partition manifests/регистрацию. |
+| Permanent DML | Координатор и DML worker pool | Координатор проверяет `INSERT`/`UPDATE`/`DELETE`, пишет WAL, ставит задачи в очередь по таблицам, берёт leases и коммитит manifest. DML worker-процессы переписывают или создают parquet. Partitioned INSERT пока использует legacy-путь координатора/catalog. |
 | `CREATE TABLE ... AS SELECT` / `CREATE OR REPLACE TABLE ... AS SELECT` | Координатор + session | Session worker пишет результат в staging parquet-файл; координатор promote-ит файл и обновляет manifest таблицы. |
 
 Permanent DML описан ниже. DML над временными таблицами сессии — это нативная
@@ -773,9 +773,9 @@ Session и data workers изолируют исполнение, но не яв�
   enforcement.
 - PostgreSQL/Flight frontends всё ещё работают в процессе координатора; их
   разделение — целевая архитектурная работа.
-- Partitioned Flight ingestion и partitioned INSERT пока используют
-  coordinator-side legacy-пути; остальные DML/ingestion-пути работают через
-  workers.
+- Partitioned INSERT пока использует legacy-путь DML; partitioned Flight
+  ingestion теперь проходит через ingestion worker и атомарный partition
+  commit.
 - Session process не является жёсткой OS-границей безопасности; все workers
   работают под учётной записью сервера.
 
