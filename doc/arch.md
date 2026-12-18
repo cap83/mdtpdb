@@ -847,6 +847,11 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 - Both public frontends run in supervised gateway processes; gateway restarts
   drop existing client streams while coordinator-owned session workers remain
   governed by the session manager and reaper.
+- The Flight gateway is a protocol adapter, but query result and ingestion
+  batches currently cross the coordinator Flight session RPC as Arrow IPC
+  values inside the typed control codec. Moving bulk Arrow streams onto a binary
+  side channel and, for query results, directly from session workers to
+  gateways remains target work.
 - DML and Flight partitioned data paths run through workers with atomic
   partition commits. The direct catalog ingest fallback remains for
   compatibility/empty-stream callers and for runs without a configured data

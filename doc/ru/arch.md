@@ -852,6 +852,11 @@ Session и data workers изолируют исполнение, но не яв�
 - Оба публичных frontend работают в supervised gateway-процессах; перезапуск
   gateway обрывает существующие клиентские потоки, а coordinator-owned session
   workers остаются под управлением session manager и reaper.
+- Flight gateway является protocol adapter, но query result и ingestion-батчи
+  сейчас проходят через coordinator Flight session RPC как Arrow IPC внутри
+  типизированного control codec. Вынос bulk Arrow-потоков в бинарный side
+  channel и, для результатов запросов, напрямую от session workers к gateways
+  остаётся целевой работой.
 - Партиционированные DML- и Flight-пути работают через workers с атомарным
   partition commit. Прямой catalog ingest fallback остаётся для
   совместимости/пустых потоков и для запусков без настроенного data worker.
