@@ -10,6 +10,29 @@ This document describes the high-level architecture and the reasons behind its
 main design choices. Detailed SQL behavior is in the SQL reference; durability
 guarantees and known gaps are in the storage compatibility contract.
 
+## Key idea: process-isolated sessions
+
+Each client connection gets its own analytical session, and each session is
+served by a **separate worker process with its own DuckDB instance**. The
+parent process remains the control plane and owns the catalog, sessions, DML
+and compaction. This separation is deliberate:
+
+- A session process can be terminated or restarted without disrupting other
+  users; the parent and other workers continue to run.
+- Idle sessions can be stopped after a timeout, releasing their process memory
+  even if DuckDB's internal memory accounting is not sufficient on its own.
+- The session reaper bounds the cost of leaked session state by reclaiming
+  idle workers; a stuck session can be terminated administratively without
+  affecting other sessions.
+- The operating system exposes per-process I/O, CPU and memory counters, which
+  are used for session and query monitoring.
+- The process boundary is the basis for a future global memory limit for child
+  processes — for example via cgroups on Linux or Job Objects on Windows.
+
+The global per-child-process memory cap is not implemented yet and is planned
+for an upcoming version. Currently the parent limits the number of sessions
+and assigns per-query DuckDB memory/thread limits.
+
 ## 1. Component model
 
 ```text
