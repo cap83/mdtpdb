@@ -271,6 +271,27 @@ class CatalogClient:
             privilege=privilege,
         )
 
+    def commit_partitioned_ingest(
+        self,
+        parts: list[str],
+        groups: list[dict],
+        *,
+        column_count: int = 0,
+        database_hint: str | None = None,
+        user: str | None = None,
+        mode: str = "append",
+        operation_id: str | None = None,
+    ) -> dict:
+        return self._service.commit_partitioned_ingest(
+            parts,
+            groups,
+            column_count=column_count,
+            database_hint=database_hint,
+            user=user,
+            mode=mode,
+            operation_id=operation_id,
+        )
+
     def apply_compaction(
         self,
         database: str,

@@ -48,6 +48,9 @@ class WorkerProcessSupervisor:
     def write_stream(self, *args, **kwargs):
         return self.call("write_stream", *args, **kwargs)
 
+    def write_partitioned_stream(self, *args, **kwargs):
+        return self.call("write_partitioned_stream", *args, **kwargs)
+
     def merge_batch(self, *args, **kwargs):
         return self.call("merge_batch", *args, **kwargs)
 

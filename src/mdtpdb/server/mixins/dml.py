@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import shutil
 from itertools import chain
+from pathlib import Path
+from uuid import uuid4
 
 import pyarrow as pa
 
 from mdtpdb.catalog.errors import CatalogError
+from mdtpdb.catalog.metadata_codec import encode_metadata
 from mdtpdb.core.dml.queue import DmlJob, parse_dml
 from mdtpdb.sql.rewrite import RewriteError
 from mdtpdb.storage.files import FileStore
@@ -171,7 +175,39 @@ class ServerDmlMixin:
             user=user,
             mode=mode,
         )
+        worker = getattr(self, "ingest_worker", None)
         if prepared.get("partitioned"):
+            if worker is not None and hasattr(
+                worker,
+                "write_partitioned_stream",
+            ):
+                token = uuid4().hex[:12]
+                staging = (
+                    Path(prepared["location"]) / ".ingest-staging" / token
+                )
+                try:
+                    result = worker.write_partitioned_stream(
+                        metadata=encode_metadata(self.metadata),
+                        database=prepared["database"],
+                        schema=prepared["schema"],
+                        table=prepared["table"],
+                        staging_dir=str(staging),
+                        operation_id=token,
+                        batches=chain([first], iterator),
+                    )
+                    committed = self.catalog.commit_partitioned_ingest(
+                        parts,
+                        result["groups"],
+                        column_count=int(first.num_columns),
+                        database_hint=database,
+                        user=user,
+                        mode=mode,
+                        operation_id=token,
+                    )
+                    committed["bytes"] = int(result.get("bytes") or 0)
+                    return committed
+                finally:
+                    shutil.rmtree(staging, ignore_errors=True)
             data = pa.Table.from_batches([first, *iterator])
             return self.catalog.ingest(
                 parts,
@@ -181,7 +217,6 @@ class ServerDmlMixin:
                 mode=mode,
             )
 
-        worker = getattr(self, "ingest_worker", None)
         if worker is None:
             data = pa.Table.from_batches([first, *iterator])
             return self._commit_prepared_ingest(

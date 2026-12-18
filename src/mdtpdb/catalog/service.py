@@ -531,6 +531,10 @@ class CatalogService:
         return self.partitions._ingest_partitioned(*args, **kwargs)
 
     @_synchronized
+    def commit_partitioned_ingest(self, *args, **kwargs):
+        return self.partitions.commit_partitioned_ingest(*args, **kwargs)
+
+    @_synchronized
     def replace_partition_files(self, *args, **kwargs):
         return self.partitions.replace_partition_files(*args, **kwargs)
 

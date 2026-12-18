@@ -37,6 +37,13 @@ class IngestionWorkerPool:
         finally:
             self._free.put(supervisor)
 
+    def write_partitioned_stream(self, *args, **kwargs) -> dict:
+        supervisor = self._free.get()
+        try:
+            return supervisor.write_partitioned_stream(*args, **kwargs)
+        finally:
+            self._free.put(supervisor)
+
     def close(self) -> None:
         for supervisor in list(self._supervisors):
             try:

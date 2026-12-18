@@ -104,6 +104,7 @@ _MUTATING_METHODS = {
     "finish_promotion",
     "ingest",
     "commit_ingest",
+    "commit_partitioned_ingest",
     "replace_table_files",
     "apply_compaction",
     "replace_partition_files",
