@@ -6,8 +6,8 @@ exit closes it and the OS kills the worker tree. An optional per-process memory
 limit can be set when a caller supplies one; execution workers receive
 ``workers.process_memory_mb`` through this API.
 
-Linux cgroup enforcement is not implemented here yet; workers still use the
-portable parent-death watchdog.
+Linux uses an opt-in cgroup v2 leaf when ``workers.cgroup_root`` is configured;
+without a delegated cgroup workers still use the portable parent-death watchdog.
 """
 
 from __future__ import annotations
@@ -15,15 +15,30 @@ from __future__ import annotations
 import ctypes
 import sys
 from ctypes import wintypes
+from pathlib import Path
+
+from mdtpdb.core.cgroup import CgroupV2Job
+from mdtpdb.core.logger import log
 
 _WINDOWS = sys.platform == "win32"
+_LINUX = sys.platform == "linux"
+_CGROUP_ROOT: Path | None = None
+_CGROUP_WARNING: str | None = None
+
+
+def configure_cgroup_root(path: str | None) -> None:
+    """Set the delegated cgroup v2 directory used for future attachments."""
+    global _CGROUP_ROOT, _CGROUP_WARNING
+    _CGROUP_ROOT = Path(path) if path else None
+    _CGROUP_WARNING = None
 
 
 class ProcessJob:
-    """A Job Object attached to one worker process."""
+    """A Job Object or cgroup leaf attached to one worker process."""
 
-    def __init__(self, handle) -> None:
+    def __init__(self, handle=None, cgroup=None) -> None:
         self._handle = handle
+        self._cgroup = cgroup
 
     @classmethod
     def attach(
@@ -33,16 +48,49 @@ class ProcessJob:
         memory_limit_mb: int = 0,
         name: str | None = None,
     ) -> "ProcessJob | None":
-        if not _WINDOWS:
-            return None
         pid = getattr(process, "pid", None)
         if not pid:
             return None
-        return cls._attach_windows(
+        if _WINDOWS:
+            return cls._attach_windows(
+                int(pid),
+                memory_limit_mb=int(memory_limit_mb or 0),
+                name=name,
+            )
+        if not _LINUX or _CGROUP_ROOT is None:
+            return None
+        return cls._attach_cgroup(
             int(pid),
             memory_limit_mb=int(memory_limit_mb or 0),
             name=name,
         )
+
+    @classmethod
+    def _attach_cgroup(
+        cls,
+        pid: int,
+        *,
+        memory_limit_mb: int,
+        name: str | None,
+    ) -> "ProcessJob | None":
+        global _CGROUP_WARNING
+        try:
+            cgroup = CgroupV2Job.attach(
+                _CGROUP_ROOT,
+                pid,
+                memory_limit_mb=memory_limit_mb,
+                name=name,
+            )
+        except Exception as exc:
+            message = str(exc)
+            if _CGROUP_WARNING != message:
+                _CGROUP_WARNING = message
+                log.warning(
+                    "cgroup: falling back to parent watchdog: %s",
+                    message,
+                )
+            return None
+        return cls(cgroup=cgroup)
 
     @classmethod
     def _attach_windows(
@@ -142,17 +190,23 @@ class ProcessJob:
         if not assigned:
             kernel32.CloseHandle(job)
             return None
-        return cls(job)
+        return cls(handle=job)
 
     def close(self) -> None:
         handle = self._handle
         self._handle = None
-        if handle is None or not _WINDOWS:
-            return
-        try:
-            ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(handle)
-        except Exception:
-            pass
+        cgroup = self._cgroup
+        self._cgroup = None
+        if handle is not None and _WINDOWS:
+            try:
+                ctypes.WinDLL("kernel32", use_last_error=True).CloseHandle(handle)
+            except Exception:
+                pass
+        if cgroup is not None:
+            try:
+                cgroup.close()
+            except Exception:
+                pass
 
     def __del__(self):
         try:

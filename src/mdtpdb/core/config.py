@@ -54,6 +54,7 @@ DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS = 256
 DEFAULT_DML_GROUP_FSYNC_MAX_BYTES = 8 * 1024 * 1024
 DEFAULT_INGESTION_WORKER_PROCESSES = 2
 DEFAULT_WORKER_PROCESS_MEMORY_MB = 0
+DEFAULT_WORKER_CGROUP_ROOT = ""
 
 DEFAULT_METRICS_ENABLED = True
 DEFAULT_METRICS_HOST = "127.0.0.1"
@@ -157,6 +158,8 @@ class WorkersConfig:
     # Zero disables the OS cap. DuckDB memory limits are configured per
     # worker class (dml.*, compaction.*, sessions.*).
     process_memory_mb: int = DEFAULT_WORKER_PROCESS_MEMORY_MB
+    # Linux only: delegated cgroup v2 directory for worker leaf groups.
+    cgroup_root: str = DEFAULT_WORKER_CGROUP_ROOT
 
 
 def _workers_config(data: dict, config_path) -> WorkersConfig:
@@ -181,7 +184,16 @@ def _workers_config(data: dict, config_path) -> WorkersConfig:
             f"Config file '{config_path}': "
             "'workers.process_memory_mb' must be >= 0"
         )
-    return WorkersConfig(process_memory_mb=memory_mb)
+    cgroup_root = raw.get("cgroup_root", DEFAULT_WORKER_CGROUP_ROOT)
+    if not isinstance(cgroup_root, str):
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'workers.cgroup_root' must be a string"
+        )
+    return WorkersConfig(
+        process_memory_mb=memory_mb,
+        cgroup_root=cgroup_root.strip(),
+    )
 
 
 @dataclass

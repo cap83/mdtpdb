@@ -23,6 +23,7 @@ from mdtpdb.core.host_metrics import HostMetricsSampler
 from mdtpdb.core.logger import log
 from mdtpdb.core.metrics import Metrics, MetricsServer
 from mdtpdb.core.paths import ensure_writable_dir
+from mdtpdb.core.process_job import configure_cgroup_root
 from mdtpdb.core.resources import ResourceManager
 from mdtpdb.core.session.manager import SessionManager
 from mdtpdb.core.session.reaper import cleanup_session_storage
@@ -39,6 +40,7 @@ from mdtpdb.storage.ingest_worker_pool import IngestionWorkerPool
 
 def initialize_server(server, config: ServerConfig) -> None:
     server.config = config
+    configure_cgroup_root(config.workers.cgroup_root)
 
     server.metadata_store = MetadataVersion()
     server.metadata_service = None

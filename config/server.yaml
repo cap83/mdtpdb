@@ -42,10 +42,12 @@ dml:
 
 # Optional OS-level memory cap for execution worker processes
 # (DML, ingestion, compaction merge and SQL sessions). 0 disables the cap.
-# On Windows it is enforced by a Job Object; Linux cgroup enforcement is future
-# work. DuckDB memory limits are configured per worker class.
+# On Windows it is enforced by a Job Object. On Linux set cgroup_root to a
+# delegated cgroup v2 directory (with the memory controller available) to use
+# per-worker leaf cgroups; an unavailable cgroup falls back to the watchdog.
 workers:
   process_memory_mb: 0
+  cgroup_root: ""
 
 # User sessions and their resources.
 # A session is created on the first query of a connection.
