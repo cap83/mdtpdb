@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import multiprocessing as mp
+import threading
 import time
 from pathlib import Path
 
@@ -28,6 +29,8 @@ from mdtpdb.catalog.template import (
     prepare_catalog,
     read_schema_version,
 )
+from mdtpdb.core.dml.settings import DmlRuntimeSettings
+from mdtpdb.core.dml.write_service import DmlWriteScheduler
 from mdtpdb.core.errors import StartupError
 from mdtpdb.core.logger import log
 from mdtpdb.core.paths import ensure_writable_dir
@@ -161,17 +164,73 @@ def _open_catalog(config, metadata_control_endpoint: str):
     return connection, service, publisher
 
 
+class _CatalogRpcFacade:
+    """Catalog RPC surface plus the catalog-hosted DML write scheduler."""
+
+    def __init__(self, service) -> None:
+        self._service = service
+        self._scheduler = None
+        self._scheduler_stop_thread = None
+        self._scheduler_lock = threading.RLock()
+
+    def __getattr__(self, name: str):
+        return getattr(self._service, name)
+
+    def attach_write_scheduler(
+        self,
+        settings: dict,
+        wal_path: str,
+        coordinator_endpoints: list[str],
+    ) -> list[str]:
+        with self._scheduler_lock:
+            if self._scheduler is not None:
+                return list(self._scheduler.endpoints)
+            scheduler = DmlWriteScheduler(
+                metadata_getter=lambda: Metadata.get(),
+                metadata_lock=self._service._lock,
+                wal_path=str(wal_path),
+                dml_settings=DmlRuntimeSettings(**settings),
+                coordinator_endpoints=list(coordinator_endpoints),
+            )
+            self._scheduler = scheduler
+            return list(scheduler.endpoints)
+
+    def detach_write_scheduler(self) -> bool:
+        with self._scheduler_lock:
+            scheduler = self._scheduler
+            self._scheduler = None
+            if scheduler is not None:
+                thread = threading.Thread(
+                    target=scheduler.stop,
+                    name="mdtpdb-write-scheduler-stop",
+                    daemon=True,
+                )
+                self._scheduler_stop_thread = thread
+                thread.start()
+        return True
+
+    def close_write_scheduler(self) -> None:
+        self.detach_write_scheduler()
+        with self._scheduler_lock:
+            thread = self._scheduler_stop_thread
+            self._scheduler_stop_thread = None
+        if thread is not None:
+            thread.join(timeout=15)
+
+
 def _service_main(ready_queue, config, metadata_control_endpoint) -> None:
     start_parent_watchdog()
     connection = None
     publisher = None
     server = None
+    facade = None
     try:
         connection, service, publisher = _open_catalog(
             config,
             metadata_control_endpoint,
         )
-        server = CatalogRpcServer(service)
+        facade = _CatalogRpcFacade(service)
+        server = CatalogRpcServer(facade)
         ready_queue.put(("ok", server.endpoint))
         server.serve_forever()
     except Exception as exc:
@@ -181,6 +240,11 @@ def _service_main(ready_queue, config, metadata_control_endpoint) -> None:
             pass
         log.exception("catalog service process failed")
     finally:
+        if facade is not None:
+            try:
+                facade.close_write_scheduler()
+            except Exception:
+                log.exception("catalog: write scheduler shutdown failed")
         if server is not None:
             server.close()
         if publisher is not None:

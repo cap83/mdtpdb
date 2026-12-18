@@ -1,45 +1,42 @@
-"""DML queue/WAL service process.
+"""DML queue/WAL scheduler hosted by the catalog/transaction service.
 
-The write scheduler owns the durable DML WAL and per-table ordering, but not
-the DML worker pool. Accepted jobs are executed by the coordinator's
-``DmlExecutor`` through the coordinator RPC; results go back to the scheduler,
-which records completion and exposes queue state to the coordinator.
+The scheduler owns the durable DML WAL and per-table ordering, but not the DML
+worker pool. Accepted jobs are executed by the coordinator's ``DmlExecutor``
+through the coordinator RPC; results go back to the scheduler, which records
+completion and exposes queue state to the coordinator.
 """
 
 from __future__ import annotations
 
-import threading
 from pathlib import Path
 from types import SimpleNamespace
 
-from mdtpdb.catalog.mirror import CatalogMirror
-from mdtpdb.catalog.rpc import CatalogRpcServiceProxy
 from mdtpdb.core.dml.queue import DmlQueue, DmlWal, parse_dml
 from mdtpdb.core.logger import log
-from mdtpdb.core.process_watchdog import start_parent_watchdog
-from mdtpdb.core.rpc_service_process import RpcServiceProcess
-from mdtpdb.protocols.gateway_rpc import (
-    GatewayRpcServer,
-    RpcClientPool,
-)
+from mdtpdb.protocols.gateway_rpc import GatewayRpcServer, RpcClientPool
 from mdtpdb.sql.rewrite import RewriteError
 
 
 class _WriteSchedulerRpcServer(GatewayRpcServer):
-    _ALLOWED = {"has_pending", "reset_wal", "snapshot", "submit"}
+    _ALLOWED = {
+        "has_pending",
+        "reset_wal",
+        "snapshot",
+        "start",
+        "submit",
+    }
 
     def _dispatch(self, method: str, args: list, kwargs: dict):
         if method not in self._ALLOWED:
-            raise ValueError(f"write scheduler method '{method}' is not remotely callable")
+            raise ValueError(
+                f"write scheduler method '{method}' is not remotely callable"
+            )
         return getattr(self._server, method)(*args, **kwargs)
 
 
 class _WriteQueueFacade:
-    def __init__(self, queue, catalog, mirror, metadata_lock) -> None:
-        self._queue = queue
-        self._catalog = catalog
-        self._mirror = mirror
-        self._metadata_lock = metadata_lock
+    def __init__(self, scheduler: "DmlWriteScheduler") -> None:
+        self._scheduler = scheduler
 
     def submit(
         self,
@@ -50,17 +47,10 @@ class _WriteQueueFacade:
         wait: bool,
         wait_timeout: float | None,
     ) -> dict:
-        with self._metadata_lock:
-            metadata = self._mirror.sync(self._catalog)
-            spec = parse_dml(sql, metadata, user, database)
-        if spec is None:
-            raise RewriteError(
-                "DML target is no longer available",
-                "XX000",
-            )
+        spec = self._scheduler.parse_sql(sql, user, database)
         spec.wait = bool(wait)
         spec.wait_timeout = wait_timeout
-        job = self._queue.submit(spec, user)
+        job = self._scheduler.queue.submit(spec, user)
         if spec.wait:
             if not job.wait(spec.wait_timeout):
                 raise RewriteError(
@@ -74,62 +64,39 @@ class _WriteQueueFacade:
                 )
         return job.row()
 
+    def start(self) -> bool:
+        self._scheduler.start()
+        return True
+
     def snapshot(self) -> list[dict]:
-        return self._queue.snapshot()
+        return self._scheduler.queue.snapshot()
 
     def has_pending(self) -> bool:
-        return self._queue.has_pending()
+        return self._scheduler.queue.has_pending()
 
     def reset_wal(self) -> dict:
-        return self._queue.reset_wal()
+        return self._scheduler.queue.reset_wal()
 
 
-def _service_main(
-    ready_queue,
-    stop_event,
-    wal_path: str,
-    dml_settings,
-    catalog_endpoint: str,
-    coordinator_endpoints: list[str],
-) -> None:
-    start_parent_watchdog()
-    coordinator = None
-    catalog = None
-    queue = None
-    rpc = None
-    ready_sent = False
-    try:
-        coordinator = RpcClientPool(coordinator_endpoints)
-        catalog = CatalogRpcServiceProxy(catalog_endpoint)
-        mirror = CatalogMirror()
-        mirror.load(catalog)
-        metadata_lock = threading.RLock()
+class DmlWriteScheduler:
+    """DML WAL/queue runtime living inside the catalog service process."""
 
-        def execute(job):
-            return coordinator.call(
-                "execute_dml_job",
-                {
-                    "operation_id": job.operation_id,
-                    "sql": job.spec.sql,
-                    "user": job.user,
-                    "database": job.spec.database,
-                },
-            )
-
-        def batch_execute(jobs):
-            return coordinator.call(
-                "execute_dml_batch",
-                [
-                    {
-                        "operation_id": job.operation_id,
-                        "sql": job.spec.sql,
-                        "user": job.user,
-                        "database": job.spec.database,
-                    }
-                    for job in jobs
-                ],
-            )
-
+    def __init__(
+        self,
+        *,
+        metadata_getter,
+        metadata_lock,
+        wal_path: str,
+        dml_settings,
+        coordinator_endpoints: list[str],
+        endpoint_count: int = 4,
+    ) -> None:
+        self._metadata_getter = metadata_getter
+        self._metadata_lock = metadata_lock
+        self._dml_settings = dml_settings
+        self._coordinator = RpcClientPool(list(coordinator_endpoints))
+        self._started = False
+        self._closed = False
         wal = DmlWal(
             Path(wal_path),
             group_fsync=dml_settings.group_fsync,
@@ -137,77 +104,96 @@ def _service_main(
             group_fsync_max_records=dml_settings.group_fsync_max_records,
             group_fsync_max_bytes=dml_settings.group_fsync_max_bytes,
         )
-        queue = DmlQueue(
-            execute,
-            batch_execute=batch_execute,
+        self.queue = DmlQueue(
+            self._execute,
+            batch_execute=self._execute_batch,
             insert_batch_max=dml_settings.insert_batch_jobs,
             insert_batch_wait_ms=dml_settings.insert_batch_wait_ms,
             wal=wal,
             maxsize=dml_settings.queue_size,
             max_parallel_workers=dml_settings.max_parallel_workers,
         )
-        queue.start()
+        self._facade = _WriteQueueFacade(self)
+        self._rpc = _WriteSchedulerRpcServer(
+            self._facade,
+            endpoint_count=endpoint_count,
+        )
+        self.endpoints = self._rpc.endpoints
 
-        def recover_spec(record: dict):
-            with metadata_lock:
-                metadata = mirror.sync(catalog)
-                spec = parse_dml(
-                    record["sql"],
-                    metadata,
-                    record.get("user"),
-                    record.get("database"),
-                )
-            if spec is None:
-                raise RuntimeError(
-                    "recovered DML target is no longer available"
-                )
-            return spec
+    def parse_sql(self, sql: str, user: str | None, database: str | None):
+        with self._metadata_lock:
+            metadata = self._metadata_getter()
+            spec = parse_dml(sql, metadata, user, database)
+        if spec is None:
+            raise RewriteError(
+                "DML target is no longer available",
+                "XX000",
+            )
+        return spec
 
-        recovered = queue.recover(recover_spec)
+    def _recover_spec(self, record: dict):
+        spec = self.parse_sql(
+            record["sql"],
+            record.get("user"),
+            record.get("database"),
+        )
+        return spec
+
+    def _execute(self, job):
+        return self._coordinator.call(
+            "execute_dml_job",
+            {
+                "operation_id": job.operation_id,
+                "sql": job.spec.sql,
+                "user": job.user,
+                "database": job.spec.database,
+            },
+        )
+
+    def _execute_batch(self, jobs):
+        return self._coordinator.call(
+            "execute_dml_batch",
+            [
+                {
+                    "operation_id": job.operation_id,
+                    "sql": job.spec.sql,
+                    "user": job.user,
+                    "database": job.spec.database,
+                }
+                for job in jobs
+            ],
+        )
+
+    def start(self) -> None:
+        if self._closed:
+            raise RuntimeError("DML write scheduler is closed")
+        if self._started:
+            return
+        self.queue.start()
+        recovered = self.queue.recover(self._recover_spec)
         if recovered:
             log.info(
                 "write scheduler: recovered %d queued DML job(s)",
                 recovered,
             )
-        facade = _WriteQueueFacade(
-            queue,
-            catalog,
-            mirror,
-            metadata_lock,
-        )
-        rpc = _WriteSchedulerRpcServer(facade, endpoint_count=4)
-        ready_queue.put(("ok", rpc.endpoints))
-        ready_sent = True
-        stop_event.wait()
-    except BaseException as exc:
-        if not ready_sent:
-            try:
-                ready_queue.put(("error", str(exc)))
-            except Exception:
-                pass
-        else:
-            log.exception("write scheduler service failed")
-    finally:
-        if rpc is not None:
-            try:
-                rpc.close()
-            except Exception:
-                pass
-        if queue is not None:
-            try:
-                queue.stop()
-            except Exception:
-                pass
-        if catalog is not None:
-            try:
-                catalog.close()
-            except Exception:
-                pass
-        if coordinator is not None:
-            try:
-                coordinator.close()
-            except Exception:
-                pass
+        self._started = True
+
+    def stop(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self.queue.stop()
+        except Exception:
+            log.exception("write scheduler: queue stop failed")
+        try:
+            self._rpc.close()
+        except Exception:
+            log.exception("write scheduler: RPC close failed")
+        try:
+            self._coordinator.close()
+        except Exception:
+            pass
 
 
 class RemoteDmlJob:
@@ -225,31 +211,19 @@ class RemoteDmlJob:
         return self.status not in ("queued", "running")
 
 
-class WriteSchedulerProcess(RpcServiceProcess):
-    """Coordinator-side facade and supervised handle for DML scheduling."""
+class DmlQueueClient:
+    """Coordinator-side RPC client for the catalog-hosted DML scheduler."""
 
-    def __init__(
-        self,
-        dml_settings,
-        wal_path: str,
-        catalog_endpoint: str,
-        coordinator_endpoints: list[str],
-        startup_timeout: float = 30.0,
-    ) -> None:
-        super().__init__(
-            target=_service_main,
-            args=(
-                str(wal_path),
-                dml_settings,
-                str(catalog_endpoint),
-                list(coordinator_endpoints),
-            ),
-            name="mdtpdb-dml-write",
-            startup_timeout=startup_timeout,
-        )
+    def __init__(self, endpoints: list[str], detach=None) -> None:
+        self._clients = RpcClientPool(list(endpoints))
+        self._detach = detach
+        self._closed = False
+
+    def start(self) -> None:
+        self._clients.call("start")
 
     def submit(self, spec, user: str | None):
-        row = self.call(
+        row = self._clients.call(
             "submit",
             sql=spec.sql,
             user=user,
@@ -260,13 +234,29 @@ class WriteSchedulerProcess(RpcServiceProcess):
         return RemoteDmlJob(row)
 
     def snapshot(self) -> list[dict]:
-        return self.call("snapshot")
+        return self._clients.call("snapshot")
 
     def has_pending(self) -> bool:
-        return bool(self.call("has_pending"))
+        return bool(self._clients.call("has_pending"))
 
     def reset_wal(self) -> dict:
-        return self.call("reset_wal")
+        return self._clients.call("reset_wal")
 
     def stop(self) -> None:
-        self.close()
+        if self._closed:
+            return
+        self._closed = True
+        if self._detach is not None:
+            try:
+                self._detach()
+            except Exception:
+                log.warning(
+                    "write scheduler: detach from catalog service failed",
+                    exc_info=True,
+                )
+        try:
+            self._clients.close()
+        except Exception:
+            pass
+
+    close = stop

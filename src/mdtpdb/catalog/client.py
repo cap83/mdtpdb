@@ -61,6 +61,21 @@ class CatalogClient:
     def authenticate(self, user: str, password: str) -> bool:
         return self._service.authenticate(user, password)
 
+    def attach_write_scheduler(
+        self,
+        settings: dict,
+        wal_path: str,
+        coordinator_endpoints: list[str],
+    ) -> list[str]:
+        return self._service.attach_write_scheduler(
+            settings,
+            str(wal_path),
+            list(coordinator_endpoints),
+        )
+
+    def detach_write_scheduler(self) -> bool:
+        return self._service.detach_write_scheduler()
+
     def bootstrap(self, *args, **kwargs) -> dict:
         return self._service.bootstrap(*args, **kwargs)
 

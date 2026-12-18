@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import asdict
 from pathlib import Path
 
 from mdtpdb.catalog.client import CatalogClient
@@ -14,7 +15,7 @@ from mdtpdb.catalog.service_process import CatalogServiceProcess
 from mdtpdb.core.config import ServerConfig
 from mdtpdb.core.dml.executor import DmlExecutor
 from mdtpdb.core.dml.insert_worker_pool import DmlWorkerPool
-from mdtpdb.core.dml.write_service import WriteSchedulerProcess
+from mdtpdb.core.dml.write_service import DmlQueueClient
 from mdtpdb.core.worker_supervisor import WorkerProcessSupervisor
 from mdtpdb.core.dml.settings import read_dml_runtime_settings
 from mdtpdb.core.errors import StartupError
@@ -169,14 +170,24 @@ def initialize_server(server, config: ServerConfig) -> None:
     server.gateway_rpc = GatewayRpcServer(server, endpoint_count=8)
     server.dml_rpc = GatewayRpcServer(server, endpoint_count=4)
     wal_path = Path(server.config.metadata_db).parent / "dml.wal"
+    scheduler_endpoints = None
     try:
-        server.dml_queue = WriteSchedulerProcess(
-            dml_settings,
-            wal_path,
-            server.catalog_service_process.endpoint,
+        scheduler_endpoints = server.catalog.attach_write_scheduler(
+            asdict(dml_settings),
+            str(wal_path),
             server.dml_rpc.endpoints,
         )
+        server.dml_queue = DmlQueueClient(
+            scheduler_endpoints,
+            detach=server.catalog.detach_write_scheduler,
+        )
+        server.dml_queue.start()
     except Exception as exc:
+        if scheduler_endpoints is not None:
+            try:
+                server.catalog.detach_write_scheduler()
+            except Exception:
+                pass
         server.dml_rpc.close()
         server.gateway_rpc.close()
         raise StartupError(
