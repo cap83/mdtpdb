@@ -87,11 +87,12 @@ DuckDB.
 Для каждого клиентского подключения создаётся отдельная аналитическая сессия,
 а каждая сессия обслуживается **отдельным worker-процессом со своим
 экземпляром DuckDB**. Процесс координатора остаётся control plane: он владеет
-сессиями, очередью/WAL DML и координацией compaction. Catalog service —
-отдельный процесс и единственный писатель состояния каталога; координатор
-держит read-only mirror закоммиченных изменений. Тяжёлая работа DML, ingestion
-и compaction merge выполняется отдельными дочерними процессами; эти workers
-никогда не пишут состояние каталога. Это разделение выбрано осознанно:
+сессиями, очередью/WAL DML, supervision workers и coordinator RPC. Catalog
+service — отдельный процесс и единственный писатель состояния каталога;
+координатор держит read-only mirror закоммиченных изменений. Тяжёлая работа
+DML, ingestion, compaction planning/GC и compaction merge выполняется
+дочерними процессами; эти workers никогда не открывают каталоговую БД. Это
+разделение выбрано осознанно:
 
 - SQL пишут пользователи, и стоимость запроса не ограничена качеством его
   формулировки: один запрос может дать патологический план, например cross
@@ -139,7 +140,7 @@ PostgreSQL-клиенты ─► процесс PostgreSQL gateway ─► вну
                               ▼
                     ┌──────────────────── процесс координатора ───────────────────┐
                     │ gateway RPC, Flight server                                 │
-                    │ session manager, DML WAL/очередь, compaction coordinator  │
+                    │ session manager, DML WAL/очередь, merge worker supervision│
                     │ catalog RPC client, read-only mirror каталога              │
                     └───────┬───────────────┬───────────────┬──────────────┬─────┘
                             │               │               │              │
@@ -159,7 +160,7 @@ service.
 | Компонент | Где выполняется | Ответственность |
 |---|---|---|
 | PostgreSQL frontend | процесс PostgreSQL gateway | PostgreSQL wire protocol, аутентификация через coordinator RPC, разбор каталоговых и системных запросов, совместимость транзакций и DML, потоковая выдача результата; открывает Flight-сессии к координатору. |
-| Gateway RPC | процесс координатора | JSON/Arrow request/reply для metadata snapshot, аутентификации, системных запросов, DML и администрирования сессий/каталога со стороны gateway. |
+| Gateway RPC | процесс координатора | JSON/Arrow request/reply для metadata snapshot, аутентификации, системных запросов, DML и администрирования сессий/каталога со стороны gateway; также обслуживает compaction maintenance операциями merge, DML-pending и mirror-refresh. |
 | Flight server | процесс координатора | Arrow Flight API: сессии, запросы, загрузка, health, compaction, backup и административные действия. |
 | Session manager | процесс координатора | Создаёт и учитывает session workers, проверяет лимит сессий и выдаёт ресурсы на запрос. |
 | Session reaper | процесс координатора (фоновый поток) | Останавливает простаивающие session workers по таймауту и удаляет устаревшие каталоги сессий. |
@@ -171,9 +172,9 @@ service.
 | DML coordinator | процесс координатора | Проверяет permanent DML, пишет WAL, ставит задачи в очередь по таблицам, берёт partition leases и коммитит manifest. |
 | DML worker pool | дочерние процессы (`dml.max_parallel_workers`) | Выполняет permanent INSERT/UPDATE/DELETE и пишет prepared parquet; не открывает каталог. |
 | Ingestion worker pool | дочерние процессы (`ingestion.worker_processes`) | Потоково пишет Arrow-батчи Flight в prepared parquet; каждый worker supervised, координатор готовит путь и коммитит manifest. |
-| Compaction coordinator | процесс координатора (фоновый поток) | Планирует merge-батчи, проверяет DML deferral, применяет manifest CAS и выполняет GC после commit. |
+| Compaction maintenance service | отдельный процесс (фоновый поток) | Планирует merge-батчи, проверяет DML deferral через координатор, берёт partition leases, применяет manifest CAS и выполняет GC после commit; держит собственный read-only mirror. |
 | Compaction merge worker | дочерний процесс | Выполняет DuckDB COPY и fsync одного merge-батча; не открывает каталог. |
-| Worker supervision | процесс координатора | Заменяет упавшие DML/ingestion/compaction workers и останавливает дочерние процессы при гибели координатора. |
+| Worker supervision | процесс координатора | Заменяет упавшие DML/ingestion/compaction merge workers и останавливает дочерние процессы при гибели координатора. |
 | Observability | процесс координатора | Состояние сессий, progress, счётчики, системные view и метрики. |
 | Storage | файловая система | Каталог, parquet-данные, манифесты, DML WAL, временные DuckDB-файлы сессий и состояние recovery. |
 
@@ -188,11 +189,11 @@ workers через metadata service.
 
 MDTPDB запускает один процесс координатора, один процесс PostgreSQL gateway,
 один catalog-service, один metadata-service, по одному session worker на
-логическую сессию, DML worker pool, ingestion worker pool и один compaction
-merge worker. Catalog service владеет каталогом метаданных и соединением с его
-DuckDB-базой; координатор держит read-only mirror, WAL/очередь DML, leases,
-коммиты manifest и gateway RPC, а также запускает или останавливает gateway и
-workers. PostgreSQL gateway владеет только protocol и конфигурацией; за
+логическую сессию, DML worker pool, ingestion worker pool, один процесс
+compaction maintenance и один compaction merge worker. Catalog service владеет
+каталогом метаданных и соединением с его DuckDB-базой; координатор держит
+read-only mirror, WAL/очередь DML, leases, коммиты manifest и gateway RPC, а
+также запускает или останавливает gateway и workers. PostgreSQL gateway владеет только protocol и конфигурацией; за
 control-операциями он обращается через gateway RPC. Data workers получают
 работу через явные request/reply-протоколы и пишут только
 prepared/staging/merged-файлы; они никогда не открывают каталог. Metadata
@@ -216,6 +217,8 @@ DuckDB-каталогом. Он получает baseline snapshot, а зате�
 | PostgreSQL-клиент → PostgreSQL gateway | PostgreSQL wire | Аутентификация, SQL, транзакционные и DML-команды, поток результата. |
 | PostgreSQL gateway → Flight server | Внутренний Arrow Flight client через loopback | Передача обычных запросов в слой сессий и получение Arrow-потока. |
 | PostgreSQL gateway ↔ coordinator gateway RPC | ZeroMQ request/reply с JSON/Arrow значениями | Metadata version/snapshot, аутентификация, системные запросы, DML и администрирование каталога/сессий. |
+| Compaction maintenance ↔ coordinator gateway RPC | ZeroMQ request/reply с JSON/Arrow значениями | Запрос merge-батчей, чтение DML pending state и обновление coordinator mirror после catalog-коммитов. |
+| Compaction maintenance ↔ catalog service | ZeroMQ catalog RPC | Загрузка mirror/change log, partition leases, apply compaction/prune и commit manifest. |
 | Flight-клиент → Flight server | Arrow Flight | Login, запросы, загрузка, health, compaction, backup и отмена. |
 | Координатор ↔ catalog service | ZeroMQ request/reply с типизированными командами, путями и Arrow snapshot | Выполнение операций каталога и получение закоммиченных change set для read-only mirror. |
 | Координатор → metadata service | ZeroMQ request/reply по control-каналу | Публикация baseline snapshot или упорядоченного change set каталога. |
@@ -463,13 +466,15 @@ manifest. Стоимость растёт с объёмом затронутых
 
 ### 5.6 Compaction и координация записи
 
-Фоновый compaction coordinator и ручной compaction action планируют слияние
-мелких parquet-файлов, фиксируют новый manifest и удаляют старые файлы только
-после настроенного grace-периода. Compaction работает по таблице или по
+Фоновый compaction maintenance service и ручной compaction action планируют
+слияние мелких parquet-файлов, фиксируют новый manifest и удаляют старые файлы
+только после настроенного grace-периода. Compaction работает по таблице или по
 активной партиции и использует manifest CAS, сохраняя конкурентные изменения.
-Тяжёлый COPY и fsync одного merge-батча выполняет отдельный supervised
-compaction merge worker; координатор по-прежнему владеет планированием, DML
-deferral, partition leases, manifest CAS и GC. Жизненный цикл партиций и lease
+Maintenance service держит собственный read-only mirror, берёт partition
+leases, коммитит через catalog service и обновляет coordinator mirror после
+каждого commit. Merge-батчи и DML deferral state он запрашивает через
+coordinator RPC; тяжёлый COPY и fsync выполняет отдельный supervised compaction
+merge worker, принадлежащий координатору. Жизненный цикл партиций и lease
 описаны в разделе 7.3.
 
 ### 5.7 Supervision и лимиты data workers
@@ -486,6 +491,8 @@ snapshot, описание работы и целевые пути, а зате�
   только prepared parquet-путь; каждый worker supervised и заменяется после
   ошибки потока.
 - Compaction merge worker выполняет один merge-батч и supervised аналогично.
+  Compaction planning/GC работает в отдельном maintenance-процессе;
+  координатор supervises merge worker и обслуживает его RPC-запросы.
 - Все worker-процессы запускают parent-death watchdog и завершаются, если
   координатор исчез. На Windows они дополнительно привязаны к Job Objects с
   `KILL_ON_JOB_CLOSE`, поэтому ОС завершает дерево worker'ов при аварийной
@@ -771,8 +778,9 @@ Session и data workers изолируют исполнение, но не яв�
   rename в пределах одной файловой системы.
 - Session workers изолированы процессами; отдельную сессию можно отменить или
   завершить, не останавливая другие сессии и процесс координатора.
-- Работа DML, ingestion и compaction merge выполняется в отдельных процессах;
-  ошибка worker не заставляет выполнять тяжёлую работу в координаторе.
+- Работа DML, ingestion, compaction planning/GC и compaction merge выполняется
+  в отдельных процессах; ошибка worker не заставляет координатор выполнять
+  тяжёлую работу.
 
 ### 10.2 Не гарантируется
 
@@ -823,9 +831,10 @@ catalog/transaction service — в
 [ADR-0002](adr/0002-catalog-transaction-service.md), а протокол data-write
 transactions — в
 [ADR-0003](adr/0003-data-write-transaction-protocol.md). Предложение частично
-реализовано на `feature/process-isolation`: DML, ingestion и compaction merge
-workers уже отдельные процессы, а authoritative catalog service работает в
-собственном процессе, публикует metadata напрямую и оставляет координатору
+реализовано на `feature/process-isolation`: DML, ingestion, compaction
+planning/GC и compaction merge работают в отдельных процессах, а authoritative
+catalog service работает в собственном процессе, публикует metadata напрямую и
+оставляет координатору
 только read-only mirror. PostgreSQL frontend работает в gateway-процессе;
 выделение Flight frontend из координатора остаётся целевой работой. Связанные проектные документы и контракты указаны ниже.
 
