@@ -125,6 +125,9 @@ dml:
 ingestion:
   worker_processes: 2
 
+workers:
+  process_memory_mb: 0
+
 metrics:
   enabled: true
   host: 127.0.0.1
@@ -293,7 +296,9 @@ DML workers are per-table; `dml.max_parallel_workers` /
 (default 4). Each DML worker gets its own DuckDB connection; `worker_memory_mb`
 and `worker_threads` set its `memory_limit` and `threads` (defaults 512 MiB and
 1; `0` disables that limit). These are DuckDB limits, not OS process caps.
-The WAL is binary v2; `dml.group_fsync` /
+`workers.process_memory_mb` (default 0, disabled) sets an optional per-process
+OS memory cap for DML, ingestion, compaction merge and SQL session workers on
+Windows Job Objects; Linux cgroups are not implemented yet. The WAL is binary v2; `dml.group_fsync` /
 `MDTPDB_DML_GROUP_FSYNC` batches concurrent fsyncs into one durability barrier
 (default false). The group is bounded by `group_fsync_window_ms` (default 5),
 `group_fsync_max_records` (256) and `group_fsync_max_bytes` (8 MiB). `WAIT` waits for the job to finish; see the
