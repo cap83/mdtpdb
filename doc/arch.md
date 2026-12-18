@@ -78,19 +78,19 @@ and adding new SQL capabilities from DuckDB.
 | PostgreSQL wire | Client to PostgreSQL frontend | Authentication, SQL, catalog DDL, permanent DML, query results and compatibility commands. |
 | Arrow Flight | Client to Flight server | Session login, SQL queries, ingestion, health, compaction, backup and administrative actions. |
 | Parquet folders and manifests | Server and filesystem | Durable table data; visibility is defined by catalog manifests. |
-| Catalog database | Catalog service and filesystem | Durable catalog state; one writer in the parent process. |
+| Catalog database | Catalog service and filesystem | Durable catalog state; one writer in the coordinator process. |
 
 ### 1.3 Key execution principles
 
 Each client connection gets its own analytical session, and each session is
-served by a **separate worker process with its own DuckDB instance**. The parent
-process remains the control plane and owns the authoritative catalog state,
-sessions, DML and compaction. This separation is deliberate:
+served by a **separate worker process with its own DuckDB instance**. The coordinator
+process remains the control plane and owns the metadata catalog, sessions, DML
+and compaction. This separation is deliberate:
 
 - SQL is supplied by users, and statement cost is not inherently bounded: a
   single query can produce a pathological plan, for example a cross join over
   billion-row tables. The worker process is the containment boundary: the
-  parent can cancel that query or terminate the worker without affecting other
+  coordinator can cancel that query or terminate the worker without affecting other
   sessions or the control plane. Cancellation cooperatively interrupts DuckDB;
   killing the worker is the fallback for a stuck process.
 - Idle sessions can be stopped after a timeout, releasing their process memory
@@ -123,7 +123,7 @@ be revisited after 1.0.
 ## 2. Component architecture
 
 ```text
-                         ┌──────────────────────── parent process ─────────────────────────┐
+                         ┌──────────────────────── coordinator process ─────────────────────────┐
 PostgreSQL clients ─────►│ PostgreSQL frontend ──► internal Flight client                  │
                          │        │                                                        │
                          │        └── catalog / system queries ──► catalog service         │
@@ -145,35 +145,35 @@ Arrow Flight clients ───►│ Flight server ──► session manager ─
 
 | Component | Process | Responsibility |
 |---|---|---|
-| PostgreSQL frontend | parent | PostgreSQL wire protocol, authentication, catalog and system-query dispatch, transaction/DML compatibility, and streaming results. |
-| Flight server | parent | Arrow Flight API: sessions, queries, ingestion, health, compaction, backup and administrative actions. |
-| Session manager | parent | Creates and tracks session workers, enforces the session limit and assigns per-query resources. |
-| Session reaper | parent thread | Suspends idle session workers after the configured timeout and removes stale session directories. |
+| PostgreSQL frontend | coordinator | PostgreSQL wire protocol, authentication, catalog and system-query dispatch, transaction/DML compatibility, and streaming results. |
+| Flight server | coordinator | Arrow Flight API: sessions, queries, ingestion, health, compaction, backup and administrative actions. |
+| Session manager | coordinator | Creates and tracks session workers, enforces the session limit and assigns per-query resources. |
+| Session reaper | coordinator thread | Suspends idle session workers after the configured timeout and removes stale session directories. |
 | Session worker | child process | Owns a session-local DuckDB engine, resolves catalog metadata, rewrites SQL, executes queries and streams Arrow batches. |
-| Catalog service | parent | Owns the authoritative metadata graph and catalog database; performs DDL, manifest changes, partitions and move recovery. |
+| Catalog service | coordinator | Owns the metadata catalog and its DuckDB database; performs DDL, manifest changes, partitions and move recovery. |
 | Metadata service | separate process | Holds the latest published catalog snapshot and answers per-query metadata subset requests. |
-| DML pipeline | parent | Validates permanent DML, writes it to the WAL, queues it per table and applies parquet/manifest changes. |
-| Compaction worker | parent thread | Merges small parquet files and removes unreferenced files after the configured grace period. |
-| Observability | parent | Session state, progress, counters, system views and metrics. |
+| DML pipeline | coordinator | Validates permanent DML, writes it to the WAL, queues it per table and applies parquet/manifest changes. |
+| Compaction worker | coordinator thread | Merges small parquet files and removes unreferenced files after the configured grace period. |
+| Observability | coordinator | Session state, progress, counters, system views and metrics. |
 | Storage | filesystem | Catalog database, parquet data, table manifests, DML WAL, session DuckDB files and recovery state. |
 
-The parent process is the control plane. Session workers never write catalog
+The coordinator process is the control plane. Session workers never write catalog
 metadata or talk to each other directly; all shared coordination goes through
-the parent, the catalog snapshot and the metadata service.
+the coordinator, the catalog snapshot and the metadata service.
 
 ## 3. Process model and communication
 
 ### 3.1 Process topology
 
-MDTPDB runs one parent process, one metadata-service process and one session
-worker process per logical session. The parent owns the authoritative catalog
-state and its DuckDB connection, and starts or stops workers. The metadata
-service is a separate read-only snapshot service; workers execute SQL.
+MDTPDB runs one coordinator process, one metadata-service process and one session
+worker process per logical session. The coordinator owns the metadata catalog and
+its DuckDB connection, and starts or stops workers. The metadata service is a
+separate read-only snapshot service; workers execute SQL.
 
-Ownership is split: the parent is the only catalog writer, the metadata service
+Ownership is split: the coordinator is the only catalog writer, the metadata service
 is a published view of that state for sessions, and session workers consume
 query-specific subsets. The metadata service is separate so that a session
-never needs a mutable reference to the parent's catalog graph or a second
+never needs a mutable reference to the coordinator's metadata catalog or a second
 writer connection to the catalog database. It does not open the catalog
 database; it receives complete published snapshots and returns only the part
 needed by one query. A worker has no direct channel to another worker.
@@ -185,23 +185,23 @@ needed by one query. A worker has no direct channel to another worker.
 | PostgreSQL client → PostgreSQL frontend | PostgreSQL wire | Authentication, SQL, transaction and DML commands, result streaming. |
 | PostgreSQL frontend → Flight server | Internal Arrow Flight client over loopback | Sends ordinary queries to the session layer and receives Arrow streams. |
 | Flight client → Flight server | Arrow Flight | Session login, queries, ingestion, health, compaction, backup and cancellation. |
-| Parent → metadata service | ZeroMQ request/reply | Publish a complete catalog snapshot; resolve a query-specific subset. |
-| Parent ↔ session worker | ZeroMQ command/reply channels, shared-memory Arrow slots and shared status values | Send SQL, receive Arrow batches, propagate cancellation, limits and progress. |
+| Coordinator → metadata service | ZeroMQ request/reply | Publish a complete catalog snapshot; resolve a query-specific subset. |
+| Coordinator ↔ session worker | ZeroMQ command/reply channels, shared-memory Arrow slots and shared status values | Send SQL, receive Arrow batches, propagate cancellation, limits and progress. |
 | Catalog service ↔ metadata DB | DuckDB connection | Transactional reads and writes of catalog tables. |
-| Parent ↔ storage | Filesystem | Parquet files, manifests, WAL, catalog database and session databases. |
+| Coordinator ↔ storage | Filesystem | Parquet files, manifests, WAL, catalog database and session databases. |
 
 ### 3.3 Session lifecycle and reaper
 
-The parent keeps a session registry and a worker handle. A session is created
+The coordinator keeps a session registry and a worker handle. A session is created
 by Flight `login` or lazily by the first non-catalog query of a PostgreSQL
 connection. A new session allocates its own DuckDB file.
 
-An idle session can be suspended: the parent stops the child process while
+An idle session can be suspended: the coordinator stops the child process while
 preserving the session record and DuckDB file. The next query starts a new
 child for the same session. On disconnect or server shutdown, the session is
 closed and its temporary database is removed.
 
-The session reaper is a background thread in the parent. It does not execute
+The session reaper is a background thread in the coordinator. It does not execute
 queries and does not hold a catalog write lock. Its job is to keep session
 resources bounded:
 
@@ -227,11 +227,11 @@ The PostgreSQL frontend is intentionally not a query engine. It handles the
 PostgreSQL protocol and decides which side owns each statement:
 
 - authentication and connection/session metadata;
-- catalog DDL and catalog administration in the parent;
+- catalog DDL and catalog administration in the coordinator;
 - `mdp.*` system views and PostgreSQL catalog emulation (`pg_catalog`,
-  `information_schema`) from the current parent snapshot;
+  `information_schema`) from the current coordinator snapshot;
 - transaction commands accepted for client compatibility;
-- permanent `INSERT`/`UPDATE`/`DELETE` through the parent-side DML pipeline;
+- permanent `INSERT`/`UPDATE`/`DELETE` through the coordinator-side DML pipeline;
 - ordinary analytical queries, which are sent to the local Flight server.
 
 Catalog commands do not go through Flight and do not start a DuckDB session
@@ -290,20 +290,20 @@ a general DuckDB file API to clients. File access is mediated by catalog
 objects, permissions and manifests.
 
 This boundary is also why session workers can execute queries independently:
-the parent does not need to inspect or rewrite every query at execution time,
+the coordinator does not need to inspect or rewrite every query at execution time,
 while the worker still cannot read arbitrary files. Catalog DDL is handled
-earlier by the parent and is not part of the session rewrite surface.
+earlier by the coordinator and is not part of the session rewrite surface.
 
 ### 4.4 Result transport and backpressure
 
 Large results are never copied through Python objects one row at a time. The
 worker writes Arrow IPC batches into fixed slots of a shared-memory segment.
-The parent consumes a batch, returns the slot to a free-slot queue, and passes
+The coordinator consumes a batch, returns the slot to a free-slot queue, and passes
 the stream onward to Flight or PostgreSQL. The free-slot queue applies
 backpressure, so a slow client does not force unlimited buffering inside the
-parent.
+coordinator.
 
-The parent passes the stream through the protocol layer as Arrow batches. The
+The coordinator passes the stream through the protocol layer as Arrow batches. The
 PostgreSQL path normalizes types and aligns buffers for the PostgreSQL/Arrow
 transport; the Flight path keeps the Arrow representation.
 
@@ -315,9 +315,9 @@ There are three write paths:
 
 | Path | Owner | Behavior |
 |---|---|---|
-| Arrow Flight ingestion (`do_put`) | Parent | Receives an Arrow stream, writes parquet and commits the table manifest/registration in the catalog. |
-| Permanent DML | Parent | Parses and validates `INSERT`/`UPDATE`/`DELETE`, records the job in the WAL, queues it per table and applies parquet/manifest changes through the DML pipeline. |
-| `CREATE TABLE ... AS SELECT` / `CREATE OR REPLACE TABLE ... AS SELECT` | Parent plus session | The session writes the query result to a staging parquet file; the parent promotes the file and updates the table manifest. |
+| Arrow Flight ingestion (`do_put`) | Coordinator | Receives an Arrow stream, writes parquet and commits the table manifest/registration in the catalog. |
+| Permanent DML | Coordinator | Parses and validates `INSERT`/`UPDATE`/`DELETE`, records the job in the WAL, queues it per table and applies parquet/manifest changes through the DML pipeline. |
+| `CREATE TABLE ... AS SELECT` / `CREATE OR REPLACE TABLE ... AS SELECT` | Coordinator plus session | The session writes the query result to a staging parquet file; the coordinator promotes the file and updates the table manifest. |
 
 Permanent DML is covered in the rest of this section. DML on session-local
 temporary tables is native DuckDB work inside the session and does not use
@@ -326,7 +326,7 @@ the durable DML queue.
 ### 5.2 Permanent DML pipeline
 
 For permanent managed tables, the PostgreSQL frontend parses and validates the
-statement, and the parent owns execution. The path is:
+statement, and the coordinator owns execution. The path is:
 
 1. The frontend validates the statement, its target, privileges and statement
    shape, and builds a typed DML job.
@@ -352,7 +352,7 @@ The asynchronous contract follows from how the data is stored and owned:
 - **Parquet files are immutable.** `UPDATE` and `DELETE` rewrite affected
   files; `INSERT` creates files and may later be compacted. The amount of work
   depends on the data volume and can be much longer than a row lookup.
-- **Shared data has one writer.** The parent must serialize manifest changes
+- **Shared data has one writer.** The coordinator must serialize manifest changes
   per table and coordinate them with compaction, retention and partition
   leases. Running permanent DML inside a read-only session worker would
   duplicate that coordination and create multi-writer races.
@@ -367,7 +367,7 @@ The asynchronous contract follows from how the data is stored and owned:
   acknowledged; startup replays unfinished work instead of losing a job that
   was already accepted.
 - **Reads should not wait for writes.** Sessions continue using published
-  snapshots while the parent prepares and commits a new manifest. Data becomes
+  snapshots while the coordinator prepares and commits a new manifest. Data becomes
   visible at the manifest commit, not at enqueue time.
 
 Permanent DML has per-table ordering, not a global multi-statement transaction:
@@ -412,7 +412,7 @@ The background compaction worker and manual compaction action merge small
 parquet files, commit the new manifest and remove old files only after the
 configured grace period. Compaction works per table or per active partition
 and uses manifest CAS so concurrent writers are preserved. It follows the same
-catalog lock and manifest discipline as DML; the parent remains the owner of
+catalog lock and manifest discipline as DML; the coordinator remains the owner of
 all manifest and catalog changes. Partition lifecycle and leases are described
 in section 7.3.
 
@@ -422,16 +422,16 @@ in section 7.3.
 
 The catalog is the source of truth for the logical database: databases,
 schemas, tables, views, columns, partitions, owners, roles and grants. It is
-stored in a DuckDB catalog database owned by the parent process. The in-memory
-catalog graph is the working state; the DuckDB transaction makes changes
+stored in a DuckDB catalog database owned by the coordinator process. The in-memory
+metadata catalog is the working state; the DuckDB transaction makes changes
 durable.
 
 The catalog write lock serializes DDL, manifest updates, partition changes and
 other catalog mutations. Session workers read published snapshots, while the
-parent remains the only process that writes catalog state.
+coordinator remains the only process that writes catalog state.
 
 Normal catalog writes do not reload the whole catalog. They update the
-authoritative in-memory graph, save only dirty/deleted objects, then publish.
+in-memory metadata catalog, save only dirty/deleted objects, then publish.
 `repository.load()` is used at startup and for explicit refresh/admin paths,
 not on every DDL.
 
@@ -451,7 +451,7 @@ SQL rewriter a consistent snapshot for one statement. A snapshot version
 identifies the published state; catalog changes do not mutate a snapshot that
 a query has already resolved.
 
-It is a published read model rather than an on-demand cache: the parent
+It is a published read model rather than an on-demand cache: the coordinator
 explicitly publishes new snapshots after catalog commits, the service has no
 catalog database connection and does not populate itself lazily on a miss or
 evict snapshots. A metadata resolve reads the last published snapshot; it is
@@ -459,11 +459,11 @@ not a cache fill from the source database.
 
 ### 6.3 Catalog mutation path
 
-The catalog service runs in the parent process. A DDL operation:
+The catalog service runs in the coordinator process. A DDL operation:
 
 1. validates names, privileges, ownership and object state;
 2. acquires the catalog write lock;
-3. changes the in-memory metadata graph;
+3. changes the in-memory metadata catalog;
 4. commits the changed catalog objects in one DuckDB transaction;
 5. publishes a new immutable snapshot to the metadata service.
 
@@ -483,7 +483,7 @@ manifests and policies.
 Write visibility follows one rule: a file is atomically published before a
 manifest references it. A new parquet file is written to a temporary sibling,
 synced, renamed, and the parent directory is synced where the platform
-supports it. The parent then commits the manifest change and publishes a new
+supports it. The coordinator then commits the manifest change and publishes a new
 catalog snapshot. Destructive catalog operations commit metadata before old
 files are removed. Compaction uses the same manifest discipline; it is
 described in section 5.6.
@@ -494,7 +494,7 @@ Storing managed tables inside a shared DuckDB database is incompatible with
 this process model. A DuckDB database file is a single-writer resource: one
 process owns writes, and file locking prevents independent processes from
 sharing the same writable database. MDTPDB has many session processes, each
-with its own DuckDB, while the parent is the only writer of shared table
+with its own DuckDB, while the coordinator is the only writer of shared table
 state. If managed data lived in one shared DuckDB file, execution would have to
 pass through a single writer process, or use a read-only database image that
 cannot provide the same manifest, compaction and visibility semantics. For
@@ -514,7 +514,7 @@ be implemented and maintained explicitly.
 ### 7.3 Partitioning and retention
 
 RANGE and LIST partitioning is catalog-managed. A partitioned table stores a
-partition policy and a manifest per partition. On ingest or DML, the parent can
+partition policy and a manifest per partition. On ingest or DML, the coordinator can
 create missing RANGE partitions automatically; retention can prune expired
 partitions. Partition leases coordinate concurrent DML, compaction, retention
 and partition DDL; they are not reader leases.
@@ -575,7 +575,7 @@ catalog-managed artifacts instead of being bolted onto session processes.
 
 ### 8.1 Resource model
 
-The parent's resource manager assigns per-query memory and thread limits based
+The coordinator's resource manager assigns per-query memory and thread limits based
 on the configured session shares and the number of running queries. When the
 number of concurrent queries exceeds the configured share count, limits fall
 back to a more permissive OS-scheduled mode while thread counts are divided
@@ -592,7 +592,7 @@ the planned basis for it (for example cgroups or Job Objects).
 
 DuckDB reports progress inside the session process. A session worker runs a
 watcher thread that polls `query_progress()` while a query is active and writes
-the value into shared memory. The parent's session registry reads that shared
+the value into shared memory. The coordinator's session registry reads that shared
 value without blocking the worker. `mdp.sessions` and
 `mdp.active_queries` expose the resulting percentage alongside query start
 time, state, CPU/I/O and memory data. If DuckDB has no progress estimate, the
@@ -600,25 +600,25 @@ value is exposed as `NULL`.
 
 ### 8.3 Cancellation
 
-Cancellation crosses the process boundary through shared state. The parent
+Cancellation crosses the process boundary through shared state. The coordinator
 sets a cancellation event for the target session; a watcher thread in the
 worker calls DuckDB's interrupt mechanism while a query is running. DuckDB
 returns an interrupted-query error, the client receives SQLSTATE `57014`, and
-the session remains usable for the next query. The parent checks that the
+the session remains usable for the next query. The coordinator checks that the
 caller owns the session or is a superuser.
 
 ### 8.4 Observability
 
 System views such as `mdp.sessions`, `mdp.active_queries`, `mdp.dml_queue`,
 `mdp.compaction_tables`, and storage/privilege views are assembled by the
-parent from its live runtime state. The PostgreSQL frontend intercepts `mdp.*`
-system queries and evaluates them in the parent against Arrow tables built
+coordinator from its live runtime state. The PostgreSQL frontend intercepts `mdp.*`
+system queries and evaluates them in the coordinator against Arrow tables built
 from the current snapshot, which is why progress and session monitoring remain
 available while a session is busy executing a query.
 
 The server also exposes health and Prometheus metrics (including host,
 session, query, DML and compaction information). PostgreSQL catalog emulation
-(`pg_catalog`, `information_schema`) is served from the parent snapshot, not
+(`pg_catalog`, `information_schema`) is served from the coordinator snapshot, not
 from a session-local DuckDB catalog.
 
 ## 9. Security model
@@ -637,7 +637,7 @@ TLS and an optional bearer token.
 
 ### 9.2 Authorization
 
-Catalog privileges are checked in the parent for catalog operations and in the
+Catalog privileges are checked in the coordinator for catalog operations and in the
 session rewrite for query reads. Direct file-reading functions are rejected in
 session SQL. `mdp.*` system views are filtered by user identity; storage and
 privilege views require superuser access.
@@ -658,10 +658,10 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 
 ### 10.1 Guarantees
 
-- The parent is the single writer of catalog state; catalog mutations are
+- The coordinator is the single writer of catalog state; catalog mutations are
   serialized and committed transactionally before publication.
 - A query resolves a consistent metadata snapshot for its statement; workers
-  do not use the parent's mutable catalog graph.
+  do not use the coordinator's mutable metadata catalog.
 - Managed parquet visibility is defined by manifests: new files are published
   before a manifest references them, and destructive operations commit the
   catalog before deleting old files.
@@ -670,7 +670,7 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 - Move operations use a durable journal and startup recovery; same-filesystem
   rename is required.
 - Session workers are isolated processes; an individual session can be
-  cancelled or terminated without stopping other sessions or the parent.
+  cancelled or terminated without stopping other sessions or the coordinator.
 
 ### 10.2 Non-guarantees
 
@@ -699,7 +699,7 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 - Cross-filesystem moves are rejected.
 - External/S3 tables are read-only; managed parquet tables participate in the
   compaction and retention lifecycle.
-- Catalog DDL is not exposed as Flight SQL; it is a PostgreSQL-parent path.
+- Catalog DDL is not exposed as Flight SQL; it is a PostgreSQL frontend path.
 - Updating a partition key (row movement between partitions) is not supported.
 
 ## 11. Architecture decisions
@@ -711,13 +711,13 @@ below.
 | Decision | Rationale | Reference |
 |---|---|---|
 | PostgreSQL frontend over Arrow Flight | One execution path for SQL clients and Flight clients; Flight remains the internal and future node-to-node protocol. | This document, section 4; SQL reference. |
-| Session per process with its own DuckDB | Isolate engine memory, threads, crashes and temporary state from the parent; contain pathological queries; allow cancellation/termination. | Sections 1, 3 and 8. |
-| Parent-owned catalog with a read-only metadata service | Catalog has a single writer; sessions receive immutable, query-sized snapshots instead of sharing a mutable graph or catalog connection. | Section 6; [storage contract](ru/storage-compatibility-contract.md). |
+| Session per process with its own DuckDB | Isolate engine memory, threads, crashes and temporary state from the coordinator; contain pathological queries; allow cancellation/termination. | Sections 1, 3 and 8. |
+| Coordinator-owned catalog with a read-only metadata service | Catalog has a single writer; sessions receive immutable, query-sized snapshots instead of sharing a mutable metadata catalog or catalog connection. | Section 6; [storage contract](ru/storage-compatibility-contract.md). |
 | Parquet folders instead of internal DuckDB tables | DuckDB's single-writer/file-locking model is incompatible with many independent session engines; parquet folders give control over compaction, retention, manifests and recovery. | Section 7; [partitioning](partitioning.md). |
-| Parent-side permanent writes and async DML | One writer for shared data and catalog; WAL durability, per-table ordering, backpressure and a responsive client connection. | Section 5; [storage contract](ru/storage-compatibility-contract.md). |
+| Coordinator-side permanent writes and async DML | One writer for shared data and catalog; WAL durability, per-table ordering, backpressure and a responsive client connection. | Section 5; [storage contract](ru/storage-compatibility-contract.md). |
 | Rewrite-based access control | SQL can reference logical tables while direct file access stays behind catalog rules. | Sections 4 and 9; SQL reference. |
 | Shared-memory Arrow streaming | Avoid copying large results through Python objects and provide backpressure. | Section 4.4. |
-| No distributed coordinator | The current architecture targets one node, one catalog and one catalog writer. | [Roadmap](../ROADMAP.md) and future `ansodp` work. |
+| Single-node coordination only | The current architecture targets one node, one catalog and one catalog writer. | [Roadmap](../ROADMAP.md) and future `ansodp` work. |
 
 ### Related documents
 
