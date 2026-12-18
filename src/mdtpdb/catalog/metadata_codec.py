@@ -12,6 +12,7 @@ table columns/partitions) are rebuilt from the owning entity relationships.
 
 from __future__ import annotations
 
+import copy
 from contextlib import contextmanager
 from dataclasses import fields
 from typing import Any
@@ -227,6 +228,26 @@ def _by_id(entities: list[MetadataEntity]) -> dict[int, MetadataEntity]:
     return {obj.id: obj for obj in entities}
 
 
+def _tree_copy(entity):
+    """Copy an entity while clearing navigation fields mutated by the tree.
+
+    The read-model store keeps flat entities and rebuilds the nested tree
+    after every change set. Reusing the same TableMetadata object would append
+    its columns again on each rebuild, producing duplicate pg_attribute rows.
+    """
+    clone = copy.copy(entity)
+    if isinstance(clone, DatabaseMetadata):
+        clone.schemas = {}
+    elif isinstance(clone, SchemaMetadata):
+        clone.tables = {}
+        clone.views = {}
+        clone.functions = {}
+    elif isinstance(clone, TableMetadata):
+        clone.columns = []
+        clone.partitions = []
+    return clone
+
+
 def decode_metadata(payload: dict[str, Any]) -> Metadata:
     """Build an independent Metadata tree from an encoded snapshot.
 
@@ -260,9 +281,18 @@ def build_metadata(
     metadata.name = name
     metadata.version = version
 
-    databases = _by_id(grouped.get(DatabaseMetadata, []))
-    schemas = _by_id(grouped.get(SchemaMetadata, []))
-    tables = _by_id(grouped.get(TableMetadata, []))
+    databases = {
+        obj.id: _tree_copy(obj)
+        for obj in grouped.get(DatabaseMetadata, [])
+    }
+    schemas = {
+        obj.id: _tree_copy(obj)
+        for obj in grouped.get(SchemaMetadata, [])
+    }
+    tables = {
+        obj.id: _tree_copy(obj)
+        for obj in grouped.get(TableMetadata, [])
+    }
     columns = _by_id(grouped.get(ColumnMetadata, []))
     partitions = _by_id(grouped.get(PartitionMetadata, []))
     views = _by_id(grouped.get(ViewMetadata, []))

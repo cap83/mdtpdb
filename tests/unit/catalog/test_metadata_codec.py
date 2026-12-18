@@ -9,7 +9,12 @@ from mdtpdb.catalog.metadata import (
     TableMetadata,
     ViewMetadata,
 )
-from mdtpdb.catalog.metadata_codec import decode_metadata, encode_metadata
+from mdtpdb.catalog.metadata_codec import (
+    decode_metadata,
+    encode_change_set,
+    encode_metadata,
+)
+from mdtpdb.metadata_service.read_model import MetadataReadModel
 
 
 def test_metadata_snapshot_roundtrip_builds_independent_tree(metadata_snapshot):
@@ -95,3 +100,28 @@ def test_metadata_snapshot_roundtrip_builds_independent_tree(metadata_snapshot):
     catalog = MetadataObject.catalog
     assert catalog is not None
     assert decoded_events not in catalog.get_all(TableMetadata)
+
+
+def test_read_model_rebuild_does_not_duplicate_columns(metadata_snapshot):
+    model = MetadataReadModel()
+    model.load_snapshot(encode_metadata(metadata_snapshot))
+    before = [
+        column.id
+        for column in model.snapshot.get_table(
+            "main",
+            "public",
+            "orders",
+        ).columns
+    ]
+
+    model.apply_change_set(encode_change_set({}, {}))
+    after = [
+        column.id
+        for column in model.snapshot.get_table(
+            "main",
+            "public",
+            "orders",
+        ).columns
+    ]
+
+    assert after == before
