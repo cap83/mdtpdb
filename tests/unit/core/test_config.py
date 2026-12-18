@@ -16,6 +16,7 @@ from mdtpdb.core.config import (
     DEFAULT_DML_WORKER_THREADS,
     DEFAULT_FLIGHT_PORT,
     DEFAULT_HOST,
+    DEFAULT_INGESTION_WORKER_PROCESSES,
     DEFAULT_METADATA_DB,
     DEFAULT_PG_PORT,
     ServerConfig,
@@ -276,6 +277,21 @@ def test_sessions_memory_fraction_range(workdir):
 def test_sessions_must_be_mapping(workdir):
     with pytest.raises(StartupError):
         ServerConfig.load(write_config(workdir, "sessions: 5\n"))
+
+
+def test_ingestion_defaults_and_parsing(workdir):
+    cfg = ServerConfig.load(str(workdir / "missing.yaml"))
+    assert cfg.ingestion.worker_processes == DEFAULT_INGESTION_WORKER_PROCESSES
+
+    cfg = ServerConfig.load(
+        write_config(workdir, "ingestion:\n  worker_processes: 3\n")
+    )
+    assert cfg.ingestion.worker_processes == 3
+
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(workdir, "ingestion:\n  worker_processes: 0\n")
+        )
 
 
 def test_dml_defaults(workdir):

@@ -52,6 +52,7 @@ DEFAULT_DML_GROUP_FSYNC = False
 DEFAULT_DML_GROUP_FSYNC_WINDOW_MS = 5.0
 DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS = 256
 DEFAULT_DML_GROUP_FSYNC_MAX_BYTES = 8 * 1024 * 1024
+DEFAULT_INGESTION_WORKER_PROCESSES = 2
 
 DEFAULT_METRICS_ENABLED = True
 DEFAULT_METRICS_HOST = "127.0.0.1"
@@ -364,6 +365,38 @@ def _compaction_config(data: dict, config_path) -> CompactionConfig:
 
 
 @dataclass
+class IngestionConfig:
+    """Streaming Flight ingestion worker pool."""
+
+    worker_processes: int = DEFAULT_INGESTION_WORKER_PROCESSES
+
+
+def _ingestion_config(data: dict, config_path) -> IngestionConfig:
+    raw = data.get("ingestion")
+    if raw is None:
+        return IngestionConfig()
+    if not isinstance(raw, dict):
+        raise StartupError(
+            f"Config file '{config_path}': 'ingestion' must be a mapping"
+        )
+    try:
+        workers = int(
+            raw.get("worker_processes", DEFAULT_INGESTION_WORKER_PROCESSES)
+        )
+    except (TypeError, ValueError) as e:
+        raise StartupError(
+            f"Config file '{config_path}': 'ingestion.worker_processes' "
+            "must be an integer"
+        ) from e
+    if workers < 1:
+        raise StartupError(
+            f"Config file '{config_path}': 'ingestion.worker_processes' "
+            "must be >= 1"
+        )
+    return IngestionConfig(worker_processes=workers)
+
+
+@dataclass
 class MetricsConfig:
     """Prometheus exporter settings."""
 
@@ -577,6 +610,7 @@ class ServerConfig:
     flight_port: int = DEFAULT_FLIGHT_PORT
     compaction: CompactionConfig = field(default_factory=CompactionConfig)
     dml: DmlConfig = field(default_factory=DmlConfig)
+    ingestion: IngestionConfig = field(default_factory=IngestionConfig)
     sessions: SessionsConfig = field(default_factory=SessionsConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     tls: TLSConfig = field(default_factory=TLSConfig)
@@ -664,6 +698,7 @@ class ServerConfig:
             flight_port=flight_port,
             compaction=_compaction_config(data, config_path),
             dml=_dml_config(data, config_path),
+            ingestion=_ingestion_config(data, config_path),
             sessions=_sessions_config(data, config_path),
             metrics=_metrics_config(data, config_path),
             tls=_tls_config(data),

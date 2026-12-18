@@ -38,7 +38,7 @@ from mdtpdb.protocols.flight_server import MdtpFlightServer
 from mdtpdb.protocols.pg import MdtpPostgresServer
 from mdtpdb.storage.compaction import CompactionWorker
 from mdtpdb.storage.compaction_merge_worker import CompactionMergeWorkerProcess
-from mdtpdb.storage.ingest_worker import IngestionWorkerProcess
+from mdtpdb.storage.ingest_worker_pool import IngestionWorkerPool
 from mdtpdb.storage.s3 import configure_duckdb_s3
 
 
@@ -157,12 +157,11 @@ def initialize_server(server, config: ServerConfig) -> None:
     )
 
     try:
-        server.ingest_worker = WorkerProcessSupervisor(
-            IngestionWorkerProcess,
-            name="ingestion",
+        server.ingest_worker = IngestionWorkerPool(
+            config.ingestion.worker_processes,
         )
     except Exception as exc:
-        raise StartupError(f"Cannot start ingestion worker: {exc}") from exc
+        raise StartupError(f"Cannot start ingestion worker pool: {exc}") from exc
 
     try:
         server.compaction_merge_worker = WorkerProcessSupervisor(

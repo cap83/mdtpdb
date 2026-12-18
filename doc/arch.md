@@ -150,7 +150,7 @@ Arrow Flight clients ───►│ Flight server ──► session manager ─
 ```
 
 The coordinator box groups coordination responsibilities; the session worker,
-metadata service, DML workers, ingestion worker and compaction merge worker are
+metadata service, DML workers, ingestion workers and compaction merge worker are
 separate child processes.
 
 | Component | Execution location | Responsibility |
@@ -164,7 +164,7 @@ separate child processes.
 | Metadata service | separate process | Maintains a versioned metadata read model, applies committed catalog change sets and answers per-query metadata subsets over its resolve channel. |
 | DML coordinator | coordinator process | Validates permanent DML, writes it to the WAL, queues it per table, takes partition leases and commits manifests. |
 | DML worker pool | child processes (`dml.max_parallel_workers`) | Evaluates permanent INSERT/UPDATE/DELETE and writes prepared parquet files; does not open the catalog. |
-| Ingestion worker | child process | Streams Flight Arrow batches into prepared parquet; the coordinator prepares the target and commits the manifest. |
+| Ingestion worker pool | child processes (`ingestion.worker_processes`) | Streams Flight Arrow batches into prepared parquet; each worker is supervised and the coordinator prepares the target and commits the manifest. |
 | Compaction coordinator | coordinator process (background thread) | Plans merge batches, checks DML deferral, applies manifest CAS and performs post-commit GC. |
 | Compaction merge worker | child process | Runs the DuckDB COPY and fsync for one merge batch; does not open the catalog. |
 | Worker supervision | coordinator process | Replaces failed DML, ingestion and compaction workers and stops child processes when the coordinator dies. |
@@ -180,8 +180,8 @@ goes through the coordinator, the catalog snapshot and the metadata service.
 ### 3.1 Process topology
 
 MDTPDB runs one coordinator process, one metadata-service process, one session
-worker process per logical session, a DML worker pool, one ingestion worker and
-one compaction merge worker. The coordinator owns the metadata catalog and its
+worker process per logical session, a DML worker pool, an ingestion worker pool
+and one compaction merge worker. The coordinator owns the metadata catalog and its
 DuckDB connection, the DML WAL/queue, leases and manifest commits, and starts or
 stops workers. Data workers receive work through explicit request/reply
 protocols and write only prepared staging/merged files; they never open the
@@ -209,7 +209,7 @@ not block a metadata resolve. A worker has no direct channel to another worker.
 | Session workers → metadata service | ZeroMQ request/reply over the resolve channel | Resolve a query-specific metadata subset. |
 | Coordinator ↔ session worker | ZeroMQ command/reply channels, shared-memory Arrow slots and shared status values | Send SQL, receive Arrow batches, propagate cancellation, limits and progress. |
 | Coordinator ↔ DML worker pool | ZeroMQ request/reply with metadata snapshots | Execute INSERT/UPDATE/DELETE jobs and receive prepared/staged files. |
-| Coordinator ↔ ingestion worker | ZeroMQ request/reply with streaming Arrow IPC batches | Convert a Flight stream into the prepared parquet file. |
+| Coordinator ↔ ingestion worker pool | ZeroMQ request/reply with streaming Arrow IPC batches | Convert a Flight stream into the prepared parquet file. |
 | Coordinator ↔ compaction merge worker | ZeroMQ request/reply | Run one merge batch and return the merged file name. |
 | Data workers ↔ storage | Filesystem | Write prepared, staged and merged parquet files; manifest changes stay with the coordinator. |
 | Worker → coordinator parent watchdog | multiprocessing parent liveness | Child processes exit when the coordinator disappears. |
@@ -341,7 +341,7 @@ There are three write paths:
 
 | Path | Owner | Behavior |
 |---|---|---|
-| Arrow Flight ingestion (`do_put`) | Coordinator plus ingestion worker | The coordinator streams Arrow batches to the ingestion worker, which writes the prepared parquet file; the coordinator commits the table manifest/registration. Partitioned ingestion still uses the coordinator-side legacy path. |
+| Arrow Flight ingestion (`do_put`) | Coordinator plus ingestion worker pool | The coordinator streams Arrow batches to an ingestion worker, which writes the prepared parquet file; the coordinator commits the table manifest/registration. Partitioned ingestion still uses the coordinator-side legacy path. |
 | Permanent DML | Coordinator plus DML worker pool | The coordinator parses and validates `INSERT`/`UPDATE`/`DELETE`, records the job in the WAL, queues it per table, takes leases and commits manifests. DML worker processes rewrite or create parquet files. Partitioned INSERT still uses the coordinator-side legacy path. |
 | `CREATE TABLE ... AS SELECT` / `CREATE OR REPLACE TABLE ... AS SELECT` | Coordinator plus session | The session writes the query result to a staging parquet file; the coordinator promotes the file and updates the table manifest. |
 
@@ -456,8 +456,9 @@ manifest itself.
 
 - The DML worker pool has `dml.max_parallel_workers` processes and replaces a
   dead worker on its next request.
-- The ingestion worker receives an Arrow stream as IPC record batches and writes
-  only the prepared parquet path. It is supervised and replaced after a failed
+- The ingestion worker pool has `ingestion.worker_processes` processes (default
+  2). Each receives an Arrow stream as IPC record batches and writes only the
+  prepared parquet path; each worker is supervised and replaced after a failed
   stream.
 - The compaction merge worker runs a single merge batch and is supervised the
   same way.

@@ -122,6 +122,9 @@ dml:
   group_fsync_max_records: 256
   group_fsync_max_bytes: 8388608
 
+ingestion:
+  worker_processes: 2
+
 metrics:
   enabled: true
   host: 127.0.0.1
@@ -294,7 +297,8 @@ The WAL is binary v2; `dml.group_fsync` /
 `MDTPDB_DML_GROUP_FSYNC` batches concurrent fsyncs into one durability barrier
 (default false). The group is bounded by `group_fsync_window_ms` (default 5),
 `group_fsync_max_records` (256) and `group_fsync_max_bytes` (8 MiB). `WAIT` waits for the job to finish; see the
-SQL reference for the asynchronous DML contract.
+SQL reference for the asynchronous DML contract. Flight uploads use a supervised
+ingestion worker pool sized by `ingestion.worker_processes` (default 2).
 
 ### Ownership
 

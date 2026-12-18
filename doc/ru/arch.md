@@ -152,7 +152,7 @@ Arrow Flight-клиенты ───►│ Flight server ──► session mana
 ```
 
 Рамка координатора группирует ответственность за координацию; session worker,
-metadata service, DML workers, ingestion worker и compaction merge worker —
+metadata service, DML workers, ingestion workers и compaction merge worker —
 отдельные дочерние процессы.
 
 | Компонент | Где выполняется | Ответственность |
@@ -166,7 +166,7 @@ metadata service, DML workers, ingestion worker и compaction merge worker —
 | Metadata service | отдельный процесс | Хранит версионируемую read model каталога, применяет закоммиченные change set и отвечает на запросы metadata subset по resolve-каналу. |
 | DML coordinator | процесс координатора | Проверяет permanent DML, пишет WAL, ставит задачи в очередь по таблицам, берёт partition leases и коммитит manifest. |
 | DML worker pool | дочерние процессы (`dml.max_parallel_workers`) | Выполняет permanent INSERT/UPDATE/DELETE и пишет prepared parquet; не открывает каталог. |
-| Ingestion worker | дочерний процесс | Потоково пишет Arrow-батчи Flight в prepared parquet; координатор готовит путь и коммитит manifest. |
+| Ingestion worker pool | дочерние процессы (`ingestion.worker_processes`) | Потоково пишет Arrow-батчи Flight в prepared parquet; каждый worker supervised, координатор готовит путь и коммитит manifest. |
 | Compaction coordinator | процесс координатора (фоновый поток) | Планирует merge-батчи, проверяет DML deferral, применяет manifest CAS и выполняет GC после commit. |
 | Compaction merge worker | дочерний процесс | Выполняет DuckDB COPY и fsync одного merge-батча; не открывает каталог. |
 | Worker supervision | процесс координатора | Заменяет упавшие DML/ingestion/compaction workers и останавливает дочерние процессы при гибели координатора. |
@@ -182,7 +182,7 @@ metadata service, DML workers, ingestion worker и compaction merge worker —
 ### 3.1 Топология процессов
 
 MDTPDB запускает один процесс координатора, один metadata-service, по одному
-session worker на логическую сессию, DML worker pool, один ingestion worker и
+session worker на логическую сессию, DML worker pool, ingestion worker pool и
 один compaction merge worker. Координатор владеет каталогом метаданных и
 соединением с его DuckDB-базой, WAL/очередью DML, leases и коммитами manifest,
 а также запускает или останавливает workers. Data workers получают работу через
@@ -212,7 +212,7 @@ resolve. Прямого канала между двумя session workers не�
 | Session workers → metadata service | ZeroMQ request/reply по resolve-каналу | Получение metadata subset для конкретного запроса. |
 | Координатор ↔ session worker | ZeroMQ command/reply, разделяемая память для Arrow и общие значения состояния | Передача SQL, получение батчей, отмена, лимиты и progress. |
 | Координатор ↔ DML worker pool | ZeroMQ request/reply с metadata snapshot | Выполнение INSERT/UPDATE/DELETE и приём prepared/staged-файлов. |
-| Координатор ↔ ingestion worker | ZeroMQ request/reply с потоковыми Arrow IPC батчами | Преобразование Flight-потока в prepared parquet. |
+| Координатор ↔ ingestion worker pool | ZeroMQ request/reply с потоковыми Arrow IPC батчами | Преобразование Flight-потока в prepared parquet. |
 | Координатор ↔ compaction merge worker | ZeroMQ request/reply | Выполнение одного merge-батча и возврат имени merged-файла. |
 | Data workers ↔ storage | Файловая система | Запись prepared, staged и merged parquet; изменения manifest остаются за координатором. |
 | Worker → координатор parent watchdog | multiprocessing parent liveness | Дочерние процессы завершаются при исчезновении координатора. |
@@ -342,7 +342,7 @@ Flight-путь сохраняет Arrow-представление.
 
 | Путь | Владелец | Поведение |
 |---|---|---|
-| Arrow Flight ingestion (`do_put`) | Координатор и ingestion worker | Координатор потоково передаёт Arrow-батчи ingestion worker, который пишет prepared parquet; координатор коммитит manifest/регистрацию таблицы. Partitioned ingestion пока использует legacy-путь координатора. |
+| Arrow Flight ingestion (`do_put`) | Координатор и ingestion worker pool | Координатор потоково передаёт Arrow-батчи ingestion worker, который пишет prepared parquet; координатор коммитит manifest/регистрацию таблицы. Partitioned ingestion пока использует legacy-путь координатора. |
 | Permanent DML | Координатор и DML worker pool | Координатор проверяет `INSERT`/`UPDATE`/`DELETE`, пишет WAL, ставит задачи в очередь по таблицам, берёт leases и коммитит manifest. DML worker-процессы переписывают или создают parquet. Partitioned INSERT пока использует legacy-путь координатора. |
 | `CREATE TABLE ... AS SELECT` / `CREATE OR REPLACE TABLE ... AS SELECT` | Координатор + session | Session worker пишет результат в staging parquet-файл; координатор promote-ит файл и обновляет manifest таблицы. |
 
@@ -463,8 +463,10 @@ snapshot, описание работы и целевые пути, а зате�
 
 - DML worker pool содержит `dml.max_parallel_workers` процессов и заменяет
   погибший worker при следующем запросе.
-- Ingestion worker получает Arrow-поток как IPC record batches и пишет только
-  prepared parquet-путь. Он supervised и заменяется после ошибки потока.
+- Ingestion worker pool содержит `ingestion.worker_processes` процессов
+  (по умолчанию 2). Каждый получает Arrow-поток как IPC record batches и пишет
+  только prepared parquet-путь; каждый worker supervised и заменяется после
+  ошибки потока.
 - Compaction merge worker выполняет один merge-батч и supervised аналогично.
 - Все worker-процессы запускают parent-death watchdog и завершаются, если
   координатор исчез. Это не даёт брошенным процессам удерживать память,

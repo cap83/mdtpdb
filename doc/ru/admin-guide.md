@@ -144,6 +144,8 @@ DuckDB, а не жёсткие лимиты процесса ОС. WAL тепе�
 (по умолчанию выключен). Границы группы: `group_fsync_window_ms` (5 мс),
 `group_fsync_max_records` (256) и `group_fsync_max_bytes` (8 МиБ). INSERT-коалесинг по умолчанию — 64 job и окно 250 мс. `WAIT` ждёт завершения своей задачи; контракт асинхронного DML описан в SQL reference. Для
 загрузки через DML используйте батчевые INSERT; штатный bulk-путь — Flight.
+Flight-загрузки обслуживает supervised пул ingestion workers размером
+`ingestion.worker_processes` (по умолчанию 2).
 
 Значения прав: `SELECT`, `INSERT`, `UPDATE`, `CREATE`, `DELETE`, `CONNECT`,
 `ALL`.
@@ -418,6 +420,9 @@ dml:
   group_fsync_window_ms: 5
   group_fsync_max_records: 256
   group_fsync_max_bytes: 8388608
+
+ingestion:
+  worker_processes: 2
 ```
 
 Ручной запуск (superuser, Flight):
