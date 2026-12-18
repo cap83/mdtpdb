@@ -578,6 +578,12 @@ A session resolves metadata after it receives a command, so it observes the
 latest published snapshot for each query. Catalog DDL is not sent to session
 workers and is not exposed as Flight SQL.
 
+If publication fails after the DuckDB commit, the mutating call returns an error
+instead of a success response. The committed catalog version stays durable in
+the catalog and change log; the next mutation retries publication from the last
+published version. Visibility is therefore never silently advanced while the
+read model is unavailable.
+
 ## 7. Storage architecture
 
 ### 7.1 Managed tables and manifests
