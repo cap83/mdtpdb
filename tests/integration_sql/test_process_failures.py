@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import gc
+import os
 import socket
 import threading
 import time
@@ -11,6 +12,12 @@ import uuid
 import pytest
 
 psycopg = pytest.importorskip("psycopg")
+
+if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
+    pytest.skip(
+        "self-started server tests are disabled for external-only CI",
+        allow_module_level=True,
+    )
 
 from mdtpdb.core.config import ServerConfig
 from mdtpdb.protocols.flight_client import MdtpFlightClient
