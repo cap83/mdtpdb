@@ -11,14 +11,15 @@
 **Статус:** аудит + черновик контракта, 2026-12-16. Не является юридическим
 контрактом и не утверждён как публичная гарантия. Часть выводов требует
 экспериментального подтверждения на целевом железе и файловых системах.
-Часть P0-исправлений внесена 2026-12-17 — см. раздел 10.
+Часть P0-исправлений внесена 2026-12-17 — см. раздел 10. Изменения ветки
+`feature/process-isolation` внесены 2026-12-19 — см. раздел 11.
 
 **Как читать документ.** Разделы 2–3 и 5–8 сохранены как исторический снимок
 исходного аудита (2026-12-16, до P0-исправлений). Утверждения «сейчас» и
 «нет» в этих разделах относятся к тому состоянию, а не к текущему коду.
 Актуальная матрица гарантий — раздел 4; текущий статус исправлений и
-открытые пункты — раздел 10. Находка 5.3 (rollback in-memory metadata) не
-закрыта и остаётся P1; см. также `metadata-rollback-vision.md`.
+открытые пункты — разделы 10 и 11. Находка 5.3 (rollback in-memory metadata)
+не закрыта и остаётся P1; см. также `metadata-rollback-vision.md`.
 
 ## 1. Зачем нужен контракт
 
@@ -94,6 +95,18 @@ manifest commit в пути записи parquet не было. После 2026-
   откатывает незавершённый rename `target -> source`.
 - Cross-filesystem move пока запрещён явной ошибкой.
 
+### Metadata service state
+
+- С 2026-12-19 metadata service сохраняет последний применённый snapshot и
+  version в `data/metadata_service.state.json` (рядом с `metadata_db`).
+- Это производное состояние read model, а не authoritative-хранилище:
+  истина — каталог и parquet. Файл не входит в `mdp_backup_metadata()` и
+  `mdp.backup_manifest`; backup-процедуры должны считать его кэшем.
+- При рестарте metadata service загружает файл. Если файл отсутствует,
+  catalog publisher публикует baseline. Если после restore каталога остался
+  stale-файл с более новой версией, публикация baseline может завершиться
+  version mismatch; restore-процедура должна удалить/согласовать этот файл.
+
 ### Session storage
 
 - Per-session DuckDB-файл в `sessions.storage_dir`.
@@ -117,10 +130,11 @@ manifest commit в пути записи parquet не было. После 2026-
 
 ## 4. Матрица операций (актуально после исправлений 2026-12-17)
 
-Таблица описывает текущие гарантии после P0-исправлений. Целостность parquet
-при power loss усилена fsync; durability самого DuckDB-каталога и backup
-остаётся открытой задачей P0-3. In-memory rollback metadata при ошибке commit
-не реализован — это отдельный открытый P1 (см. 5.3 и
+Таблица описывает текущие гарантии после P0-исправлений и process-isolation
+изменений 2026-12-19 (см. раздел 11). Целостность parquet при power loss
+усилена fsync; durability самого DuckDB-каталога и backup остаётся открытой
+задачей P0-3. In-memory rollback metadata при ошибке commit не реализован —
+это отдельный открытый P1 (см. 5.3 и
 [metadata-rollback-vision.md](metadata-rollback-vision.md)).
 
 Обозначения:
@@ -257,6 +271,12 @@ Process crash обычно переживает page cache ОС, поэтому 
 
 Часть чистится compaction/GC или при следующем запуске операции, но не все.
 Это не потеря данных, но риск роста диска и неоднозначного восстановления.
+
+> **Частично закрыто 2026-12-19.** DML executor теперь удаляет
+> `.dml-staging/<operation_id>` при ошибке/таймауте worker'а, а partitioned
+> DML больше не оставляет staging после неуспешного job. Общие orphan-файлы
+> (`*.tmp`, старые файлы после DML/DDL, незавершённые promotions/import)
+> по-прежнему требуют отдельного GC; см. раздел 11.
 
 ### 5.7. Ошибки завершения DML WAL подавляются
 
@@ -417,7 +437,8 @@ parquet, нет теста power-loss/restore. Для single-node без реп�
   [metadata-rollback-vision.md](metadata-rollback-vision.md) как проект, но не
   реализован.
 - **P1, остальное:** reader leasing/snapshot pinning, Flight idempotency,
-  наблюдаемость ошибок WAL done/compact, orphan cleanup, restore drill/RPO/RTO.
+  наблюдаемость ошибок WAL done/compact, orphan cleanup (DML staging частично
+  закрыт 2026-12-19), restore drill/RPO/RTO.
 - Cross-filesystem moves: явно запрещены до отдельного journaled copy-пути.
 
 Отдельные drafts:
@@ -425,3 +446,31 @@ parquet, нет теста power-loss/restore. Для single-node без реп�
 - [reader-pinning-vision.md](reader-pinning-vision.md) — reader leases;
 - [metadata-rollback-vision.md](metadata-rollback-vision.md) — rollback
   in-memory metadata при ошибке persist.
+
+## 11. Изменения process-isolation (2026-12-19)
+
+Процессная изоляция не меняла on-disk форматы parquet/manifest, DML WAL v2 и
+`CATALOG_SCHEMA_VERSION = 4`. Storage compatibility по форматам сохраняется.
+Изменились владельцы процессов, recovery и обслуживание transient state:
+
+- Catalog service и metadata service — отдельные supervised-процессы со
+  стабильными endpoints. При падении catalog service координатор перезапускает
+  его, переподключает RPC-клиенты, обновляет mirror и заново подключает DML
+  scheduler; metadata service восстанавливает read model из
+  `metadata_service.state.json`.
+- Metadata service state — производный файл, не входящий в metadata backup;
+  stale-файл после restore каталога может дать version mismatch (см. раздел 3).
+- Permanent DML выполняется только DML worker-процессами; у координатора нет
+  DuckDB/parquet fallback. Worker RPC timeout по умолчанию 24 часа
+  (`dml.worker_timeout_seconds` / `MDTPDB_DML_WORKER_TIMEOUT_SECONDS`, `0`
+  отключает). При таймауте/ошибке staging удаляется, manifest не меняется.
+- Это частично закрывает находку 5.6 (`.dml-staging`), но не общий orphan GC.
+- Межпроцессные control-протоколы используют typed JSON/JSON-Arrow без
+  `pickle`; bulk Arrow — shared memory/direct worker IPC.
+- Добавлены restart/recovery tests для catalog/metadata services, DML
+  timeout/staging cleanup и duplicate delivery.
+
+Storage findings из разделов 5 и 10, которые **остаются открытыми**:
+5.3 (rollback in-memory metadata), 5.4 (Flight/CTAS idempotency),
+5.5 (reader leasing/snapshot pinning), 5.7 (наблюдаемость ошибок DML WAL
+done/compact), 5.8 (backup/RPO/RTO), P0-3 (durability DuckDB-каталога).
