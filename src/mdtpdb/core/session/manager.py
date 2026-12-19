@@ -70,6 +70,10 @@ class SessionManager:
         with self.lock:
             self.pending.pop(ticket, None)
 
+    def pending_states(self) -> list:
+        with self.lock:
+            return [entry[1] for entry in self.pending.values()]
+
     def get(self, session_id: str | None):
         if not session_id:
             return None

@@ -1,5 +1,6 @@
 from datetime import date
 from pathlib import Path
+from types import SimpleNamespace
 
 import duckdb
 import pyarrow as pa
@@ -65,6 +66,23 @@ def count_rows(folder: Path) -> int:
         ).fetchone()[0]
     finally:
         con.close()
+
+
+def test_gc_skips_while_readers_are_active(workdir):
+    folder = workdir / "table"
+    folder.mkdir()
+    (folder / "keep.parquet").write_bytes(b"keep")
+    orphan = folder / "orphan.parquet"
+    orphan.write_bytes(b"orphan")
+    catalog = SimpleNamespace(can_delete_data=lambda: False)
+    worker = CompactionWorker(catalog, lambda: None, small_config())
+
+    assert worker._gc(folder, {"keep.parquet"}) == 0
+    assert orphan.exists()
+
+    catalog.can_delete_data = lambda: True
+    assert worker._gc(folder, {"keep.parquet"}) == 1
+    assert not orphan.exists()
 
 
 def test_compaction_merges_small_files(catalog, workdir):

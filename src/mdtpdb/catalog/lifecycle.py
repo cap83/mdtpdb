@@ -59,15 +59,20 @@ class CatalogLifecycleService:
             # Publish the empty manifests first; files are only garbage after
             # the successful catalog commit.
             self.catalog._persist()
-            for path in old_files:
-                try:
-                    path.unlink()
-                except OSError as exc:
-                    log.warning(
-                        "catalog: cannot remove truncated partition file %s: %s",
-                        path,
-                        exc,
-                    )
+            if self.catalog.can_delete_data():
+                for path in old_files:
+                    try:
+                        path.unlink()
+                    except OSError as exc:
+                        log.warning(
+                            "catalog: cannot remove truncated partition file %s: %s",
+                            path,
+                            exc,
+                        )
+            else:
+                log.info(
+                    "catalog: active readers retain truncated partition files"
+                )
             return None
         if not table.files:
             raise CatalogError(
@@ -163,6 +168,7 @@ class CatalogLifecycleService:
             raise CatalogError("DETACH target must not be inside the table folder")
         if target.exists():
             raise CatalogError(f"DETACH target already exists: {target}")
+        self.catalog.assert_no_active_readers("DETACH TABLE")
 
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -239,6 +245,7 @@ class CatalogLifecycleService:
             raise CatalogError(f"table '{schema.name}.{name}' does not exist")
 
         self.catalog._authorize(user, ("DELETE",), database, schema, table)
+        self.catalog.assert_no_active_readers("DROP TABLE")
 
         for partition in list(table.partitions):
             self.catalog._remove_entity(partition)
@@ -257,6 +264,12 @@ class CatalogLifecycleService:
     def _remove_data(self, table) -> None:
         """Delete managed table files; leave an external folder untouched."""
         if not (table.files or table.partition_strategy) or not table.location:
+            return
+        if not self.catalog.can_delete_data():
+            log.info(
+                "catalog: active readers retain dropped table files for %s",
+                table.name,
+            )
             return
         if is_s3_uri(table.location):
             # Managed S3 is not implemented; never try to unlink remote objects.

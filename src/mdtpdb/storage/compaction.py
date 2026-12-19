@@ -1099,8 +1099,27 @@ class CompactionWorker(threading.Thread):
 
         return batches
 
+    def _can_delete_data(self) -> bool:
+        checker = getattr(self.catalog, "can_delete_data", None)
+        if checker is None:
+            return True
+        try:
+            return bool(checker())
+        except Exception:
+            log.warning(
+                "compaction: cannot verify reader leases; skipping GC",
+                exc_info=True,
+            )
+            return False
+
     def _gc(self, folder: Path, referenced: set[str]) -> int:
         """Delete files not in the manifest that are older than grace."""
+        if not self._can_delete_data():
+            log.info(
+                "compaction: active readers; retaining unreferenced files in %s",
+                folder,
+            )
+            return 0
         removed = 0
         deadline = time.time() - self.config.grace_seconds
 

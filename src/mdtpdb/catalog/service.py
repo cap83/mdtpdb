@@ -8,6 +8,7 @@ operation.
 """
 
 import functools
+from uuid import uuid4
 
 import duckdb
 import pyarrow as pa
@@ -117,6 +118,7 @@ class CatalogService:
 
         self._lock = CatalogLock()
         self._degraded_reason: str | None = None
+        self._reader_leases: dict[str, dict] = {}
         self._duck = duckdb.connect(":memory:")
         self.transfer = CatalogTransferService(self)
         self.bootstrap_service = CatalogBootstrapService(self)
@@ -147,6 +149,55 @@ class CatalogService:
             raise CatalogError(
                 "catalog service is degraded; restart required: "
                 f"{self._degraded_reason}"
+            )
+
+    @_synchronized
+    def acquire_reader_lease(
+        self,
+        version: int | None = None,
+        owner: str | None = None,
+    ) -> dict:
+        """Pin a catalog version while a query reads its manifest files."""
+        current = int(self.repository.current_version())
+        lease_version = current if version is None else int(version)
+        token = uuid4().hex
+        self._reader_leases[token] = {
+            "version": lease_version,
+            "owner": owner,
+        }
+        return {"token": token, "version": lease_version}
+
+    def release_reader_lease(self, token: str | None) -> bool:
+        if not token:
+            return False
+        with self._lock:
+            return self._reader_leases.pop(token, None) is not None
+
+    def has_active_readers_below(self, version: int) -> bool:
+        target = int(version)
+        with self._lock:
+            return any(
+                lease["version"] < target
+                for lease in self._reader_leases.values()
+            )
+
+    def has_active_readers(self) -> bool:
+        with self._lock:
+            return bool(self._reader_leases)
+
+    def can_delete_data(self) -> bool:
+        """Whether no active reader lease predates the current version."""
+        with self._lock:
+            current = int(self.repository.current_version())
+            return not any(
+                lease["version"] < current
+                for lease in self._reader_leases.values()
+            )
+
+    def assert_no_active_readers(self, operation: str) -> None:
+        if self.has_active_readers():
+            raise CatalogError(
+                f"{operation} is blocked by active readers; retry later"
             )
 
     def write_lock(self):

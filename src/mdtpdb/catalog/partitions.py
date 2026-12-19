@@ -79,6 +79,7 @@ class CatalogPartitionService:
             )
         if is_s3_uri(str(table.location or "")):
             raise CatalogError("external S3 tables cannot be repartitioned")
+        self.catalog.assert_no_active_readers("PARTITION TABLE")
         column = next(
             (
                 item
@@ -210,13 +211,21 @@ class CatalogPartitionService:
             # source table (if this table was created as a copy) is untouched;
             # readers on an older snapshot may still need these files, so only
             # remove them after the new manifest is published.
-            for path in source_paths:
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError as exc:
-                    log.warning(
-                        "catalog: cannot remove old table file %s: %s", path, exc
-                    )
+            if self.catalog.can_delete_data():
+                for path in source_paths:
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError as exc:
+                        log.warning(
+                            "catalog: cannot remove old table file %s: %s",
+                            path,
+                            exc,
+                        )
+            else:
+                log.info(
+                    "catalog: active readers retain old flat table files for %s",
+                    table_name,
+                )
         except Exception:
             shutil.rmtree(staging_parent, ignore_errors=True)
             raise
@@ -479,15 +488,20 @@ class CatalogPartitionService:
             self.catalog._touch(table)
             # The manifest must be empty before old files are removed.
             self.catalog._persist()
-            for path in old_files:
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError as exc:
-                    log.warning(
-                        "catalog: cannot remove truncated partition file %s: %s",
-                        path,
-                        exc,
-                    )
+            if self.catalog.can_delete_data():
+                for path in old_files:
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError as exc:
+                        log.warning(
+                            "catalog: cannot remove truncated partition file %s: %s",
+                            path,
+                            exc,
+                        )
+            else:
+                log.info(
+                    "catalog: active readers retain truncated partition files"
+                )
             return None
 
         if command.action == "detach":
@@ -511,6 +525,9 @@ class CatalogPartitionService:
                 raise CatalogError(f"DETACH PARTITION target already exists: {target}")
             move_intent = None
             if folder.is_dir():
+                self.catalog.assert_no_active_readers(
+                    "DETACH PARTITION"
+                )
                 try:
                     target.parent.mkdir(parents=True, exist_ok=True)
                 except OSError as exc:
@@ -561,12 +578,13 @@ class CatalogPartitionService:
             return None
 
         if command.action == "drop":
+            self.catalog.assert_no_active_readers("DROP PARTITION")
             table.partitions.remove(current)
             self.catalog._remove_entity(current)
             self.catalog._touch(table)
             # Commit the catalog change before deleting the folder.
             self.catalog._persist()
-            if folder.is_dir():
+            if self.catalog.can_delete_data() and folder.is_dir():
                 try:
                     shutil.rmtree(folder)
                 except OSError as exc:
@@ -575,6 +593,11 @@ class CatalogPartitionService:
                         folder,
                         exc,
                     )
+            elif folder.is_dir():
+                log.info(
+                    "catalog: active readers retain dropped partition folder %s",
+                    folder,
+                )
             return None
 
         raise CatalogError(f"unsupported partition action '{command.action}'")
@@ -723,6 +746,11 @@ class CatalogPartitionService:
         """Drop RANGE partitions older than their table's retention policy."""
         removed: list[dict] = []
         with self.catalog._lock:
+            if self.catalog.has_active_readers():
+                log.info(
+                    "catalog: active readers defer expired-partition pruning"
+                )
+                return {"removed": removed}
             metadata = Metadata.get()
             for database in list(metadata.databases.values()):
                 for schema in list(database.schemas.values()):
@@ -800,16 +828,22 @@ class CatalogPartitionService:
                         # Remove catalog references first; deletion is garbage
                         # collection and must not precede the manifest commit.
                         self.catalog._persist()
-                        for folder in expired_folders:
-                            try:
-                                shutil.rmtree(folder)
-                            except OSError as exc:
-                                log.warning(
-                                    "catalog: cannot remove expired "
-                                    "partition folder %s: %s",
-                                    folder,
-                                    exc,
-                                )
+                        if self.catalog.can_delete_data():
+                            for folder in expired_folders:
+                                try:
+                                    shutil.rmtree(folder)
+                                except OSError as exc:
+                                    log.warning(
+                                        "catalog: cannot remove expired "
+                                        "partition folder %s: %s",
+                                        folder,
+                                        exc,
+                                    )
+                        else:
+                            log.info(
+                                "catalog: active readers retain expired "
+                                "partition folders"
+                            )
         return {"removed": removed}
 
     def _ingest_partitioned(

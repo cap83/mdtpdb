@@ -151,6 +151,19 @@ class DmlExecutor:
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
+    def _can_delete_data(self) -> bool:
+        checker = getattr(self.catalog, "can_delete_data", None)
+        if checker is None:
+            return True
+        try:
+            return bool(checker())
+        except Exception:
+            log.warning(
+                "dml: cannot verify reader leases; retaining old files",
+                exc_info=True,
+            )
+            return False
+
     def _dml_folder(self, spec, table) -> Path | None:
         folder = table.location
         if not folder:
@@ -299,32 +312,40 @@ class DmlExecutor:
                     user=job.user,
                     privilege=spec.kind.upper(),
                 )
-                for partition_name, item in replacements.items():
-                    partition = next(
-                        (
-                            candidate
-                            for candidate in table.partitions
-                            if candidate.name == partition_name
-                        ),
-                        None,
-                    )
-                    if partition is None:
-                        continue
-                    partition_folder = folder_path / (
-                        partition.directory
-                        or f"partitions/{partition.name}"
-                    )
-                    for name in item.get("old_files", []):
-                        if name in item.get("new_files", []):
+                if self._can_delete_data():
+                    for partition_name, item in replacements.items():
+                        partition = next(
+                            (
+                                candidate
+                                for candidate in table.partitions
+                                if candidate.name == partition_name
+                            ),
+                            None,
+                        )
+                        if partition is None:
                             continue
-                        try:
-                            (partition_folder / name).unlink(missing_ok=True)
-                        except OSError as exc:
-                            log.warning(
-                                "pg: cannot remove old partition file %s: %s",
-                                partition_folder / name,
-                                exc,
-                            )
+                        partition_folder = folder_path / (
+                            partition.directory
+                            or f"partitions/{partition.name}"
+                        )
+                        for name in item.get("old_files", []):
+                            if name in item.get("new_files", []):
+                                continue
+                            try:
+                                (partition_folder / name).unlink(
+                                    missing_ok=True
+                                )
+                            except OSError as exc:
+                                log.warning(
+                                    "pg: cannot remove old partition file %s: %s",
+                                    partition_folder / name,
+                                    exc,
+                                )
+                else:
+                    log.info(
+                        "dml: active readers retain old partition files for %s",
+                        spec.table,
+                    )
             return rows
         finally:
             for token in lease_tokens:

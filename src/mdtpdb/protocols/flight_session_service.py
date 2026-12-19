@@ -21,13 +21,59 @@ from mdtpdb.core.password_policy import before_password_change_allowed
 from mdtpdb.core.session.sql_session_worker import SQLSessionWorker
 
 
-class _QueryTicket:
-    """Result-slot state and admission ownership for one query ticket."""
+class _ReaderLease:
+    """Coordinator-side reader lease held for a query ticket lifetime."""
 
-    def __init__(self, worker, admission) -> None:
+    def __init__(self, catalog, owner: str | None) -> None:
+        self._catalog = (
+            catalog
+            if catalog is not None
+            and hasattr(catalog, "acquire_reader_lease")
+            else None
+        )
+        self._owner = owner
+        self.token: str | None = None
+        self.version: int | None = None
+
+    def acquire(self, version: int | None = None) -> None:
+        if self._catalog is None:
+            return
+        lease = self._catalog.acquire_reader_lease(
+            version=version,
+            owner=self._owner,
+        )
+        self.token = str(lease["token"])
+        self.version = int(lease["version"])
+
+    def release(self) -> None:
+        token = self.token
+        self.token = None
+        if self._catalog is not None and token is not None:
+            try:
+                self._catalog.release_reader_lease(token)
+            except Exception:
+                log.debug("flight: reader lease release failed", exc_info=True)
+
+    def reacquire(self) -> None:
+        if self._catalog is None:
+            return
+        self.acquire(version=self.version)
+
+
+class _QueryTicket:
+    """Result-slot state, admission and reader-lease ownership."""
+
+    def __init__(self, worker, admission, reader_lease=None) -> None:
         self._worker = worker
         self._admission = admission
+        self._reader_lease = reader_lease
         self._closed = False
+
+    def reacquire_reader_lease(self) -> None:
+        if self._closed:
+            return
+        if self._reader_lease is not None:
+            self._reader_lease.reacquire()
 
     def next_slot(self):
         try:
@@ -59,6 +105,8 @@ class _QueryTicket:
         self._closed = True
         if self._admission is not None:
             self._admission.release()
+        if self._reader_lease is not None:
+            self._reader_lease.release()
 
 
 class _IngestState:
@@ -256,9 +304,14 @@ class FlightSessionService:
         admission = getattr(self.server, "admission", None)
         if admission is not None:
             admission.acquire()
+        reader_lease = _ReaderLease(
+            getattr(self.server, "catalog", None),
+            owner=worker.session.session_id,
+        )
         metrics = getattr(self.server, "metrics", None)
         started = time.perf_counter()
         try:
+            reader_lease.acquire()
             if metrics is not None:
                 metrics.query_started("flight")
             try:
@@ -279,11 +332,13 @@ class FlightSessionService:
                     )
             result = worker.start_result_slots()
         except Exception:
+            reader_lease.release()
             if admission is not None:
                 admission.release()
             raise
         ticket = str(uuid.uuid4())
         if result["kind"] == "empty":
+            reader_lease.release()
             if admission is not None:
                 admission.release()
             return {
@@ -292,7 +347,7 @@ class FlightSessionService:
                 "empty": True,
                 "first_slot": None,
             }
-        ticket_state = _QueryTicket(worker, admission)
+        ticket_state = _QueryTicket(worker, admission, reader_lease)
         self.manager.add_pending(ticket, worker.session.session_id, ticket_state)
         return {
             "schema": result["schema"],
@@ -300,6 +355,14 @@ class FlightSessionService:
             "empty": False,
             "first_slot": result["slot"],
         }
+
+    def reacquire_reader_leases(self) -> None:
+        """Restore active query pins after the catalog service restarts."""
+        for state in self.manager.pending_states():
+            try:
+                state.reacquire_reader_lease()
+            except Exception:
+                log.exception("flight: cannot reacquire reader lease")
 
     def query_next(
         self,

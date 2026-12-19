@@ -76,6 +76,9 @@ def sweep_orphans(metadata: Metadata) -> dict:
                             or f"partitions/{partition.name}"
                         )
                         _sweep_folder(folder, set(partition.files), stats)
+                    # Flat files next to partition folders are leftovers from
+                    # a failed/incomplete repartition.
+                    _sweep_folder(base, set(), stats)
                     _remove_staging(base, stats)
                 elif table.files:
                     _sweep_folder(base, set(table.files), stats)

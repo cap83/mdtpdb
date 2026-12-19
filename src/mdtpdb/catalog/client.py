@@ -110,6 +110,28 @@ class CatalogClient:
     def lock_snapshot(self) -> dict:
         return self._service.lock_snapshot()
 
+    def acquire_reader_lease(
+        self,
+        version: int | None = None,
+        owner: str | None = None,
+    ) -> dict:
+        return self._service.acquire_reader_lease(
+            version=version,
+            owner=owner,
+        )
+
+    def release_reader_lease(self, token: str | None) -> bool:
+        return self._service.release_reader_lease(token)
+
+    def has_active_readers_below(self, version: int) -> bool:
+        return self._service.has_active_readers_below(version)
+
+    def can_delete_data(self) -> bool:
+        return self._service.can_delete_data()
+
+    def assert_no_active_readers(self, operation: str) -> None:
+        return self._service.assert_no_active_readers(operation)
+
     def write_lock(self):
         return self._service.write_lock()
 

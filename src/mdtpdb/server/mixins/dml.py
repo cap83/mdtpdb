@@ -288,6 +288,12 @@ class ServerDmlMixin:
             self.refresh_metadata()
         except Exception:
             log.exception("catalog: mirror refresh after restart failed")
+        flight_service = getattr(self, "flight_service", None)
+        if flight_service is not None:
+            try:
+                flight_service.reacquire_reader_leases()
+            except Exception:
+                log.exception("catalog: reader lease reacquire failed")
         settings = getattr(self, "_dml_settings", None)
         wal_path = getattr(self, "_dml_wal_path", None)
         if settings is None or wal_path is None:

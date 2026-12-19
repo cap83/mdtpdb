@@ -49,6 +49,66 @@ class _Server:
         return None
 
 
+class _Catalog:
+    def __init__(self):
+        self.acquired = []
+        self.released = []
+
+    def acquire_reader_lease(self, version=None, owner=None):
+        token = f"lease-{len(self.acquired) + 1}"
+        self.acquired.append((token, version, owner))
+        return {"token": token, "version": 7 if version is None else version}
+
+    def release_reader_lease(self, token):
+        self.released.append(token)
+        return True
+
+
+def test_query_ticket_reacquires_reader_lease_after_catalog_restart():
+    manager = SessionManager()
+    admission = AdmissionLimit(0)
+    worker = _Worker()
+    manager.register(worker, "token")
+    server = _Server(manager, admission)
+    server.catalog = _Catalog()
+    service = FlightSessionService(server)
+
+    result = service.query_start("session-1", "token", "SELECT 1")
+    assert server.catalog.acquired[0][1] is None
+    service.reacquire_reader_leases()
+    assert server.catalog.acquired[-1][1] == 7
+
+    assert service.query_next(
+        "session-1",
+        "token",
+        result["ticket"],
+    )["slot"] is None
+    assert server.catalog.released[-1] == "lease-2"
+    manager.remove("session-1")
+
+
+def test_query_ticket_holds_and_releases_reader_lease():
+    manager = SessionManager()
+    admission = AdmissionLimit(0)
+    worker = _Worker()
+    manager.register(worker, "token")
+    server = _Server(manager, admission)
+    server.catalog = _Catalog()
+    service = FlightSessionService(server)
+
+    result = service.query_start("session-1", "token", "SELECT 1")
+    assert server.catalog.acquired[0][1] is None
+    assert server.catalog.released == []
+
+    assert service.query_next(
+        "session-1",
+        "token",
+        result["ticket"],
+    )["slot"] is None
+    assert server.catalog.released == ["lease-1"]
+    manager.remove("session-1")
+
+
 def test_query_start_waits_for_an_admission_slot():
     manager = SessionManager()
     admission = AdmissionLimit(1)
