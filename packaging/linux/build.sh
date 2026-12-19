@@ -9,7 +9,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-VERSION="${MDTPDB_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/pyproject.toml" | head -n 1)}"
+VERSION="${MDTPDB_VERSION:-$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/pyproject.toml" | head -n 1 | tr -d '\r')}"
 ARCH="$(uname -m)"
 if [ "$ARCH" != "x86_64" ]; then
     echo "This builder currently produces only linux-x86_64 (host is $ARCH)" >&2
