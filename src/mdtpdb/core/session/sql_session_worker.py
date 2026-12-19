@@ -20,6 +20,12 @@ import zmq
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
 from mdtpdb.core.process_job import ProcessJob
 from mdtpdb.core.process_watchdog import start_parent_watchdog
+from mdtpdb.core.session.slots import (
+    SLOTS,
+    SLOT_SIZE,
+    read_slot_batch,
+    read_slot_schema,
+)
 from mdtpdb.metadata_service import MetadataServiceClient, MetadataServiceError
 from mdtpdb.core.pg_types import (
     annotate_bit_batch,
@@ -103,8 +109,6 @@ from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
 from mdtpdb.storage.files import fsync_directory, fsync_file
 from mdtpdb.storage.s3 import configure_duckdb_s3
 
-SLOT_SIZE = 8 * 1024 * 1024
-SLOTS = 4
 CANCEL_GRACE_SECONDS = 2.0
 CANCEL_POLL_SECONDS = 0.05
 PROGRESS_POLL_SECONDS = 0.1
@@ -621,6 +625,43 @@ class SQLSessionWorker:
         schema, generator = self.get_schema_and_generator_raw()
         return schema, flight.GeneratorStream(schema, generator)
 
+    def start_result_slots(self) -> dict:
+        """Read the first result reply without consuming the batch payload."""
+        try:
+            first = self._recv_reply()
+        except Exception:
+            self.end_query()
+            raise
+        if first is None:
+            self.end_query()
+            raise RuntimeError("query returned no result")
+        if isinstance(first, tuple):
+            if first[0] == "empty":
+                schema = first[1] if len(first) > 1 else pa.schema([])
+                self.end_query()
+                return {"kind": "empty", "schema": schema}
+            self.end_query()
+            raise RuntimeError(first[1])
+        return {
+            "kind": "slot",
+            "slot": first,
+            "schema": self.read_slot_schema(first),
+        }
+
+    def next_result_slot(self):
+        slot = self._recv_reply()
+        if slot is None:
+            return None
+        if isinstance(slot, tuple):
+            raise RuntimeError(slot[1])
+        return slot
+
+    def release_slot(self, slot) -> None:
+        self.empty_queue.put(slot)
+
+    def finish_result(self) -> None:
+        self.end_query()
+
     def exec_sql(self, command):
         with self._lifecycle_lock:
             if self.worker is None or not self.worker.is_alive():
@@ -1131,17 +1172,9 @@ class SQLSessionWorker:
 
 
     def read_slot(self, slot):
+        return read_slot_batch(self.shm.buf, slot)
 
-        offset = self.slot_offset(slot)
-
-        size = struct.unpack_from("I", self.shm.buf, offset)[0]
-
-        src = self.shm.buf[offset + 4 : offset + 4 + size]
-
-        buf = pa.py_buffer(src)
-
-        reader = pa.ipc.open_stream(buf)
-
-        return reader.read_next_batch()
+    def read_slot_schema(self, slot):
+        return read_slot_schema(self.shm.buf, slot)
 
 

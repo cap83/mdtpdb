@@ -26,46 +26,44 @@ _INGEST_END = object()
 _INGEST_ABORT = object()
 
 
-class _AdmittedGenerator:
-    """Release an admission slot on exhaustion, error, close or GC."""
+class _QueryTicket:
+    """Result-slot state and admission ownership for one query ticket."""
 
-    def __init__(self, generator, release) -> None:
-        self._generator = generator
-        self._release = release
-        self._released = False
+    def __init__(self, worker, admission) -> None:
+        self._worker = worker
+        self._admission = admission
+        self._closed = False
 
-    def __iter__(self):
-        return self
-
-    def __next__(self):
+    def next_slot(self):
         try:
-            return next(self._generator)
-        except StopIteration:
-            self._finish()
+            slot = self._worker.next_result_slot()
+        except Exception:
+            self.close()
             raise
-        except BaseException:
-            self._finish()
-            raise
+        if slot is None:
+            try:
+                self._worker.finish_result()
+            finally:
+                self._finish()
+        return slot
 
-    def _finish(self) -> None:
-        if self._released:
-            return
-        self._released = True
-        self._release()
+    def release_slot(self, slot) -> None:
+        self._worker.release_slot(slot)
 
     def close(self) -> None:
+        if self._closed:
+            return
         try:
-            close = getattr(self._generator, "close", None)
-            if callable(close):
-                close()
+            self._worker.finish_result()
         finally:
             self._finish()
 
-    def __del__(self):
-        try:
-            self.close()
-        except Exception:
-            pass
+    def _finish(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        if self._admission is not None:
+            self._admission.release()
 
 
 class _RemoteIngestReader:
@@ -349,19 +347,29 @@ class FlightSessionService:
                     metrics.query_finished(
                         "flight", "ok", time.perf_counter() - started
                     )
-            schema, generator = worker.get_schema_and_generator_raw()
+            result = worker.start_result_slots()
         except Exception:
             if admission is not None:
                 admission.release()
             raise
-        if admission is not None:
-            generator = _AdmittedGenerator(
-                generator,
-                admission.release,
-            )
         ticket = str(uuid.uuid4())
-        self.manager.add_pending(ticket, worker.session.session_id, generator)
-        return {"schema": schema, "ticket": ticket}
+        if result["kind"] == "empty":
+            if admission is not None:
+                admission.release()
+            return {
+                "schema": result["schema"],
+                "ticket": ticket,
+                "empty": True,
+                "first_slot": None,
+            }
+        ticket_state = _QueryTicket(worker, admission)
+        self.manager.add_pending(ticket, worker.session.session_id, ticket_state)
+        return {
+            "schema": result["schema"],
+            "ticket": ticket,
+            "empty": False,
+            "first_slot": result["slot"],
+        }
 
     def query_next(
         self,
@@ -370,24 +378,45 @@ class FlightSessionService:
         ticket: str,
     ) -> dict:
         self._session_worker(session_id, token)
-        generator = self.manager.get_pending(session_id, ticket)
-        if generator is None:
+        state = self.manager.get_pending(session_id, ticket)
+        if state is None:
             raise RuntimeError("result ticket not found")
         try:
-            batch = next(generator)
-        except StopIteration:
-            self.manager.drop_pending(ticket)
-            return {"batch": None}
+            slot = state.next_slot()
         except Exception:
             self.manager.drop_pending(ticket)
-            close = getattr(generator, "close", None)
-            if callable(close):
-                try:
-                    close()
-                except Exception:
-                    pass
             raise
-        return {"batch": pa.Table.from_batches([batch])}
+        if slot is None:
+            self.manager.drop_pending(ticket)
+        return {"slot": slot}
+
+    def query_release(
+        self,
+        session_id: str | None,
+        token: str | None,
+        ticket: str,
+        slot: int,
+    ) -> dict:
+        self._session_worker(session_id, token)
+        state = self.manager.get_pending(session_id, ticket)
+        if state is None:
+            raise RuntimeError("result ticket not found")
+        state.release_slot(slot)
+        return {"released": True}
+
+    def query_close(
+        self,
+        session_id: str | None,
+        token: str | None,
+        ticket: str,
+    ) -> dict:
+        self._session_worker(session_id, token)
+        state = self.manager.get_pending(session_id, ticket)
+        if state is None:
+            return {"closed": False}
+        self.manager.drop_pending(ticket)
+        state.close()
+        return {"closed": True}
 
     def ingest_begin(
         self,

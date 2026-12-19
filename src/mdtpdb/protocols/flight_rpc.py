@@ -104,7 +104,7 @@ class BinaryRpcClientPool:
 
 
 class FlightDataRpcServer:
-    """Binary Arrow IPC channel for Flight query and ingestion batches."""
+    """Binary Arrow IPC channel for Flight ingestion batches."""
 
     def __init__(self, service, endpoint_count: int = 4) -> None:
         self._service = service
@@ -146,18 +146,7 @@ class FlightDataRpcServer:
                 args = decode_value(request.get("args") or [])
                 kwargs = decode_value(request.get("kwargs") or {})
                 method = str(request.get("method") or "")
-                if method == "query_next":
-                    result = self._service.query_next(*args, **kwargs)
-                    batch = result.get("batch")
-                    result = {"has_batch": batch is not None}
-                    response_body = (
-                        encode_arrow_ipc(batch) if batch is not None else b""
-                    )
-                    # Drop the shared-memory view before serving the next
-                    # request; otherwise a later session close cannot release
-                    # the shared-memory segment.
-                    batch = None
-                elif method == "ingest_batch":
+                if method == "ingest_batch":
                     if len(args) != 1:
                         raise ValueError(
                             "ingest_batch expects one stream id"
@@ -222,7 +211,9 @@ class FlightRpcServer(GatewayRpcServer):
         "ingest_batch",
         "ingest_begin",
         "ingest_finish",
+        "query_close",
         "query_next",
+        "query_release",
         "query_start",
     }
 
@@ -260,22 +251,29 @@ class FlightRpcBackend:
         return self._clients.call("query_start", session_id, token, sql)
 
     def query_next(self, session_id, token, ticket):
-        if self._data is None:
-            return self._clients.call(
-                "query_next",
-                session_id,
-                token,
-                ticket,
-            )
-        result, body = self._data.call(
+        return self._clients.call(
             "query_next",
             session_id,
             token,
             ticket,
         )
-        if result.get("has_batch"):
-            return {"batch": decode_arrow_ipc(body)}
-        return {"batch": None}
+
+    def query_release(self, session_id, token, ticket, slot):
+        return self._clients.call(
+            "query_release",
+            session_id,
+            token,
+            ticket,
+            slot,
+        )
+
+    def query_close(self, session_id, token, ticket):
+        return self._clients.call(
+            "query_close",
+            session_id,
+            token,
+            ticket,
+        )
 
     def ingest_begin(self, payload, session_id, token, schema=None):
         return self._clients.call(

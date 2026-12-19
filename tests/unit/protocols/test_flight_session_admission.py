@@ -16,11 +16,24 @@ class _Worker:
     def exec_sql(self, sql):
         self.last_sql = sql
 
-    def get_schema_and_generator_raw(self):
-        def generator():
-            yield pa.record_batch({"value": [1]})
+    def start_result_slots(self):
+        return {
+            "kind": "slot",
+            "slot": 0,
+            "schema": pa.schema([("value", pa.int64())]),
+        }
 
-        return pa.schema([("value", pa.int64())]), generator()
+    def read_slot_schema(self, slot):
+        return pa.schema([("value", pa.int64())])
+
+    def next_result_slot(self):
+        return None
+
+    def release_slot(self, slot):
+        return None
+
+    def finish_result(self):
+        return None
 
 
 class _Server:
@@ -63,16 +76,18 @@ def test_query_start_waits_for_an_admission_slot():
     assert thread.is_alive()
     assert admission.snapshot()["waiting"] == 1
 
+    assert first["first_slot"] == 0
+    assert service.query_release(
+        "session-1",
+        "token",
+        first["ticket"],
+        0,
+    ) == {"released": True}
     assert service.query_next(
         "session-1",
         "token",
         first["ticket"],
-    )["batch"] is not None
-    assert service.query_next(
-        "session-1",
-        "token",
-        first["ticket"],
-    )["batch"] is None
+    )["slot"] is None
 
     thread.join(timeout=2)
     assert not thread.is_alive()

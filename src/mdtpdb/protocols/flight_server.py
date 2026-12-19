@@ -1,9 +1,12 @@
 import json
 import threading
+from multiprocessing import shared_memory
 from pathlib import Path
 
 import pyarrow as pa
 from pyarrow import flight
+
+from mdtpdb.core.session.slots import read_slot_batch
 
 
 class SessionMiddleware(flight.ServerMiddleware):
@@ -34,7 +37,7 @@ class MdtpFlightServer(flight.FlightServerBase):
 
     def __init__(self, backend, location, tls_config=None):
         self.backend = backend
-        self._result_schemas = {}
+        self._results = {}
         self._result_lock = threading.Lock()
         kwargs = {
             "middleware": {
@@ -160,7 +163,11 @@ class MdtpFlightServer(flight.FlightServerBase):
         schema = result["schema"]
         ticket = result["ticket"]
         with self._result_lock:
-            self._result_schemas[ticket] = schema
+            self._results[ticket] = {
+                "schema": schema,
+                "first_slot": result.get("first_slot"),
+                "empty": bool(result.get("empty")),
+            }
 
         return flight.FlightInfo(
             schema,
@@ -179,21 +186,84 @@ class MdtpFlightServer(flight.FlightServerBase):
         session_id, token = self._session_context(context)
         key = ticket.ticket.decode()
         with self._result_lock:
-            schema = self._result_schemas.get(key)
-        if schema is None:
+            result = self._results.pop(key, None)
+        if result is None:
             raise flight.FlightServerError("result ticket not found")
+        schema = result["schema"]
+        if result["empty"]:
+            return flight.GeneratorStream(schema, iter(()))
+
+        first_slot = result["first_slot"]
+        if first_slot is None:
+            raise flight.FlightServerError("result ticket has no first batch")
 
         def generator():
+            shm = shared_memory.SharedMemory(name=session_id)
+            batch = None
+            pending_slot = None
+            completed = False
             try:
+                pending_slot = first_slot
+                batch = read_slot_batch(shm.buf, pending_slot)
+                yield batch
+                self._call(
+                    "query_release",
+                    session_id,
+                    token,
+                    key,
+                    pending_slot,
+                )
+                pending_slot = None
+                batch = None
                 while True:
-                    result = self._call("query_next", session_id, token, key)
-                    table = result.get("batch")
-                    if table is None:
+                    result = self._call(
+                        "query_next",
+                        session_id,
+                        token,
+                        key,
+                    )
+                    slot = result.get("slot")
+                    if slot is None:
+                        completed = True
                         break
-                    for batch in table.to_batches():
-                        yield batch
+                    pending_slot = slot
+                    batch = read_slot_batch(shm.buf, pending_slot)
+                    yield batch
+                    self._call(
+                        "query_release",
+                        session_id,
+                        token,
+                        key,
+                        pending_slot,
+                    )
+                    pending_slot = None
+                    batch = None
             finally:
-                with self._result_lock:
-                    self._result_schemas.pop(key, None)
+                if pending_slot is not None:
+                    try:
+                        self._call(
+                            "query_release",
+                            session_id,
+                            token,
+                            key,
+                            pending_slot,
+                        )
+                    except Exception:
+                        pass
+                if not completed:
+                    try:
+                        self._call(
+                            "query_close",
+                            session_id,
+                            token,
+                            key,
+                        )
+                    except Exception:
+                        pass
+                batch = None
+                try:
+                    shm.close()
+                except Exception:
+                    pass
 
         return flight.GeneratorStream(schema, generator())
