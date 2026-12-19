@@ -155,7 +155,7 @@ throughput. Партиционный путь new, наоборот, быстр�
 - Регресс: `tests/unit/catalog/test_idempotency.py` (оба поведения),
   `tests/integration_sql/test_dml_wal_recovery.py` (2/2 passed).
 
-### 3.2. Не исправлено (требует riffq/image rebuild): параметризованный DML + WAIT
+### 3.2. Исправлено: параметризованный permanent DML + WAIT
 
 - Воспроизведение внутри `mdtpdb-stress-new`:
   `INSERT ... VALUES (%s, %s) WAIT 5` через psycopg (prepare=None и prepare=True)
@@ -163,13 +163,17 @@ throughput. Партиционный путь new, наоборот, быстр�
 - Root cause: riffq passthrough-router оставляет SQL с `$` на DataFusion;
   DataFusion не парсит суффикс `WAIT`. Запрос не доходит до Python
   `_bind_sql_params`, поэтому ошибка выглядит как ошибка сессии.
-- Обход: использовать литералы в SQL или выполнить DML без `WAIT` и ждать по
-  `mdp.dml_queue`.
-- Предлагаемое исправление: в `packaging/riffq/riffq-passthrough.patch`
-  маршрутизировать в host DML с параметрами и `WAIT` (или в целом DML с `$`),
-  затем пересобрать riffq/Docker image и добавить integration-тест
-  `INSERT/UPDATE/DELETE ... WAIT` с bind-параметрами. В текущем image 0.4.1
-  исправление неприменимо через source overlay.
+- **Исправлено:** добавлен `packaging/riffq/riffq-param-wait.patch`
+  (применяется после comment-passthrough). Параметризованные
+  `INSERT/UPDATE/DELETE ... WAIT` с bind-параметрами маршрутизируются в host:
+  host связывает значения и ставит permanent DML в очередь. Parameterized
+  `SELECT` остаются на DataFusion.
+- Windows pyd пересобран из patched riffq и установлен в локальный `.venv`;
+  `test_async_dml.py` — **12 passed**, `test_temp_vs_permanent.py` — **5 passed**.
+  Docker image `cap83/mdtpdb:param-wait` собран; внутри него оба набора —
+  **17 passed**. Тестовый сервер на 4070 обновлён на этот image.
+- Обход (SQL-литералы или DML без `WAIT` + polling `mdp.dml_queue`) больше не
+  требуется.
 
 ### 3.3. Ограничение совместимости: schema 4 vs stable 0.4.1
 
@@ -256,10 +260,10 @@ rollback через полную резервную копию, без in-place 
 - **Блокеры для production**: на момент первого прохода — параметризованный
   DML с `WAIT` (riffq router), неопределённая compression policy и отсутствие
   schema-4 migration/rollback политики. В follow-up compression policy и
-  schema migration/rollback закрыты; остаётся параметризованный DML с `WAIT`.
-  Ветку можно считать кандидатом на стабильный релиз при условии, что
-  зафиксированный performance-профиль и известное ограничение WAIT приемлемы
-  для целевой нагрузки.
+  schema migration/rollback закрыты; параметризованный DML с `WAIT` исправлен
+  в riffq (`riffq-param-wait.patch`) и проверен. Функциональных блокеров
+  осталось нет; перед релизом остаётся релизная процедура (CI/release-gate,
+  сборка/publish образа и артефактов, версия/changelog/merge/tag).
 
 ## 6. Воспроизведение
 
@@ -425,7 +429,8 @@ count/filtered/aggregate — единицы миллисекунд. Это ши�
 
 ### 7.6. Остаётся открытым
 
-- параметризованный permanent DML с `WAIT` (riffq/image rebuild) — см. 3.2;
+- параметризованный permanent DML с `WAIT` — исправлен в riffq и проверен,
+  см. 3.2;
 - process-isolation ingest/read overhead остаётся заметным; в разделе 8
   выполнено ускорение ingestion через shared memory, но локальный остаточный
   разрыв к 0.4.1 ещё есть;

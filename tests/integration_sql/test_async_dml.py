@@ -268,6 +268,46 @@ def test_parameterized_insert_is_bound_before_queue(live_server):
         ).fetchall() == [("2023-12-31 +03", 96)]
 
 
+def test_parameterized_dml_wait_is_bound_and_completed(live_server):
+    admin = live_server.connect_admin()
+    db = _db(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        conn.execute(
+            "CREATE TABLE public.param_wait (id BIGINT, v TEXT)"
+        )
+        inserted = conn.execute(
+            "INSERT INTO public.param_wait (id, v) "
+            "VALUES (%s, %s) WAIT 10",
+            (1, "one"),
+            prepare=True,
+        ).fetchone()
+        assert inserted[0] == "succeeded"
+        assert inserted[4] == 1
+
+        updated = conn.execute(
+            "UPDATE public.param_wait SET v = %s "
+            "WHERE id = %s WAIT 10",
+            ("ONE", 1),
+        ).fetchone()
+        assert updated[0] == "succeeded"
+        assert updated[4] == 1
+        assert conn.execute(
+            "SELECT id, v FROM public.param_wait"
+        ).fetchall() == [(1, "ONE")]
+
+        deleted = conn.execute(
+            "DELETE FROM public.param_wait WHERE id = %s WAIT 10",
+            (1,),
+        ).fetchone()
+        assert deleted[0] == "succeeded"
+        assert deleted[4] == 1
+        assert conn.execute(
+            "SELECT count(*) FROM public.param_wait"
+        ).fetchone()[0] == 0
+
+
 def test_dbeaver_create_table_and_non_superuser_dml(live_server):
     admin = live_server.connect_admin()
     db = _db(admin)

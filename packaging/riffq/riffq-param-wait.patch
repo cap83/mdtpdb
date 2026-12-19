@@ -1,0 +1,72 @@
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -2238,6 +2238,22 @@
+         .any(|prefix| q.starts_with(*prefix))
+ }
+ 
++/// Parameterized DML with a WAIT suffix must bypass DataFusion.
++///
++/// DataFusion's SQL parser does not understand the MDTPDB `WAIT` suffix, while
++/// the host already binds parameters before queueing permanent DML.
++fn parameterized_dml_with_wait(query: &str) -> bool {
++    let q = strip_leading_sql_comments(query).to_ascii_lowercase();
++    if !["insert", "update", "delete"]
++        .iter()
++        .any(|prefix| q.starts_with(*prefix))
++    {
++        return false;
++    }
++    q.split_whitespace()
++        .any(|token| token.trim_end_matches(';') == "wait")
++}
++
+ #[async_trait]
+ impl QueryRunner for RouterQueryRunner {
+     /// Route one statement through the catalog, sending whatever the catalog
+@@ -2265,9 +2281,15 @@
+         let pg_type_info = query.contains("pg_catalog.pg_type")
+             && query.contains("current_schemas")
+             && query.contains("t.oid");
++        // DataFusion cannot parse MDTPDB DML with a WAIT suffix. The host
++        // handles bind values for permanent DML before queueing it, so this
++        // path is safe; other parameterized statements remain on DataFusion.
++        let param_wait = query.contains('$')
++            && params.as_ref().is_some_and(|items| !items.is_empty())
++            && parameterized_dml_with_wait(&query);
+         if self.passthrough
+             && should_passthrough(&query)
+-            && (!query.contains('$') || pg_type_info)
++            && (!query.contains('$') || pg_type_info || param_wait)
+         {
+             return Ok(
+                 self.py_worker
+@@ -4077,8 +4099,9 @@
+     /// Send non-catalog user queries directly to the host, bypassing DataFusion.
+     ///
+     /// Catalog queries (`pg_catalog`, `information_schema`, `SHOW`, `SET`, ...)
+-    /// still go through the catalog router. Parameterized statements stay on the
+-    /// DataFusion path for now so parameter binding remains unchanged.
++    /// still go through the catalog router. Parameterized SELECTs stay on the
++    /// DataFusion path; parameterized DML with WAIT goes to the host so the host
++    /// can bind and queue it.
+     #[pyo3(signature = (enabled = true))]
+     fn set_query_passthrough(&mut self, enabled: bool) {
+         self.query_passthrough = enabled;
+diff --git a/pysrc/riffq/connection.py b/pysrc/riffq/connection.py
+--- a/pysrc/riffq/connection.py
++++ b/pysrc/riffq/connection.py
+@@ -185,9 +185,10 @@
+     def set_query_passthrough(self, enabled: bool = True) -> None:
+         """Send non-catalog user SQL directly to the host.
+ 
+-        Catalog queries and parameterized statements stay on the DataFusion
+-        router. This is an MDTPDB-oriented escape hatch for parser/planner
+-        limitations and is opt-in.
++        Catalog queries and parameterized SELECTs stay on the DataFusion
++        router. Parameterized DML with WAIT goes to the host, which binds the
++        values before queueing permanent DML. This is an MDTPDB-oriented escape
++        hatch for parser/planner limitations and is opt-in.
+         """
+         self._server.set_query_passthrough(enabled)
+ 
