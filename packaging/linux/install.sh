@@ -112,7 +112,8 @@ fi
 if [ ! -x "$PREFIX/.venv/bin/python" ]; then
     "$PYTHON_BIN" -m venv "$PREFIX/.venv"
 fi
-"$PREFIX/.venv/bin/python" -m pip install --no-index --find-links "$HERE/wheels" mdtpdb
+"$PREFIX/.venv/bin/python" -m pip install --no-index --find-links "$HERE/wheels" \
+    --force-reinstall mdtpdb
 
 # Verify that the patched riffq wheel was installed, not the upstream wheel.
 "$PREFIX/.venv/bin/python" - <<'PY'
