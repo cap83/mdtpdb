@@ -561,6 +561,12 @@ behavior, see [worker memory limits with cgroup v2](cgroup-administration.md).
 
 Tuning:
 
+- run MDTPDB on a dedicated host/VM with reserved CPU and RAM; cgroup/DuckDB
+  limits cannot guarantee resources if unrelated services on the same host
+  consume them;
+- if the host is shared, constrain the other services with systemd
+  slices/cgroups and leave headroom for the kernel, coordinator, compaction and
+  page cache;
 - keep `max_sessions` below what RAM/`/dev/shm` can support;
 - set `max_active_operations` to keep compute-heavy jobs below the CPU/memory
   capacity of the host;

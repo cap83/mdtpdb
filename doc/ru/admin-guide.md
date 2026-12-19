@@ -383,6 +383,12 @@ KILL '<session_id>';
 streams и compaction merge batches. Операции сверх лимита ждут в очереди, а не
 запускаются параллельно.
 
+cgroup/DuckDB-лимиты и admission-очередь управляют только процессами MDTPDB.
+Для production запускайте сервер на выделенном хосте/VM с зарезервированными
+CPU и RAM. Если хост общий, ограничьте сторонние сервисы через systemd
+slices/cgroups и оставьте запас для ядра, координатора, compaction и page
+cache; иначе OOM-kill и троттлинг возможны даже при включённых лимитах MDTPDB.
+
 ### Ограничение памяти worker-процессов
 
 `workers.process_memory_mb` и `workers.cgroup_memory_mb` работают через Linux

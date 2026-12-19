@@ -32,6 +32,8 @@ What MDTPDB cgroups do **not** do:
 - use `memory.high` (soft throttling) — only the hard `memory.max`;
 - limit swap through `memory.swap.max`;
 - limit the MDTPDB coordinator or processes outside the cgroup;
+- protect MDTPDB from unrelated services on the same host that consume CPU, RAM,
+  page cache, disk I/O or network bandwidth;
 - replace DuckDB limits (`dml.worker_memory_mb`,
   `compaction.merge_memory_mb` and session limits);
 - work on Windows (Job Objects are used there) or support cgroup v1.

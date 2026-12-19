@@ -176,6 +176,15 @@ The release artifact is `mdtpdb-0.5.0-linux-x86_64.tar.gz` (with a matching
 the `install.sh` script and a systemd unit with cgroup v2 delegation. No Rust
 toolchain or internet access is needed on the target host.
 
+> **Production resource-isolation warning.** MDTPDB's cgroups, DuckDB limits,
+> admission queue and parent-death watchdog govern MDTPDB's worker processes
+> only. They cannot reserve CPU, RAM, page cache, disk I/O or network bandwidth
+> when unrelated services on the same production host consume those resources.
+> Run MDTPDB on a dedicated host, VM or container with reserved resources. If
+> it must share a host, constrain the other services with systemd slices/cgroups
+> and leave headroom for the kernel, coordinator, compaction and page cache;
+> otherwise OOM kills and throttling can happen even with MDTPDB limits enabled.
+
 Requirements: Linux x86_64, Python 3.12 with `venv`, systemd, and root access.
 For full cgroup delegation, systemd 254+ is required.
 

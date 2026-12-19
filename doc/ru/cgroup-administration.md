@@ -34,6 +34,8 @@ MDTPDB может помещать дочерние worker-процессы в �
   `memory.max`;
 - не ограничивает swap через `memory.swap.max`;
 - не ограничивает координатор MDTPDB и процессы вне cgroup;
+- не защищает MDTPDB от сторонних сервисов на том же хосте, которые
+  потребляют CPU, RAM, page cache, дисковый I/O или сеть;
 - не заменяет DuckDB-лимиты `dml.worker_memory_mb`,
   `compaction.merge_memory_mb` и лимиты сессий;
 - не работает на Windows (там используется Job Object) и не поддерживает

@@ -4,6 +4,17 @@ This tarball installs MDTPDB as a native Linux systemd service. It includes a
 wheelhouse with the MDTPDB-patched `riffq`; no Rust toolchain or internet access
 is needed on the target host.
 
+> **Production resource-isolation warning.** MDTPDB's cgroups, DuckDB limits,
+> admission queue and parent-death watchdog govern **MDTPDB's own worker
+> processes only**. They cannot reserve CPU, RAM, page cache, disk I/O or
+> network bandwidth if unrelated services run on the same production host and
+> consume those resources. For predictable production behavior, run MDTPDB on a
+> dedicated host, VM or container with reserved CPU and memory. If it must
+> share a host, put the other services in constrained systemd slices/cgroups
+> and leave explicit headroom for the kernel, MDTPDB's coordinator, compaction
+> and page cache. Otherwise OOM kills, CPU starvation, disk throttling and
+> latency spikes are possible even with MDTPDB limits enabled.
+
 ## Requirements
 
 - Linux x86_64;
