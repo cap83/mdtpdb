@@ -248,6 +248,11 @@ not block a metadata resolve. A worker has no direct channel to another worker.
 | Catalog service ↔ metadata DB | DuckDB connection | Transactional reads and writes of catalog tables. |
 | Coordinator ↔ storage | Filesystem | Parquet files, manifests, WAL, catalog database and session databases. |
 
+All cross-process control messages use typed JSON payloads or the shared
+JSON/Arrow codec; `pickle` is not used across process boundaries. Bulk Arrow
+data uses shared memory, direct worker RPC or binary Arrow IPC, not the control
+codec.
+
 ### 3.3 Session lifecycle and reaper
 
 The coordinator keeps a session registry and a worker handle. A session is created

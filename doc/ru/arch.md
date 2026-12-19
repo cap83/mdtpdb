@@ -249,6 +249,11 @@ DuckDB-каталогом. Он получает baseline snapshot, а зате�
 | Catalog service ↔ metadata DB | Соединение DuckDB | Транзакционные чтения и записи таблиц каталога. |
 | Координатор ↔ storage | Файловая система | Parquet, манифесты, WAL, каталог и временные DuckDB-файлы сессий. |
 
+Все межпроцессные control-сообщения используют типизированные JSON payloads
+или общий JSON/Arrow codec; `pickle` между процессами не используется. Bulk
+Arrow data использует shared memory, прямой worker RPC или бинарный Arrow IPC,
+а не control codec.
+
 ### 3.3 Жизненный цикл сессий и reaper
 
 Координатор хранит реестр сессий и worker handle. Сессия создаётся при Flight
