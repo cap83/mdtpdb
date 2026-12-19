@@ -40,7 +40,8 @@ DEFAULT_COMPACTION_MAX_BATCH_SECONDS = 30
 DEFAULT_COMPACTION_MERGE_MEMORY_MB = 512
 DEFAULT_COMPACTION_MERGE_THREADS = 1
 
-DEFAULT_MAX_SESSIONS = 8
+DEFAULT_MAX_SESSIONS = 50
+DEFAULT_MAX_SESSIONS_PER_USER = 0
 DEFAULT_RESOURCE_SHARES = 5
 DEFAULT_MEMORY_FRACTION = 0.8
 DEFAULT_IDLE_TIMEOUT_SECONDS = 900
@@ -88,6 +89,7 @@ class SessionsConfig:
     """Limits for user sessions and their resources."""
 
     max_sessions: int = DEFAULT_MAX_SESSIONS
+    max_sessions_per_user: int = DEFAULT_MAX_SESSIONS_PER_USER
     resource_shares: int = DEFAULT_RESOURCE_SHARES
     memory_fraction: float = DEFAULT_MEMORY_FRACTION
     memory_per_session_mb: int = 0
@@ -146,6 +148,9 @@ def _sessions_config(data: dict, config_path) -> SessionsConfig:
 
     return SessionsConfig(
         max_sessions=_int("max_sessions", DEFAULT_MAX_SESSIONS, 1),
+        max_sessions_per_user=_int(
+            "max_sessions_per_user", DEFAULT_MAX_SESSIONS_PER_USER, 0
+        ),
         resource_shares=_int(
             "resource_shares", DEFAULT_RESOURCE_SHARES, 1
         ),

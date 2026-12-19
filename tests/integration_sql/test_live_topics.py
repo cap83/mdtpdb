@@ -691,3 +691,24 @@ def test_plaintext_cancel_request_stops_psycopg_query(live_server):
     finally:
         conn.close()
         admin.close()
+
+
+def test_max_sessions_per_user_is_enforced():
+    server = LiveServer(max_sessions=4, max_sessions_per_user=1)
+    try:
+        server.start()
+        first = server.connect_admin()
+        second = None
+        try:
+            assert first.execute("SELECT 1").fetchone()[0] == 1
+            second = server.connect_admin()
+            with pytest.raises(Exception) as exc_info:
+                second.execute("SELECT 1")
+            assert exc_info.value.sqlstate == "53300"
+            assert "too many sessions for user" in str(exc_info.value)
+        finally:
+            if second is not None:
+                second.close()
+            first.close()
+    finally:
+        server.close()

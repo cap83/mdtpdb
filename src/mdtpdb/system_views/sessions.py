@@ -83,6 +83,7 @@ RESOURCES_SCHEMA = pa.schema(
         ("total_memory_human", pa.string()),
         ("total_cpus", pa.int64()),
         ("max_sessions", pa.int64()),
+        ("max_sessions_per_user", pa.int64()),
         ("resource_shares", pa.int64()),
         ("memory_per_share_bytes", pa.int64()),
         ("memory_per_share_human", pa.string()),

@@ -222,6 +222,15 @@ class FlightSessionService:
             raise RuntimeError(
                 f"too many sessions (max {plan.max_sessions})"
             )
+        if (
+            plan.max_sessions_per_user > 0
+            and self.manager.count_for_user(user) >= plan.max_sessions_per_user
+        ):
+            label = user or "<anonymous>"
+            raise RuntimeError(
+                f"too many sessions for user '{label}' "
+                f"(max {plan.max_sessions_per_user})"
+            )
 
         worker = SQLSessionWorker(
             self.server.metadata_service.endpoint,

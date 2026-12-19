@@ -44,6 +44,7 @@ def _resources_row():
         "total_memory_human": "8.0 GiB",
         "total_cpus": 8,
         "max_sessions": 8,
+        "max_sessions_per_user": 0,
         "resource_shares": 5,
         "memory_per_share_bytes": 1024**3,
         "memory_per_share_human": "1.0 GiB",

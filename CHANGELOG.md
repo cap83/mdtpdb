@@ -37,6 +37,8 @@ and shared-memory ingestion, and complete catalog DROP coverage.
 - Parameterized permanent `INSERT`/`UPDATE`/`DELETE ... WAIT` routed through
   the host; file-level predicate prefilter for UPDATE/DELETE; partitioned DML
   and ingestion workers.
+- Configurable per-user session limit (`sessions.max_sessions_per_user`, `0`
+  disables it); the default total limit is raised from 8 to 50.
 
 ### Changed
 

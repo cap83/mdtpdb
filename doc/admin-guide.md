@@ -92,7 +92,8 @@ pg_port: 5432
 flight_port: 8815
 
 sessions:
-  max_sessions: 8
+  max_sessions: 50
+  max_sessions_per_user: 0
   max_active_operations: 0
   resource_shares: 5
   memory_fraction: 0.8
@@ -507,7 +508,8 @@ transitional open mode — avoid it in shared deployments.
 ## 6. Sessions and resource limits
 
 Each session is a child process; `max_sessions` is a hard cap. Exceeding it
-returns `53300`.
+returns `53300`. `max_sessions_per_user` optionally caps how many sessions one
+user may hold; `0` disables that per-user limit.
 
 ```sql
 SELECT * FROM mdp.resources;

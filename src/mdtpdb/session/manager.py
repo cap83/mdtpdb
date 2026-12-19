@@ -98,6 +98,15 @@ class SessionManager:
         with self.lock:
             return len(self.workers)
 
+    def count_for_user(self, user: str | None) -> int:
+        needle = (user or "").lower()
+        with self.lock:
+            return sum(
+                1
+                for worker in self.workers.values()
+                if (getattr(worker.session, "user", None) or "").lower() == needle
+            )
+
     def active_workers(self) -> int:
         return sum(
             1

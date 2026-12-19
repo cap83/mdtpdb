@@ -231,7 +231,8 @@ def test_metrics_token_is_parsed(workdir):
 def test_sessions_defaults(workdir):
     cfg = ServerConfig.load(str(workdir / "missing.yaml"))
 
-    assert cfg.sessions.max_sessions == 8
+    assert cfg.sessions.max_sessions == 50
+    assert cfg.sessions.max_sessions_per_user == 0
     assert cfg.sessions.resource_shares == 5
     assert cfg.sessions.memory_fraction == 0.8
     assert cfg.sessions.memory_per_session_mb == 0
@@ -245,6 +246,7 @@ def test_sessions_are_parsed(workdir):
             workdir,
             "sessions:\n"
             "  max_sessions: 3\n"
+            "  max_sessions_per_user: 2\n"
             "  resource_shares: 4\n"
             "  memory_fraction: 0.5\n"
             "  memory_per_session_mb: 256\n"
@@ -253,6 +255,7 @@ def test_sessions_are_parsed(workdir):
     )
 
     assert cfg.sessions.max_sessions == 3
+    assert cfg.sessions.max_sessions_per_user == 2
     assert cfg.sessions.resource_shares == 4
     assert cfg.sessions.memory_fraction == 0.5
     assert cfg.sessions.memory_per_session_mb == 256
@@ -279,6 +282,13 @@ def test_sessions_are_parsed(workdir):
 def test_sessions_max_sessions_must_be_positive(workdir):
     with pytest.raises(StartupError):
         ServerConfig.load(write_config(workdir, "sessions:\n  max_sessions: 0\n"))
+
+
+def test_sessions_max_sessions_per_user_must_be_non_negative(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(workdir, "sessions:\n  max_sessions_per_user: -1\n")
+        )
 
 
 def test_sessions_resource_shares_must_be_positive(workdir):

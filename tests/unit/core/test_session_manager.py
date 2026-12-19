@@ -40,3 +40,18 @@ def test_session_manager_drops_pending_results_with_the_session():
 
     manager.remove("session-1")
     assert manager.get_pending("session-1", "ticket-1") is None
+
+
+def test_session_manager_counts_sessions_per_user():
+    manager = SessionManager()
+    for index, user in enumerate(("alice", "alice", "bob")):
+        worker = SimpleNamespace(
+            session=SimpleNamespace(session_id=f"session-{index}", user=user)
+        )
+        manager.register(worker, f"token-{index}")
+
+    assert manager.count_for_user("alice") == 2
+    assert manager.count_for_user("ALICE") == 2
+    assert manager.count_for_user("bob") == 1
+    assert manager.count_for_user("carol") == 0
+    assert manager.count_for_user(None) == 0

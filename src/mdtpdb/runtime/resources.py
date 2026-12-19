@@ -175,6 +175,7 @@ class ResourcePlan:
     total_memory_bytes: int
     total_cpus: int
     max_sessions: int
+    max_sessions_per_user: int
     resource_shares: int
     memory_per_share_bytes: int
     threads_per_share: int
@@ -221,6 +222,7 @@ class ResourcePlan:
             "total_memory_human": format_bytes(self.total_memory_bytes),
             "total_cpus": self.total_cpus,
             "max_sessions": self.max_sessions,
+            "max_sessions_per_user": self.max_sessions_per_user,
             "resource_shares": self.resource_shares,
             "memory_per_share_bytes": self.memory_per_share_bytes,
             "memory_per_share_human": format_bytes(
@@ -266,6 +268,7 @@ def plan_resources(
         total_memory_bytes=int(memory or 0),
         total_cpus=int(cpus),
         max_sessions=max(1, int(config.max_sessions)),
+        max_sessions_per_user=max(0, int(config.max_sessions_per_user)),
         resource_shares=shares,
         memory_per_share_bytes=share_memory,
         threads_per_share=share_threads,

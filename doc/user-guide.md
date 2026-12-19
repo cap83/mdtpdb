@@ -57,7 +57,8 @@ Default file: `config/server.yaml` (override with `--config <file>` or the
 | `dml.queue_size` | `10000` | maximum pending permanent DML jobs |
 | `dml.insert_batch_jobs` | `64` | maximum consecutive INSERTs coalesced into one parquet file |
 | `dml.insert_batch_wait_ms` | `250` | coalescing window for sequential INSERTs |
-| `sessions.max_sessions` | `8` | concurrent sessions |
+| `sessions.max_sessions` | `50` | concurrent sessions |
+| `sessions.max_sessions_per_user` | `0` | per-user session cap; `0` disables it |
 | `sessions.memory_fraction` | `0.8` | share of server RAM for sessions |
 | `sessions.resource_shares` | `5` | how many shares resources are split into |
 | `sessions.memory_per_session_mb` | `0` | fixed share size in MB (0 = auto) |
@@ -602,7 +603,7 @@ JOIN mdp.session_metrics m USING (session_id);
 
 `mdp.resources` — a single row with settings: total memory and CPUs,
 `resource_shares`, share size, the `os`-mode limits, `max_sessions`,
-`active_sessions`, `active_queries`.
+`max_sessions_per_user`, `active_sessions`, `active_queries`.
 
 `mdp.session_metrics` holds cumulative per-process counters:
 `read_bytes`, `write_bytes`, `read_ops`, `write_ops` (real OS counters:

@@ -57,7 +57,8 @@ cd C:\code\mdtpdb
 | `dml.queue_size` | `10000` | максимум pending-задач permanent DML |
 | `dml.insert_batch_jobs` | `64` | максимум подряд идущих INSERT в одном parquet-файле |
 | `dml.insert_batch_wait_ms` | `250` | окно объединения последовательных INSERT |
-| `sessions.max_sessions` | `8` | одновременных сессий |
+| `sessions.max_sessions` | `50` | одновременных сессий |
+| `sessions.max_sessions_per_user` | `0` | лимит сессий на пользователя; `0` отключает |
 | `sessions.memory_fraction` | `0.8` | доля памяти сервера для сессий |
 | `sessions.resource_shares` | `5` | на сколько долей делятся ресурсы |
 | `sessions.memory_per_session_mb` | `0` | фиксированный размер доли в МБ (0 = авто) |
@@ -600,7 +601,7 @@ JOIN mdp.session_metrics m USING (session_id);
 
 `mdp.resources` — одна строка с настройками: всего памяти и ядер,
 `resource_shares`, размер доли, лимиты режима `os`, `max_sessions`,
-`active_sessions`, `active_queries`.
+`max_sessions_per_user`, `active_sessions`, `active_queries`.
 
 `mdp.session_metrics` — накопительные счётчики процесса сессии:
 `read_bytes`, `write_bytes`, `read_ops`, `write_ops` (реальные счётчики ОС:

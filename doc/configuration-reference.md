@@ -175,7 +175,8 @@ DuckDB buffer limits; use `workers.process_memory_mb` for OS-level caps.
 
 | Key | Type | Default | Constraints | Purpose |
 |---|---|---|---:|---|
-| `max_sessions` | int | `8` | `>=1` | Maximum concurrent logical sessions. Exceeding it returns SQLSTATE `53300`. A session is created on the first query of a connection; this is not a raw TCP-connection limit. |
+| `max_sessions` | int | `50` | `>=1` | Maximum concurrent logical sessions. Exceeding it returns SQLSTATE `53300`. A session is created on the first query of a connection; this is not a raw TCP-connection limit. |
+| `max_sessions_per_user` | int | `0` | `>=0` | Optional maximum concurrent sessions for one user; `0` disables the per-user limit. Exceeding it returns SQLSTATE `53300`. |
 | `max_active_operations` | int | `0` | `>=0` | Shared FIFO limit for heavy operations: interactive queries, DML execution, ingestion streams and compaction merge batches. `0` disables admission; excess operations wait in queue. |
 | `resource_shares` | int | `5` | `>=1` | Number of equal resource shares. While active queries do not exceed this number, each session gets one share; above it the server switches to `os` mode. |
 | `memory_fraction` | float | `0.8` | `(0, 1]` | Fraction of host RAM allocated to session shares when `memory_per_session_mb == 0`. Share size = `RAM × memory_fraction / resource_shares` (with a per-session floor). |

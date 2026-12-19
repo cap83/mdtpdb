@@ -3,6 +3,9 @@ import time
 from types import SimpleNamespace
 
 import pyarrow as pa
+import pytest
+
+from mdtpdb.protocols.flight import flight_session_service
 
 from mdtpdb.runtime.admission import AdmissionLimit
 from mdtpdb.session.manager import SessionManager
@@ -190,3 +193,59 @@ def test_query_start_waits_for_an_admission_slot():
     assert "query" in second
     manager.remove("session-1")
     assert admission.snapshot()["active"] == 0
+
+
+class _LoginWorker:
+    def __init__(self, *args, **kwargs):
+        self.session = SimpleNamespace(
+            session_id=f"new-{kwargs.get('user')}",
+            user=kwargs.get("user"),
+            database=kwargs.get("database"),
+            schema=kwargs.get("schema"),
+        )
+
+
+class _LoginServer:
+    def __init__(self, manager, plan):
+        self.session_manager = manager
+        self.resource_manager = SimpleNamespace(plan=plan)
+        self.metadata_service = SimpleNamespace(endpoint="inproc://metadata")
+        self.sessions_dir = ".pytest_work"
+        self.config = SimpleNamespace(
+            s3=None,
+            workers=SimpleNamespace(process_memory_mb=0),
+            parquet=SimpleNamespace(compression="snappy"),
+        )
+
+    def users_configured(self):
+        return False
+
+
+def test_login_enforces_max_sessions_per_user(monkeypatch):
+    monkeypatch.setattr(
+        flight_session_service, "SQLSessionWorker", _LoginWorker
+    )
+    manager = SessionManager()
+    for index in range(2):
+        manager.register(
+            SimpleNamespace(
+                session=SimpleNamespace(
+                    session_id=f"alice-{index}", user="alice"
+                )
+            ),
+            f"token-{index}",
+        )
+    plan = SimpleNamespace(
+        max_sessions=50,
+        max_sessions_per_user=2,
+        memory_per_share_bytes=256 * 1024 * 1024,
+        threads_per_share=1,
+    )
+    service = FlightSessionService(_LoginServer(manager, plan))
+
+    with pytest.raises(RuntimeError, match="too many sessions for user 'alice'"):
+        service.login({"user": "alice", "password": "x"})
+
+    result = service.login({"user": "bob", "password": "x"})
+    assert result["session_id"] == "new-bob"
+    assert manager.count_for_user("bob") == 1

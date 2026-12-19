@@ -64,7 +64,8 @@ workers:
 # A session is created on the first query of a connection.
 # Memory and threads are applied to the session's DuckDB connection.
 sessions:
-  max_sessions: 8            # concurrent sessions; over the limit -> error 53300
+  max_sessions: 50           # concurrent sessions; over the limit -> error 53300
+  max_sessions_per_user: 0   # per-user limit; 0 = disabled
   max_active_operations: 0   # shared FIFO admission limit; 0 = disabled
   resource_shares: 5         # how many shares resources are split into
   memory_fraction: 0.8       # share of server RAM given to sessions (0..1]

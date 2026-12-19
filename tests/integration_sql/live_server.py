@@ -34,6 +34,7 @@ class LiveServer:
         self,
         *,
         max_sessions: int = 4,
+        max_sessions_per_user: int = 0,
         max_active_operations: int = 0,
         parquet_compression: str | None = None,
     ) -> None:
@@ -42,6 +43,7 @@ class LiveServer:
         self.pg_port = _free_port()
         self.flight_port = _free_port()
         self.max_sessions = max_sessions
+        self.max_sessions_per_user = max_sessions_per_user
         self.max_active_operations = max_active_operations
         self.parquet_compression = parquet_compression
         self.config = self.root / "server.yaml"
@@ -74,6 +76,7 @@ compaction:
 {self._parquet_config()}
 sessions:
   max_sessions: {self.max_sessions}
+  max_sessions_per_user: {self.max_sessions_per_user}
   max_active_operations: {self.max_active_operations}
   resource_shares: 2
   memory_fraction: 0.5

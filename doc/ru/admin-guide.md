@@ -368,12 +368,15 @@ SELECT mdp_cancel('<session_id>');
 KILL '<session_id>';
 ```
 
-`53300` — превышен `max_sessions`; `42501` — нет прав; `57014` — запрос
-отменён. Текущую сессию убить нельзя (`55000`).
+`53300` — превышен `max_sessions` или `max_sessions_per_user`; `42501` — нет
+прав; `57014` — запрос отменён. Текущую сессию убить нельзя (`55000`).
 
 Кнопка Cancel в DBeaver/JDBC отправляет PostgreSQL `CancelRequest`. MDTPDB
 обрабатывает его и в plaintext-, и в TLS-режиме: запрос отменяется, а сессия
 остаётся подключённой.
+
+`sessions.max_sessions_per_user` (по умолчанию 0, отключено) ограничивает
+число одновременных сессий одного пользователя; `53300` при превышении.
 
 `sessions.max_active_operations` (по умолчанию 0, отключено) — общий FIFO-лимит
 одновременных тяжёлых операций: interactive queries, DML execution, ingestion

@@ -37,6 +37,8 @@ shared-memory ingestion, полное покрытие `DROP` для объек�
 - Параметризованные permanent `INSERT`/`UPDATE`/`DELETE ... WAIT` направляются
   в host; file-level predicate prefilter для UPDATE/DELETE; partitioned DML и
   ingestion workers.
+- Настраиваемый лимит сессий на пользователя (`sessions.max_sessions_per_user`,
+  `0` отключает лимит); общий лимит по умолчанию поднят с 8 до 50.
 
 ### Изменено
 
