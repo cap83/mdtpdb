@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-import pickle
+import json
 from typing import Any
 
 import zmq
 
 from mdtpdb.catalog.metadata_codec import encode_metadata
+
+from .query_codec import decode_query_metadata
 
 
 class MetadataServiceError(RuntimeError):
@@ -56,7 +58,7 @@ class MetadataServiceClient:
     ) -> dict[str, Any]:
         socket = self._control_socket if control else self._resolve_socket
         try:
-            socket.send(pickle.dumps(request, protocol=pickle.HIGHEST_PROTOCOL))
+            socket.send(json.dumps(request).encode("utf-8"))
             payload = socket.recv()
         except zmq.Again as exc:
             self.close()
@@ -68,7 +70,7 @@ class MetadataServiceClient:
             ) from exc
 
         try:
-            response = pickle.loads(payload)
+            response = json.loads(payload.decode("utf-8"))
         except Exception as exc:
             raise MetadataServiceError(
                 f"invalid metadata service response: {exc}"
@@ -125,7 +127,8 @@ class MetadataServiceClient:
                 "schema": schema,
             }
         )
-        return response.get("metadata")
+        metadata = response.get("metadata")
+        return decode_query_metadata(metadata) if metadata is not None else None
 
     def stop(self) -> None:
         try:

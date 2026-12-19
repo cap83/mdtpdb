@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import json
 import multiprocessing as mp
-import pickle
 import threading
 
 import zmq
@@ -12,6 +12,7 @@ from mdtpdb.core.process_job import ProcessJob
 from mdtpdb.core.process_watchdog import start_parent_watchdog
 
 from .client import MetadataServiceClient
+from .query_codec import encode_query_metadata
 from .read_model import MetadataReadModel
 from .subset import build_query_metadata
 
@@ -123,7 +124,7 @@ class MetadataService:
         return {
             "ok": True,
             "version": version,
-            "metadata": subset,
+            "metadata": encode_query_metadata(subset),
         }
 
     def _handle(self, request: dict) -> dict:
@@ -141,7 +142,7 @@ class MetadataService:
             except zmq.ContextTerminated:
                 break
             try:
-                request = pickle.loads(payload)
+                request = json.loads(payload.decode("utf-8"))
             except Exception as exc:
                 response = {
                     "ok": False,
@@ -156,12 +157,7 @@ class MetadataService:
                 else:
                     response = handler(request)
             try:
-                socket.send(
-                    pickle.dumps(
-                        response,
-                        protocol=pickle.HIGHEST_PROTOCOL,
-                    )
-                )
+                socket.send(json.dumps(response).encode("utf-8"))
             except zmq.ContextTerminated:
                 break
 

@@ -5,7 +5,6 @@ import logging
 import multiprocessing as mp
 from multiprocessing import shared_memory
 import os
-import pickle
 import queue
 import shutil
 import struct
@@ -20,6 +19,7 @@ import zmq
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
 from mdtpdb.core.process_job import ProcessJob
 from mdtpdb.core.process_watchdog import start_parent_watchdog
+from mdtpdb.core.rpc_codec import decode_value, encode_value
 from mdtpdb.core.session.slots import (
     SLOTS,
     SLOT_SIZE,
@@ -123,7 +123,9 @@ class _ZmqCommandInbox:
         self.socket = socket
 
     def get(self):
-        return pickle.loads(self.socket.recv())
+        return decode_value(
+            json.loads(self.socket.recv().decode("utf-8"))
+        )
 
 
 class _ZmqReplyOutbox:
@@ -133,7 +135,7 @@ class _ZmqReplyOutbox:
         self.socket = socket
 
     def put(self, value) -> None:
-        self.socket.send(pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL))
+        self.socket.send(json.dumps(encode_value(value)).encode("utf-8"))
 
 
 class SQLSessionWorker:
@@ -316,7 +318,7 @@ class SQLSessionWorker:
     def _send_command(self, command) -> None:
         with self._command_lock:
             self._command_socket.send(
-                pickle.dumps(command, protocol=pickle.HIGHEST_PROTOCOL)
+                json.dumps(encode_value(command)).encode("utf-8")
             )
 
     def _recv_reply(self):
@@ -326,7 +328,7 @@ class SQLSessionWorker:
             pass
         with self._reply_lock:
             payload = self._reply_socket.recv()
-        return pickle.loads(payload)
+        return decode_value(json.loads(payload.decode("utf-8")))
 
     def ensure_started(self) -> None:
         """Start the child process if it was suspended."""
@@ -437,9 +439,9 @@ class SQLSessionWorker:
         try:
             response = self._recv_reply()
 
-            if isinstance(response, tuple) and response[0] == "exported":
+            if isinstance(response, (list, tuple)) and response[0] == "exported":
                 return int(response[1]), list(response[2])
-            if isinstance(response, tuple) and response[0] == "error":
+            if isinstance(response, (list, tuple)) and response[0] == "error":
                 raise RuntimeError(response[1])
 
             raise RuntimeError("unexpected export response")
@@ -586,7 +588,7 @@ class SQLSessionWorker:
             self.end_query()
             raise RuntimeError("query returned no result")
 
-        if isinstance(first, tuple):
+        if isinstance(first, (list, tuple)):
             if first[0] == "empty":
                 # Command without rows: keep the schema for prepared
                 # statements, but return no batches.
@@ -610,7 +612,7 @@ class SQLSessionWorker:
 
                     if slot is None:
                         break
-                    if isinstance(slot, tuple):
+                    if isinstance(slot, (list, tuple)):
                         raise RuntimeError(slot[1])
 
                     batch = self.read_slot(slot)
@@ -635,7 +637,7 @@ class SQLSessionWorker:
         if first is None:
             self.end_query()
             raise RuntimeError("query returned no result")
-        if isinstance(first, tuple):
+        if isinstance(first, (list, tuple)):
             if first[0] == "empty":
                 schema = first[1] if len(first) > 1 else pa.schema([])
                 self.end_query()
@@ -652,7 +654,7 @@ class SQLSessionWorker:
         slot = self._recv_reply()
         if slot is None:
             return None
-        if isinstance(slot, tuple):
+        if isinstance(slot, (list, tuple)):
             raise RuntimeError(slot[1])
         return slot
 
@@ -848,7 +850,7 @@ class SQLSessionWorker:
 
             # Internal export: write parquet from the session process without
             # streaming the result through the parent.
-            if isinstance(command, tuple) and command[0] == "export":
+            if isinstance(command, (list, tuple)) and command[0] == "export":
                 _, select_sql, temp_path, final_path = command
 
                 apply_limits()
