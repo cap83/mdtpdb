@@ -238,9 +238,9 @@ DuckDB-каталогом. Он получает baseline snapshot, а зате�
 | Flight gateway ↔ session worker shared memory | Именованные shared-memory слоты, индексы которых приходят в Flight session RPC | Прямое чтение батчей результата session worker и подтверждение освобождения слотов. |
 | Flight gateway ↔ ingestion worker pool | Прямой ZeroMQ request/reply с бинарными Arrow IPC батчами | Потоковая загрузка в арендованный ingestion worker; worker пишет prepared parquet без relay payload через координатор. |
 | Координатор ↔ catalog service | ZeroMQ request/reply с типизированными командами, путями и Arrow snapshot | Выполнение операций каталога и получение закоммиченных change set для read-only mirror. |
-| Координатор → metadata service | ZeroMQ request/reply по control-каналу | Публикация baseline snapshot или упорядоченного change set каталога. |
-| Session workers → metadata service | ZeroMQ request/reply по resolve-каналу | Получение metadata subset для конкретного запроса. |
-| Координатор ↔ session worker | ZeroMQ command/reply, разделяемая память для Arrow и общие значения состояния | Передача SQL, получение батчей, отмена, лимиты и progress. |
+| Координатор → metadata service | ZeroMQ request/reply с типизированным JSON по control-каналу | Публикация baseline snapshot или упорядоченного change set каталога; restartable client переподключается к стабильному endpoint. |
+| Session workers → metadata service | ZeroMQ request/reply с типизированным JSON по resolve-каналу | Получение metadata subset для запроса и переподключение после перезапуска metadata service. |
+| Координатор ↔ session worker | ZeroMQ command/reply с типизированными JSON frames, разделяемая память для Arrow и общие значения состояния | Передача SQL, получение батчей, отмена, лимиты и progress. |
 | Координатор ↔ DML worker pool | ZeroMQ request/reply с metadata snapshot | Выполнение INSERT/UPDATE/DELETE и приём prepared/staged-файлов. |
 | Координатор ↔ ingestion worker pool | In-process lease и supervision | Аренда/освобождение одного supervised ingestion worker на загрузку и замена упавших workers; Arrow payload через координатор не передаётся. |
 | Координатор ↔ compaction merge worker | ZeroMQ request/reply | Выполнение одного merge-батча и возврат имени merged-файла. |

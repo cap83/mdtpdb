@@ -237,9 +237,9 @@ not block a metadata resolve. A worker has no direct channel to another worker.
 | Flight gateway ↔ session worker shared memory | Named shared-memory slots referenced by slot indices from the Flight session RPC | Read query result batches directly from the session worker and acknowledge released slots. |
 | Flight gateway ↔ ingestion worker pool | Direct ZeroMQ request/reply with binary Arrow IPC batches | Stream an upload into the leased ingestion worker; the worker writes prepared parquet without coordinator payload relay. |
 | Coordinator ↔ catalog service | ZeroMQ request/reply with typed commands, paths and Arrow snapshots | Execute catalog operations and fetch committed change sets for the read-only mirror. |
-| Coordinator → metadata service | ZeroMQ request/reply over the control channel | Publish a baseline snapshot or an ordered catalog change set. |
-| Session workers → metadata service | ZeroMQ request/reply over the resolve channel | Resolve a query-specific metadata subset. |
-| Coordinator ↔ session worker | ZeroMQ command/reply channels, shared-memory Arrow slots and shared status values | Send SQL, receive Arrow batches, propagate cancellation, limits and progress. |
+| Coordinator → metadata service | ZeroMQ request/reply with typed JSON over the control channel | Publish a baseline snapshot or an ordered catalog change set; restartable client reconnects to the stable endpoint. |
+| Session workers → metadata service | ZeroMQ request/reply with typed JSON over the resolve channel | Resolve a query-specific metadata subset and reconnect after a metadata-service restart. |
+| Coordinator ↔ session worker | ZeroMQ command/reply channels with typed JSON frames, shared-memory Arrow slots and shared status values | Send SQL, receive Arrow batches, propagate cancellation, limits and progress. |
 | Coordinator ↔ DML worker pool | ZeroMQ request/reply with metadata snapshots | Execute INSERT/UPDATE/DELETE jobs and receive prepared/staged files. |
 | Coordinator ↔ ingestion worker pool | In-process lease and supervision only | Lease/release one supervised ingestion worker per upload and replace failed workers; Arrow payloads are not relayed through the coordinator. |
 | Coordinator ↔ compaction merge worker | ZeroMQ request/reply | Run one merge batch and return the merged file name. |
