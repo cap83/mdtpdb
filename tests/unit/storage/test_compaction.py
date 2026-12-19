@@ -1,3 +1,5 @@
+import os
+import time
 from datetime import date
 from pathlib import Path
 from types import SimpleNamespace
@@ -74,6 +76,10 @@ def test_gc_skips_while_readers_are_active(workdir):
     (folder / "keep.parquet").write_bytes(b"keep")
     orphan = folder / "orphan.parquet"
     orphan.write_bytes(b"orphan")
+    # Make the orphan unambiguously older than grace_seconds=0; NTFS mtime
+    # rounding can otherwise put a just-written file just ahead of time.time().
+    past = time.time() - 10
+    os.utime(orphan, (past, past))
     catalog = SimpleNamespace(can_delete_data=lambda: False)
     worker = CompactionWorker(catalog, lambda: None, small_config())
 
