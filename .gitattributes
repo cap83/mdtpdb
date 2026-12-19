@@ -1,0 +1,5 @@
+# Keep shell scripts and systemd units LF on every platform; Git archives are
+# extracted directly on Linux build hosts.
+*.sh text eol=lf
+*.service text eol=lf
+Dockerfile text eol=lf
