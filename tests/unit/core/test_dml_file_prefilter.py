@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
@@ -66,6 +67,45 @@ def _metadata(root):
     schema.add_table(other)
     metadata.resolve_links()
     return metadata
+
+
+def test_parse_dml_parses_before_metadata_lock(workdir, monkeypatch):
+    from mdtpdb.core.dml import queue as dml_queue
+
+    metadata = _metadata(workdir)
+    lock = threading.RLock()
+    held = {"value": False}
+
+    class TrackingLock:
+        def __enter__(self):
+            lock.acquire()
+            held["value"] = True
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            held["value"] = False
+            lock.release()
+            return False
+
+    original = dml_queue.sqlglot.parse_one
+
+    def tracking_parse(*args, **kwargs):
+        assert not held["value"], "large SQL parse must happen outside the catalog lock"
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(dml_queue.sqlglot, "parse_one", tracking_parse)
+    spec = dml_queue.parse_dml(
+        "INSERT INTO public.events VALUES (1)",
+        None,
+        None,
+        "demo",
+        metadata_lock=TrackingLock(),
+        metadata_getter=lambda: metadata,
+    )
+
+    assert spec is not None
+    assert spec.parts == ["demo", "public", "events"]
+    assert held["value"] is False
 
 
 def _write_files(root):

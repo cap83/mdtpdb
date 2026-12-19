@@ -153,61 +153,17 @@ def _validate_target(
     return [db.name, schema_obj.name, table.name], table
 
 
-def parse_dml(
-    sql: str,
+def _finalize_dml(
+    *,
+    expression,
+    text: str,
+    kind: str,
+    wait: bool,
+    wait_timeout: float | None,
     metadata: Metadata,
     user: str | None,
-    database_hint: str | None = None,
-    temp_tables=None,
+    database_hint: str | None,
 ) -> DmlSpec | None:
-    """Parse and validate a basic permanent-table DML statement.
-
-    Returns None for non-DML SQL.  The supported surface is intentionally
-    small: one INSERT/UPDATE/DELETE, no RETURNING and no ON CONFLICT.
-    """
-    text = sql.strip()
-    if not text:
-        return None
-
-    wait = False
-    wait_timeout = None
-    wait_match = re.search(
-        r"\s+WAIT(?:\s+(?P<seconds>\d+(?:\.\d+)?))?\s*;?\s*$",
-        text,
-        re.IGNORECASE,
-    )
-    if wait_match is not None:
-        wait = True
-        seconds = wait_match.group("seconds")
-        wait_timeout = float(seconds) if seconds is not None else None
-        text = text[: wait_match.start()].rstrip()
-
-    try:
-        expression = sqlglot.parse_one(text, read=MdtpDuckDB)
-    except Exception:
-        return None
-
-    if isinstance(expression, exp.Insert):
-        kind = "insert"
-    elif isinstance(expression, exp.Update):
-        kind = "update"
-    elif isinstance(expression, exp.Delete):
-        kind = "delete"
-    else:
-        return None
-
-    if temp_tables:
-        target_node = expression.this
-        if isinstance(target_node, exp.Schema):
-            target_node = target_node.this
-        if isinstance(target_node, exp.Table):
-            candidate = _target_parts(target_node)
-            if len(candidate) == 1 and candidate[0].lower() in {
-                str(name).lower() for name in temp_tables
-            }:
-                # A session TEMP table shadows an unqualified catalog name.
-                return None
-
     target = _validate_target(
         expression, metadata, user, database_hint, kind
     )
@@ -261,6 +217,93 @@ def parse_dml(
         table_metadata=table,
         wait=wait,
         wait_timeout=wait_timeout,
+    )
+
+
+def parse_dml(
+    sql: str,
+    metadata: Metadata | None,
+    user: str | None,
+    database_hint: str | None = None,
+    temp_tables=None,
+    *,
+    metadata_lock=None,
+    metadata_getter=None,
+) -> DmlSpec | None:
+    """Parse and validate a basic permanent-table DML statement.
+
+    Returns None for non-DML SQL.  The supported surface is intentionally
+    small: one INSERT/UPDATE/DELETE, no RETURNING and no ON CONFLICT.
+
+    When ``metadata_lock`` and ``metadata_getter`` are supplied, the (possibly
+    very large) SQL text is parsed before acquiring the catalog lock; only
+    target validation runs under the lock. This keeps bulk multi-row INSERTs
+    from starving authentication and other catalog readers.
+    """
+    text = sql.strip()
+    if not text:
+        return None
+
+    wait = False
+    wait_timeout = None
+    wait_match = re.search(
+        r"\s+WAIT(?:\s+(?P<seconds>\d+(?:\.\d+)?))?\s*;?\s*$",
+        text,
+        re.IGNORECASE,
+    )
+    if wait_match is not None:
+        wait = True
+        seconds = wait_match.group("seconds")
+        wait_timeout = float(seconds) if seconds is not None else None
+        text = text[: wait_match.start()].rstrip()
+
+    try:
+        expression = sqlglot.parse_one(text, read=MdtpDuckDB)
+    except Exception:
+        return None
+
+    if isinstance(expression, exp.Insert):
+        kind = "insert"
+    elif isinstance(expression, exp.Update):
+        kind = "update"
+    elif isinstance(expression, exp.Delete):
+        kind = "delete"
+    else:
+        return None
+
+    if temp_tables:
+        target_node = expression.this
+        if isinstance(target_node, exp.Schema):
+            target_node = target_node.this
+        if isinstance(target_node, exp.Table):
+            candidate = _target_parts(target_node)
+            if len(candidate) == 1 and candidate[0].lower() in {
+                str(name).lower() for name in temp_tables
+            }:
+                # A session TEMP table shadows an unqualified catalog name.
+                return None
+
+    if metadata_lock is not None and metadata_getter is not None:
+        with metadata_lock:
+            return _finalize_dml(
+                expression=expression,
+                text=text,
+                kind=kind,
+                wait=wait,
+                wait_timeout=wait_timeout,
+                metadata=metadata_getter(),
+                user=user,
+                database_hint=database_hint,
+            )
+    return _finalize_dml(
+        expression=expression,
+        text=text,
+        kind=kind,
+        wait=wait,
+        wait_timeout=wait_timeout,
+        metadata=metadata,
+        user=user,
+        database_hint=database_hint,
     )
 
 

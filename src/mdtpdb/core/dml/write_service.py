@@ -121,9 +121,14 @@ class DmlWriteScheduler:
         self.endpoints = self._rpc.endpoints
 
     def parse_sql(self, sql: str, user: str | None, database: str | None):
-        with self._metadata_lock:
-            metadata = self._metadata_getter()
-            spec = parse_dml(sql, metadata, user, database)
+        spec = parse_dml(
+            sql,
+            None,
+            user,
+            database,
+            metadata_lock=self._metadata_lock,
+            metadata_getter=self._metadata_getter,
+        )
         if spec is None:
             raise RewriteError(
                 "DML target is no longer available",

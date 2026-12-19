@@ -51,6 +51,10 @@ and shared-memory ingestion, and complete catalog DROP coverage.
 
 ### Fixed
 
+- New PostgreSQL/Flight connections no longer time out while a large
+  multi-row INSERT stream is running: identity reads use the published
+  metadata snapshot, and large DML SQL parsing no longer holds the catalog
+  lock used by authentication.
 - Parameterized permanent DML with `WAIT` no longer fails with a riffq
   DataFusion parse error.
 - DML WAL duplicate delivery after a committed INSERT no longer fails the job

@@ -38,6 +38,7 @@ _MUTATING_METHODS = {
     "import_duckdb",
     "create_role",
     "drop_role",
+    "drop_user",
     "grant_role",
     "revoke_role",
     "begin_promotion",
