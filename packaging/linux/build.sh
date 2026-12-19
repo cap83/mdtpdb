@@ -31,7 +31,9 @@ rm -rf "$STAGE"
 mkdir -p "$OUT_DIR" "$STAGE"/{config,systemd,doc,tools,wheels}
 
 echo "==> Building Linux wheelhouse ($WHEEL_IMAGE)"
-DOCKER_BUILDKIT="${DOCKER_BUILDKIT:-1}" docker build \
+# This build host uses the legacy builder; override with DOCKER_BUILDKIT=1
+# where BuildKit/buildx is installed.
+DOCKER_BUILDKIT="${DOCKER_BUILDKIT:-0}" docker build \
     --target linux-wheels \
     -t "$WHEEL_IMAGE" \
     "$ROOT"
