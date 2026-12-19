@@ -34,6 +34,11 @@ import duckdb
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
 from mdtpdb.core.config import CompactionConfig
 from mdtpdb.core.logger import log
+from mdtpdb.core.parquet import (
+    DEFAULT_PARQUET_COMPRESSION,
+    duckdb_compression,
+    normalize_parquet_compression,
+)
 from mdtpdb.core.sqltext import lookup_name, quote_string_literal
 from mdtpdb.storage.files import fsync_directory, fsync_file
 from mdtpdb.storage.s3 import is_s3_uri
@@ -48,13 +53,19 @@ class CompactionWorker(threading.Thread):
         snapshot,
         config: CompactionConfig,
         dml_pending=None,
+        merge_worker=None,
+        parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     ) -> None:
         super().__init__(name="mdtpdb-compaction", daemon=True)
 
         self.catalog = catalog
         self.snapshot = snapshot
         self.config = config
+        self.parquet_compression = normalize_parquet_compression(
+            parquet_compression
+        )
         self._dml_pending = dml_pending
+        self.merge_worker = merge_worker
 
         self._stop = threading.Event()
         self._run_lock = threading.Lock()
@@ -739,6 +750,19 @@ class CompactionWorker(threading.Thread):
         partition=None,
     ) -> tuple[list[str], list[str]]:
         """Merge selected batches; return (merged_from, merged_to)."""
+        if self.merge_worker is not None:
+            return self._merge_batches_remote(
+                database,
+                schema,
+                table,
+                folder,
+                batches,
+                sizes,
+                outcome,
+                respect_dml=respect_dml,
+                deadline=deadline,
+                partition=partition,
+            )
         merged_from: list[str] = []
         merged_to: list[str] = []
         label = f"{database.name}.{schema.name}.{table.name}"
@@ -776,11 +800,12 @@ class CompactionWorker(threading.Thread):
             try:
                 connection.execute(
                     "COPY (SELECT * FROM read_parquet([{}])) "
-                    "TO {} (FORMAT parquet)".format(
+                    "TO {} (FORMAT parquet, COMPRESSION {})".format(
                         ", ".join(
                             quote_string_literal(str(folder / name)) for name in batch
                         ),
                         quote_string_literal(str(out_path)),
+                        duckdb_compression(self.parquet_compression),
                     )
                 )
                 fsync_file(out_path)
@@ -822,6 +847,85 @@ class CompactionWorker(threading.Thread):
 
             merged_from.extend(batch)
             merged_to.append(out_name)
+            if self._timed_out(deadline):
+                outcome["timeout"] = True
+                break
+
+        if respect_dml and self._dml_deferred():
+            outcome["deferred"] = True
+        return merged_from, merged_to
+
+    def _merge_batches_remote(
+        self,
+        database,
+        schema,
+        table,
+        folder: Path,
+        batches: list[list[str]],
+        sizes: dict[str, int],
+        outcome: dict,
+        *,
+        respect_dml: bool,
+        deadline: float | None,
+        partition=None,
+    ) -> tuple[list[str], list[str]]:
+        """Merge via the maintenance worker; parent still owns all commits."""
+        merged_from: list[str] = []
+        merged_to: list[str] = []
+        label = f"{database.name}.{schema.name}.{table.name}"
+        if partition is not None:
+            label += f"/{partition.name}"
+
+        for batch in batches:
+            if len(batch) < 2:
+                continue
+            if respect_dml and self._dml_deferred():
+                outcome["deferred"] = True
+                break
+            if self._stop.is_set() or self._timed_out(deadline):
+                outcome["timeout"] = True
+                break
+            try:
+                result = self.merge_worker.merge_batch(
+                    folder=str(folder),
+                    files=list(batch),
+                    max_batch_seconds=self.config.max_batch_seconds,
+                )
+            except Exception as exc:
+                with self._stats_lock:
+                    current_run = self._current.get("run_id", "current")
+                self._record_error(
+                    current_run,
+                    database.name,
+                    schema.name,
+                    table.name,
+                    "merge",
+                    exc,
+                )
+                if partition is not None:
+                    log.warning(
+                        "compaction: partition merge failed for %s: %s",
+                        folder,
+                        exc,
+                    )
+                else:
+                    log.warning("compaction: merge failed for %s: %s", folder, exc)
+                continue
+
+            if result.get("timeout"):
+                outcome["timeout"] = True
+                if partition is not None:
+                    log.info(
+                        "compaction: partition merge timed out for %s",
+                        label,
+                    )
+                else:
+                    log.info("compaction: merge timed out for %s", label)
+                break
+            if not result.get("merged"):
+                continue
+            merged_from.extend(batch)
+            merged_to.append(str(result["name"]))
             if self._timed_out(deadline):
                 outcome["timeout"] = True
                 break
@@ -1005,8 +1109,27 @@ class CompactionWorker(threading.Thread):
 
         return batches
 
+    def _can_delete_data(self) -> bool:
+        checker = getattr(self.catalog, "can_delete_data", None)
+        if checker is None:
+            return True
+        try:
+            return bool(checker())
+        except Exception:
+            log.warning(
+                "compaction: cannot verify reader leases; skipping GC",
+                exc_info=True,
+            )
+            return False
+
     def _gc(self, folder: Path, referenced: set[str]) -> int:
         """Delete files not in the manifest that are older than grace."""
+        if not self._can_delete_data():
+            log.info(
+                "compaction: active readers; retaining unreferenced files in %s",
+                folder,
+            )
+            return 0
         removed = 0
         deadline = time.time() - self.config.grace_seconds
 

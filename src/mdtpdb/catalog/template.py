@@ -17,7 +17,8 @@ import duckdb
 
 from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
 
-CATALOG_SCHEMA_VERSION = 3
+CATALOG_SCHEMA_VERSION = 4
+MIN_SUPPORTED_CATALOG_SCHEMA = 3
 
 _CREATE_META_TABLE = """
 CREATE TABLE IF NOT EXISTS catalog_meta (

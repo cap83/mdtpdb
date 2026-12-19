@@ -22,7 +22,9 @@ below.
 | Command | Example | Notes |
 |---|---|---|
 | `CREATE DATABASE [IF NOT EXISTS] <name> [LOCATION '<path>']` | `CREATE DATABASE demo;` | Superuser when users are configured |
+| `DROP DATABASE [IF EXISTS] <name>` | `DROP DATABASE demo;` | Owner or superuser; cannot drop the current or last database; catalog and managed data are removed |
 | `CREATE SCHEMA [IF NOT EXISTS] <name>` | `CREATE SCHEMA sales;` | Requires `CREATE` on the database |
+| `DROP SCHEMA [IF EXISTS] [db.]<name> [CASCADE\|RESTRICT]` | `DROP SCHEMA sales CASCADE;` | Owner or superuser; RESTRICT is the default; CASCADE removes the schema's tables/views and managed data |
 | `CREATE VIEW <name> AS <select>` | `CREATE VIEW sales.big AS SELECT ...` | Base tables/views must be readable by the creator |
 | `CREATE EXTERNAL TABLE <name> STORED AS PARQUET LOCATION '<path>'` | `CREATE EXTERNAL TABLE events STORED AS PARQUET LOCATION '/data/events';` | Requires `CREATE` on the schema; read-only; Hive `key=value` folders become inferred partition columns |
 | `REGISTER TABLE <name> FROM '<path>'` | `REGISTER TABLE events FROM '/data/events';` | Registers an existing parquet folder |
@@ -31,6 +33,7 @@ below.
 | `ALTER TABLE <name> SET SCHEMA <schema>` | `ALTER TABLE sales.orders SET SCHEMA archive;` | Owner or superuser; requires `CREATE` on the target schema; moves the managed table folder |
 | `ALTER VIEW <name> SET SCHEMA <schema>` | `ALTER VIEW sales.big SET SCHEMA archive;` | Owner or superuser; requires `CREATE` on the target schema; view references stay bound to the old schema |
 | `DROP TABLE [IF EXISTS] <name>` | `DROP TABLE sales.copy;` | Requires `DELETE` on the table |
+| `DROP EXTERNAL TABLE [IF EXISTS] <name>` | `DROP EXTERNAL TABLE events;` | Alias for `DROP TABLE`; the external folder is not removed |
 | `DROP VIEW [IF EXISTS] <name>` | `DROP VIEW sales.big;` | Requires `DELETE` on the view |
 | `ALTER TABLE <name> OWNER TO <user_or_role>` | `ALTER TABLE sales.orders OWNER TO alice;` | Owner or superuser only |
 | `ALTER VIEW <name> OWNER TO <user_or_role>` | `ALTER VIEW sales.big OWNER TO alice;` | Owner or superuser only |
@@ -39,11 +42,12 @@ below.
 | `REASSIGN OWNED BY <old_owner> TO <new_owner>` | `REASSIGN OWNED BY alice TO bob;` | Superuser only; moves database, schema, table and view ownership |
 | `SHOW DATABASES` / `SHOW SCHEMAS` / `SHOW TABLES` | `SHOW TABLES;` | Catalog listing |
 | `CREATE USER <name> WITH PASSWORD '<password>' [SUPERUSER]` | `CREATE USER alice WITH PASSWORD 'initial1';` | Superuser; new users change the password on first login |
+| `DROP USER [IF EXISTS] <name>` | `DROP USER alice;` | Superuser; owned objects must be reassigned first (`REASSIGN OWNED`); the current user cannot be dropped |
 | `ALTER USER current_user WITH PASSWORD '<password>'` | `ALTER USER current_user WITH PASSWORD 'new';` | Self-service password change; a superuser may target another user |
 
 `CREATE DATABASE` creates the catalog entry and the data folder. `CREATE
-SCHEMA`, `CREATE VIEW`, `CREATE EXTERNAL TABLE` and `REGISTER TABLE` are
-available on the PostgreSQL port.
+SCHEMA`, `CREATE VIEW`, `CREATE EXTERNAL TABLE`, `REGISTER TABLE`,
+`DROP EXTERNAL TABLE` and `DROP USER` are available on the PostgreSQL port.
 
 ## 2. Queries and data modification
 
@@ -54,7 +58,7 @@ available on the PostgreSQL port.
 | `CREATE TEMP TABLE ... AS SELECT` | `CREATE TEMP TABLE top AS SELECT * FROM sales` | Session-local; source tables are rewritten |
 | `CREATE TEMP TABLE <name> (<columns>)` | `CREATE TEMP TABLE top (id INT, amount DOUBLE)` | Session-local |
 | `CREATE TABLE <name> (<columns>)` | `CREATE TABLE sales.candle (time TIME, open DOUBLE)` | Creates an empty managed table and parquet file; requires `CREATE` on the schema |
-| `CREATE [OR REPLACE] TABLE ... AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Writes parquet and registers a catalog table; requires `CREATE` on the schema |
+| `CREATE [OR REPLACE] TABLE ... AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Writes parquet and registers a catalog table; requires `CREATE` on the schema; an optional `/* mdtpdb_request_id=... */` prefix makes retries idempotent |
 | `INSERT` / `UPDATE` / `DELETE` on a TEMP table | `UPDATE tmp SET v = 2 WHERE id = 1` | Native DuckDB DML in the session; no queue/WAL; full DuckDB syntax |
 | `INSERT` / `UPDATE` / `DELETE` on a managed table | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Async permanent DML; basic subset only; see below |
 | `... WAIT [seconds]` | `DELETE FROM sales.orders WHERE id = 1 WAIT 30` | Permanent DML only; temp DML runs synchronously |
@@ -184,7 +188,13 @@ DELETE FROM sales.orders WHERE id = 1 WAIT 30;
 
 The queue is deliberately an ingestion-compatibility path, not the preferred
 bulk-loading path. For large loads use Arrow Flight (`do_put`): it streams data
-without a queue hop. Permanent DML:
+without a queue hop, and an optional `request_id` in the command JSON (Python:
+`put(..., request_id=...)`) makes retries idempotent and returns the recorded
+result. For CTAS use a leading `/* mdtpdb_request_id=job-1 */ CREATE TABLE ...
+AS SELECT ...` hint. Reader leases retain managed files while a result stream
+is active: DML/compaction may retain old files, and destructive DDL with an
+active reader fails or is deferred; retry DDL after the query finishes.
+Permanent DML:
 
 - supports basic `INSERT VALUES/SELECT`, `UPDATE` and `DELETE`; catalog tables
   referenced in `WHERE` subqueries/`USING` and qualified target columns are
@@ -203,11 +213,20 @@ without a queue hop. Permanent DML:
 - exposes queued, failed and completed jobs through `mdp.dml_queue`;
 - does not provide transactions or rollback. `UPDATE`/`DELETE` rewrite only
   the parquet files that contain matching rows, then swap the manifest once;
-  the old files remain for compaction/readers;
+  the old files remain for compaction/readers. By default a file-level
+  prefilter (`dml.file_prefilter=true`) first runs the predicate over
+  `read_parquet(..., filename=true)` and passes only matching files to the
+  rewrite pass; set it to `false` to force a full per-file scan;
 - one worker executes jobs for one table; different tables run in parallel.
   `dml.max_parallel_workers` / `MDTPDB_DML_MAX_PARALLEL_WORKERS` caps the number
   of concurrent table workers (default 4). A table's jobs remain ordered;
-- `WAIT` waits for this job to finish, not for unrelated tables;
+- `WAIT` waits for this job to finish, not for unrelated tables; waiting is
+  implemented by short status polls, so a long job does not hit the 10-minute
+  control-plane RPC timeout;
+- known limitation in the current riffq image: bind parameters (`$1`/psycopg
+  `%s`) in permanent DML with `WAIT` do not reach binding and produce a SQL
+  parse error; use SQL literals or run DML without `WAIT` and poll
+  `mdp.dml_queue`;
 - the in-memory dispatcher is bounded by `dml.queue_size` /
   `MDTPDB_DML_QUEUE_SIZE` (default 10000);
   when full, new submissions wait instead of losing the job;
@@ -334,11 +353,12 @@ System views (selected with `SELECT * FROM mdp.<name>`):
 sessions, session_metrics, resources, backup_manifest, active_queries,
 database_sizes, table_sizes, system_metrics, privileges,
 default_privileges, roles, compaction_status, compaction_tables,
-compaction_runs, compaction_errors, compaction_files, dml_queue
+compaction_runs, compaction_errors, compaction_files, dml_queue, dml_wal
 ```
 
-`privileges`, `default_privileges`, `roles`, storage, compaction and
-`dml_queue` views are superuser-only.
+`privileges`, `default_privileges`, `roles`, storage, compaction, `dml_queue`
+and `dml_wal` views are superuser-only. `mdp.dml_wal` reports the number of
+`append_done`/`compact` failures and the last error, phase and operation id.
 
 ## 5. DuckDB SQL dialect
 

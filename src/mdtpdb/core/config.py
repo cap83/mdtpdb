@@ -16,6 +16,10 @@ import yaml
 
 from mdtpdb.core.errors import StartupError
 from mdtpdb.core.logger import log
+from mdtpdb.core.parquet import (
+    DEFAULT_PARQUET_COMPRESSION,
+    normalize_parquet_compression,
+)
 
 DEFAULT_CONFIG_PATH = "config/server.yaml"
 DEFAULT_METADATA_DB = "data/system.db"
@@ -33,6 +37,8 @@ DEFAULT_COMPACTION_TARGET_FILE_SIZE_MB = 128
 DEFAULT_COMPACTION_GRACE_SECONDS = 300
 DEFAULT_COMPACTION_MAX_RUN_SECONDS = 120
 DEFAULT_COMPACTION_MAX_BATCH_SECONDS = 30
+DEFAULT_COMPACTION_MERGE_MEMORY_MB = 512
+DEFAULT_COMPACTION_MERGE_THREADS = 1
 
 DEFAULT_MAX_SESSIONS = 8
 DEFAULT_RESOURCE_SHARES = 5
@@ -44,10 +50,18 @@ DEFAULT_DML_QUEUE_SIZE = 10000
 DEFAULT_DML_INSERT_BATCH_JOBS = 64
 DEFAULT_DML_INSERT_BATCH_WAIT_MS = 250
 DEFAULT_DML_MAX_PARALLEL_WORKERS = 4
+DEFAULT_DML_WORKER_MEMORY_MB = 512
+DEFAULT_DML_WORKER_THREADS = 1
+DEFAULT_DML_WORKER_TIMEOUT_SECONDS = 86400
+DEFAULT_DML_FILE_PREFILTER = True
 DEFAULT_DML_GROUP_FSYNC = False
 DEFAULT_DML_GROUP_FSYNC_WINDOW_MS = 5.0
 DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS = 256
 DEFAULT_DML_GROUP_FSYNC_MAX_BYTES = 8 * 1024 * 1024
+DEFAULT_INGESTION_WORKER_PROCESSES = 2
+DEFAULT_WORKER_PROCESS_MEMORY_MB = 0
+DEFAULT_WORKER_CGROUP_ROOT = ""
+DEFAULT_WORKER_CGROUP_MEMORY_MB = 0
 
 DEFAULT_METRICS_ENABLED = True
 DEFAULT_METRICS_HOST = "127.0.0.1"
@@ -80,6 +94,7 @@ class SessionsConfig:
     threads_per_session: int = 0
     idle_timeout_seconds: int = DEFAULT_IDLE_TIMEOUT_SECONDS
     storage_dir: str = DEFAULT_SESSIONS_DIR
+    max_active_operations: int = 0
 
 
 def _sessions_config(data: dict, config_path) -> SessionsConfig:
@@ -141,6 +156,69 @@ def _sessions_config(data: dict, config_path) -> SessionsConfig:
             "idle_timeout_seconds", DEFAULT_IDLE_TIMEOUT_SECONDS, 0
         ),
         storage_dir=storage_dir,
+        max_active_operations=_int("max_active_operations", 0, 0),
+    )
+
+
+@dataclass
+class WorkersConfig:
+    """OS-level limits for execution worker processes."""
+
+    # Zero disables the OS cap. DuckDB memory limits are configured per
+    # worker class (dml.*, compaction.*, sessions.*).
+    process_memory_mb: int = DEFAULT_WORKER_PROCESS_MEMORY_MB
+    # Linux only: delegated cgroup v2 directory for worker leaf groups.
+    cgroup_root: str = DEFAULT_WORKER_CGROUP_ROOT
+    # Linux only: aggregate memory cap for all child leaf groups (0 = off).
+    cgroup_memory_mb: int = DEFAULT_WORKER_CGROUP_MEMORY_MB
+
+
+def _workers_config(data: dict, config_path) -> WorkersConfig:
+    raw = data.get("workers")
+    if raw is None:
+        return WorkersConfig()
+    if not isinstance(raw, dict):
+        raise StartupError(
+            f"Config file '{config_path}': 'workers' must be a mapping"
+        )
+    try:
+        memory_mb = int(
+            raw.get("process_memory_mb", DEFAULT_WORKER_PROCESS_MEMORY_MB)
+        )
+    except (TypeError, ValueError) as exc:
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'workers.process_memory_mb' must be an integer"
+        ) from exc
+    if memory_mb < 0:
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'workers.process_memory_mb' must be >= 0"
+        )
+    cgroup_root = raw.get("cgroup_root", DEFAULT_WORKER_CGROUP_ROOT)
+    if not isinstance(cgroup_root, str):
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'workers.cgroup_root' must be a string"
+        )
+    try:
+        cgroup_memory_mb = int(
+            raw.get("cgroup_memory_mb", DEFAULT_WORKER_CGROUP_MEMORY_MB)
+        )
+    except (TypeError, ValueError) as exc:
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'workers.cgroup_memory_mb' must be an integer"
+        ) from exc
+    if cgroup_memory_mb < 0:
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'workers.cgroup_memory_mb' must be >= 0"
+        )
+    return WorkersConfig(
+        process_memory_mb=memory_mb,
+        cgroup_root=cgroup_root.strip(),
+        cgroup_memory_mb=cgroup_memory_mb,
     )
 
 
@@ -152,6 +230,12 @@ class DmlConfig:
     insert_batch_jobs: int = DEFAULT_DML_INSERT_BATCH_JOBS
     insert_batch_wait_ms: float = DEFAULT_DML_INSERT_BATCH_WAIT_MS
     max_parallel_workers: int = DEFAULT_DML_MAX_PARALLEL_WORKERS
+    worker_memory_mb: int = DEFAULT_DML_WORKER_MEMORY_MB
+    worker_threads: int = DEFAULT_DML_WORKER_THREADS
+    # Per-job worker RPC deadline; 0 disables the deadline.
+    worker_timeout_seconds: int = DEFAULT_DML_WORKER_TIMEOUT_SECONDS
+    # Optional file-level WHERE prefilter for UPDATE/DELETE.
+    file_prefilter: bool = DEFAULT_DML_FILE_PREFILTER
     group_fsync: bool = DEFAULT_DML_GROUP_FSYNC
     group_fsync_window_ms: float = DEFAULT_DML_GROUP_FSYNC_WINDOW_MS
     group_fsync_max_records: int = DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS
@@ -207,6 +291,16 @@ def _dml_config(data: dict, config_path) -> DmlConfig:
             "must be a boolean"
         )
 
+    file_prefilter = raw.get(
+        "file_prefilter",
+        DEFAULT_DML_FILE_PREFILTER,
+    )
+    if not isinstance(file_prefilter, bool):
+        raise StartupError(
+            f"Config file '{config_path}': 'dml.file_prefilter' "
+            "must be a boolean"
+        )
+
     try:
         group_fsync_window_ms = float(
             raw.get(
@@ -245,6 +339,18 @@ def _dml_config(data: dict, config_path) -> DmlConfig:
         max_parallel_workers=_int(
             "max_parallel_workers", DEFAULT_DML_MAX_PARALLEL_WORKERS, 1
         ),
+        worker_memory_mb=_int(
+            "worker_memory_mb", DEFAULT_DML_WORKER_MEMORY_MB, 0
+        ),
+        worker_threads=_int(
+            "worker_threads", DEFAULT_DML_WORKER_THREADS, 0
+        ),
+        worker_timeout_seconds=_int(
+            "worker_timeout_seconds",
+            DEFAULT_DML_WORKER_TIMEOUT_SECONDS,
+            0,
+        ),
+        file_prefilter=file_prefilter,
         group_fsync=group_fsync,
         group_fsync_window_ms=group_fsync_window_ms,
         group_fsync_max_records=group_fsync_max_records,
@@ -266,6 +372,9 @@ class CompactionConfig:
     max_run_seconds: int = DEFAULT_COMPACTION_MAX_RUN_SECONDS
     # Hard budget for one COPY/merge; 0 disables interruption.
     max_batch_seconds: int = DEFAULT_COMPACTION_MAX_BATCH_SECONDS
+    # DuckDB limits for the separate merge worker (0 disables that limit).
+    merge_memory_mb: int = DEFAULT_COMPACTION_MERGE_MEMORY_MB
+    merge_threads: int = DEFAULT_COMPACTION_MERGE_THREADS
     # Background compaction yields while permanent DML is queued/running.
     defer_if_dml_pending: bool = True
 
@@ -338,8 +447,76 @@ def _compaction_config(data: dict, config_path) -> CompactionConfig:
         max_batch_seconds=_int(
             "max_batch_seconds", DEFAULT_COMPACTION_MAX_BATCH_SECONDS, 0
         ),
+        merge_memory_mb=_int(
+            "merge_memory_mb", DEFAULT_COMPACTION_MERGE_MEMORY_MB, 0
+        ),
+        merge_threads=_int(
+            "merge_threads", DEFAULT_COMPACTION_MERGE_THREADS, 0
+        ),
         defer_if_dml_pending=defer_if_dml_pending,
     )
+
+
+@dataclass
+class ParquetConfig:
+    """Compression policy for managed parquet files."""
+
+    compression: str = DEFAULT_PARQUET_COMPRESSION
+
+
+def _parquet_config(data: dict, config_path) -> ParquetConfig:
+    raw = data.get("parquet")
+    if raw is None:
+        return ParquetConfig()
+    if not isinstance(raw, dict):
+        raise StartupError(
+            f"Config file '{config_path}': 'parquet' must be a mapping"
+        )
+
+    value = raw.get("compression", DEFAULT_PARQUET_COMPRESSION)
+    env_value = os.environ.get("MDTPDB_PARQUET_COMPRESSION")
+    if env_value is not None:
+        value = env_value
+    try:
+        compression = normalize_parquet_compression(value)
+    except (TypeError, ValueError) as exc:
+        raise StartupError(
+            f"Config file '{config_path}': 'parquet.compression' "
+            "must be one of snappy, zstd, none"
+        ) from exc
+    return ParquetConfig(compression=compression)
+
+
+@dataclass
+class IngestionConfig:
+    """Streaming Flight ingestion worker pool."""
+
+    worker_processes: int = DEFAULT_INGESTION_WORKER_PROCESSES
+
+
+def _ingestion_config(data: dict, config_path) -> IngestionConfig:
+    raw = data.get("ingestion")
+    if raw is None:
+        return IngestionConfig()
+    if not isinstance(raw, dict):
+        raise StartupError(
+            f"Config file '{config_path}': 'ingestion' must be a mapping"
+        )
+    try:
+        workers = int(
+            raw.get("worker_processes", DEFAULT_INGESTION_WORKER_PROCESSES)
+        )
+    except (TypeError, ValueError) as e:
+        raise StartupError(
+            f"Config file '{config_path}': 'ingestion.worker_processes' "
+            "must be an integer"
+        ) from e
+    if workers < 1:
+        raise StartupError(
+            f"Config file '{config_path}': 'ingestion.worker_processes' "
+            "must be >= 1"
+        )
+    return IngestionConfig(worker_processes=workers)
 
 
 @dataclass
@@ -555,7 +732,10 @@ class ServerConfig:
     pg_port: int = DEFAULT_PG_PORT
     flight_port: int = DEFAULT_FLIGHT_PORT
     compaction: CompactionConfig = field(default_factory=CompactionConfig)
+    parquet: ParquetConfig = field(default_factory=ParquetConfig)
     dml: DmlConfig = field(default_factory=DmlConfig)
+    workers: WorkersConfig = field(default_factory=WorkersConfig)
+    ingestion: IngestionConfig = field(default_factory=IngestionConfig)
     sessions: SessionsConfig = field(default_factory=SessionsConfig)
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     tls: TLSConfig = field(default_factory=TLSConfig)
@@ -642,7 +822,10 @@ class ServerConfig:
             pg_port=_as_port(data, "pg_port", DEFAULT_PG_PORT),
             flight_port=flight_port,
             compaction=_compaction_config(data, config_path),
+            parquet=_parquet_config(data, config_path),
             dml=_dml_config(data, config_path),
+            workers=_workers_config(data, config_path),
+            ingestion=_ingestion_config(data, config_path),
             sessions=_sessions_config(data, config_path),
             metrics=_metrics_config(data, config_path),
             tls=_tls_config(data),

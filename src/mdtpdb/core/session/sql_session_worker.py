@@ -5,7 +5,6 @@ import logging
 import multiprocessing as mp
 from multiprocessing import shared_memory
 import os
-import pickle
 import queue
 import shutil
 import struct
@@ -18,6 +17,20 @@ import pyarrow as pa
 import pyarrow.flight as flight
 import zmq
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
+from mdtpdb.core.parquet import (
+    DEFAULT_PARQUET_COMPRESSION,
+    duckdb_compression,
+    normalize_parquet_compression,
+)
+from mdtpdb.core.process_job import ProcessJob
+from mdtpdb.core.process_watchdog import start_parent_watchdog
+from mdtpdb.core.rpc_codec import decode_value, encode_value
+from mdtpdb.core.session.slots import (
+    SLOTS,
+    SLOT_SIZE,
+    read_slot_batch,
+    read_slot_schema,
+)
 from mdtpdb.metadata_service import MetadataServiceClient, MetadataServiceError
 from mdtpdb.core.pg_types import (
     annotate_bit_batch,
@@ -101,8 +114,6 @@ from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
 from mdtpdb.storage.files import fsync_directory, fsync_file
 from mdtpdb.storage.s3 import configure_duckdb_s3
 
-SLOT_SIZE = 8 * 1024 * 1024
-SLOTS = 4
 CANCEL_GRACE_SECONDS = 2.0
 CANCEL_POLL_SECONDS = 0.05
 PROGRESS_POLL_SECONDS = 0.1
@@ -117,7 +128,9 @@ class _ZmqCommandInbox:
         self.socket = socket
 
     def get(self):
-        return pickle.loads(self.socket.recv())
+        return decode_value(
+            json.loads(self.socket.recv().decode("utf-8"))
+        )
 
 
 class _ZmqReplyOutbox:
@@ -127,7 +140,7 @@ class _ZmqReplyOutbox:
         self.socket = socket
 
     def put(self, value) -> None:
-        self.socket.send(pickle.dumps(value, protocol=pickle.HIGHEST_PROTOCOL))
+        self.socket.send(json.dumps(encode_value(value)).encode("utf-8"))
 
 
 class SQLSessionWorker:
@@ -143,7 +156,13 @@ class SQLSessionWorker:
         threads: int = 0,
         sessions_dir: str | None = None,
         s3_config=None,
+        process_memory_mb: int = 0,
+        parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     ):
+        self.process_memory_mb = int(process_memory_mb or 0)
+        self.parquet_compression = normalize_parquet_compression(
+            parquet_compression
+        )
         self.session = SQLSession(
             user=user,
             database=database,
@@ -156,6 +175,7 @@ class SQLSessionWorker:
         self.metadata_endpoint = metadata_endpoint
         self.s3_config = s3_config
         self.ctx = mp.get_context("spawn")
+        self._job = None
 
         # Session process I/O counters (updated by the child process).
         self.io_read = self.ctx.Value("Q", 0)
@@ -258,10 +278,15 @@ class SQLSessionWorker:
                 self.session.current_schema,
                 str(self.db_path),
                 self.s3_config,
+                self.parquet_compression,
             ),
         )
 
         self.worker.start()
+        self._job = ProcessJob.attach(
+            self.worker,
+            memory_limit_mb=self.process_memory_mb,
+        )
 
     def _stop_process(self) -> None:
         worker = self.worker
@@ -284,6 +309,9 @@ class SQLSessionWorker:
                 worker.kill()
                 worker.join(timeout=2)
 
+        if self._job is not None:
+            self._job.close()
+            self._job = None
         self.worker = None
         self.pending.clear()
 
@@ -300,7 +328,7 @@ class SQLSessionWorker:
     def _send_command(self, command) -> None:
         with self._command_lock:
             self._command_socket.send(
-                pickle.dumps(command, protocol=pickle.HIGHEST_PROTOCOL)
+                json.dumps(encode_value(command)).encode("utf-8")
             )
 
     def _recv_reply(self):
@@ -310,7 +338,7 @@ class SQLSessionWorker:
             pass
         with self._reply_lock:
             payload = self._reply_socket.recv()
-        return pickle.loads(payload)
+        return decode_value(json.loads(payload.decode("utf-8")))
 
     def ensure_started(self) -> None:
         """Start the child process if it was suspended."""
@@ -421,9 +449,9 @@ class SQLSessionWorker:
         try:
             response = self._recv_reply()
 
-            if isinstance(response, tuple) and response[0] == "exported":
+            if isinstance(response, (list, tuple)) and response[0] == "exported":
                 return int(response[1]), list(response[2])
-            if isinstance(response, tuple) and response[0] == "error":
+            if isinstance(response, (list, tuple)) and response[0] == "error":
                 raise RuntimeError(response[1])
 
             raise RuntimeError("unexpected export response")
@@ -557,8 +585,7 @@ class SQLSessionWorker:
             "io": self._io_snapshot(),
         }
 
-    def get_schema_and_generator(self):
-
+    def get_schema_and_generator_raw(self):
         try:
             first = self._recv_reply()
         except Exception:
@@ -571,13 +598,13 @@ class SQLSessionWorker:
             self.end_query()
             raise RuntimeError("query returned no result")
 
-        if isinstance(first, tuple):
+        if isinstance(first, (list, tuple)):
             if first[0] == "empty":
                 # Command without rows: keep the schema for prepared
                 # statements, but return no batches.
                 schema = first[1] if len(first) > 1 else pa.schema([])
                 self.end_query()
-                return schema, flight.GeneratorStream(schema, iter(()))
+                return schema, iter(())
 
             self.end_query()
             raise RuntimeError(first[1])
@@ -595,7 +622,7 @@ class SQLSessionWorker:
 
                     if slot is None:
                         break
-                    if isinstance(slot, tuple):
+                    if isinstance(slot, (list, tuple)):
                         raise RuntimeError(slot[1])
 
                     batch = self.read_slot(slot)
@@ -604,7 +631,48 @@ class SQLSessionWorker:
             finally:
                 self.end_query()
 
-        return schema, flight.GeneratorStream(schema, generator())
+        return schema, generator()
+
+    def get_schema_and_generator(self):
+        schema, generator = self.get_schema_and_generator_raw()
+        return schema, flight.GeneratorStream(schema, generator)
+
+    def start_result_slots(self) -> dict:
+        """Read the first result reply without consuming the batch payload."""
+        try:
+            first = self._recv_reply()
+        except Exception:
+            self.end_query()
+            raise
+        if first is None:
+            self.end_query()
+            raise RuntimeError("query returned no result")
+        if isinstance(first, (list, tuple)):
+            if first[0] == "empty":
+                schema = first[1] if len(first) > 1 else pa.schema([])
+                self.end_query()
+                return {"kind": "empty", "schema": schema}
+            self.end_query()
+            raise RuntimeError(first[1])
+        return {
+            "kind": "slot",
+            "slot": first,
+            "schema": self.read_slot_schema(first),
+        }
+
+    def next_result_slot(self):
+        slot = self._recv_reply()
+        if slot is None:
+            return None
+        if isinstance(slot, (list, tuple)):
+            raise RuntimeError(slot[1])
+        return slot
+
+    def release_slot(self, slot) -> None:
+        self.empty_queue.put(slot)
+
+    def finish_result(self) -> None:
+        self.end_query()
 
     def exec_sql(self, command):
         with self._lifecycle_lock:
@@ -673,7 +741,9 @@ class SQLSessionWorker:
         schema,
         db_path,
         s3_config=None,
+        parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     ):
+        start_parent_watchdog()
         context = SessionContext(user=user, database=database, schema=schema)
         metadata_client = MetadataServiceClient(metadata_endpoint)
 
@@ -791,7 +861,7 @@ class SQLSessionWorker:
 
             # Internal export: write parquet from the session process without
             # streaming the result through the parent.
-            if isinstance(command, tuple) and command[0] == "export":
+            if isinstance(command, (list, tuple)) and command[0] == "export":
                 _, select_sql, temp_path, final_path = command
 
                 apply_limits()
@@ -842,7 +912,9 @@ class SQLSessionWorker:
                     self.query_running.value = 1
                     try:
                         copied = conn.execute(
-                            f"COPY ({export_sql}) TO '{target}' (FORMAT PARQUET)"
+                            f"COPY ({export_sql}) TO '{target}' "
+                            "(FORMAT PARQUET, "
+                            f"COMPRESSION {duckdb_compression(parquet_compression)})"
                         ).fetchone()
                         rows = int(copied[0]) if copied else 0
                         fsync_file(temp_path)
@@ -1115,17 +1187,9 @@ class SQLSessionWorker:
 
 
     def read_slot(self, slot):
+        return read_slot_batch(self.shm.buf, slot)
 
-        offset = self.slot_offset(slot)
-
-        size = struct.unpack_from("I", self.shm.buf, offset)[0]
-
-        src = self.shm.buf[offset + 4 : offset + 4 + size]
-
-        buf = pa.py_buffer(src)
-
-        reader = pa.ipc.open_stream(buf)
-
-        return reader.read_next_batch()
+    def read_slot_schema(self, slot):
+        return read_slot_schema(self.shm.buf, slot)
 
 

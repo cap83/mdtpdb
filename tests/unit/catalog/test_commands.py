@@ -216,6 +216,58 @@ def test_drop(sql, kind, if_exists):
 
 
 @pytest.mark.parametrize(
+    "sql,kind,parts,if_exists,cascade",
+    [
+        ("DROP DATABASE db", "database", ["db"], False, False),
+        (
+            'DROP DATABASE IF EXISTS "db-x"',
+            "database",
+            ["db-x"],
+            True,
+            False,
+        ),
+        ("DROP SCHEMA sales", "schema", ["sales"], False, False),
+        (
+            "DROP SCHEMA db.sales CASCADE",
+            "schema",
+            ["db", "sales"],
+            False,
+            True,
+        ),
+        (
+            "DROP SCHEMA IF EXISTS sales RESTRICT",
+            "schema",
+            ["sales"],
+            True,
+            False,
+        ),
+        (
+            "DROP EXTERNAL TABLE staging.ext",
+            "table",
+            ["staging", "ext"],
+            False,
+            False,
+        ),
+        (
+            "DROP TABLE public.orders CASCADE",
+            "table",
+            ["public", "orders"],
+            False,
+            True,
+        ),
+    ],
+)
+def test_drop_object_variants(sql, kind, parts, if_exists, cascade):
+    command = parse_command(sql)
+
+    assert isinstance(command, Drop)
+    assert command.kind == kind
+    assert command.parts == parts
+    assert command.if_exists == if_exists
+    assert command.cascade == cascade
+
+
+@pytest.mark.parametrize(
     "sql,expected",
     [
         ("SHOW DATABASES", ShowDatabases),

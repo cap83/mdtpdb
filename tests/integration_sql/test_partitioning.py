@@ -7,6 +7,7 @@ import json
 import os
 import uuid
 
+import pyarrow as pa
 import pytest
 
 psycopg = pytest.importorskip("psycopg")
@@ -299,6 +300,45 @@ def test_partitioned_compaction_via_flight(live_server):
             "SELECT count(*) FROM events"
         ).fetchone()[0] == 4
 
+def test_nonpartitioned_compaction_via_flight(live_server):
+    database = _database(live_server)
+    client = MdtpFlightClient(live_server.flight_uri)
+    try:
+        client.login(
+            user="admin",
+            password=ADMIN_PASSWORD,
+            database=database,
+        )
+        client.put(
+            pa.table({"id": [1, 2]}),
+            "events",
+            database=database,
+            schema="public",
+            mode="append",
+        )
+        client.put(
+            pa.table({"id": [3]}),
+            "events",
+            database=database,
+            schema="public",
+            mode="append",
+        )
+        result = client.compact(database=database, table="events")
+        assert result["compacted"] == 1
+    finally:
+        client.logout()
+
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        assert conn.execute(
+            "SELECT count(*) FROM mdp.compaction_files "
+            "WHERE table_name = 'events' AND state = 'manifest'"
+        ).fetchone()[0] == 1
+        assert conn.execute(
+            "SELECT id FROM public.events ORDER BY id"
+        ).fetchall() == [(1,), (2,), (3,)]
+
+
 def test_explain_shows_selected_partitions(live_server):
     database = _database(live_server)
     with live_server.connect(database=database) as conn:
@@ -349,3 +389,52 @@ def test_explain_shows_selected_partitions(live_server):
         )
         assert event["partitions"] == []
         assert event["files"] == []
+
+def test_partitioned_flight_ingest_runs_through_worker(live_server):
+    database = _database(live_server)
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        conn.execute(
+            "CREATE TABLE events (event_date DATE, id BIGINT) "
+            "PARTITION BY RANGE (event_date)"
+        )
+        conn.execute(
+            "ALTER TABLE events SET PARTITION INTERVAL '1 month'"
+        )
+
+    client = MdtpFlightClient(live_server.flight_uri)
+    try:
+        client.login(
+            user="admin",
+            password=ADMIN_PASSWORD,
+            database=database,
+        )
+        result = client.put(
+            pa.table(
+                {
+                    "event_date": [
+                        datetime.date(2026, 1, 10),
+                        datetime.date(2026, 2, 10),
+                    ],
+                    "id": [1, 2],
+                }
+            ),
+            "events",
+            database=database,
+            schema="public",
+            mode="append",
+        )
+        assert result["rows"] == 2
+    finally:
+        client.logout()
+
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        assert conn.execute(
+            "SELECT partition_name, rows, file_count "
+            "FROM mdp.table_partitions WHERE table_name = 'events' "
+            "ORDER BY partition_name"
+        ).fetchall() == [("p2026_01", 1, 1), ("p2026_02", 1, 1)]
+        assert conn.execute(
+            "SELECT id FROM public.events ORDER BY id"
+        ).fetchall() == [(1,), (2,)]

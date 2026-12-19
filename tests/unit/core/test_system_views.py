@@ -120,6 +120,7 @@ def test_new_views_are_queryable_with_empty_rows():
         "compaction_runs": "select * from mdp.compaction_runs",
         "compaction_errors": "select * from mdp.compaction_errors",
         "compaction_files": "select * from mdp.compaction_files",
+        "dml_wal": "select * from mdp.dml_wal",
     }
     for name, sql in ddl.items():
         table = execute_system_query(sql, [], [], [])

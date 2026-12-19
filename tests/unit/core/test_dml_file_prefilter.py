@@ -1,0 +1,158 @@
+"""File-level predicate prefilter for permanent UPDATE/DELETE."""
+
+from __future__ import annotations
+
+import duckdb
+import pyarrow as pa
+import pyarrow.parquet as pq
+
+from mdtpdb.catalog.metadata import (
+    ColumnMetadata,
+    DatabaseMetadata,
+    Metadata,
+    SchemaMetadata,
+    TableMetadata,
+)
+from mdtpdb.core.dml.local_executor import LocalDmlExecutor
+from mdtpdb.core.dml.queue import DmlJob, parse_dml
+
+
+def _metadata(root):
+    Metadata.reset()
+    metadata = Metadata.get()
+    database = metadata.add_database(
+        DatabaseMetadata(name="demo", location=str(root))
+    )
+    schema = database.add_schema(
+        SchemaMetadata(database_id=database.id, name="public")
+    )
+    events = TableMetadata(
+        schema_id=schema.id,
+        name="events",
+        location=str(root),
+        files=["f0.parquet", "f1.parquet"],
+    )
+    events.add_column(
+        ColumnMetadata(
+            table_id=0,
+            name="id",
+            data_type="BIGINT",
+            ordinal=0,
+        )
+    )
+    events.add_column(
+        ColumnMetadata(
+            table_id=0,
+            name="v",
+            data_type="VARCHAR",
+            ordinal=1,
+        )
+    )
+    schema.add_table(events)
+    other = TableMetadata(
+        schema_id=schema.id,
+        name="other",
+        location=str(root / "other"),
+        files=["o.parquet"],
+    )
+    other.add_column(
+        ColumnMetadata(
+            table_id=0,
+            name="id",
+            data_type="BIGINT",
+            ordinal=0,
+        )
+    )
+    schema.add_table(other)
+    metadata.resolve_links()
+    return metadata
+
+
+def _write_files(root):
+    for index in range(2):
+        pq.write_table(
+            pa.table(
+                {
+                    "id": [index, index + 10],
+                    "v": [str(index), "x"],
+                }
+            ),
+            root / f"f{index}.parquet",
+        )
+    (root / "other").mkdir()
+    pq.write_table(
+        pa.table({"id": [10]}),
+        root / "other" / "o.parquet",
+    )
+
+
+def _matches(root, sql):
+    metadata = _metadata(root)
+    spec = parse_dml(sql, metadata, None, "demo")
+    job = DmlJob(operation_id="op-1", spec=spec, user=None)
+    executor = LocalDmlExecutor(lambda: metadata, file_prefilter=True)
+    connection = duckdb.connect(":memory:")
+    try:
+        return executor._prefilter_file_names(
+            connection,
+            spec,
+            job,
+            {"f0.parquet": root / "f0.parquet", "f1.parquet": root / "f1.parquet"},
+        )
+    finally:
+        connection.close()
+
+
+def test_prefilter_finds_files_for_delete_and_update(workdir):
+    _write_files(workdir)
+
+    assert _matches(
+        workdir,
+        "delete from demo.public.events where id = 10",
+    ) == {"f0.parquet"}
+    assert _matches(
+        workdir,
+        "update demo.public.events set v = 'y' where id = 10",
+    ) == {"f0.parquet"}
+    assert _matches(
+        workdir,
+        "delete from public.events as e where e.id = 10",
+    ) == {"f0.parquet"}
+
+
+def test_prefilter_handles_using_and_update_from(workdir):
+    _write_files(workdir)
+
+    assert _matches(
+        workdir,
+        "delete from demo.public.events using demo.public.other as q "
+        "where demo.public.events.id = q.id and q.id = 10",
+    ) == {"f0.parquet"}
+    assert _matches(
+        workdir,
+        "update demo.public.events set v = 'y' "
+        "from demo.public.other o where events.id = o.id",
+    ) == {"f0.parquet"}
+
+
+def test_prefilter_can_be_disabled(workdir):
+    _write_files(workdir)
+    metadata = _metadata(workdir)
+    spec = parse_dml(
+        "delete from demo.public.events where id = 10",
+        metadata,
+        None,
+        "demo",
+    )
+    job = DmlJob(operation_id="op-1", spec=spec, user=None)
+    executor = LocalDmlExecutor(lambda: metadata, file_prefilter=False)
+    connection = duckdb.connect(":memory:")
+    try:
+        assert executor._prefilter_file_names(
+            connection,
+            spec,
+            job,
+            {"f0.parquet": workdir / "f0.parquet"},
+        ) is None
+    finally:
+        connection.close()

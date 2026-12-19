@@ -33,7 +33,7 @@ def test_metadata_service_process_lifecycle(metadata_snapshot):
     finally:
         service.close()
 
-    assert not service._process.is_alive()
+    assert service._current_process() is None
 
 
 def test_metadata_service_process_republishes_atomically(metadata_snapshot):

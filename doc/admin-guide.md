@@ -93,6 +93,7 @@ flight_port: 8815
 
 sessions:
   max_sessions: 8
+  max_active_operations: 0
   resource_shares: 5
   memory_fraction: 0.8
   idle_timeout_seconds: 900
@@ -106,17 +107,32 @@ compaction:
   grace_seconds: 300
   max_run_seconds: 120
   max_batch_seconds: 30
+  merge_memory_mb: 512
+  merge_threads: 1
   defer_if_dml_pending: true
+
+parquet:
+  compression: snappy
 
 dml:
   queue_size: 10000
   insert_batch_jobs: 64
   insert_batch_wait_ms: 250
   max_parallel_workers: 4
+  worker_memory_mb: 512
+  worker_threads: 1
   group_fsync: false
   group_fsync_window_ms: 5
   group_fsync_max_records: 256
   group_fsync_max_bytes: 8388608
+
+ingestion:
+  worker_processes: 2
+
+workers:
+  process_memory_mb: 0
+  cgroup_root: ""
+  cgroup_memory_mb: 0
 
 metrics:
   enabled: true
@@ -124,6 +140,11 @@ metrics:
   port: 9090
   token: "change-me"
 ```
+
+For every parameter, its type, default, validation, environment override and
+operational caveats, see the separate
+[Configuration reference](configuration-reference.md). Changes are read at
+startup; restart the server after editing the file or environment.
 
 ---
 
@@ -140,6 +161,7 @@ PostgreSQL-compatible user management is available over the PG port:
 ```sql
 CREATE USER alice WITH PASSWORD 'initial-password';
 CREATE USER alice WITH PASSWORD 'initial-password' SUPERUSER;
+DROP USER alice;  -- after REASSIGN OWNED when the user owns objects
 ```
 
 New users (and a freshly bootstrapped administrator) must replace the initial
@@ -283,11 +305,29 @@ startup. The dispatcher limit is `dml.queue_size` /
 `MDTPDB_DML_QUEUE_SIZE` (default 10000); when it is full, new submissions wait.
 DML workers are per-table; `dml.max_parallel_workers` /
 `MDTPDB_DML_MAX_PARALLEL_WORKERS` caps how many tables execute concurrently
-(default 4). The WAL is binary v2; `dml.group_fsync` /
+(default 4). Each DML worker gets its own DuckDB connection; `worker_memory_mb`
+and `worker_threads` set its `memory_limit` and `threads` (defaults 512 MiB and
+1; `0` disables that limit). These are DuckDB limits, not OS process caps.
+`dml.worker_timeout_seconds` / `MDTPDB_DML_WORKER_TIMEOUT_SECONDS` is an optional
+per-job worker deadline: default 86400 seconds (24 hours); set `0` to disable
+it for very large UPDATE/DELETE rewrites. `dml.file_prefilter` /
+`MDTPDB_DML_FILE_PREFILTER` (default `true`) first checks which parquet files
+match the UPDATE/DELETE predicate via `read_parquet(..., filename = true)` and
+then rewrites only those files; set it to `false` to force the full per-file
+scan.
+`workers.process_memory_mb` (default 0, disabled) sets an optional per-process
+OS memory cap for DML, ingestion, compaction merge and SQL session workers. On
+Windows it uses Job Objects; on Linux it uses cgroup v2 leaves under
+`workers.cgroup_root` (a delegated cgroup v2 directory with the memory
+controller available). `workers.cgroup_memory_mb` (Linux, default 0) adds an
+aggregate `memory.max` on the shared parent cgroup containing all child leaves.
+Without a usable cgroup the parent-death watchdog remains the fallback. The WAL
+is binary v2; `dml.group_fsync` /
 `MDTPDB_DML_GROUP_FSYNC` batches concurrent fsyncs into one durability barrier
 (default false). The group is bounded by `group_fsync_window_ms` (default 5),
 `group_fsync_max_records` (256) and `group_fsync_max_bytes` (8 MiB). `WAIT` waits for the job to finish; see the
-SQL reference for the asynchronous DML contract.
+SQL reference for the asynchronous DML contract. Flight uploads use a supervised
+ingestion worker pool sized by `ingestion.worker_processes` (default 2).
 
 ### Ownership
 
@@ -501,9 +541,23 @@ SET mdp_threads = 0;
 A `CONNECT` grant or superuser is required. See
 [User guide](user-guide.md) for the allocation model.
 
+`sessions.max_active_operations` (default 0, disabled) is a FIFO admission
+limit shared by interactive queries, DML execution, ingestion streams and
+compaction merge batches. It limits how many heavy operations run concurrently;
+queued operations wait instead of starting another one.
+
+### Worker memory limits
+
+`workers.process_memory_mb` and `workers.cgroup_memory_mb` use Linux cgroup v2;
+on Windows the per-process limit uses Job Objects. For step-by-step setup,
+delegation requirements, systemd and Docker examples, verification and OOM
+behavior, see [worker memory limits with cgroup v2](cgroup-administration.md).
+
 Tuning:
 
 - keep `max_sessions` below what RAM/`/dev/shm` can support;
+- set `max_active_operations` to keep compute-heavy jobs below the CPU/memory
+  capacity of the host;
 - leave headroom for compaction and the parent;
 - use `resource_shares` to reserve memory for concurrent queries;
 - do not raise `threads_per_session` blindly: more DuckDB threads can increase
@@ -540,7 +594,9 @@ server is running.
 Small parquet files are merged by a background worker. The default thresholds
 are 32 MiB per small file, at least 4 files, target 128 MiB, grace 300 s.
 A background/manual run stops before the next table or merge batch after
-`max_run_seconds`; one merge is interrupted after `max_batch_seconds`. Completed
+`max_run_seconds`; one merge is interrupted after `max_batch_seconds`. The
+separate merge worker applies `merge_memory_mb` and `merge_threads` to its
+DuckDB connection (defaults 512 MiB and 1; `0` disables that limit). Completed
 batches are committed, unfinished ones remain for the next run. `0` disables
 the corresponding time limit. With `defer_if_dml_pending: true`, background
 compaction stops before the next table/batch while permanent DML is queued or
@@ -660,7 +716,10 @@ docker run --rm \
 docker start mdtpdb
 ```
 
-Restore to the **same paths** and the same DuckDB version. Session temporary
+Restore to the **same paths** and the same DuckDB version, remove the old
+`data/metadata_service.state.json` and (when not restored) `dml.wal`, and verify
+both regular and partitioned tables. Backup RPO is the interval between
+successful backups; RTO is measured by the restore drill. Session temporary
 databases (`data/sessions`) and TLS keys are not in the manifest. Full details:
 [Backup manifest](backup.md).
 
@@ -776,6 +835,13 @@ change may require the old binary plus the old catalog file.
 | PG plaintext rejected | TLS-only listener | use `sslmode=require` or `verify-full` |
 | data volume not writable | ownership | volume must be writable by uid 10001 |
 | high CPU without a query | host/compaction/metrics | inspect `system_metrics` and `compaction_status` |
+| service process died | server log `exited unexpectedly; restarting` | coordinator restarts the supervised process; if it keeps failing, inspect the log and restart the server |
+
+Catalog, metadata, gateway and data-worker processes are supervised. A catalog
+restart reconnects RPC clients, refreshes the coordinator mirror and reattaches
+the DML scheduler; a metadata-service restart reloads its persisted snapshot
+from `metadata_service.state.json` beside `system.db`. Do not edit catalog or
+state files manually while the server is running.
 
 Useful commands:
 

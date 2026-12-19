@@ -10,12 +10,14 @@ import pytest
 from mdtpdb.catalog.commands import (
     AlterDefaultPrivileges,
     AlterObjectSchema,
+    AlterOwner,
     CreateDatabase,
     CreateSchema,
     CreateView,
     DetachTable,
     Drop,
     Grant,
+    ReassignOwned,
     RegisterTable,
     ShowDatabases,
     ShowSchemas,
@@ -505,9 +507,171 @@ def test_drop_if_exists(catalog, workdir):
     service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
 
     service.execute(Drop(parts=["missing"], kind="table", if_exists=True))
+    service.execute(Drop(parts=["missing"], kind="schema", if_exists=True))
+    service.execute(Drop(parts=["missing"], kind="database", if_exists=True))
 
     with pytest.raises(CatalogError):
         service.execute(Drop(parts=["missing"], kind="table"))
+
+
+def test_drop_database_removes_catalog_data_and_access_entries(catalog, workdir):
+    service, con, _ = catalog
+    UserMetadata(name="admin", is_superuser=True)
+    service.execute(
+        CreateDatabase(name="main", location=str(workdir / "main")),
+        user="admin",
+    )
+    service.execute(
+        CreateDatabase(name="db1", location=str(workdir / "db1")),
+        user="admin",
+    )
+    service.execute(CreateSchema(name="sales"), database_hint="db1", user="admin")
+    service.ingest(
+        ["sales", "events"],
+        pa.table({"id": [1, 2]}),
+        database_hint="db1",
+        user="admin",
+    )
+    service.execute(
+        CreateView(parts=["sales", "v"], sql="select 1 as id"),
+        database_hint="db1",
+        user="admin",
+    )
+    service.execute(
+        Grant(
+            parts=["db1"],
+            user="admin",
+            privileges=["SELECT"],
+            object_kind="database",
+        ),
+        user="admin",
+    )
+    assert service.execute(
+        Drop(parts=["db1"], kind="database"),
+        user="admin",
+    ) is None
+    assert not (workdir / "db1").exists()
+    assert Metadata.get().get_database("db1") is None
+    assert con.execute(
+        "select count(*) from catalog_database where name = 'db1'"
+    ).fetchone()[0] == 0
+    assert con.execute("select count(*) from catalog_table").fetchone()[0] == 0
+    assert con.execute("select count(*) from catalog_view").fetchone()[0] == 0
+    assert con.execute("select count(*) from catalog_grant").fetchone()[0] == 0
+
+
+def test_drop_database_rejects_current_and_last_database(catalog, workdir):
+    service, _, _ = catalog
+    UserMetadata(name="admin", is_superuser=True)
+    service.execute(
+        CreateDatabase(name="main", location=str(workdir / "main")),
+        user="admin",
+    )
+    service.execute(
+        CreateDatabase(name="db1", location=str(workdir / "db1")),
+        user="admin",
+    )
+    with pytest.raises(CatalogError, match="currently open"):
+        service.execute(
+            Drop(parts=["main"], kind="database"),
+            database_hint="main",
+            user="admin",
+        )
+    service.execute(Drop(parts=["db1"], kind="database"), user="admin")
+    with pytest.raises(CatalogError, match="last database"):
+        service.execute(Drop(parts=["main"], kind="database"), user="admin")
+    assert (workdir / "main").is_dir()
+
+
+def test_drop_schema_requires_cascade_and_removes_data(catalog, workdir):
+    service, con, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.execute(CreateSchema(name="sales"))
+    service.ingest(
+        ["sales", "events"],
+        pa.table({"id": [1, 2]}),
+        database_hint="db1",
+    )
+    service.execute(
+        CreateView(parts=["sales", "v"], sql="select 1 as id"),
+        database_hint="db1",
+    )
+    folder = workdir / "db1" / "sales" / "events"
+    assert folder.is_dir()
+
+    with pytest.raises(CatalogError, match="not empty"):
+        service.execute(Drop(parts=["sales"], kind="schema"))
+
+    service.execute(Drop(parts=["sales"], kind="schema", cascade=True))
+    assert not folder.exists()
+    assert not (workdir / "db1" / "sales").exists()
+    assert "sales" not in Metadata.get().get_database("db1").schemas
+    assert con.execute("select count(*) from catalog_table").fetchone()[0] == 0
+    assert con.execute("select count(*) from catalog_view").fetchone()[0] == 0
+
+
+def test_drop_user_checks_ownership_and_cleans_grants(catalog, workdir):
+    service, con, _ = catalog
+    UserMetadata(name="admin", is_superuser=True)
+    alice = UserMetadata(name="alice")
+    service.execute(
+        CreateDatabase(name="db1", location=str(workdir / "db1")),
+        user="admin",
+    )
+    service.ingest(
+        ["events"],
+        pa.table({"id": [1]}),
+        database_hint="db1",
+        user="admin",
+    )
+    with pytest.raises(CatalogError, match="requires a superuser"):
+        service.drop_user("admin", user="alice")
+    service.create_role("analysts", user="admin")
+    service.grant_role("analysts", "alice", user="admin")
+    service.execute(
+        Grant(parts=["events"], user="alice", privileges=["SELECT"]),
+        database_hint="db1",
+        user="admin",
+    )
+    service.execute(
+        AlterOwner(
+            kind="table",
+            parts=["events"],
+            owner="alice",
+        ),
+        database_hint="db1",
+        user="admin",
+    )
+    with pytest.raises(CatalogError, match="owns objects"):
+        service.drop_user("alice", user="admin")
+
+    service.execute(
+        ReassignOwned(old_owner="alice", new_owner="admin"),
+        user="admin",
+    )
+    assert service.drop_user(
+        "alice",
+        if_exists=True,
+        user="admin",
+    ) == {"user": "alice", "dropped": True}
+    assert all(
+        grant.subject_oid != alice.oid
+        for grant in MetadataObject.catalog.get_all(GrantMetadata)
+    )
+    assert not any(
+        membership.user_id == alice.id
+        for membership in MetadataObject.catalog.get_all(RoleUserMetadata)
+    )
+    assert con.execute(
+        "select count(*) from catalog_user where name = 'alice'"
+    ).fetchone()[0] == 0
+    with pytest.raises(CatalogError, match="current user"):
+        service.drop_user("admin", user="admin")
+    assert service.drop_user(
+        "missing",
+        if_exists=True,
+        user="admin",
+    ) == {"user": "missing", "dropped": False}
 
 
 def test_ingest_overwrite_replaces_manifest(catalog, workdir):

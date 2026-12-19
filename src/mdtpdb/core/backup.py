@@ -86,6 +86,15 @@ def build_backup_manifest(
                     snapshot_version=snapshot_version,
                 )
             )
+        dml_wal = catalog.parent / "dml.wal"
+        if dml_wal.exists():
+            rows.append(
+                _file_row(
+                    "dml_wal",
+                    dml_wal.resolve(),
+                    snapshot_version=snapshot_version,
+                )
+            )
 
     for database in (getattr(metadata, "databases", {}) or {}).values():
         for schema in (getattr(database, "schemas", {}) or {}).values():
@@ -97,25 +106,54 @@ def build_backup_manifest(
                         f"{schema.name}/{table.name}"
                     )
 
+                if is_s3_uri(location):
+                    # External S3 table: URI only.
+                    rows.append(
+                        {
+                            "kind": "external_table",
+                            "database": database.name,
+                            "schema_name": schema.name,
+                            "table_name": table.name,
+                            "path": str(location),
+                            "folder": str(location),
+                            "size_bytes": 0,
+                            "external": True,
+                            "file_exists": None,
+                            "snapshot_version": int(snapshot_version),
+                        }
+                    )
+                    continue
+
+                base = Path(location).resolve()
                 files = [name for name in (table.files or []) if name]
-                if files and not is_s3_uri(location):
-                    folder = Path(location).resolve()
-                    for name in sorted(files):
+                managed: list[tuple[Path, str]] = [
+                    (base / name, str(base)) for name in sorted(files)
+                ]
+                for partition in getattr(table, "partitions", None) or []:
+                    folder = (
+                        base / (partition.directory or f"partitions/{partition.name}")
+                    ).resolve()
+                    for name in sorted(partition.files or []):
+                        if name:
+                            managed.append((folder / name, str(folder)))
+                if managed:
+                    for path, folder in managed:
                         rows.append(
                             _file_row(
                                 "managed_file",
-                                folder / name,
+                                path,
                                 database=database.name,
                                 schema_name=schema.name,
                                 table_name=table.name,
-                                folder=str(folder.resolve()),
+                                folder=folder,
                                 snapshot_version=snapshot_version,
                             )
                         )
                     continue
 
-                # External table: S3 URI or an external folder. The caller
-                # decides whether to copy the folder; MDTPDB never does.
+                # External table: a ready folder not owned by the manifest.
+                # The caller decides whether to copy the folder; MDTPDB
+                # never copies external data.
                 rows.append(
                     {
                         "kind": "external_table",
@@ -132,6 +170,30 @@ def build_backup_manifest(
                 )
 
     return rows
+
+
+def backup_manifest_issues(
+    rows: list[dict],
+    *,
+    expected_version: int | None = None,
+) -> list[str]:
+    """Return human-readable consistency problems in a backup manifest."""
+    issues: list[str] = []
+    for row in rows:
+        if row.get("kind") == "external_table":
+            continue
+        path = row.get("path")
+        if row.get("kind") != "catalog_wal" and not row.get("file_exists"):
+            issues.append(f"missing file: {path}")
+        if (
+            expected_version is not None
+            and int(row.get("snapshot_version") or 0) != int(expected_version)
+        ):
+            issues.append(
+                f"snapshot version mismatch for {path}: "
+                f"{row.get('snapshot_version')} != {expected_version}"
+            )
+    return issues
 
 
 def backup_manifest_table(rows: list[dict]) -> pa.Table:

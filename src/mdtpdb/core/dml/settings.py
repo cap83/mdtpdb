@@ -19,6 +19,10 @@ class DmlRuntimeSettings:
     insert_batch_jobs: int
     insert_batch_wait_ms: float
     max_parallel_workers: int
+    worker_memory_mb: int
+    worker_threads: int
+    worker_timeout_seconds: int
+    file_prefilter: bool
 
 
 def _env_int(
@@ -68,6 +72,16 @@ def read_dml_runtime_settings(
         "yes",
         "on",
     )
+    raw_file_prefilter = env.get(
+        "MDTPDB_DML_FILE_PREFILTER",
+        "1" if dml.file_prefilter else "0",
+    )
+    file_prefilter = raw_file_prefilter.strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
 
     return DmlRuntimeSettings(
         queue_size=_env_int(env, "MDTPDB_DML_QUEUE_SIZE", dml.queue_size, 1),
@@ -108,4 +122,23 @@ def read_dml_runtime_settings(
             dml.max_parallel_workers,
             1,
         ),
+        worker_memory_mb=_env_int(
+            env,
+            "MDTPDB_DML_WORKER_MEMORY_MB",
+            dml.worker_memory_mb,
+            0,
+        ),
+        worker_threads=_env_int(
+            env,
+            "MDTPDB_DML_WORKER_THREADS",
+            dml.worker_threads,
+            0,
+        ),
+        worker_timeout_seconds=_env_int(
+            env,
+            "MDTPDB_DML_WORKER_TIMEOUT_SECONDS",
+            dml.worker_timeout_seconds,
+            0,
+        ),
+        file_prefilter=file_prefilter,
     )

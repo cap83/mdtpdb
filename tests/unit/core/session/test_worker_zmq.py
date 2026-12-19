@@ -12,7 +12,7 @@ def metadata_service(metadata_snapshot):
     service = MetadataService()
     thread = threading.Thread(target=service.serve_forever, daemon=True)
     thread.start()
-    client = MetadataServiceClient(service.endpoint, timeout_ms=5000)
+    client = MetadataServiceClient(service.endpoint, timeout_ms=5000, control_endpoint=service.control_endpoint)
     try:
         client.publish(metadata_snapshot, 1)
         yield service

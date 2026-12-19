@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
-import pickle
+import json
 from typing import Any
 
 import zmq
+
+from mdtpdb.catalog.metadata_codec import encode_metadata
+
+from .query_codec import decode_query_metadata
 
 
 class MetadataServiceError(RuntimeError):
@@ -13,39 +17,91 @@ class MetadataServiceError(RuntimeError):
 
 
 class MetadataServiceClient:
-    """One REQ socket per session worker (and one in the parent)."""
+    """REQ sockets for metadata resolution and optional publication control.
 
-    def __init__(self, endpoint: str, timeout_ms: int = 30_000) -> None:
+    Session workers only need the resolve endpoint. The coordinator passes a
+    separate control endpoint for publish/apply requests so snapshot updates
+    cannot block query metadata resolution.
+    """
+
+    def __init__(
+        self,
+        endpoint: str,
+        timeout_ms: int = 30_000,
+        *,
+        control_endpoint: str | None = None,
+    ) -> None:
         self.endpoint = endpoint
+        self.control_endpoint = control_endpoint or endpoint
         self.timeout_ms = timeout_ms
-        self._context = zmq.Context()
-        self._socket = self._connect()
+        self._closed = False
+        self._context = None
+        self._resolve_socket = None
+        self._control_socket = None
+        self._open()
 
-    def _connect(self):
+    def _open(self) -> None:
+        if self._closed:
+            raise MetadataServiceError("metadata client is closed")
+        self._context = zmq.Context()
+        self._resolve_socket = self._connect(self.endpoint)
+        self._control_socket = (
+            self._resolve_socket
+            if self.control_endpoint == self.endpoint
+            else self._connect(self.control_endpoint)
+        )
+
+    def _reset(self) -> None:
+        sockets = {
+            socket
+            for socket in (self._resolve_socket, self._control_socket)
+            if socket is not None
+        }
+        for socket in sockets:
+            try:
+                socket.close(linger=0)
+            except Exception:
+                pass
+        if self._context is not None:
+            try:
+                self._context.term()
+            except Exception:
+                pass
+        self._context = None
+        self._resolve_socket = None
+        self._control_socket = None
+
+    def _connect(self, endpoint: str):
         socket = self._context.socket(zmq.REQ)
         socket.setsockopt(zmq.LINGER, 0)
         socket.setsockopt(zmq.RCVTIMEO, self.timeout_ms)
         socket.setsockopt(zmq.SNDTIMEO, self.timeout_ms)
-        socket.connect(self.endpoint)
+        socket.connect(endpoint)
         return socket
 
-    def _call(self, request: dict[str, Any]) -> dict[str, Any]:
+    def _call(
+        self,
+        request: dict[str, Any],
+        *,
+        control: bool = False,
+    ) -> dict[str, Any]:
+        if self._context is None:
+            self._open()
+        socket = self._control_socket if control else self._resolve_socket
         try:
-            self._socket.send(pickle.dumps(request, protocol=pickle.HIGHEST_PROTOCOL))
-            payload = self._socket.recv()
+            socket.send(json.dumps(request).encode("utf-8"))
+            payload = socket.recv()
         except zmq.Again as exc:
-            self.close()
-            raise MetadataServiceError(
-                "metadata service timeout"
-            ) from exc
+            self._reset()
+            raise MetadataServiceError("metadata service timeout") from exc
         except Exception as exc:
-            self.close()
+            self._reset()
             raise MetadataServiceError(
                 f"metadata service request failed: {exc}"
             ) from exc
 
         try:
-            response = pickle.loads(payload)
+            response = json.loads(payload.decode("utf-8"))
         except Exception as exc:
             raise MetadataServiceError(
                 f"invalid metadata service response: {exc}"
@@ -60,12 +116,29 @@ class MetadataServiceClient:
         return response
 
     def publish(self, metadata, version: int) -> None:
+        try:
+            snapshot = encode_metadata(metadata)
+        except Exception as exc:
+            raise MetadataServiceError(
+                f"invalid metadata snapshot: {exc}"
+            ) from exc
         self._call(
             {
                 "op": "publish",
-                "metadata": metadata,
+                "snapshot": snapshot,
                 "version": int(version),
-            }
+            },
+            control=True,
+        )
+
+    def apply_changes(self, version: int, changes: dict) -> None:
+        self._call(
+            {
+                "op": "apply_changes",
+                "version": int(version),
+                "changes": changes,
+            },
+            control=True,
         )
 
     def resolve(
@@ -85,20 +158,15 @@ class MetadataServiceClient:
                 "schema": schema,
             }
         )
-        return response.get("metadata")
+        metadata = response.get("metadata")
+        return decode_query_metadata(metadata) if metadata is not None else None
 
     def stop(self) -> None:
         try:
-            self._call({"op": "stop"})
+            self._call({"op": "stop"}, control=True)
         except MetadataServiceError:
             pass
 
     def close(self) -> None:
-        try:
-            self._socket.close(linger=0)
-        except Exception:
-            pass
-        try:
-            self._context.term()
-        except Exception:
-            pass
+        self._closed = True
+        self._reset()

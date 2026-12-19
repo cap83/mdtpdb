@@ -1,19 +1,27 @@
 import pytest
 
 from mdtpdb.core.config import (
+    DEFAULT_COMPACTION_MERGE_MEMORY_MB,
+    DEFAULT_COMPACTION_MERGE_THREADS,
     DEFAULT_COMPACTION_MIN_FILES,
     DEFAULT_DML_INSERT_BATCH_JOBS,
     DEFAULT_DML_INSERT_BATCH_WAIT_MS,
+    DEFAULT_DML_FILE_PREFILTER,
     DEFAULT_DML_GROUP_FSYNC,
     DEFAULT_DML_GROUP_FSYNC_MAX_BYTES,
     DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS,
     DEFAULT_DML_GROUP_FSYNC_WINDOW_MS,
     DEFAULT_DML_MAX_PARALLEL_WORKERS,
     DEFAULT_DML_QUEUE_SIZE,
+    DEFAULT_DML_WORKER_MEMORY_MB,
+    DEFAULT_DML_WORKER_THREADS,
+    DEFAULT_DML_WORKER_TIMEOUT_SECONDS,
     DEFAULT_FLIGHT_PORT,
     DEFAULT_HOST,
+    DEFAULT_INGESTION_WORKER_PROCESSES,
     DEFAULT_METADATA_DB,
     DEFAULT_PG_PORT,
+    DEFAULT_WORKER_PROCESS_MEMORY_MB,
     ServerConfig,
 )
 from mdtpdb.core.errors import StartupError
@@ -83,6 +91,8 @@ def test_compaction_defaults(workdir):
 
     assert cfg.compaction.enabled is True
     assert cfg.compaction.min_files == DEFAULT_COMPACTION_MIN_FILES
+    assert cfg.compaction.merge_memory_mb == DEFAULT_COMPACTION_MERGE_MEMORY_MB
+    assert cfg.compaction.merge_threads == DEFAULT_COMPACTION_MERGE_THREADS
 
 
 def test_compaction_is_parsed(workdir):
@@ -98,6 +108,8 @@ def test_compaction_is_parsed(workdir):
             "  grace_seconds: 0\n"
             "  max_run_seconds: 7\n"
             "  max_batch_seconds: 3\n"
+            "  merge_memory_mb: 768\n"
+            "  merge_threads: 2\n"
             "  defer_if_dml_pending: false\n",
         )
     )
@@ -110,6 +122,8 @@ def test_compaction_is_parsed(workdir):
     assert cfg.compaction.grace_seconds == 0
     assert cfg.compaction.max_run_seconds == 7
     assert cfg.compaction.max_batch_seconds == 3
+    assert cfg.compaction.merge_memory_mb == 768
+    assert cfg.compaction.merge_threads == 2
     assert cfg.compaction.defer_if_dml_pending is False
 
 
@@ -222,6 +236,7 @@ def test_sessions_defaults(workdir):
     assert cfg.sessions.memory_fraction == 0.8
     assert cfg.sessions.memory_per_session_mb == 0
     assert cfg.sessions.threads_per_session == 0
+    assert cfg.sessions.max_active_operations == 0
 
 
 def test_sessions_are_parsed(workdir):
@@ -242,6 +257,23 @@ def test_sessions_are_parsed(workdir):
     assert cfg.sessions.memory_fraction == 0.5
     assert cfg.sessions.memory_per_session_mb == 256
     assert cfg.sessions.threads_per_session == 2
+    assert cfg.sessions.max_active_operations == 0
+
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "sessions:\n  max_active_operations: 2\n",
+        )
+    )
+    assert cfg.sessions.max_active_operations == 2
+
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(
+                workdir,
+                "sessions:\n  max_active_operations: -1\n",
+            )
+        )
 
 
 def test_sessions_max_sessions_must_be_positive(workdir):
@@ -268,6 +300,79 @@ def test_sessions_must_be_mapping(workdir):
         ServerConfig.load(write_config(workdir, "sessions: 5\n"))
 
 
+def test_ingestion_defaults_and_parsing(workdir):
+    cfg = ServerConfig.load(str(workdir / "missing.yaml"))
+    assert cfg.ingestion.worker_processes == DEFAULT_INGESTION_WORKER_PROCESSES
+
+    cfg = ServerConfig.load(
+        write_config(workdir, "ingestion:\n  worker_processes: 3\n")
+    )
+    assert cfg.ingestion.worker_processes == 3
+
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(workdir, "ingestion:\n  worker_processes: 0\n")
+        )
+
+
+def test_worker_process_memory_defaults_and_parsing(workdir):
+    cfg = ServerConfig.load(str(workdir / "missing.yaml"))
+    assert (
+        cfg.workers.process_memory_mb
+        == DEFAULT_WORKER_PROCESS_MEMORY_MB
+    )
+
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "workers:\n  process_memory_mb: 1536\n",
+        )
+    )
+    assert cfg.workers.process_memory_mb == 1536
+
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "workers:\n  cgroup_root: /sys/fs/cgroup/mdtpdb\n",
+        )
+    )
+    assert cfg.workers.cgroup_root == "/sys/fs/cgroup/mdtpdb"
+    assert cfg.workers.cgroup_memory_mb == 0
+
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "workers:\n  cgroup_root: /sys/fs/cgroup/mdtpdb\n"
+            "  cgroup_memory_mb: 8192\n",
+        )
+    )
+    assert cfg.workers.cgroup_memory_mb == 8192
+
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(
+                workdir,
+                "workers:\n  process_memory_mb: -1\n",
+            )
+        )
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(
+                workdir,
+                "workers:\n  cgroup_root: 5\n",
+            )
+        )
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(
+                workdir,
+                "workers:\n  cgroup_memory_mb: -1\n",
+            )
+        )
+    with pytest.raises(StartupError):
+        ServerConfig.load(write_config(workdir, "workers: 5\n"))
+
+
 def test_dml_defaults(workdir):
     cfg = ServerConfig.load(str(workdir / "missing.yaml"))
 
@@ -275,6 +380,13 @@ def test_dml_defaults(workdir):
     assert cfg.dml.insert_batch_jobs == DEFAULT_DML_INSERT_BATCH_JOBS
     assert cfg.dml.insert_batch_wait_ms == DEFAULT_DML_INSERT_BATCH_WAIT_MS
     assert cfg.dml.max_parallel_workers == DEFAULT_DML_MAX_PARALLEL_WORKERS
+    assert cfg.dml.worker_memory_mb == DEFAULT_DML_WORKER_MEMORY_MB
+    assert cfg.dml.worker_threads == DEFAULT_DML_WORKER_THREADS
+    assert (
+        cfg.dml.worker_timeout_seconds
+        == DEFAULT_DML_WORKER_TIMEOUT_SECONDS
+    )
+    assert cfg.dml.file_prefilter is DEFAULT_DML_FILE_PREFILTER
     assert cfg.dml.group_fsync is DEFAULT_DML_GROUP_FSYNC
     assert cfg.dml.group_fsync_window_ms == DEFAULT_DML_GROUP_FSYNC_WINDOW_MS
     assert cfg.dml.group_fsync_max_records == DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS
@@ -290,6 +402,10 @@ def test_dml_is_parsed(workdir):
             "  insert_batch_jobs: 128\n"
             "  insert_batch_wait_ms: 50\n"
             "  max_parallel_workers: 3\n"
+            "  worker_memory_mb: 768\n"
+            "  worker_threads: 2\n"
+            "  worker_timeout_seconds: 3600\n"
+            "  file_prefilter: false\n"
             "  group_fsync: true\n"
             "  group_fsync_window_ms: 12.5\n"
             "  group_fsync_max_records: 7\n"
@@ -301,6 +417,10 @@ def test_dml_is_parsed(workdir):
     assert cfg.dml.insert_batch_jobs == 128
     assert cfg.dml.insert_batch_wait_ms == 50.0
     assert cfg.dml.max_parallel_workers == 3
+    assert cfg.dml.worker_memory_mb == 768
+    assert cfg.dml.worker_threads == 2
+    assert cfg.dml.worker_timeout_seconds == 3600
+    assert cfg.dml.file_prefilter is False
     assert cfg.dml.group_fsync is True
     assert cfg.dml.group_fsync_window_ms == 12.5
     assert cfg.dml.group_fsync_max_records == 7

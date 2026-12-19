@@ -83,7 +83,7 @@ def test_resolve_only_referenced_table_and_grant(metadata):
     service = MetadataService()
     thread = threading.Thread(target=service.serve_forever, daemon=True)
     thread.start()
-    client = MetadataServiceClient(service.endpoint)
+    client = MetadataServiceClient(service.endpoint, control_endpoint=service.control_endpoint)
     try:
         client.publish(metadata, 1)
         subset = client.resolve(
@@ -102,11 +102,140 @@ def test_resolve_only_referenced_table_and_grant(metadata):
         thread.join(timeout=3)
 
 
+def test_apply_change_set_updates_snapshot_and_is_idempotent(metadata):
+    from mdtpdb.catalog.metadata import MetadataObject, TableMetadata
+    from mdtpdb.catalog.metadata_codec import encode_change_set
+
+    service = MetadataService()
+    thread = threading.Thread(target=service.serve_forever, daemon=True)
+    thread.start()
+    client = MetadataServiceClient(service.endpoint, control_endpoint=service.control_endpoint)
+    try:
+        client.publish(metadata, 1)
+        MetadataObject.catalog.clear_changes()
+        schema = metadata.get_database("main").schemas["public"]
+        schema.add_table(
+            TableMetadata(
+                schema_id=schema.id,
+                name="events",
+                location="/tmp/main/public/events",
+            )
+        )
+        changed, deleted = MetadataObject.catalog.changes()
+        changes = encode_change_set(changed, deleted)
+        client.apply_changes(2, changes)
+
+        subset = client.resolve(
+            "select * from events",
+            user="alice",
+            database="main",
+            schema="public",
+        )
+        assert "events" in subset.databases["main"].schemas["public"].tables
+
+        # Re-delivery of the same version is a no-op.
+        assert service._handle(
+            {"op": "apply_changes", "version": 2, "changes": changes}
+        )["ok"] is True
+        assert service._handle(
+            {"op": "apply_changes", "version": 4, "changes": changes}
+        )["ok"] is False
+    finally:
+        client.stop()
+        client.close()
+        thread.join(timeout=3)
+
+
+def test_control_channel_does_not_block_resolution(metadata, monkeypatch):
+    service = MetadataService()
+    thread = threading.Thread(target=service.serve_forever, daemon=True)
+    thread.start()
+    control = MetadataServiceClient(
+        service.endpoint,
+        control_endpoint=service.control_endpoint,
+        timeout_ms=5000,
+    )
+    resolver = MetadataServiceClient(service.endpoint, timeout_ms=5000)
+    entered = threading.Event()
+    release = threading.Event()
+    original = service._read_model.apply_change_set
+
+    def slow_apply(payload):
+        entered.set()
+        release.wait(timeout=5)
+        return original(payload)
+
+    monkeypatch.setattr(service._read_model, "apply_change_set", slow_apply)
+    try:
+        control.publish(metadata, 1)
+        applier = threading.Thread(
+            target=control.apply_changes,
+            args=(2, {"format": 1, "entities": [], "deleted": []}),
+            daemon=True,
+        )
+        applier.start()
+        assert entered.wait(timeout=2)
+
+        subset = resolver.resolve(
+            "select * from orders",
+            user="alice",
+            database="main",
+            schema="public",
+        )
+        assert "orders" in subset.databases["main"].schemas["public"].tables
+
+        release.set()
+        applier.join(timeout=5)
+        assert not applier.is_alive()
+    finally:
+        release.set()
+        control.stop()
+        control.close()
+        resolver.close()
+        thread.join(timeout=3)
+
+
+def test_invalid_snapshot_does_not_replace_current_snapshot(metadata):
+    from mdtpdb.catalog.metadata_codec import encode_metadata
+
+    service = MetadataService()
+    published = service._handle(
+        {
+            "op": "publish",
+            "snapshot": encode_metadata(metadata),
+            "version": 1,
+        }
+    )
+    assert published["ok"] is True
+
+    rejected = service._handle(
+        {
+            "op": "publish",
+            "snapshot": {
+                "format": 1,
+                "entities": [{"kind": "NoSuchMetadata", "data": {}}],
+            },
+            "version": 2,
+        }
+    )
+    assert rejected["ok"] is False
+    assert "invalid metadata snapshot" in rejected["error"]
+
+    subset = build_query_metadata(
+        service.metadata,
+        "select * from orders",
+        database="main",
+        schema="public",
+        user="alice",
+    )
+    assert "orders" in subset.databases["main"].schemas["public"].tables
+
+
 def test_resolve_view_includes_base_table(metadata):
     service = MetadataService()
     thread = threading.Thread(target=service.serve_forever, daemon=True)
     thread.start()
-    client = MetadataServiceClient(service.endpoint)
+    client = MetadataServiceClient(service.endpoint, control_endpoint=service.control_endpoint)
     try:
         client.publish(metadata, 1)
         subset = client.resolve(
@@ -129,7 +258,7 @@ def test_resolve_without_tables_returns_empty_slice(metadata):
     service = MetadataService()
     thread = threading.Thread(target=service.serve_forever, daemon=True)
     thread.start()
-    client = MetadataServiceClient(service.endpoint)
+    client = MetadataServiceClient(service.endpoint, control_endpoint=service.control_endpoint)
     try:
         client.publish(metadata, 1)
         subset = client.resolve(
@@ -148,7 +277,7 @@ def test_cte_name_does_not_pull_catalog_table(metadata):
     service = MetadataService()
     thread = threading.Thread(target=service.serve_forever, daemon=True)
     thread.start()
-    client = MetadataServiceClient(service.endpoint)
+    client = MetadataServiceClient(service.endpoint, control_endpoint=service.control_endpoint)
     try:
         client.publish(metadata, 1)
         subset = client.resolve(
@@ -167,7 +296,7 @@ def test_missing_object_keeps_database_context(metadata):
     service = MetadataService()
     thread = threading.Thread(target=service.serve_forever, daemon=True)
     thread.start()
-    client = MetadataServiceClient(service.endpoint)
+    client = MetadataServiceClient(service.endpoint, control_endpoint=service.control_endpoint)
     try:
         client.publish(metadata, 1)
         subset = client.resolve(
@@ -319,3 +448,40 @@ def test_explain_view_keeps_database_and_base_table(metadata):
         schema = subset.databases["main"].schemas["public"]
         assert "orders_view" in schema.views, sql
         assert "orders" in schema.tables, sql
+
+
+def test_metadata_snapshot_persists_across_service_restart(metadata, tmp_path):
+    state_path = tmp_path / "metadata-service.json"
+    first = MetadataService(state_path=str(state_path))
+    thread = threading.Thread(target=first.serve_forever, daemon=True)
+    thread.start()
+    client = MetadataServiceClient(
+        first.endpoint,
+        control_endpoint=first.control_endpoint,
+    )
+    try:
+        client.publish(metadata, 1)
+    finally:
+        client.stop()
+        client.close()
+        thread.join(timeout=3)
+
+    second = MetadataService(state_path=str(state_path))
+    thread = threading.Thread(target=second.serve_forever, daemon=True)
+    thread.start()
+    client = MetadataServiceClient(
+        second.endpoint,
+        control_endpoint=second.control_endpoint,
+    )
+    try:
+        subset = client.resolve(
+            "select * from orders",
+            user="alice",
+            database="main",
+            schema="public",
+        )
+        assert "orders" in subset.databases["main"].schemas["public"].tables
+    finally:
+        client.stop()
+        client.close()
+        thread.join(timeout=3)

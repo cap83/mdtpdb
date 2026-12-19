@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import datetime
 import os
+import shutil
 import uuid
 from decimal import Decimal
 from pathlib import Path
@@ -48,6 +49,197 @@ def _new_database(server, admin) -> str:
     name = f"topic_{uuid.uuid4().hex[:10]}"
     admin.execute(f"CREATE DATABASE {name}")
     return name
+
+
+def test_flight_empty_upload_registers_empty_table(live_server):
+    admin = live_server.connect_admin()
+    db = _new_database(live_server, admin)
+    admin.close()
+
+    client = MdtpFlightClient(live_server.flight_uri)
+    try:
+        client.login(
+            user="admin",
+            password=ADMIN_PASSWORD,
+            database=db,
+        )
+        empty = pa.table(
+            {"id": pa.array([], type=pa.int64())}
+        )
+        result = client.put(
+            empty,
+            "empty_upload",
+            database=db,
+            schema="public",
+            mode="append",
+        )
+        assert result["rows"] == 0
+        with live_server.connect(database=db) as conn:
+            assert conn.execute(
+                "SELECT count(*) FROM public.empty_upload"
+            ).fetchone()[0] == 0
+    finally:
+        client.logout()
+
+
+def test_flight_request_id_replays_without_duplicate_rows(live_server):
+    admin = live_server.connect_admin()
+    db = _new_database(live_server, admin)
+    admin.close()
+
+    client = MdtpFlightClient(live_server.flight_uri)
+    try:
+        client.login(user="admin", password=ADMIN_PASSWORD, database=db)
+        table = pa.table({"id": [1, 2]})
+        request_id = "ingest-" + uuid.uuid4().hex[:10]
+        first = client.put(
+            table,
+            "idempotent_upload",
+            database=db,
+            schema="public",
+            mode="append",
+            request_id=request_id,
+        )
+        second = client.put(
+            table,
+            "idempotent_upload",
+            database=db,
+            schema="public",
+            mode="append",
+            request_id=request_id,
+        )
+        assert first["rows"] == 2
+        assert second["rows"] == 2
+    finally:
+        client.logout()
+
+    with live_server.connect(database=db) as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM public.idempotent_upload"
+        ).fetchone()[0] == 2
+
+
+def test_ctas_request_id_hint_replays_without_error(live_server):
+    admin = live_server.connect_admin()
+    db = _new_database(live_server, admin)
+    admin.close()
+    request_id = "ctas-" + uuid.uuid4().hex[:10]
+    sql = (
+        f"/* mdtpdb_request_id={request_id} */ "
+        "CREATE TABLE public.idempotent_ctas AS SELECT * FROM seed"
+    )
+
+    with live_server.connect(database=db) as conn:
+        conn.execute(
+            "CREATE TEMP TABLE seed (id INTEGER)"
+        )
+        conn.execute("INSERT INTO seed VALUES (1), (2)")
+        conn.execute(sql)
+        conn.execute(sql)
+        assert conn.execute(
+            "SELECT count(*) FROM public.idempotent_ctas"
+        ).fetchone()[0] == 2
+
+
+def test_backup_metadata_and_manifest_restore_drill(live_server):
+    admin = live_server.connect_admin()
+    db = _new_database(live_server, admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        conn.execute(
+            "CREATE TABLE public.regular AS "
+            "SELECT * FROM (VALUES (1), (2)) AS t(id)"
+        )
+        conn.execute(
+            "CREATE TABLE public.partitioned_events "
+            "(event_date DATE, id BIGINT) "
+            "PARTITION BY RANGE (event_date)"
+        )
+        conn.execute(
+            "ALTER TABLE public.partitioned_events "
+            "SET PARTITION INTERVAL '1 month'"
+        )
+
+    client = MdtpFlightClient(live_server.flight_uri)
+    try:
+        client.login(user="admin", password=ADMIN_PASSWORD, database=db)
+        client.put(
+            pa.table(
+                {
+                    "event_date": [
+                        datetime.date(2026, 1, 10),
+                        datetime.date(2026, 2, 10),
+                    ],
+                    "id": [1, 2],
+                }
+            ),
+            "partitioned_events",
+            database=db,
+            schema="public",
+            mode="append",
+        )
+    finally:
+        client.logout()
+
+    backup_dir = live_server.root / "backup-drill"
+    backup_dir.mkdir()
+    backup_catalog = backup_dir / "catalog.duckdb"
+    with live_server.connect(database=db) as conn:
+        manifest = conn.execute(
+            "SELECT kind, path, file_exists FROM mdp.backup_manifest"
+        ).fetchall()
+        conn.execute(
+            "SELECT * FROM mdp_backup_metadata("
+            f"'{backup_catalog.as_posix()}')"
+        ).fetchall()
+        assert conn.execute(
+            "SELECT count(*) FROM public.regular"
+        ).fetchone()[0] == 2
+        assert conn.execute(
+            "SELECT count(*) FROM public.partitioned_events"
+        ).fetchone()[0] == 2
+
+    assert backup_catalog.is_file()
+    assert any(
+        kind == "managed_file" and "partitions" in path
+        for kind, path, exists in manifest
+        if exists
+    )
+    assert all(
+        exists for kind, _path, exists in manifest
+        if kind in ("catalog", "catalog_wal", "managed_file")
+    )
+
+    copied: dict[str, Path] = {}
+    for index, (kind, path, exists) in enumerate(manifest):
+        if kind != "managed_file" or not exists:
+            continue
+        target = backup_dir / f"data-{index}.bin"
+        shutil.copy2(path, target)
+        copied[path] = target
+
+    live_server.stop()
+    for path in copied:
+        Path(path).unlink(missing_ok=True)
+    for name in ("system.db", "system.db.wal", "dml.wal"):
+        (live_server.root / name).unlink(missing_ok=True)
+    (live_server.root / "data" / "metadata_service.state.json").unlink(
+        missing_ok=True,
+    )
+    shutil.copy2(backup_catalog, live_server.root / "system.db")
+    for path, saved in copied.items():
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(saved, path)
+
+    live_server.start()
+    with live_server.connect(database=db) as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM public.regular"
+        ).fetchone()[0] == 2
+        assert conn.execute(
+            "SELECT count(*) FROM public.partitioned_events"
+        ).fetchone()[0] == 2
 
 
 def test_flight_loading_append_overwrite_and_import(live_server):
@@ -213,6 +405,82 @@ def test_catalog_command_matrix(live_server):
             f"ALTER USER current_user WITH PASSWORD '{USER_PASSWORD}'"
         )
         assert conn.execute("SELECT 1").fetchone()[0] == 1
+
+
+def test_drop_database_schema_and_user(live_server):
+    admin = live_server.connect_admin()
+    db = f"dropdb_{uuid.uuid4().hex[:8]}"
+    db2 = f"dropdb2_{uuid.uuid4().hex[:8]}"
+    db_location = live_server.root / "drop_objects" / db
+    db2_location = live_server.root / "drop_objects" / db2
+    admin.execute(
+        f"CREATE DATABASE {db} LOCATION '{db_location.as_posix()}'"
+    )
+    admin.execute(
+        f"CREATE DATABASE {db2} LOCATION '{db2_location.as_posix()}'"
+    )
+    admin.close()
+
+    external = live_server.root / "drop_external"
+    external.mkdir()
+    pq.write_table(pa.table({"id": [1]}), external / "part.parquet")
+
+    with live_server.connect(database=db) as conn:
+        conn.execute("CREATE SCHEMA staging")
+        conn.execute("CREATE TABLE staging.events (id BIGINT)")
+        conn.execute("INSERT INTO staging.events VALUES (1) WAIT 10")
+        conn.execute(
+            "CREATE VIEW staging.events_view AS SELECT id FROM staging.events"
+        )
+        conn.execute(
+            f"CREATE EXTERNAL TABLE staging.external_events "
+            f"STORED AS PARQUET LOCATION '{external.as_posix()}'"
+        )
+        with pytest.raises(psycopg.Error):
+            conn.execute("DROP SCHEMA staging")
+        conn.execute("DROP SCHEMA staging CASCADE")
+        assert not (db_location / "staging").exists()
+        assert external.exists()
+
+        conn.execute(
+            f"CREATE EXTERNAL TABLE public.ext_to_drop "
+            f"STORED AS PARQUET LOCATION '{external.as_posix()}'"
+        )
+        conn.execute("DROP EXTERNAL TABLE public.ext_to_drop")
+        assert external.exists()
+
+    user = f"dropuser_{uuid.uuid4().hex[:8]}"
+    with live_server.connect(database=db) as conn:
+        conn.execute(
+            f"CREATE USER {user} WITH PASSWORD '{USER_PASSWORD}'"
+        )
+        conn.execute(f"DROP USER {user}")
+        with pytest.raises(psycopg.Error):
+            conn.execute("DROP USER admin")
+        with pytest.raises(psycopg.OperationalError):
+            live_server.connect(
+                user=user,
+                password=USER_PASSWORD,
+                database=db,
+            )
+
+    with live_server.connect(database="main") as conn:
+        with pytest.raises(psycopg.Error):
+            conn.execute("DROP DATABASE main")
+        conn.execute(f"DROP DATABASE {db2}")
+        names = {
+            row[0]
+            for row in conn.execute("SELECT datname FROM pg_database").fetchall()
+        }
+        assert db2 not in names
+    assert not db2_location.exists()
+
+    admin = live_server.connect_admin()
+    try:
+        admin.execute(f"DROP DATABASE {db}")
+    finally:
+        admin.close()
+    assert not db_location.exists()
 
 
 def test_system_functions(live_server):

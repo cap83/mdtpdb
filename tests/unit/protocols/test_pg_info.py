@@ -1,5 +1,5 @@
 from mdtpdb.protocols.pg.mixins.info import _info_call
-from mdtpdb.protocols.pg.mixins.roles import _role_command
+from mdtpdb.protocols.pg.mixins.roles import _role_command, _user_command
 from mdtpdb.protocols.pg.parsing import _is_comment_only, _kill_target
 
 
@@ -65,6 +65,29 @@ def test_role_commands():
         "kind": "revoke", "role": "analysts", "user": "alice"
     }
     assert _role_command("GRANT SELECT ON TABLE t TO alice") is None
+
+
+def test_user_commands():
+    assert _user_command(
+        "CREATE USER alice WITH PASSWORD 'Password1!'"
+    ) == {
+        "kind": "create",
+        "name": "alice",
+        "password": "Password1!",
+        "superuser": False,
+    }
+    assert _user_command("DROP USER bob") == {
+        "kind": "drop",
+        "name": "bob",
+        "if_exists": False,
+    }
+    assert _user_command('DROP USER IF EXISTS "Bob"') == {
+        "kind": "drop",
+        "name": "Bob",
+        "if_exists": True,
+    }
+    assert _user_command("DROP ROLE bob") is None
+
 
 def test_backup_metadata_call_forms():
     from mdtpdb.protocols.pg.parsing import _backup_metadata_call

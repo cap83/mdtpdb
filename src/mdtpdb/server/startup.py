@@ -4,48 +4,55 @@ from __future__ import annotations
 
 import threading
 import time
+from dataclasses import asdict
 from pathlib import Path
 
-import duckdb
-
-from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
-from mdtpdb.catalog.errors import CatalogError
-from mdtpdb.catalog.metadata import DEFAULT_SCHEMA, MetadataVersion
-from mdtpdb.catalog.move_journal import CatalogMoveJournal
-from mdtpdb.catalog.service import CatalogService
-from mdtpdb.catalog.template import (
-    CATALOG_SCHEMA_VERSION,
-    ensure_meta_table,
-    prepare_catalog,
-    read_schema_version,
-)
+from mdtpdb.catalog.client import CatalogClient
+from mdtpdb.catalog.metadata import MetadataVersion
+from mdtpdb.catalog.mirror import CatalogMirror
+from mdtpdb.catalog.rpc import CatalogRpcServiceProxy
+from mdtpdb.catalog.service_process import CatalogServiceProcess
+from mdtpdb.core.admission import AdmissionLimit
 from mdtpdb.core.config import ServerConfig
 from mdtpdb.core.dml.executor import DmlExecutor
-from mdtpdb.core.dml.queue import DmlQueue, DmlWal
+from mdtpdb.core.dml.insert_worker_pool import DmlWorkerPool
+from mdtpdb.core.dml.write_service import DmlQueueClient
+from mdtpdb.core.worker_supervisor import WorkerProcessSupervisor
 from mdtpdb.core.dml.settings import read_dml_runtime_settings
 from mdtpdb.core.errors import StartupError
 from mdtpdb.core.host_metrics import HostMetricsSampler
 from mdtpdb.core.logger import log
 from mdtpdb.core.metrics import Metrics, MetricsServer
 from mdtpdb.core.paths import ensure_writable_dir
+from mdtpdb.core.process_job import configure_cgroup_root
 from mdtpdb.core.resources import ResourceManager
+from mdtpdb.core.session.manager import SessionManager
 from mdtpdb.core.session.reaper import cleanup_session_storage
 from mdtpdb.metadata_service import MetadataServiceProcess
-from mdtpdb.protocols.flight_server import MdtpFlightServer
-from mdtpdb.protocols.pg import MdtpPostgresServer
-from mdtpdb.storage.compaction import CompactionWorker
-from mdtpdb.storage.s3 import configure_duckdb_s3
+from mdtpdb.protocols.flight_gateway import FlightGatewayProcess
+from mdtpdb.protocols.flight_rpc import FlightRpcServer
+from mdtpdb.protocols.flight_session_service import FlightSessionService
+from mdtpdb.protocols.gateway_rpc import GatewayRpcServer
+from mdtpdb.protocols.pg.gateway import PgGatewayProcess
+from mdtpdb.storage.compaction_merge_worker import CompactionMergeWorkerProcess
+from mdtpdb.storage.compaction_service import CompactionServiceProcess
+from mdtpdb.storage.ingest_worker_pool import IngestionWorkerPool
 
 
 def initialize_server(server, config: ServerConfig) -> None:
     server.config = config
+    server.admission = AdmissionLimit(
+        config.sessions.max_active_operations
+    )
+    configure_cgroup_root(
+        config.workers.cgroup_root,
+        config.workers.cgroup_memory_mb,
+    )
 
     server.metadata_store = MetadataVersion()
     server.metadata_service = None
+    server._metadata_published_version = None
     server._lock = threading.RLock()
-    server._pg_connections: dict[tuple[str, int], object] = {}
-    server._pg_connections_lock = threading.Lock()
-    server._auth_open_warned = False
 
     server.resource_manager = ResourceManager(config.sessions)
     server.host_metrics = HostMetricsSampler()
@@ -61,136 +68,104 @@ def initialize_server(server, config: ServerConfig) -> None:
         resources["threads_per_share"],
     )
 
-    metadata_path = Path(config.metadata_db)
-    ensure_writable_dir(
-        metadata_path.parent or Path("."),
-        "metadata database directory",
-    )
-
-    # Starting from scratch: an empty catalog is copied from the template.
-    if prepare_catalog(config.metadata_db, config.metadata_template):
-        log.info(
-            "catalog: created '%s' from template '%s'",
-            config.metadata_db,
-            config.metadata_template,
-        )
-    elif not metadata_path.exists():
-        log.warning(
-            "catalog: template '%s' not found, creating empty catalog at '%s'",
-            config.metadata_template,
-            config.metadata_db,
-        )
-
     try:
-        server.conn = duckdb.connect(config.metadata_db)
-    except Exception as e:
-        raise StartupError(
-            f"Cannot open metadata database '{config.metadata_db}': {e}"
-        ) from e
-
-    if config.s3.enabled:
-        try:
-            configure_duckdb_s3(server.conn, config.s3, install=True)
-        except Exception as e:
-            raise StartupError(f"Cannot configure S3 access: {e}") from e
-
-    version = read_schema_version(server.conn)
-    if version > CATALOG_SCHEMA_VERSION:
-        raise StartupError(
-            f"Catalog schema version {version} is newer than supported "
-            f"{CATALOG_SCHEMA_VERSION}: upgrade mdtpdb"
+        server.metadata_service = MetadataServiceProcess(
+            state_path=str(
+                Path(config.metadata_db).parent
+                / "metadata_service.state.json"
+            ),
         )
-
-    # First run (or a new field in the dataclass): bring the catalog
-    # schema up to date non-destructively, without touching the data.
-    created, altered = DuckDBMetadataRepository.ensure_catalog_db(server.conn)
-    ensure_meta_table(server.conn)
-    if created:
-        log.info("catalog: created tables %s", ", ".join(created))
-    if altered:
-        log.info("catalog: added columns %s", ", ".join(altered))
-
-    server.repository = DuckDBMetadataRepository(server.conn)
-    try:
-        recovered_moves = CatalogMoveJournal(server.repository).recover_pending()
-    except CatalogError as exc:
-        raise StartupError(f"Cannot recover catalog moves: {exc}") from exc
-    if recovered_moves:
-        log.info("catalog: recovered %d move intent(s)", len(recovered_moves))
-    server.load_metadata()
-    try:
-        server.metadata_service = MetadataServiceProcess()
     except Exception as exc:
-        server.conn.close()
         raise StartupError(
             f"Cannot start metadata service: {exc}"
         ) from exc
+
+    try:
+        server.catalog_service_process = CatalogServiceProcess(
+            config,
+            metadata_control_endpoint=server.metadata_service.control_endpoint,
+        )
+    except Exception as exc:
+        try:
+            server.metadata_service.stop()
+        except Exception:
+            pass
+        raise StartupError(f"Cannot start catalog service: {exc}") from exc
+
+    server.catalog_proxy = CatalogRpcServiceProxy(
+        server.catalog_service_process.endpoint,
+        on_mutation=server.catalog_mutation_applied,
+    )
+    server.catalog = CatalogClient(server.catalog_proxy)
+    server.catalog_mirror = CatalogMirror(
+        on_install=server._install_metadata,
+    )
+    server.load_metadata()
     server.bootstrap_from_env()
     server.refresh_metadata()
+    try:
+        orphan_stats = server.catalog.sweep_orphans()
+        if orphan_stats.get("files_removed") or orphan_stats.get(
+            "directories_removed"
+        ):
+            log.info(
+                "catalog: swept %d orphan file(s), %d staging dir(s)",
+                orphan_stats.get("files_removed", 0),
+                orphan_stats.get("directories_removed", 0),
+            )
+    except Exception:
+        log.warning("catalog: startup orphan sweep failed", exc_info=True)
 
-    server.catalog = CatalogService(
-        server.repository,
-        server.publish_metadata,
-        default_database=config.default_db_name,
-        default_schema=DEFAULT_SCHEMA,
-    )
-    server.dml_executor = DmlExecutor(lambda: server.metadata, server.catalog)
-
-    server.compaction = CompactionWorker(
-        server.catalog,
-        server.snapshot,
-        config.compaction,
-        dml_pending=lambda: server._dml_queue_pending(),
-    )
     dml_settings = read_dml_runtime_settings(server.config.dml)
-    wal_path = Path(server.config.metadata_db).parent / "dml.wal"
-    server.dml_wal = DmlWal(
-        wal_path,
-        group_fsync=dml_settings.group_fsync,
-        group_fsync_window_ms=dml_settings.group_fsync_window_ms,
-        group_fsync_max_records=dml_settings.group_fsync_max_records,
-        group_fsync_max_bytes=dml_settings.group_fsync_max_bytes,
+    try:
+        server.dml_worker_pool = DmlWorkerPool(
+            dml_settings.max_parallel_workers,
+            memory_limit_mb=dml_settings.worker_memory_mb,
+            threads=dml_settings.worker_threads,
+            process_memory_mb=config.workers.process_memory_mb,
+            timeout_seconds=dml_settings.worker_timeout_seconds,
+            parquet_compression=config.parquet.compression,
+        )
+    except Exception as exc:
+        raise StartupError(f"Cannot start DML worker pool: {exc}") from exc
+    server.dml_executor = DmlExecutor(
+        lambda: server.metadata,
+        server.catalog,
+        insert_worker=server.dml_worker_pool,
+        file_prefilter=dml_settings.file_prefilter,
     )
-    server.dml_queue = DmlQueue(
-        server.dml_executor.execute_job,
-        batch_execute=server.dml_executor.execute_insert_batch,
-        insert_batch_max=dml_settings.insert_batch_jobs,
-        insert_batch_wait_ms=dml_settings.insert_batch_wait_ms,
-        wal=server.dml_wal,
-        maxsize=dml_settings.queue_size,
-        max_parallel_workers=dml_settings.max_parallel_workers,
-    )
-    server.dml_queue.start()
-    recovered = server.dml_queue.recover(server._recover_dml_spec)
-    if recovered:
-        log.info("dml: recovered %d queued job(s) from WAL", recovered)
 
+    try:
+        server.ingest_worker = IngestionWorkerPool(
+            config.ingestion.worker_processes,
+            process_memory_mb=config.workers.process_memory_mb,
+            parquet_compression=config.parquet.compression,
+        )
+    except Exception as exc:
+        raise StartupError(f"Cannot start ingestion worker pool: {exc}") from exc
+
+    try:
+        server.compaction_merge_worker = WorkerProcessSupervisor(
+            lambda: CompactionMergeWorkerProcess(
+                memory_limit_mb=config.compaction.merge_memory_mb,
+                threads=config.compaction.merge_threads,
+                process_memory_mb=config.workers.process_memory_mb,
+                parquet_compression=config.parquet.compression,
+            ),
+            name="compaction merge",
+        )
+    except Exception as exc:
+        raise StartupError(
+            f"Cannot start compaction merge worker: {exc}"
+        ) from exc
     server.sessions_dir = Path(config.sessions.storage_dir)
     ensure_writable_dir(server.sessions_dir, "sessions directory")
     removed = cleanup_session_storage(server.sessions_dir)
     if removed:
         log.info("sessions: removed %d stale session dir(s)", removed)
 
-    try:
-        server.flight_server = MdtpFlightServer(server, config.flight_location)
-    except (OSError, RuntimeError) as e:
-        raise StartupError(
-            f"Cannot start flight server on {config.flight_location}: {e}"
-        ) from e
-
-    try:
-        server.pg_server = MdtpPostgresServer(server, config.host, config.pg_port)
-    except Exception as e:
-        raise StartupError(
-            f"Cannot start postgres wire server on "
-            f"{config.host}:{config.pg_port}: {e}"
-        ) from e
-
-    server._flight_thread = threading.Thread(
-        target=server._serve_flight,
-        name="mdtpdb-flight",
-        daemon=True,
-    )
+    server.session_manager = SessionManager()
+    server.flight_service = FlightSessionService(server)
     server._stopped = threading.Event()
 
     server._stats_lock = threading.Lock()
@@ -215,3 +190,73 @@ def initialize_server(server, config: ServerConfig) -> None:
                 f"{config.metrics.host}:{config.metrics.port}: {e}"
             ) from e
         log.info("metrics: listening on %s", server.metrics_server.address)
+
+    server.flight_rpc = FlightRpcServer(
+        server.flight_service,
+        endpoint_count=8,
+    )
+    try:
+        server.flight_gateway = FlightGatewayProcess(
+            config,
+            server.flight_rpc.endpoints,
+        )
+    except Exception as exc:
+        server.flight_rpc.close()
+        raise StartupError(
+            f"Cannot start flight gateway on "
+            f"{config.flight_location}: {exc}"
+        ) from exc
+
+    server.gateway_rpc = GatewayRpcServer(server, endpoint_count=8)
+    server.dml_rpc = GatewayRpcServer(server, endpoint_count=4)
+    wal_path = Path(server.config.metadata_db).parent / "dml.wal"
+    server._dml_settings = dml_settings
+    server._dml_wal_path = wal_path
+    scheduler_endpoints = None
+    try:
+        scheduler_endpoints = server.catalog.attach_write_scheduler(
+            asdict(dml_settings),
+            str(wal_path),
+            server.dml_rpc.endpoints,
+        )
+        server.dml_queue = DmlQueueClient(
+            scheduler_endpoints,
+            detach=server.catalog.detach_write_scheduler,
+        )
+        server.dml_queue.start()
+    except Exception as exc:
+        if scheduler_endpoints is not None:
+            try:
+                server.catalog.detach_write_scheduler()
+            except Exception:
+                pass
+        server.dml_rpc.close()
+        server.gateway_rpc.close()
+        raise StartupError(
+            f"Cannot start DML write scheduler: {exc}"
+        ) from exc
+    server.catalog_service_process.set_restart_callback(
+        server.catalog_service_restarted
+    )
+    try:
+        server.compaction = CompactionServiceProcess(
+            config,
+            server.catalog_service_process.endpoint,
+            server.gateway_rpc.endpoints,
+        )
+    except Exception as exc:
+        server.gateway_rpc.close()
+        raise StartupError(
+            f"Cannot start compaction service: {exc}"
+        ) from exc
+    try:
+        server.pg_server = PgGatewayProcess(
+            config,
+            server.gateway_rpc.endpoints,
+        )
+    except Exception as exc:
+        server.gateway_rpc.close()
+        raise StartupError(
+            f"Cannot start postgres wire server on "
+            f"{config.host}:{config.pg_port}: {exc}"
+        ) from exc

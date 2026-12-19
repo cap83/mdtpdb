@@ -25,6 +25,11 @@ _ALTER_USER = re.compile(
 )
 
 _ROLE_IDENT = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_.-]*)'
+_DROP_USER = re.compile(
+    rf"^\s*drop\s+user\s+(?P<if_exists>if\s+exists\s+)?"
+    rf"(?P<user>{_ROLE_IDENT})\s*;?\s*$",
+    re.IGNORECASE,
+)
 _CREATE_ROLE = re.compile(
     rf"^\s*create\s+role\s+(?P<role>{_ROLE_IDENT})\s*;?\s*$",
     re.IGNORECASE,
@@ -68,8 +73,15 @@ def _role_command(sql: str) -> dict | None:
 
 
 def _user_command(sql: str) -> dict | None:
-    """Parse CREATE USER / ALTER USER ... PASSWORD statements."""
+    """Parse CREATE ALTER and DROP USER statements."""
     sql = strip_sql_comments(sql).strip()
+    match = _DROP_USER.match(sql)
+    if match is not None:
+        return {
+            "kind": "drop",
+            "name": match.group("user").strip('"'),
+            "if_exists": bool(match.group("if_exists")),
+        }
     match = _CREATE_USER.match(sql)
     if match is not None:
         name = match.group("quoted") or match.group("plain")
@@ -202,6 +214,12 @@ class RoleCommandMixin:
                     command["password"],
                     is_superuser=command["superuser"],
                 )
+            elif command["kind"] == "drop":
+                self.server.drop_user(
+                    command["name"],
+                    if_exists=bool(command.get("if_exists")),
+                    user=self.user,
+                )
             else:
                 target = command["name"]
                 if target.lower() in ("current_user", "self"):
@@ -219,6 +237,22 @@ class RoleCommandMixin:
             self.server.record_error()
             callback(("ERROR", "42704", str(exc)), is_error=True)
             return
+        except CatalogError as exc:
+            self.server.record_error()
+            message = str(exc)
+            lowered = message.lower()
+            if "permission denied" in lowered:
+                code = "42501"
+            elif "does not exist" in lowered or "not found" in lowered:
+                code = "42704"
+            elif "owns objects" in lowered:
+                code = "2BP01"
+            elif "current user" in lowered:
+                code = "55006"
+            else:
+                code = "XX000"
+            callback(("ERROR", code, message), is_error=True)
+            return
         except RewriteError as exc:
             self.server.record_error()
             callback(("ERROR", exc.code, str(exc)), is_error=True)
@@ -233,7 +267,7 @@ class RoleCommandMixin:
             callback(("ERROR", "XX000", str(exc)), is_error=True)
             return
 
-        # CREATE USER / ALTER USER have no result set in PostgreSQL. Never
+        # CREATE/ALTER/DROP USER have no result set in PostgreSQL. Never
         # send a synthetic row table after an empty Describe: pgJDBC would
         # fail with "resultset tuples, but no field structure".
         self.send_reader(empty_reader(), callback)

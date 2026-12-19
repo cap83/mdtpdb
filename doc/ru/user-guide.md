@@ -53,6 +53,7 @@ cd C:\code\mdtpdb
 | `pg_port` | `5432` | порт PostgreSQL |
 | `flight_port` | `8815` | порт Arrow Flight |
 | `compaction.*` | см. раздел 9 | фоновая компактизация |
+| `parquet.compression` | `snappy` | сжатие managed parquet: `snappy` / `zstd` / `none` |
 | `dml.queue_size` | `10000` | максимум pending-задач permanent DML |
 | `dml.insert_batch_jobs` | `64` | максимум подряд идущих INSERT в одном parquet-файле |
 | `dml.insert_batch_wait_ms` | `250` | окно объединения последовательных INSERT |

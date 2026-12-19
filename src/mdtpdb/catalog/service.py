@@ -8,19 +8,30 @@ operation.
 """
 
 import functools
+import json
+from uuid import uuid4
 
 import duckdb
 import pyarrow as pa
 
+from mdtpdb.catalog.bootstrap import CatalogBootstrapService
 from mdtpdb.catalog.ddl import CatalogDDLService
 from mdtpdb.catalog.errors import CatalogError
+from mdtpdb.catalog.identity import CatalogIdentityService
 from mdtpdb.catalog.lifecycle import CatalogLifecycleService
 from mdtpdb.catalog.lock import CatalogLock
+from mdtpdb.catalog.metadata_codec import encode_metadata
 from mdtpdb.catalog.move_journal import CatalogMoveJournal
+from mdtpdb.catalog.orphans import sweep_orphans
 from mdtpdb.catalog.partitions import CatalogPartitionService
 from mdtpdb.catalog.permissions import CatalogPermissionsService
 from mdtpdb.catalog.transfer import CatalogTransferService
 from mdtpdb.catalog.writes import CatalogWriteService
+from mdtpdb.core.logger import log
+from mdtpdb.core.parquet import (
+    DEFAULT_PARQUET_COMPRESSION,
+    normalize_parquet_compression,
+)
 from mdtpdb.core.sqltext import lookup_name
 
 from mdtpdb.catalog.commands import (
@@ -85,6 +96,7 @@ def _synchronized(method):
     @functools.wraps(method)
     def wrapper(self, *args, **kwargs):
         with self._lock:
+            self._raise_if_degraded()
             return method(self, *args, **kwargs)
     return wrapper
 
@@ -103,15 +115,23 @@ class CatalogService:
         publish,
         default_database: str | None = None,
         default_schema: str = DEFAULT_SCHEMA,
+        parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     ) -> None:
         self.repository = repository
         self.publish = publish
         self.default_database = default_database
         self.default_schema = default_schema
+        self.parquet_compression = normalize_parquet_compression(
+            parquet_compression
+        )
 
         self._lock = CatalogLock()
+        self._degraded_reason: str | None = None
+        self._reader_leases: dict[str, dict] = {}
         self._duck = duckdb.connect(":memory:")
         self.transfer = CatalogTransferService(self)
+        self.bootstrap_service = CatalogBootstrapService(self)
+        self.identity = CatalogIdentityService(self)
         self.permissions = CatalogPermissionsService(self)
         self.partitions = CatalogPartitionService(self)
         self.writes = CatalogWriteService(self)
@@ -122,6 +142,172 @@ class CatalogService:
     def lock_snapshot(self) -> dict:
         """Owner/waiters for mdp.sessions diagnostics."""
         return self._lock.snapshot()
+
+    @_synchronized
+    def sweep_orphans(self) -> dict:
+        """Startup cleanup of manifest-unreferenced managed files."""
+        return sweep_orphans(Metadata.get())
+
+    @property
+    def degraded_reason(self) -> str | None:
+        """Why the catalog is fail-stopped, or ``None`` when healthy."""
+        return self._degraded_reason
+
+    def _raise_if_degraded(self) -> None:
+        if self._degraded_reason:
+            raise CatalogError(
+                "catalog service is degraded; restart required: "
+                f"{self._degraded_reason}"
+            )
+
+    @_synchronized
+    def acquire_reader_lease(
+        self,
+        version: int | None = None,
+        owner: str | None = None,
+    ) -> dict:
+        """Pin a catalog version while a query reads its manifest files."""
+        current = int(self.repository.current_version())
+        lease_version = current if version is None else int(version)
+        token = uuid4().hex
+        self._reader_leases[token] = {
+            "version": lease_version,
+            "owner": owner,
+        }
+        return {"token": token, "version": lease_version}
+
+    def release_reader_lease(self, token: str | None) -> bool:
+        if not token:
+            return False
+        with self._lock:
+            return self._reader_leases.pop(token, None) is not None
+
+    def has_active_readers_below(self, version: int) -> bool:
+        target = int(version)
+        with self._lock:
+            return any(
+                lease["version"] < target
+                for lease in self._reader_leases.values()
+            )
+
+    def has_active_readers(self) -> bool:
+        with self._lock:
+            return bool(self._reader_leases)
+
+    def can_delete_data(self) -> bool:
+        """Whether no active reader lease predates the current version."""
+        with self._lock:
+            current = int(self.repository.current_version())
+            return not any(
+                lease["version"] < current
+                for lease in self._reader_leases.values()
+            )
+
+    def assert_no_active_readers(self, operation: str) -> None:
+        if self.has_active_readers():
+            raise CatalogError(
+                f"{operation} is blocked by active readers; retry later"
+            )
+
+    def find_request(self, request_id: str | None) -> dict | None:
+        """Return a durably recorded idempotent result, if present."""
+        if not request_id:
+            return None
+        with self._lock:
+            row = self.repository.get_request(request_id)
+        if row is None or row.get("status") != "committed" or not row.get("result"):
+            return None
+        try:
+            return json.loads(row["result"])
+        except (TypeError, ValueError):
+            log.warning(
+                "catalog: invalid idempotency result for %s",
+                request_id,
+            )
+            return None
+
+    def claim_request(
+        self,
+        request_id: str | None,
+        kind: str,
+    ) -> dict | None:
+        """Reserve a request id, returning a committed replay result if any."""
+        if not request_id:
+            return None
+        with self._lock:
+            row = self.repository.claim_request(request_id, kind)
+        if row is None:
+            return None
+        if row.get("status") == "in_progress":
+            raise CatalogError(
+                f"request_id {request_id!r} is already in progress"
+            )
+        if row.get("result"):
+            try:
+                return json.loads(row["result"])
+            except (TypeError, ValueError):
+                log.warning(
+                    "catalog: invalid idempotency result for %s",
+                    request_id,
+                )
+        return None
+
+    def release_request(self, request_id: str | None) -> None:
+        if not request_id:
+            return
+        with self._lock:
+            self.repository.release_request(request_id)
+
+    def record_request(
+        self,
+        request_id: str | None,
+        kind: str,
+        result: dict,
+    ) -> None:
+        """Remember the result of an idempotent ingest/CTAS request."""
+        if not request_id:
+            return
+        with self._lock:
+            self.repository.save_request(
+                request_id,
+                kind,
+                json.dumps(result, ensure_ascii=False, default=str),
+            )
+
+    def write_lock(self):
+        """Short-lived catalog write lock for metadata writers."""
+        return self._lock
+
+    def current_version(self) -> int:
+        return self.repository.current_version()
+
+    def change_log_after(self, version: int) -> list[tuple[int, dict]]:
+        return self.repository.change_log_after(version)
+
+    def metadata_snapshot(self) -> dict:
+        """Encoded full catalog snapshot for a read-only client replica."""
+        return encode_metadata(Metadata.get())
+
+    def users_configured(self) -> bool:
+        return self.identity.users_configured()
+
+    def is_superuser(self, user: str | None) -> bool:
+        return self.identity.is_superuser(user)
+
+    def user_must_change_password(self, user: str | None) -> bool:
+        return self.identity.user_must_change_password(user)
+
+    def create_user(self, *args, **kwargs) -> dict:
+        return self.identity.create_user(*args, **kwargs)
+
+    def change_password(self, *args, **kwargs) -> dict:
+        return self.identity.change_password(*args, **kwargs)
+
+    def authenticate(self, user: str, password: str) -> bool:
+        return self.identity.authenticate(user, password)
+
+    def bootstrap(self, *args, **kwargs) -> dict:
+        return self.bootstrap_service.bootstrap(*args, **kwargs)
 
     # --- backup -----------------------------------------------------------
 
@@ -419,6 +605,10 @@ class CatalogService:
         return self.permissions.drop_role(*args, **kwargs)
 
     @_synchronized
+    def drop_user(self, *args, **kwargs):
+        return self.permissions.drop_user(*args, **kwargs)
+
+    @_synchronized
     def grant_role(self, *args, **kwargs):
         return self.permissions.grant_role(*args, **kwargs)
 
@@ -491,6 +681,10 @@ class CatalogService:
         return self.partitions._ingest_partitioned(*args, **kwargs)
 
     @_synchronized
+    def commit_partitioned_ingest(self, *args, **kwargs):
+        return self.partitions.commit_partitioned_ingest(*args, **kwargs)
+
+    @_synchronized
     def replace_partition_files(self, *args, **kwargs):
         return self.partitions.replace_partition_files(*args, **kwargs)
 
@@ -512,6 +706,14 @@ class CatalogService:
     @_synchronized
     def ingest(self, *args, **kwargs):
         return self.writes.ingest(*args, **kwargs)
+
+    @_synchronized
+    def prepare_ingest(self, *args, **kwargs):
+        return self.writes.prepare_ingest(*args, **kwargs)
+
+    @_synchronized
+    def commit_ingest(self, *args, **kwargs):
+        return self.writes.commit_ingest(*args, **kwargs)
 
     @_synchronized
     def replace_table_data(self, *args, **kwargs):
@@ -561,12 +763,54 @@ class CatalogService:
     def _remove_data(self, *args, **kwargs):
         return self.lifecycle._remove_data(*args, **kwargs)
 
+    def _commit_changes(self, *, finish_move_id: str | None = None) -> int | None:
+        self._raise_if_degraded()
+        try:
+            version = self.repository.save_changes(
+                finish_move_id=finish_move_id
+            )
+        except Exception:
+            self._recover_after_commit_failure()
+            raise
+        if version is not None or finish_move_id is not None:
+            checkpoint = getattr(self.repository, "checkpoint", None)
+            if checkpoint is not None:
+                try:
+                    checkpoint()
+                except Exception as exc:
+                    self._degraded_reason = f"catalog checkpoint failed: {exc}"
+                    log.exception(
+                        "catalog: checkpoint failed; service degraded"
+                    )
+                    raise CatalogError(
+                        "catalog checkpoint failed; restart required"
+                    ) from exc
+        return version
+
+    def _recover_after_commit_failure(self) -> None:
+        """Reload in-memory metadata after a failed repository commit.
+
+        The DuckDB transaction rolled back, so the repository is the source of
+        truth. If that reload also fails, stop writes instead of continuing
+        with a divergent metadata graph.
+        """
+        log.warning(
+            "catalog: commit failed; reloading metadata from durable catalog"
+        )
+        try:
+            self.repository.load()
+        except Exception as exc:
+            self._degraded_reason = f"metadata reload failed: {exc}"
+            log.exception(
+                "catalog: metadata reload failed; service degraded"
+            )
+
     def _persist(self) -> None:
         # Keep flat identity/grant lists in sync with objects created by
         # nested helpers (for example default privileges applied to a new
         # table). This is cheap: it does not traverse databases/tables.
         self._refresh_identity()
-        self.repository.save_changes()
+        self._commit_changes()
         self.publish()
 
     def _commit_move_changes(self, finish_move_id: str) -> None:
@@ -577,7 +821,7 @@ class CatalogService:
         rolled back on disk.
         """
         self._refresh_identity()
-        self.repository.save_changes(finish_move_id=finish_move_id)
+        self._commit_changes(finish_move_id=finish_move_id)
 
     def _refresh_identity(self) -> None:
         """Refresh flat user/role/grant lists after a targeted change."""

@@ -39,7 +39,7 @@ class SessionReaper(threading.Thread):
 
     def __init__(
         self,
-        flight_server,
+        session_manager,
         sessions_dir,
         idle_timeout_seconds: int,
         interval_seconds: int = 30,
@@ -47,26 +47,26 @@ class SessionReaper(threading.Thread):
     ) -> None:
         super().__init__(name="mdtpdb-session-reaper", daemon=True)
 
-        self.flight_server = flight_server
+        self.session_manager = session_manager
         self.sessions_dir = Path(sessions_dir)
         self.idle_timeout_seconds = idle_timeout_seconds
         self.interval_seconds = interval_seconds
         self.orphan_grace_seconds = orphan_grace_seconds
-        self._stop = threading.Event()
+        self._stop_event = threading.Event()
 
     def stop(self) -> None:
-        self._stop.set()
+        self._stop_event.set()
 
     def run(self) -> None:
-        while not self._stop.wait(self.interval_seconds):
+        while not self._stop_event.wait(self.interval_seconds):
             try:
                 self.sweep()
             except Exception:
                 log.exception("sessions: reaper sweep failed")
 
     def sweep(self) -> None:
-        with self.flight_server.lock:
-            workers = list(self.flight_server.workers.values())
+        with self.session_manager.lock:
+            workers = list(self.session_manager.workers.values())
 
         if self.idle_timeout_seconds > 0:
             now = time.monotonic()

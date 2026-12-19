@@ -21,7 +21,9 @@
 | Команда | Пример | Примечание |
 |---|---|---|
 | `CREATE DATABASE [IF NOT EXISTS] <name> [LOCATION '<path>']` | `CREATE DATABASE demo;` | При настроенных пользователях — только суперпользователь |
+| `DROP DATABASE [IF EXISTS] <name>` | `DROP DATABASE demo;` | Владелец или superuser; нельзя удалить текущую или последнюю базу; каталог и managed-данные удаляются |
 | `CREATE SCHEMA [IF NOT EXISTS] <name>` | `CREATE SCHEMA sales;` | Нужен `CREATE` на базе |
+| `DROP SCHEMA [IF EXISTS] [db.]<name> [CASCADE\|RESTRICT]` | `DROP SCHEMA sales CASCADE;` | Владелец или superuser; по умолчанию RESTRICT; CASCADE удаляет таблицы/view схемы и managed-файлы |
 | `CREATE VIEW <name> AS <select>` | `CREATE VIEW sales.big AS SELECT ...` | Создатель должен читать все базовые таблицы/view |
 | `CREATE EXTERNAL TABLE <name> STORED AS PARQUET LOCATION '<path>'` | `CREATE EXTERNAL TABLE events STORED AS PARQUET LOCATION '/data/events';` | Нужен `CREATE` на схеме; read-only; Hive-папки `key=value` выводятся как колонки партиций |
 | `REGISTER TABLE <name> FROM '<path>'` | `REGISTER TABLE events FROM '/data/events';` | Регистрирует существующую parquet-папку |
@@ -30,6 +32,7 @@
 | `ALTER TABLE <name> SET SCHEMA <schema>` | `ALTER TABLE sales.orders SET SCHEMA archive;` | Владелец или superuser; нужен `CREATE` на целевой схеме; папка managed-таблицы переносится |
 | `ALTER VIEW <name> SET SCHEMA <schema>` | `ALTER VIEW sales.big SET SCHEMA archive;` | Владелец или superuser; нужен `CREATE` на целевой схеме; ссылки view остаются привязаны к старой схеме |
 | `DROP TABLE [IF EXISTS] <name>` | `DROP TABLE sales.copy;` | Нужен `DELETE` на таблице |
+| `DROP EXTERNAL TABLE [IF EXISTS] <name>` | `DROP EXTERNAL TABLE events;` | Синоним `DROP TABLE`; внешняя папка не удаляется |
 | `DROP VIEW [IF EXISTS] <name>` | `DROP VIEW sales.big;` | Нужен `DELETE` на view |
 | `ALTER TABLE <name> OWNER TO <user_or_role>` | `ALTER TABLE sales.orders OWNER TO alice;` | Только владелец или superuser |
 | `ALTER VIEW <name> OWNER TO <user_or_role>` | `ALTER VIEW sales.big OWNER TO alice;` | Только владелец или superuser |
@@ -38,11 +41,12 @@
 | `REASSIGN OWNED BY <old_owner> TO <new_owner>` | `REASSIGN OWNED BY alice TO bob;` | Только superuser; переносит database, schema, table и view |
 | `SHOW DATABASES` / `SHOW SCHEMAS` / `SHOW TABLES` | `SHOW TABLES;` | Списки каталога |
 | `CREATE USER <name> WITH PASSWORD '<password>' [SUPERUSER]` | `CREATE USER alice WITH PASSWORD 'initial1';` | Суперпользователь; новый пользователь меняет пароль при первом входе |
+| `DROP USER [IF EXISTS] <name>` | `DROP USER alice;` | Суперпользователь; объекты должны быть предварительно переназначены через `REASSIGN OWNED`; текущего пользователя удалить нельзя |
 | `ALTER USER current_user WITH PASSWORD '<password>'` | `ALTER USER current_user WITH PASSWORD 'new';` | Смена своего пароля; суперпользователь может изменить чужой |
 
 `CREATE DATABASE` создаёт запись каталога и папку данных. `CREATE SCHEMA`,
-`CREATE VIEW`, `CREATE EXTERNAL TABLE` и `REGISTER TABLE` доступны на
-PostgreSQL-порту.
+`CREATE VIEW`, `CREATE EXTERNAL TABLE`, `REGISTER TABLE`, `DROP EXTERNAL TABLE`
+и `DROP USER` доступны на PostgreSQL-порту.
 
 ## 2. Запросы и изменение данных
 
@@ -53,7 +57,7 @@ PostgreSQL-порту.
 | `CREATE TEMP TABLE ... AS SELECT` | `CREATE TEMP TABLE top AS SELECT * FROM sales` | Локально для сессии; источники переписываются |
 | `CREATE TEMP TABLE <name> (<columns>)` | `CREATE TEMP TABLE top (id INT, amount DOUBLE)` | Локально для сессии |
 | `CREATE TABLE <name> (<columns>)` | `CREATE TABLE sales.candle (time TIME, open DOUBLE)` | Создаёт пустую managed-таблицу и parquet-файл; нужен `CREATE` на схеме |
-| `CREATE [OR REPLACE] TABLE ... AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Пишет parquet и регистрирует таблицу; нужен `CREATE` на схеме |
+| `CREATE [OR REPLACE] TABLE ... AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Пишет parquet и регистрирует таблицу; нужен `CREATE` на схеме; optional `/* mdtpdb_request_id=... */` перед SQL делает повтор idempotent |
 | `INSERT` / `UPDATE` / `DELETE` по TEMP-таблице | `UPDATE tmp SET v = 2 WHERE id = 1` | Native DuckDB DML в сессии; без очереди/WAL; полный синтаксис DuckDB |
 | `INSERT` / `UPDATE` / `DELETE` по managed-таблице | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Асинхронный permanent DML; только базовый subset; см. ниже |
 | `... WAIT [seconds]` | `DELETE FROM sales.orders WHERE id = 1 WAIT 30` | Только для permanent DML; temp DML выполняется синхронно |
@@ -184,7 +188,14 @@ DELETE FROM sales.orders WHERE id = 1 WAIT 30;
 
 Это совместимость с инструментами, а не основной путь загрузки. Для больших
 загрузок используйте Arrow Flight (`do_put`): он передаёт данные потоком без
-лишнего queue-hop. Постоянный DML:
+лишнего queue-hop, а optional `request_id` в command JSON (в Python-клиенте:
+`put(..., request_id=...)`) делает повтор безопасным и возвращает записанный
+результат. Для CTAS используйте ведущий hint
+`/* mdtpdb_request_id=job-1 */ CREATE TABLE ... AS SELECT ...`.
+Reader leases удерживают managed-файлы на время потока результата: DML и
+compaction могут сохранять старые файлы, а destructive DDL при активном
+читателе возвращает ошибку/откладывается; повторите DDL после завершения
+запроса. Постоянный DML:
 
 - поддерживает базовые `INSERT VALUES/SELECT`, `UPDATE`, `DELETE`; таблицы
   каталога в подзапросах `WHERE`/`USING` и квалифицированные колонки target
@@ -202,12 +213,21 @@ DELETE FROM sales.orders WHERE id = 1 WAIT 30;
 - статусы и ошибки видны в `mdp.dml_queue`;
 - не даёт транзакций и отката. `UPDATE`/`DELETE` переписывают только те
   parquet-файлы, где есть совпадения, затем один раз меняют manifest; старые
-  файлы остаются для читателей и compaction;
+  файлы остаются для читателей и compaction. По умолчанию file-level
+  prefilter (`dml.file_prefilter=true`) сначала выполняет предикат по
+  `read_parquet(..., filename=true)` и передаёт на rewrite только совпавшие
+  файлы; `false` возвращает полный per-file scan;
 - одну таблицу обрабатывает один worker; разные таблицы выполняются
   параллельно. `dml.max_parallel_workers` / `MDTPDB_DML_MAX_PARALLEL_WORKERS`
   ограничивает число одновременных table workers (по умолчанию 4). Порядок
   задач одной таблицы сохраняется;
-- `WAIT` ждёт завершения своей задачи, а не других таблиц;
+- `WAIT` ждёт завершения своей задачи, а не других таблиц; ожидание
+  выполняется короткими опросами состояния, поэтому долгая задача не упирается
+  в 10-минутный control-plane timeout RPC;
+- известное ограничение текущего riffq image: bind-параметры (`$1`/psycopg
+  `%s`) в permanent DML с `WAIT` не доходят до binding и дают SQL parse error;
+  используйте литералы или выполните DML без `WAIT` и ждите через
+  `mdp.dml_queue`;
 - in-memory dispatcher ограничен `dml.queue_size` /
   `MDTPDB_DML_QUEUE_SIZE` (по умолчанию 10000);
   при переполнении новые задачи ждут, а не теряются;
@@ -337,11 +357,12 @@ SELECT mdp_alter_default_privileges(
 sessions, session_metrics, resources, backup_manifest, active_queries,
 database_sizes, table_sizes, system_metrics, privileges,
 default_privileges, roles, compaction_status, compaction_tables,
-compaction_runs, compaction_errors, compaction_files, dml_queue
+compaction_runs, compaction_errors, compaction_files, dml_queue, dml_wal
 ```
 
-`privileges`, `default_privileges`, `roles`, storage, compaction и `dml_queue`
-доступны только суперпользователю.
+`privileges`, `default_privileges`, `roles`, storage, compaction, `dml_queue` и
+`dml_wal` доступны только суперпользователю. `mdp.dml_wal` показывает счётчик
+ошибок `append_done`/`compact`, последнюю ошибку, фазу и operation_id.
 
 ## 5. Диалект DuckDB
 

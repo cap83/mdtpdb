@@ -14,13 +14,37 @@ no separate registry that could be accidentally cleared.
 """
 
 import json
+import os
 import types as pytypes
 from dataclasses import fields
+from pathlib import Path
 from typing import Union, get_args, get_origin
 
 from mdtpdb.catalog.metadata import Metadata, MetadataEntity, MetadataObject
+from mdtpdb.catalog.metadata_codec import encode_change_set
 from mdtpdb.catalog.move_journal import MOVE_TABLE_DDL, MOVE_TABLE_NAME
 from mdtpdb.catalog.repository import MetadataRepository
+from mdtpdb.storage.files import fsync_directory, fsync_file
+
+CHANGE_LOG_TABLE = "catalog_change_log"
+CHANGE_LOG_DDL = f"""
+CREATE TABLE IF NOT EXISTS {CHANGE_LOG_TABLE} (
+    version BIGINT PRIMARY KEY,
+    payload VARCHAR NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+)
+""".strip()
+
+REQUEST_TABLE = "catalog_request"
+REQUEST_TABLE_DDL = f"""
+CREATE TABLE IF NOT EXISTS {REQUEST_TABLE} (
+    request_id VARCHAR PRIMARY KEY,
+    kind VARCHAR NOT NULL,
+    status VARCHAR NOT NULL DEFAULT 'committed',
+    result VARCHAR,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+)
+""".strip()
 
 SCALAR_TYPES = {
     int: "INTEGER",
@@ -194,6 +218,8 @@ class DuckDBMetadataRepository(MetadataRepository):
             con.execute(SQLGenerator.create_table(metadata_cls))
         con.execute(f"DROP TABLE IF EXISTS {MOVE_TABLE_NAME}")
         con.execute(MOVE_TABLE_DDL)
+        con.execute(f"DROP TABLE IF EXISTS {CHANGE_LOG_TABLE}")
+        con.execute(CHANGE_LOG_DDL)
 
     @classmethod
     def ensure_catalog_db(cls, con) -> tuple[list[str], list[str]]:
@@ -248,7 +274,85 @@ class DuckDBMetadataRepository(MetadataRepository):
             con.execute(MOVE_TABLE_DDL)
             created.append(MOVE_TABLE_NAME)
 
+        change_log_exists = con.execute(
+            "SELECT count(*) FROM information_schema.tables WHERE table_name = ?",
+            [CHANGE_LOG_TABLE],
+        ).fetchone()[0] > 0
+        if not change_log_exists:
+            con.execute(CHANGE_LOG_DDL)
+            created.append(CHANGE_LOG_TABLE)
+
+        request_exists = con.execute(
+            "SELECT count(*) FROM information_schema.tables WHERE table_name = ?",
+            [REQUEST_TABLE],
+        ).fetchone()[0] > 0
+        if not request_exists:
+            con.execute(REQUEST_TABLE_DDL)
+            created.append(REQUEST_TABLE)
+
         return created, altered
+
+    def get_request(self, request_id: str) -> dict | None:
+        row = self.con.execute(
+            f"SELECT request_id, kind, status, result, updated_at "
+            f"FROM {REQUEST_TABLE} WHERE request_id = ?",
+            [request_id],
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "request_id": row[0],
+            "kind": row[1],
+            "status": row[2],
+            "result": row[3],
+            "updated_at": row[4],
+        }
+
+    def claim_request(self, request_id: str, kind: str) -> dict | None:
+        existing = self.get_request(request_id)
+        if existing is not None:
+            return existing
+        self.con.execute(
+            f"INSERT INTO {REQUEST_TABLE} "
+            "(request_id, kind, status, result) VALUES (?, ?, 'in_progress', NULL)",
+            [request_id, kind],
+        )
+        return None
+
+    def save_request(
+        self,
+        request_id: str,
+        kind: str,
+        result: str,
+    ) -> None:
+        self.con.execute(
+            f"INSERT INTO {REQUEST_TABLE} "
+            "(request_id, kind, status, result) "
+            "VALUES (?, ?, 'committed', ?) "
+            "ON CONFLICT(request_id) DO UPDATE SET "
+            "kind = excluded.kind, status = 'committed', "
+            "result = excluded.result, updated_at = now()",
+            [request_id, kind, result],
+        )
+
+    def release_request(self, request_id: str) -> None:
+        self.con.execute(
+            f"DELETE FROM {REQUEST_TABLE} "
+            "WHERE request_id = ? AND status = 'in_progress'",
+            [request_id],
+        )
+
+    def clear_in_progress_requests(self) -> int:
+        row = self.con.execute(
+            f"SELECT count(*) FROM {REQUEST_TABLE} "
+            "WHERE status = 'in_progress'"
+        ).fetchone()
+        count = int(row[0] or 0) if row else 0
+        if count:
+            self.con.execute(
+                f"DELETE FROM {REQUEST_TABLE} WHERE status = 'in_progress'"
+            )
+        return count
 
     # --- data -------------------------------------------------------------
 
@@ -293,22 +397,77 @@ class DuckDBMetadataRepository(MetadataRepository):
             raise
         catalog.clear_changes()
 
-    def save_changes(self, *, finish_move_id: str | None = None) -> None:
-        """Persist only objects marked dirty/deleted in one transaction.
+    def current_version(self) -> int:
+        """Committed catalog version; zero for a catalog without commits."""
+        row = self.con.execute(
+            f"SELECT COALESCE(MAX(version), 0) FROM {CHANGE_LOG_TABLE}"
+        ).fetchone()
+        return int(row[0] or 0)
 
-        When ``finish_move_id`` is given, the catalog move intent is removed in
-        the same transaction. A crash can therefore never leave both committed
-        metadata and a pending move journal row.
+    def database_path(self) -> str | None:
+        """Return the on-disk path of the main catalog database, if any."""
+        for row in self.con.execute("PRAGMA database_list").fetchall():
+            if len(row) < 3:
+                continue
+            path = str(row[2] or "")
+            if path and path != ":memory:":
+                return path
+        return None
+
+    def checkpoint(self) -> None:
+        """Fold the WAL into the main catalog file and fsync the result.
+
+        ``CHECKPOINT`` makes the committed catalog a standalone DuckDB file
+        and removes the WAL. The explicit file and directory fsync below makes
+        the checkpoint durable across a power loss; in-memory test catalogs
+        have no path and are skipped.
+        """
+        path = self.database_path()
+        if path is None:
+            return
+        self.con.execute("CHECKPOINT")
+        if os.name == "nt":
+            # DuckDB keeps the catalog file open with an exclusive handle on
+            # Windows; the CHECKPOINT itself flushes the file, while opening a
+            # second handle for fsync is rejected. POSIX gets the explicit
+            # file/directory fsync below.
+            return
+        fsync_file(path)
+        fsync_directory(Path(path).parent)
+
+    def change_log_after(self, version: int) -> list[tuple[int, dict]]:
+        """Return ordered change sets newer than the given version."""
+        rows = self.con.execute(
+            f"SELECT version, payload FROM {CHANGE_LOG_TABLE} "
+            "WHERE version > ? ORDER BY version",
+            [int(version)],
+        ).fetchall()
+        return [(int(row[0]), json.loads(row[1])) for row in rows]
+
+    def save_changes(
+        self,
+        *,
+        finish_move_id: str | None = None,
+    ) -> int | None:
+        """Persist changed objects and their change-log entry atomically.
+
+        The catalog version is allocated and the change-set payload is appended
+        in the same transaction as the catalog rows. A failed transaction
+        therefore leaves neither a new catalog version nor a change-log record.
+        When ``finish_move_id`` is given, the move intent is removed in that same
+        transaction.
         """
         catalog = MetadataObject.catalog
         if catalog is None:
             if finish_move_id is None:
-                return
+                return None
             changed, deleted = {}, {}
         else:
             changed, deleted = catalog.changes()
             if not changed and not deleted and finish_move_id is None:
-                return
+                return None
+
+        payload = encode_change_set(changed, deleted)
 
         self.con.execute("BEGIN TRANSACTION")
         try:
@@ -325,12 +484,23 @@ class DuckDBMetadataRepository(MetadataRepository):
                     f"DELETE FROM {MOVE_TABLE_NAME} WHERE operation_id = ?",
                     [finish_move_id],
                 )
+            version = self.current_version() + 1
+            encoded_payload = json.dumps(
+                payload,
+                ensure_ascii=False,
+                separators=(",", ":"),
+            )
+            self.con.execute(
+                f"INSERT INTO {CHANGE_LOG_TABLE} (version, payload) VALUES (?, ?)",
+                [version, encoded_payload],
+            )
             self.con.execute("COMMIT")
         except Exception:
             self.con.execute("ROLLBACK")
             raise
         if catalog is not None:
             catalog.clear_changes()
+        return version
 
     def load(self) -> Metadata:
         metadata = Metadata.reset()
@@ -346,6 +516,8 @@ class DuckDBMetadataRepository(MetadataRepository):
 
 # Backward compatibility: old code imported these names from this module.
 __all__ = [
+    "CHANGE_LOG_DDL",
+    "CHANGE_LOG_TABLE",
     "DuckDBMetadataRepository",
     "SQLGenerator",
     "column_type",

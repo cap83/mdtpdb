@@ -9,6 +9,9 @@ bypassing DataFusion for ordinary user SQL.
   `RiffqServer.set_query_passthrough`);
 - routes `SELECT`, `WITH`, `INSERT`, `UPDATE`, `DELETE` without parameters
   directly to the host;
+- routes parameterized `INSERT`/`UPDATE`/`DELETE` with a `WAIT` suffix to the
+  host so the host can bind values and queue permanent DML (parameterized
+  SELECTs stay on DataFusion);
 - keeps `pg_catalog`, `information_schema`, `SHOW`, `SET`, transactions and
   PostgreSQL session/version functions on the DataFusion router;
 - drops trailing comments after the final semicolon in the simple-query batch
@@ -51,6 +54,8 @@ cd riffq
 git checkout release-0.4.1
 git apply /path/to/riffq-passthrough.patch
 git apply /path/to/riffq-type-compat.patch
+git apply /path/to/riffq-comment-passthrough.patch
+git apply /path/to/riffq-param-wait.patch
 pip wheel . --no-deps -w wheels
 ```
 
@@ -80,8 +85,8 @@ Verified on a separate test container:
 
 Known gaps for a production fork:
 
-- parameterized statements still take the DataFusion path and hit the
-  existing `$1` binding limitation;
+- parameterized SELECTs still take the DataFusion path (parameterized DML
+  with `WAIT` is routed to the host since `riffq-param-wait.patch`);
 - `ALTER DEFAULT PRIVILEGES` / `REGISTER TABLE` passthrough was not part of the
   tested build; they can be added to the classifier later;
 - Windows wheel, upstream PR and the fork repository still need to be set up.

@@ -252,6 +252,55 @@ def test_max_parallel_workers_caps_table_workers():
         release.set()
         dml.stop()
 
+def test_wal_completion_errors_are_observable(tmp_path):
+    class _BrokenWal:
+        def __init__(self):
+            self.path = tmp_path / "dml.wal"
+
+        def append_enqueue(self, job):
+            return None
+
+        def append_done(self, job):
+            raise DmlWalError("done fsync failed")
+
+        def compact(self):
+            raise DmlWalError("compact failed")
+
+        def close(self):
+            return None
+
+    dml = DmlQueue(lambda job: 1, wal=_BrokenWal(), maxsize=2)
+    dml.start()
+    try:
+        job = dml.submit(_spec(), "alice")
+        assert job.wait(5)
+        assert job.status == "succeeded"
+        status = dml.wal_status()
+        assert status["wal_enabled"] is True
+        assert status["error_count"] == 2
+        assert status["last_phase"] == "compact"
+        assert "compact failed" in status["last_error"]
+        assert status["last_operation_id"] is None
+    finally:
+        dml.stop()
+
+
+def test_wal_rejects_future_version_and_truncation(tmp_path):
+    wal = DmlWal(tmp_path / "dml.wal")
+    DmlQueue(lambda job: 1, wal=wal, maxsize=2).submit(_spec(), "alice")
+    original = wal.path.read_bytes()
+
+    future = bytearray(original)
+    future[8] = wal.VERSION + 1
+    wal.path.write_bytes(future)
+    with pytest.raises(DmlWalError, match="unsupported DML WAL record"):
+        wal.pending()
+
+    wal.path.write_bytes(original[:10])
+    with pytest.raises(DmlWalError, match="truncated DML WAL header"):
+        wal.pending()
+
+
 def test_wal_is_binary_v2(tmp_path):
     wal = DmlWal(tmp_path / "dml.wal")
     job = DmlQueue(lambda item: 1, wal=wal, maxsize=2).submit(

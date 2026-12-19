@@ -52,6 +52,7 @@ CREATE USER alice WITH PASSWORD 'initial-password' SUPERUSER;
 
 ALTER USER current_user WITH PASSWORD 'new-password';
 ALTER USER alice WITH PASSWORD 'reset-password';  -- superuser
+DROP USER alice;                                  -- после REASSIGN OWNED, если нужен
 ```
 
 Новый пользователь и bootstrap-администратор должны сменить начальный пароль
@@ -109,6 +110,17 @@ python tools/reset_password.py --catalog data/system.db --user admin
 CREATE DATABASE demo;
 ```
 
+### Конфигурация
+
+Сервер читает YAML-файл `config/server.yaml` (или путь из `--config` /
+`MDTPDB_CONFIG`). Часть параметров можно переопределить переменными
+окружения; для DML, S3, TLS и metrics это штатный способ передачи секретов и
+runtime-лимитов. Изменение параметров применяется после перезапуска сервера.
+
+Полное описание каждого параметра, значений по умолчанию, допустимых значений,
+переменных окружения и правил приоритета вынесено в отдельный
+[справочник конфигурации](configuration-reference.md).
+
 ## Права
 
 ```sql
@@ -136,11 +148,30 @@ permanent-задачи
 `MDTPDB_DML_QUEUE_SIZE` (по умолчанию 10000); при переполнении новые задачи
 ждут. DML workers — по одному на таблицу; `dml.max_parallel_workers` /
 `MDTPDB_DML_MAX_PARALLEL_WORKERS` задаёт максимум одновременных таблиц
-(по умолчанию 4). WAL теперь бинарный v2; `dml.group_fsync` /
+(по умолчанию 4). Каждый DML worker получает собственное DuckDB-соединение;
+`worker_memory_mb` и `worker_threads` задают его `memory_limit` и `threads`
+(по умолчанию 512 МиБ и 1; `0` отключает соответствующий лимит). Это лимиты
+DuckDB, а не жёсткие лимиты процесса ОС. `dml.worker_timeout_seconds` /
+`MDTPDB_DML_WORKER_TIMEOUT_SECONDS` задаёт опциональный deadline одного DML-
+задания: по умолчанию 86400 секунд (24 часа); `0` отключает его для очень
+больших UPDATE/DELETE. `dml.file_prefilter` / `MDTPDB_DML_FILE_PREFILTER`
+(по умолчанию `true`) сначала определяет через
+`read_parquet(..., filename = true)`, какие parquet-файлы совпадают с
+предикатом UPDATE/DELETE, и переписывает только их; `false` возвращает полный
+per-file scan. `workers.process_memory_mb`
+(по умолчанию 0, отключено) задаёт опциональный per-process лимит памяти ОС для
+DML, ingestion, compaction merge и SQL session workers. В Windows он
+использует Job Objects; в Linux — leaf-cgroup v2 под `workers.cgroup_root`
+(delegated cgroup v2 directory с доступным memory controller).
+`workers.cgroup_memory_mb` (Linux, по умолчанию 0) добавляет агрегированный
+`memory.max` на общий parent-cgroup всех child leaves. Без доступной cgroup
+остаётся fallback на parent-death watchdog. WAL теперь бинарный v2; `dml.group_fsync` /
 `MDTPDB_DML_GROUP_FSYNC` объединяет fsync нескольких enqueue в один барьер
 (по умолчанию выключен). Границы группы: `group_fsync_window_ms` (5 мс),
 `group_fsync_max_records` (256) и `group_fsync_max_bytes` (8 МиБ). INSERT-коалесинг по умолчанию — 64 job и окно 250 мс. `WAIT` ждёт завершения своей задачи; контракт асинхронного DML описан в SQL reference. Для
 загрузки через DML используйте батчевые INSERT; штатный bulk-путь — Flight.
+Flight-загрузки обслуживает supervised пул ingestion workers размером
+`ingestion.worker_processes` (по умолчанию 2).
 
 Значения прав: `SELECT`, `INSERT`, `UPDATE`, `CREATE`, `DELETE`, `CONNECT`,
 `ALL`.
@@ -335,6 +366,18 @@ KILL '<session_id>';
 `53300` — превышен `max_sessions`; `42501` — нет прав; `57014` — запрос
 отменён. Текущую сессию убить нельзя (`55000`).
 
+`sessions.max_active_operations` (по умолчанию 0, отключено) — общий FIFO-лимит
+одновременных тяжёлых операций: interactive queries, DML execution, ingestion
+streams и compaction merge batches. Операции сверх лимита ждут в очереди, а не
+запускаются параллельно.
+
+### Ограничение памяти worker-процессов
+
+`workers.process_memory_mb` и `workers.cgroup_memory_mb` работают через Linux
+cgroup v2; на Windows per-process лимит использует Job Objects. Пошаговое
+включение, требования к delegation, примеры для systemd и Docker, проверка и
+поведение при OOM — в [руководстве по cgroup v2](cgroup-administration.md).
+
 ## Мониторинг
 
 ```sql
@@ -400,17 +443,32 @@ compaction:
   grace_seconds: 300
   max_run_seconds: 120
   max_batch_seconds: 30
+  merge_memory_mb: 512
+  merge_threads: 1
   defer_if_dml_pending: true
+
+parquet:
+  compression: snappy
 
 dml:
   queue_size: 10000
   insert_batch_jobs: 64
   insert_batch_wait_ms: 250
   max_parallel_workers: 4
+  worker_memory_mb: 512
+  worker_threads: 1
   group_fsync: false
   group_fsync_window_ms: 5
   group_fsync_max_records: 256
   group_fsync_max_bytes: 8388608
+
+ingestion:
+  worker_processes: 2
+
+workers:
+  process_memory_mb: 0
+  cgroup_root: ""
+  cgroup_memory_mb: 0
 ```
 
 Ручной запуск (superuser, Flight):
@@ -421,7 +479,9 @@ client.compact(database="demo", table="sales", force=True)
 
 Старые файлы после слияния ждут `grace_seconds`, затем удаляются. Один run
 останавливается перед следующей таблицей/батчем после `max_run_seconds`;
-один merge прерывается после `max_batch_seconds`. Завершённые батчи
+один merge прерывается после `max_batch_seconds`. Отдельный merge-worker
+применяет к своему DuckDB-соединению `merge_memory_mb` и `merge_threads`
+(по умолчанию 512 МиБ и 1; `0` отключает соответствующий лимит). Завершённые батчи
 коммитятся, незавершённые остаются на следующий запуск. `0` отключает
 соответствующий лимит. При `defer_if_dml_pending: true` background compaction
 останавливается перед следующей таблицей/батчем, пока permanent DML стоит в
@@ -443,9 +503,14 @@ SELECT * FROM mdp.backup_manifest;
 Порядок:
 
 1. Остановить сервер или снять snapshot volume.
-2. Скопировать каталог и все `managed_file`.
+2. Скопировать каталог, `dml.wal` (если есть) и все `managed_file`, включая
+   файлы партиций.
 3. Локальные external-папки копировать отдельно; S3 остаётся в S3.
-4. Запустить сервер и проверить несколько таблиц.
+4. При restore удалить `data/metadata_service.state.json` и старый `dml.wal`,
+   если он не восстанавливается.
+5. Запустить сервер и проверить несколько таблиц, включая партиционную.
+   RPO равен интервалу между backup; RTO измеряется restore drill — подробнее
+   в [Манифест бэкапа](backup.md).
 
 Для Docker:
 
@@ -507,6 +572,13 @@ docker run -d --name mdtpdb ... cap83/mdtpdb:latest
 | compaction не идёт | `compaction_status`, `compaction_errors` | проверить `enabled` и пороги |
 | внешняя таблица не читается | путь/права | путь должен видеть uid 10001 |
 | PG отвергает plaintext | TLS-only | `sslmode=require`/`verify-full` |
+| упал service-процесс | в логе `exited unexpectedly; restarting` | координатор перезапускает supervised-процесс; если он падает снова, смотрите лог и перезапустите сервер |
+
+Catalog, metadata, gateway и data-worker процессы supervised. Перезапуск
+catalog переподключает RPC-клиенты, обновляет mirror координатора и заново
+подключает DML scheduler; перезапуск metadata service восстанавливает
+сохранённый snapshot из `metadata_service.state.json` рядом с `system.db`. Не
+редактируйте catalog и state-файлы вручную при работающем сервере.
 
 Команды:
 

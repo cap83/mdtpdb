@@ -537,6 +537,9 @@ class CatalogDDLService:
             ).resolve()
 
             if source_folder != target_folder:
+                self.catalog.assert_no_active_readers(
+                    "ALTER TABLE ... SET SCHEMA"
+                )
                 if not source_folder.is_dir():
                     raise CatalogError(
                         f"table folder does not exist: {source_folder}"

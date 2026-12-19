@@ -9,6 +9,10 @@ Supported syntax:
 
     CREATE DATABASE [IF NOT EXISTS] <name> [LOCATION '<path>']
     CREATE SCHEMA   [IF NOT EXISTS] <name>
+    DROP DATABASE   [IF EXISTS] <name>
+    DROP SCHEMA     [IF EXISTS] [db.]<name> [CASCADE|RESTRICT]
+    DROP TABLE|VIEW [IF EXISTS] [db.]schema.name
+    DROP EXTERNAL TABLE [IF EXISTS] [db.]schema.name
     REGISTER TABLE  <name> | <schema>.<name> | <db>.<schema>.<name>
                     FROM '<folder>' [TAGS ('a', 'b')]
     SHOW DATABASES | SHOW SCHEMAS | SHOW TABLES
@@ -25,6 +29,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from mdtpdb.core.idempotency import extract_request_id
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.dialect import RegisterTable as RegisterTableExpression
 
@@ -76,6 +81,7 @@ class CreateTableAs:
     select_sql: str = ""
     if_not_exists: bool = False
     replace: bool = False
+    request_id: str | None = None
 
 
 @dataclass
@@ -83,6 +89,7 @@ class Drop:
     parts: list[str] = field(default_factory=list)
     kind: str = "table"
     if_exists: bool = False
+    cascade: bool = False
 
 
 @dataclass
@@ -230,6 +237,12 @@ _DEFAULT_PRIVILEGES_SYNTAX = re.compile(
 
 _OWNER_NAME = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_.-]*)'
 _OBJECT_NAME = rf'{_OWNER_NAME}(?:\.{_OWNER_NAME})*'
+_DROP_EXTERNAL = re.compile(
+    rf"^\s*drop\s+external\s+table\s+"
+    rf"(?P<if_exists>if\s+exists\s+)?"
+    rf"(?P<name>{_OBJECT_NAME})\s*;?\s*$",
+    re.IGNORECASE,
+)
 _ALTER_OWNER = re.compile(
     rf"^\s*alter\s+(?P<kind>table|view|schema|database)\s+"
     rf"(?P<name>{_OBJECT_NAME})\s+owner\s+to\s+"
@@ -426,7 +439,8 @@ def parse_create_table_as(sql: str) -> Optional[CreateTableAs]:
     Temporary tables are handled by the session rewrite, so `CREATE TEMP TABLE`
     returns None here; a plain `CREATE TABLE` without AS is not supported.
     """
-    text = sql.strip().rstrip(";").strip()
+    text, request_id = extract_request_id(sql)
+    text = text.strip().rstrip(";").strip()
     if not text:
         return None
 
@@ -466,6 +480,7 @@ def parse_create_table_as(sql: str) -> Optional[CreateTableAs]:
         select_sql=select.sql(dialect=MdtpDuckDB),
         if_not_exists=bool(expression.args.get("exists")),
         replace=bool(expression.args.get("replace")),
+        request_id=request_id,
     )
 
 
@@ -652,6 +667,17 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
             target=detach.group("path").replace("''", "'"),
         )
 
+    drop_external = _DROP_EXTERNAL.match(text)
+    if drop_external is not None:
+        return Drop(
+            parts=[
+                _unquote_identifier(part)
+                for part in drop_external.group("name").split(".")
+            ],
+            kind="table",
+            if_exists=bool(drop_external.group("if_exists")),
+        )
+
     if _DEFAULT_PRIVILEGES.match(text):
         return _default_privileges(text)
 
@@ -802,20 +828,48 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
 
     if isinstance(expression, exp.Drop):
         kind = (expression.kind or "").upper()
+        target = expression.this
+        cascade = bool(expression.args.get("cascade"))
 
-        if kind not in ("TABLE", "VIEW"):
+        if kind == "DATABASE":
+            if (
+                not isinstance(target, exp.Table)
+                or target.args.get("db") is not None
+                or target.args.get("catalog") is not None
+                or not isinstance(target.this, exp.Identifier)
+            ):
+                raise CommandError(
+                    "DROP DATABASE syntax: DROP DATABASE [IF EXISTS] <name>"
+                )
+            parts = [target.this.name]
+        elif kind == "SCHEMA":
+            if not isinstance(target, exp.Table) or target.this is not None:
+                raise CommandError(
+                    "DROP SCHEMA syntax: DROP SCHEMA [IF EXISTS] [db.]schema "
+                    "[CASCADE|RESTRICT]"
+                )
+            parts = _table_parts(target)
+            if len(parts) not in (1, 2):
+                raise CommandError(
+                    "DROP SCHEMA syntax: DROP SCHEMA [IF EXISTS] [db.]schema "
+                    "[CASCADE|RESTRICT]"
+                )
+        elif kind in ("TABLE", "VIEW"):
+            if not isinstance(target, exp.Table) or not isinstance(
+                target.this, exp.Identifier
+            ):
+                raise CommandError(
+                    f"DROP {kind} syntax: DROP {kind} [db.]schema.name"
+                )
+            parts = _table_parts(target)
+        else:
             raise CommandError(f"DROP {kind} is not supported")
 
-        target = expression.this
-        if not isinstance(target, exp.Table) or not isinstance(
-            target.this, exp.Identifier
-        ):
-            raise CommandError(f"DROP {kind} syntax: DROP {kind} [db.]schema.name")
-
         return Drop(
-            parts=_table_parts(target),
+            parts=parts,
             kind=kind.lower(),
             if_exists=bool(expression.args.get("exists")),
+            cascade=cascade,
         )
 
     if isinstance(expression, (exp.Grant, exp.Revoke)):

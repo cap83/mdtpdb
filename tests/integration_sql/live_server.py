@@ -30,12 +30,20 @@ def _free_port() -> int:
 
 
 class LiveServer:
-    def __init__(self, *, max_sessions: int = 4) -> None:
+    def __init__(
+        self,
+        *,
+        max_sessions: int = 4,
+        max_active_operations: int = 0,
+        parquet_compression: str | None = None,
+    ) -> None:
         self.root = ROOT / ".pytest_work" / f"live-topic-{uuid.uuid4().hex}"
         self.root.mkdir(parents=True)
         self.pg_port = _free_port()
         self.flight_port = _free_port()
         self.max_sessions = max_sessions
+        self.max_active_operations = max_active_operations
+        self.parquet_compression = parquet_compression
         self.config = self.root / "server.yaml"
         self.log = self.root / "server.log"
         self.process: subprocess.Popen | None = None
@@ -63,8 +71,10 @@ compaction:
   min_files: 4
   target_file_size_mb: 128
   grace_seconds: 300
+{self._parquet_config()}
 sessions:
   max_sessions: {self.max_sessions}
+  max_active_operations: {self.max_active_operations}
   resource_shares: 2
   memory_fraction: 0.5
   memory_per_session_mb: 256
@@ -86,6 +96,14 @@ flight_port: {self.flight_port}
 """.strip()
             + "\n",
             encoding="utf-8",
+        )
+
+    def _parquet_config(self) -> str:
+        if not self.parquet_compression:
+            return ""
+        return (
+            "parquet:\n"
+            f"  compression: {self.parquet_compression}\n"
         )
 
     def _command(self) -> list[str]:
@@ -142,6 +160,21 @@ flight_port: {self.flight_port}
             self.process.kill()
             self.process.wait(timeout=5)
         self.process = None
+        # The test process may be a small launcher that starts the real
+        # server as a child. Wait until the old listening port is gone before
+        # a restart; otherwise the next start can mistake the old server's
+        # open port for the new server being ready.
+        deadline = time.monotonic() + 15
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection(
+                    ("127.0.0.1", self.pg_port),
+                    timeout=0.2,
+                ):
+                    pass
+            except OSError:
+                break
+            time.sleep(0.1)
 
     def restart(self) -> None:
         self.stop()

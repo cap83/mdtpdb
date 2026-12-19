@@ -16,7 +16,7 @@ SELECT * FROM mdp.backup_manifest;
 
 | Колонка | Значение |
 |---|---|
-| `kind` | `catalog`, `catalog_wal`, `managed_file` или `external_table` |
+| `kind` | `catalog`, `catalog_wal`, `dml_wal`, `managed_file` или `external_table` |
 | `database` | имя базы каталога |
 | `schema_name` | схема |
 | `table_name` | таблица |
@@ -37,13 +37,14 @@ managed_file   demo     public sales  /app/data/demo/public/sales/part-....parqu
 external_table demo     public taxi   s3://my-bucket/taxi/
 ```
 
-Функция требует суперпользователя. В манифест не входят временные БД сессий
-(`data/sessions`), конфигурация и сертификаты.
+Функция требует суперпользователя. Для партиционных таблиц в манифест входят
+все файлы из активных partition manifest. В манифест не входят временные БД
+сессий (`data/sessions`), конфигурация и сертификаты.
 
 ## Что копировать
 
-1. `catalog` и, если есть, `catalog_wal`.
-2. Все `managed_file`.
+1. `catalog` и, если есть, `catalog_wal` и `dml_wal`.
+2. Все `managed_file`, включая файлы партиций.
 3. `external_table` — информационно: локальную внешнюю папку можно копировать
    отдельно; S3 остаётся в S3 и MDTPDB его не копирует.
 
@@ -102,9 +103,13 @@ snapshot. Если целевой файл уже существует, она �
 3. Положить metadata backup в настроенный путь `metadata_db`
    (`data/system.db` по умолчанию).
 4. Удалить старый `system.db.wal`, если он остался, чтобы не смешать его с
-   восстановленным каталогом.
-5. Запустить ту же версию MDTPDB/DuckDB и проверить пользователей, гранты и
-   таблицы.
+   восстановленным каталогом. Если `dml.wal` не восстанавливался из backup,
+   удалить и его; если восстанавливался — не смешивать с другим WAL.
+5. Удалить `data/metadata_service.state.json`: это производный кеш read model,
+   после restore он должен быть перестроен из каталога.
+6. Запустить ту же версию MDTPDB/DuckDB и проверить пользователей, гранты и
+   таблицы. Для формальной проверки используйте
+   `tests/integration_sql/test_live_topics.py::test_backup_metadata_and_manifest_restore_drill`.
 
 ```bash
 # контейнер остановлен
@@ -157,19 +162,58 @@ docker run --rm \
   alpine sh -c 'cp -a /data/. /backup/'
 ```
 
+## RPO и RTO
+
+Для single-node без репликации и PITR:
+
+- **RPO backup** равен интервалу между успешными backup-копиями. Рекомендуемое
+  расписание — не реже раза в сутки; для критичных данных чаще.
+- **RPO acknowledged writes** при process crash — 0 после успешного
+  `commit + CHECKPOINT` (на POSIX также fsync файла/каталога) и fsync parquet.
+  Power-loss гарантия зависит от ФС/диска; на Windows `CHECKPOINT` выполняется,
+  но явный fsync файла каталога недоступен из-за эксклюзивного handle DuckDB.
+- **RTO** — время копирования parquet + metadata backup, запуска сервера и
+  проверки таблиц. Фиксированного SLA нет; измеряйте его restore drill на
+  целевом объёме данных.
+
+Backup не заменяет upstream-данные. Для проверки целостности после копирования:
+
+```sql
+SELECT kind, path
+FROM mdp.backup_manifest
+WHERE kind <> 'external_table' AND file_exists IS DISTINCT FROM true;
+```
+
+Для online-бэкапа дополнительно сравните `snapshot_version` до и после
+копирования; при изменении повторите копирование.
+
 ## Восстановление
 
 1. Остановить MDTPDB.
 2. Вернуть catalog и parquet-файлы на **те же пути**, что в манифесте.
-3. Использовать ту же версию DuckDB; формат каталога версионно-зависим.
-4. Запустить сервер и выполнить `SELECT count(*)` по нескольким таблицам.
+3. Удалить старый `data/metadata_service.state.json` и, если `dml.wal` не
+   восстанавливается, старый `dml.wal`.
+4. Использовать ту же версию DuckDB; формат каталога версионно-зависим.
+5. Запустить сервер и выполнить `SELECT count(*)` по нескольким таблицам,
+   включая партиционную.
 
 S3-внешние таблицы восстанавливать в MDTPDB не нужно: их записи каталога
 указывают на существующий URI.
 
+### Откат после обновления схемы каталога
+
+При обновлении каталога схемы 3 → 4 сервер автоматически создаёт
+standalone-копию только каталога (`.schema3-backup-*.bak`). Для отката на
+стабильную 0.4.1 нужна **полная резервная копия, снятая до обновления**
+(каталог, `dml.wal`, parquet). In-place downgrade не поддерживается; подробная
+политика и порядок действий — в [versioning.md](versioning.md). После
+восстановления удалите `data/metadata_service.state.json`.
+
 ## Чего нет в манифесте
 
 - `data/sessions` (временные БД сессий);
+- `data/metadata_service.state.json` (производный кэш read model; после restore
+  перестраивается из каталога);
 - TLS-сертификаты, S3-креды и `config/server.yaml`;
 - объекты S3;
 - временные файлы compaction.

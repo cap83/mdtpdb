@@ -18,6 +18,7 @@ from sqlglot import exp
 from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.catalog.metadata import Metadata, PartitionMetadata, TableMetadata
 from mdtpdb.core.logger import log
+from mdtpdb.core.parquet import duckdb_compression
 from mdtpdb.core.partitioning import (
     DATE_TYPES,
     TIMESTAMP_TYPES,
@@ -79,6 +80,7 @@ class CatalogPartitionService:
             )
         if is_s3_uri(str(table.location or "")):
             raise CatalogError("external S3 tables cannot be repartitioned")
+        self.catalog.assert_no_active_readers("PARTITION TABLE")
         column = next(
             (
                 item
@@ -156,7 +158,8 @@ class CatalogPartitionService:
                     f"COPY (SELECT *, {format_sql} AS \"__mdp_partition\" "
                     f"FROM {read_sql}) TO "
                     f"{exp.Literal.string(str(staging)).sql(dialect=MdtpDuckDB)} "
-                    "(FORMAT PARQUET, PARTITION_BY (__mdp_partition))"
+                    "(FORMAT PARQUET, PARTITION_BY (__mdp_partition), "
+                    f"COMPRESSION {duckdb_compression(self.catalog.parquet_compression)})"
                 )
                 for entry in plan:
                     partition = PartitionMetadata(
@@ -186,7 +189,8 @@ class CatalogPartitionService:
                             copied = connection.execute(
                                 f"COPY ({export_sql}) TO "
                                 f"{exp.Literal.string(str(temporary)).sql(dialect=MdtpDuckDB)} "
-                                "(FORMAT PARQUET)"
+                                "(FORMAT PARQUET, "
+                                f"COMPRESSION {duckdb_compression(self.catalog.parquet_compression)})"
                             ).fetchone()
                             fsync_file(temporary)
                             os.replace(temporary, final_path)
@@ -210,13 +214,21 @@ class CatalogPartitionService:
             # source table (if this table was created as a copy) is untouched;
             # readers on an older snapshot may still need these files, so only
             # remove them after the new manifest is published.
-            for path in source_paths:
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError as exc:
-                    log.warning(
-                        "catalog: cannot remove old table file %s: %s", path, exc
-                    )
+            if self.catalog.can_delete_data():
+                for path in source_paths:
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError as exc:
+                        log.warning(
+                            "catalog: cannot remove old table file %s: %s",
+                            path,
+                            exc,
+                        )
+            else:
+                log.info(
+                    "catalog: active readers retain old flat table files for %s",
+                    table_name,
+                )
         except Exception:
             shutil.rmtree(staging_parent, ignore_errors=True)
             raise
@@ -479,15 +491,20 @@ class CatalogPartitionService:
             self.catalog._touch(table)
             # The manifest must be empty before old files are removed.
             self.catalog._persist()
-            for path in old_files:
-                try:
-                    path.unlink(missing_ok=True)
-                except OSError as exc:
-                    log.warning(
-                        "catalog: cannot remove truncated partition file %s: %s",
-                        path,
-                        exc,
-                    )
+            if self.catalog.can_delete_data():
+                for path in old_files:
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError as exc:
+                        log.warning(
+                            "catalog: cannot remove truncated partition file %s: %s",
+                            path,
+                            exc,
+                        )
+            else:
+                log.info(
+                    "catalog: active readers retain truncated partition files"
+                )
             return None
 
         if command.action == "detach":
@@ -511,6 +528,9 @@ class CatalogPartitionService:
                 raise CatalogError(f"DETACH PARTITION target already exists: {target}")
             move_intent = None
             if folder.is_dir():
+                self.catalog.assert_no_active_readers(
+                    "DETACH PARTITION"
+                )
                 try:
                     target.parent.mkdir(parents=True, exist_ok=True)
                 except OSError as exc:
@@ -561,12 +581,13 @@ class CatalogPartitionService:
             return None
 
         if command.action == "drop":
+            self.catalog.assert_no_active_readers("DROP PARTITION")
             table.partitions.remove(current)
             self.catalog._remove_entity(current)
             self.catalog._touch(table)
             # Commit the catalog change before deleting the folder.
             self.catalog._persist()
-            if folder.is_dir():
+            if self.catalog.can_delete_data() and folder.is_dir():
                 try:
                     shutil.rmtree(folder)
                 except OSError as exc:
@@ -575,6 +596,11 @@ class CatalogPartitionService:
                         folder,
                         exc,
                     )
+            elif folder.is_dir():
+                log.info(
+                    "catalog: active readers retain dropped partition folder %s",
+                    folder,
+                )
             return None
 
         raise CatalogError(f"unsupported partition action '{command.action}'")
@@ -626,14 +652,13 @@ class CatalogPartitionService:
         self.catalog._persist()
         return None
 
-    def _auto_create_partition(
+    def _planned_auto_partition(
         self,
         table,
-        database,
-        schema,
         data_type: str,
         value,
     ):
+        """Build (but do not add/persist) an auto RANGE partition."""
         if (
             table.partition_strategy != "range"
             or not table.partition_interval
@@ -681,7 +706,7 @@ class CatalogPartitionService:
                     f"auto partition '{entry['name']}' overlaps "
                     f"partition '{other.name}'"
                 )
-        partition = PartitionMetadata(
+        return PartitionMetadata(
             table_id=table.id,
             name=entry["name"],
             directory=f"partitions/{entry['name']}",
@@ -689,6 +714,18 @@ class CatalogPartitionService:
             lower=canonical_value(entry["lower"], data_type),
             upper=canonical_value(entry["upper"], data_type),
         )
+
+    def _auto_create_partition(
+        self,
+        table,
+        database,
+        schema,
+        data_type: str,
+        value,
+    ):
+        partition = self._planned_auto_partition(table, data_type, value)
+        if partition is None:
+            return None
         table.add_partition(partition)
         folder = self._partition_folder(database, schema, table, partition)
         try:
@@ -712,6 +749,11 @@ class CatalogPartitionService:
         """Drop RANGE partitions older than their table's retention policy."""
         removed: list[dict] = []
         with self.catalog._lock:
+            if self.catalog.has_active_readers():
+                log.info(
+                    "catalog: active readers defer expired-partition pruning"
+                )
+                return {"removed": removed}
             metadata = Metadata.get()
             for database in list(metadata.databases.values()):
                 for schema in list(database.schemas.values()):
@@ -789,16 +831,22 @@ class CatalogPartitionService:
                         # Remove catalog references first; deletion is garbage
                         # collection and must not precede the manifest commit.
                         self.catalog._persist()
-                        for folder in expired_folders:
-                            try:
-                                shutil.rmtree(folder)
-                            except OSError as exc:
-                                log.warning(
-                                    "catalog: cannot remove expired "
-                                    "partition folder %s: %s",
-                                    folder,
-                                    exc,
-                                )
+                        if self.catalog.can_delete_data():
+                            for folder in expired_folders:
+                                try:
+                                    shutil.rmtree(folder)
+                                except OSError as exc:
+                                    log.warning(
+                                        "catalog: cannot remove expired "
+                                        "partition folder %s: %s",
+                                        folder,
+                                        exc,
+                                    )
+                        else:
+                            log.info(
+                                "catalog: active readers retain expired "
+                                "partition folders"
+                            )
         return {"removed": removed}
 
     def _ingest_partitioned(
@@ -894,7 +942,11 @@ class CatalogPartitionService:
             destination = partition_folder / file_name
             subset = data.take(pa.array(indices, type=pa.int64()))
             try:
-                FileStore.write_parquet_atomic(subset, destination)
+                FileStore.write_parquet_atomic(
+                    subset,
+                    destination,
+                    compression=self.catalog.parquet_compression,
+                )
             except Exception as exc:
                 raise CatalogError(
                     f"cannot write partition parquet '{destination}': {exc}"
@@ -922,6 +974,210 @@ class CatalogPartitionService:
             "registered": False,
             "mode": mode,
         }
+
+    def commit_partitioned_ingest(
+        self,
+        parts: list[str],
+        groups: list[dict],
+        *,
+        column_count: int = 0,
+        database_hint: str | None = None,
+        user: str | None = None,
+        mode: str = "append",
+        operation_id: str | None = None,
+    ) -> dict:
+        """Commit worker-prepared partition files atomically."""
+        if mode != "append":
+            raise CatalogError(
+                "overwrite ingest is not supported for partitioned tables; "
+                "use append mode or truncate the target partition first"
+            )
+        if not groups:
+            raise CatalogError("partitioned ingest requires at least one group")
+        with self.catalog._lock:
+            database, schema, table_name = self.catalog._table_scope(
+                parts,
+                database_hint,
+            )
+            table = lookup_name(schema.tables, table_name)
+            if table is None:
+                raise CatalogError(
+                    f"table '{schema.name}.{table_name}' not found"
+                )
+            if not table.partition_strategy:
+                raise CatalogError(
+                    "commit_partitioned_ingest requires a partitioned table"
+                )
+            self.catalog._authorize(user, ("INSERT",), database, schema, table)
+            folder = Path(
+                table.location
+                or (Path(database.location) / schema.name / table_name)
+            )
+            if is_s3_uri(str(folder)):
+                raise CatalogError("external S3 tables are read-only")
+
+            data_type = self._partition_column_type(
+                table,
+                table.partition_strategy,
+            )
+            prepared = []
+            seen_names = set()
+            for group in groups:
+                if not isinstance(group, dict):
+                    raise CatalogError("partition ingest group must be an object")
+                page_name = str(group.get("partition") or "")
+                if not page_name or page_name in seen_names:
+                    raise CatalogError(
+                        f"invalid or duplicate partition group: {page_name!r}"
+                    )
+                seen_names.add(page_name)
+                partition = next(
+                    (
+                        item
+                        for item in table.partitions
+                        if item.name == page_name
+                    ),
+                    None,
+                )
+                is_new = partition is None
+                if is_new:
+                    key = group.get("key")
+                    if key is None:
+                        raise CatalogError(
+                            f"partition '{page_name}' needs a key for auto-creation"
+                        )
+                    try:
+                        value = normalize_value(str(key), data_type)
+                    except (TypeError, ValueError) as exc:
+                        raise CatalogError(
+                            f"invalid partition key for '{page_name}': {exc}"
+                        ) from exc
+                    planned = self._planned_auto_partition(
+                        table,
+                        data_type,
+                        value,
+                    )
+                    if planned is None:
+                        raise CatalogError(
+                            f"no partition for partition key {key!r}"
+                        )
+                    if planned.name != page_name:
+                        raise CatalogError(
+                            f"partition plan mismatch for '{page_name}'"
+                        )
+                    partition = planned
+                elif partition.state != "active":
+                    raise CatalogError(
+                        f"partition '{page_name}' is not active"
+                    )
+
+                staged_entries = group.get("staged_files") or []
+                if not staged_entries:
+                    raise CatalogError(
+                        f"partition '{page_name}' has no staged files"
+                    )
+                staged: list[tuple[str, Path]] = []
+                for entry in staged_entries:
+                    if not isinstance(entry, dict):
+                        raise CatalogError("staged file entry must be an object")
+                    name = str(entry.get("name") or "")
+                    if not name or Path(name).name != name:
+                        raise CatalogError(
+                            f"invalid staged file name: {name!r}"
+                        )
+                    path = Path(str(entry.get("path") or ""))
+                    if not path.is_file():
+                        raise CatalogError(
+                            f"staged file does not exist: {path}"
+                        )
+                    staged.append((name, path))
+                existing_files = set(partition.files)
+                if any(name in existing_files for name, _path in staged):
+                    # Replay of an operation that already reached the
+                    # manifest. Drop nothing here; the caller owns staging
+                    # cleanup after this RPC returns.
+                    continue
+                prepared.append(
+                    (
+                        partition,
+                        is_new,
+                        int(group.get("rows") or 0),
+                        staged,
+                    )
+                )
+
+            if not prepared:
+                return {
+                    "database": database.name,
+                    "schema": schema.name,
+                    "table": table_name,
+                    "location": str(folder),
+                    "file": None,
+                    "files": [],
+                    "rows": 0,
+                    "columns": column_count,
+                    "registered": False,
+                    "mode": mode,
+                }
+
+            try:
+                for partition, is_new, _rows, staged in prepared:
+                    if is_new:
+                        table.add_partition(partition)
+                    partition_folder = self._partition_folder(
+                        database,
+                        schema,
+                        table,
+                        partition,
+                    )
+                    partition_folder.mkdir(parents=True, exist_ok=True)
+                    for name, staged_path in staged:
+                        final_path = partition_folder / name
+                        os.replace(staged_path, final_path)
+                        fsync_file(final_path)
+                    fsync_directory(partition_folder)
+                for partition, is_new, rows, staged in prepared:
+                    partition_folder = self._partition_folder(
+                        database,
+                        schema,
+                        table,
+                        partition,
+                    )
+                    partition.files.extend(name for name, _path in staged)
+                    partition.rows += rows
+                    partition.file_bytes += sum(
+                        (partition_folder / name).stat().st_size
+                        for name, _path in staged
+                    )
+                    self.catalog._touch(partition)
+                self.catalog._touch(table)
+                self.catalog._persist()
+            except CatalogError:
+                raise
+            except Exception as exc:
+                raise CatalogError(
+                    f"cannot commit staged partition ingest files: {exc}"
+                ) from exc
+
+            written = [
+                name
+                for _partition, _is_new, _rows, staged in prepared
+                for name, _path in staged
+            ]
+            if table.partition_retention:
+                self.prune_expired_partitions()
+            return {
+                "database": database.name,
+                "schema": schema.name,
+                "table": table_name,
+                "location": str(folder),
+                "file": written[0] if len(written) == 1 else None,
+                "files": written,
+                "rows": sum(rows for _partition, _is_new, rows, _staged in prepared),
+                "columns": column_count,
+                "registered": False,
+                "mode": mode,
+            }
 
     def replace_partition_files(
         self,

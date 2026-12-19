@@ -3,18 +3,10 @@
 from __future__ import annotations
 
 import os
+import threading
 
-from mdtpdb.catalog.metadata import (
-    DEFAULT_SCHEMA,
-    DatabaseMetadata,
-    Metadata,
-    MetadataObject,
-    SchemaMetadata,
-    UserMetadata,
-)
-from mdtpdb.core.auth import hash_password
 from mdtpdb.core.logger import log
-from mdtpdb.core.paths import ensure_writable_dir
+from mdtpdb.core.process_job import close_cgroup_root
 from mdtpdb.core.session.reaper import SessionReaper
 
 
@@ -68,98 +60,20 @@ class ServerLifecycleMixin:
         db_name = env_name or self.config.default_db_name
         db_path = env_path or self.config.default_db_path
 
-        md = Metadata.get()
-        catalog = MetadataObject.catalog
-        changed = False
-        created_db = None
+        self.catalog.bootstrap(
+            database_name=db_name,
+            database_path=db_path,
+            explicit=explicit,
+            user_name=user_name,
+            password=password,
+            must_change_password=must_change_password,
+        )
 
-        # The database is created if the catalog is empty (first run) or if it
-        # was explicitly requested via env. Otherwise the catalog is untouched.
-        if md.get_database(db_name) is None and (explicit or not md.databases):
-            ensure_writable_dir(
-                db_path, f"data directory for database '{db_name}'"
-            )
-            db = md.add_database(DatabaseMetadata(name=db_name, location=db_path))
-            db.add_schema(SchemaMetadata(database_id=0, name=DEFAULT_SCHEMA))
-            created_db = db
-            log.info("catalog: bootstrapped database '%s' at '%s'", db_name, db_path)
-            changed = True
-
-        if user_name:
-            user = next(
-                (
-                    u
-                    for u in catalog.get_all(UserMetadata)
-                    if u.name == user_name
-                ),
-                None,
-            )
-
-            if user is None:
-                if not password:
-                    log.warning(
-                        "MDTPDB_USER is set but MDTPDB_PASSWORD is not; "
-                        "skipping user creation"
-                    )
-                else:
-                    UserMetadata(
-                        name=user_name,
-                        password_hash=hash_password(password),
-                        is_superuser=True,
-                        must_change_password=must_change_password,
-                    )
-                    log.info("catalog: bootstrapped user '%s'", user_name)
-                    changed = True
-            else:
-                # Match the official PostgreSQL/MySQL images: *_PASSWORD is an
-                # initialization variable, not a way to reset a live account.
-                # Ignore it on every restart of an existing catalog.
-                log.warning(
-                    "catalog: user '%s' already exists; bootstrap password "
-                    "ignored (use ALTER USER to change it)",
-                    user_name,
-                )
-                if not user.is_superuser:
-                    # The environment-provisioned bootstrap account is the
-                    # administrator. Promote an existing account so volumes
-                    # created before this rule also behave correctly. This does
-                    # not touch its password.
-                    user.is_superuser = True
-                    log.info("catalog: promoted bootstrap user '%s' to superuser", user_name)
-                    changed = True
-
-        if user_name:
-            owner = next(
-                (
-                    u
-                    for u in catalog.get_all(UserMetadata)
-                    if u.name.lower() == user_name.lower()
-                ),
-                None,
-            )
-            target_db = created_db or md.get_database(db_name)
-            if owner is not None and target_db is not None:
-                # Fill ownership on old volumes that predate owner tracking.
-                # Never steal an object that already has a different owner.
-                if target_db.owner_oid == 0:
-                    target_db.owner_oid = owner.oid
-                    changed = True
-                for schema in target_db.schemas.values():
-                    if (
-                        schema.name == DEFAULT_SCHEMA
-                        and schema.owner_oid == 0
-                    ):
-                        schema.owner_oid = owner.oid
-                        changed = True
-
-        if changed:
-            self.repository.save(md)
-
-    def _serve_flight(self) -> None:
+    def _serve_flight_gateway(self) -> None:
         try:
-            self.flight_server.serve()
+            self.flight_gateway.serve()
         except Exception:
-            log.exception("flight: server loop stopped unexpectedly")
+            log.exception("flight gateway: supervisor loop stopped unexpectedly")
 
     def run(self) -> None:
         log.info(
@@ -173,20 +87,22 @@ class ServerLifecycleMixin:
         if self.metrics_server is not None:
             log.info("mdtpdb: metrics=%s", self.metrics_server.address)
 
-        if self.config.compaction.enabled:
-            self.compaction.start()
-
         idle_timeout = self.config.sessions.idle_timeout_seconds
         interval = max(1, min(30, idle_timeout // 4)) if idle_timeout else 30
         self.reaper = SessionReaper(
-            self.flight_server,
+            self.session_manager,
             self.sessions_dir,
             idle_timeout,
             interval_seconds=interval,
         )
         self.reaper.start()
 
-        self._flight_thread.start()
+        self._flight_gateway_thread = threading.Thread(
+            target=self._serve_flight_gateway,
+            name="mdtpdb-flight-gateway-supervisor",
+            daemon=True,
+        )
+        self._flight_gateway_thread.start()
 
         try:
             self.pg_server.serve()
@@ -202,37 +118,94 @@ class ServerLifecycleMixin:
 
         log.info("mdtpdb: shutting down")
 
+        if getattr(self, "admission", None) is not None:
+            self.admission.close()
+
         if getattr(self, "reaper", None) is not None:
             self.reaper.stop()
             self.reaper.join(timeout=5)
-
-        if getattr(self, "dml_queue", None) is not None:
-            self.dml_queue.stop()
-
-        self.compaction.stop()
-        self.compaction.join(timeout=5)
-
-        if getattr(self, "metrics_server", None) is not None:
-            self.metrics_server.stop()
 
         try:
             self.pg_server.stop()
         except Exception:
             log.exception("pg: shutdown failed")
 
-        try:
-            self.flight_server.shutdown()
-        except Exception:
-            log.exception("flight: shutdown failed")
+        if getattr(self, "flight_gateway", None) is not None:
+            try:
+                self.flight_gateway.stop()
+            except Exception:
+                log.exception("flight gateway: shutdown failed")
+        thread = getattr(self, "_flight_gateway_thread", None)
+        if thread is not None:
+            thread.join(timeout=5)
+        if getattr(self, "flight_rpc", None) is not None:
+            try:
+                self.flight_rpc.close()
+            except Exception:
+                log.exception("flight RPC: shutdown failed")
+        if getattr(self, "flight_service", None) is not None:
+            try:
+                self.flight_service.close()
+            except Exception:
+                log.exception("flight session service: shutdown failed")
 
-        self._flight_thread.join(timeout=5)
+        if getattr(self, "compaction", None) is not None:
+            try:
+                self.compaction.close()
+            except Exception:
+                log.exception("compaction service: shutdown failed")
+
+        if getattr(self, "compaction_merge_worker", None) is not None:
+            try:
+                self.compaction_merge_worker.close()
+            except Exception:
+                log.exception("compaction merge worker: shutdown failed")
+
+        if getattr(self, "dml_queue", None) is not None:
+            self.dml_queue.stop()
+
+        if getattr(self, "dml_worker_pool", None) is not None:
+            try:
+                self.dml_worker_pool.close()
+            except Exception:
+                log.exception("dml worker pool: shutdown failed")
+
+        if getattr(self, "dml_rpc", None) is not None:
+            try:
+                self.dml_rpc.close()
+            except Exception:
+                log.exception("DML execution RPC: shutdown failed")
+
+        if getattr(self, "gateway_rpc", None) is not None:
+            try:
+                self.gateway_rpc.close()
+            except Exception:
+                log.exception("gateway RPC: shutdown failed")
+
+        if getattr(self, "metrics_server", None) is not None:
+            self.metrics_server.stop()
+
+        if getattr(self, "ingest_worker", None) is not None:
+            try:
+                self.ingest_worker.close()
+            except Exception:
+                log.exception("ingestion worker: shutdown failed")
         if getattr(self, "metadata_service", None) is not None:
             try:
                 self.metadata_service.stop()
             except Exception:
                 log.exception("metadata service: shutdown failed")
 
-        try:
-            self.conn.close()
-        except Exception:
-            pass
+        if getattr(self, "catalog_proxy", None) is not None:
+            try:
+                self.catalog_proxy.close()
+            except Exception:
+                log.exception("catalog proxy: shutdown failed")
+
+        if getattr(self, "catalog_service_process", None) is not None:
+            try:
+                self.catalog_service_process.close()
+            except Exception:
+                log.exception("catalog service process: shutdown failed")
+
+        close_cgroup_root()
