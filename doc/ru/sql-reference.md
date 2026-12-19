@@ -53,7 +53,7 @@ PostgreSQL-порту.
 | `CREATE TEMP TABLE ... AS SELECT` | `CREATE TEMP TABLE top AS SELECT * FROM sales` | Локально для сессии; источники переписываются |
 | `CREATE TEMP TABLE <name> (<columns>)` | `CREATE TEMP TABLE top (id INT, amount DOUBLE)` | Локально для сессии |
 | `CREATE TABLE <name> (<columns>)` | `CREATE TABLE sales.candle (time TIME, open DOUBLE)` | Создаёт пустую managed-таблицу и parquet-файл; нужен `CREATE` на схеме |
-| `CREATE [OR REPLACE] TABLE ... AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Пишет parquet и регистрирует таблицу; нужен `CREATE` на схеме |
+| `CREATE [OR REPLACE] TABLE ... AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Пишет parquet и регистрирует таблицу; нужен `CREATE` на схеме; optional `/* mdtpdb_request_id=... */` перед SQL делает повтор idempotent |
 | `INSERT` / `UPDATE` / `DELETE` по TEMP-таблице | `UPDATE tmp SET v = 2 WHERE id = 1` | Native DuckDB DML в сессии; без очереди/WAL; полный синтаксис DuckDB |
 | `INSERT` / `UPDATE` / `DELETE` по managed-таблице | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Асинхронный permanent DML; только базовый subset; см. ниже |
 | `... WAIT [seconds]` | `DELETE FROM sales.orders WHERE id = 1 WAIT 30` | Только для permanent DML; temp DML выполняется синхронно |
@@ -184,7 +184,14 @@ DELETE FROM sales.orders WHERE id = 1 WAIT 30;
 
 Это совместимость с инструментами, а не основной путь загрузки. Для больших
 загрузок используйте Arrow Flight (`do_put`): он передаёт данные потоком без
-лишнего queue-hop. Постоянный DML:
+лишнего queue-hop, а optional `request_id` в command JSON (в Python-клиенте:
+`put(..., request_id=...)`) делает повтор безопасным и возвращает записанный
+результат. Для CTAS используйте ведущий hint
+`/* mdtpdb_request_id=job-1 */ CREATE TABLE ... AS SELECT ...`.
+Reader leases удерживают managed-файлы на время потока результата: DML и
+compaction могут сохранять старые файлы, а destructive DDL при активном
+читателе возвращает ошибку/откладывается; повторите DDL после завершения
+запроса. Постоянный DML:
 
 - поддерживает базовые `INSERT VALUES/SELECT`, `UPDATE`, `DELETE`; таблицы
   каталога в подзапросах `WHERE`/`USING` и квалифицированные колонки target
@@ -340,11 +347,12 @@ SELECT mdp_alter_default_privileges(
 sessions, session_metrics, resources, backup_manifest, active_queries,
 database_sizes, table_sizes, system_metrics, privileges,
 default_privileges, roles, compaction_status, compaction_tables,
-compaction_runs, compaction_errors, compaction_files, dml_queue
+compaction_runs, compaction_errors, compaction_files, dml_queue, dml_wal
 ```
 
-`privileges`, `default_privileges`, `roles`, storage, compaction и `dml_queue`
-доступны только суперпользователю.
+`privileges`, `default_privileges`, `roles`, storage, compaction, `dml_queue` и
+`dml_wal` доступны только суперпользователю. `mdp.dml_wal` показывает счётчик
+ошибок `append_done`/`compact`, последнюю ошибку, фазу и operation_id.
 
 ## 5. Диалект DuckDB
 

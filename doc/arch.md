@@ -692,11 +692,13 @@ RANGE and LIST partitioning is catalog-managed. A partitioned table stores a
 partition policy and a manifest per partition. On ingest or DML, the coordinator can
 create missing RANGE partitions automatically; retention can prune expired
 partitions. Partition leases coordinate concurrent DML, compaction, retention
-and partition DDL; they are not reader leases.
+and partition DDL; query tickets also hold version-pinned reader leases for the
+duration of their result stream.
 
 Retention removes expired partitions only after the catalog change is committed.
-Old files are then cleaned up by best-effort GC; a failure leaves data in place
-rather than creating a catalog entry that references missing data.
+With an active reader lease, retention is deferred. Old files are then cleaned
+up by best-effort GC; a failure leaves data in place rather than creating a
+catalog entry that references missing data.
 
 ### 7.4 Recovery and garbage collection
 
@@ -712,15 +714,17 @@ and serializes work per table while allowing different tables to proceed in
 parallel.
 
 Garbage collection is best-effort. Old compacted files are removed after the
-configured grace period; files left by a failed destructive operation may
-remain orphaned until a later cleanup. Orphan cleanup and a complete restore
-drill remain open work.
+configured grace period; with an active reader lease they are retained until
+the lease is released. A startup sweep removes unreferenced managed files and
+staging directories. The restore drill is
+`test_backup_metadata_and_manifest_restore_drill`.
 
-The catalog database is the catalog's durable state, but it is not a
-replacement for an operational backup. The storage contract documents the
-current guarantees and the remaining gaps, including reader leases, rollback
-of in-memory metadata after a failed persist (still a proposed design, not
-implemented), and catalog checkpoint/backup drills.
+The DuckDB catalog runs `CHECKPOINT` after commit (on POSIX it also fsyncs the
+catalog file and parent directory); a failed commit reloads in-memory metadata,
+and a failed reload puts the service into degraded mode. Metadata service state
+is a derived cache and must be rebuilt after restore. The storage contract and
+`backup.md` document current guarantees, RPO/RTO and remaining boundaries:
+external/S3 data, cross-filesystem moves, and the absence of replication/PITR.
 
 ### 7.5 Planned extension: richer table model
 
@@ -874,16 +878,18 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 - No multi-node coordination, replication, automatic failover or HA.
 - No global multi-statement transactions across parquet tables; PostgreSQL
   transaction commands are compatibility behavior only.
-- No reader leases/snapshot pinning. Compaction and deletion use manifest
-  ordering, a grace period and partition leases for concurrent writes; a
-  reader can still be affected by file removal. This is a planned P1 feature.
-- No exactly-once guarantee for Flight ingestion/CTAS; repeated append can
-  duplicate data.
-- No formal RPO/RTO or complete backup/restore drill; DuckDB catalog
-  checkpoint/backup durability remains open.
-- In-memory metadata rollback after a failed persist is not implemented; the
-  current failure behavior and proposed reload/fail-stop design are documented
-  in the metadata rollback vision.
+- Reader leases protect managed files, but not external/S3 objects or deletions
+  performed outside MDTPDB. Destructive DDL with active readers is rejected or
+  deferred; callers retry.
+- Exactly-once Flight ingestion/CTAS applies only when a `request_id` or SQL hint
+  is supplied; without one, append remains at-least-once. A `request_id` must be
+  stable across retries and must not be reused for a different operation.
+- RPO/RTO are defined for a single node and backups; there is no replication,
+  PITR or automatic failover. Backups are manual and RPO equals the interval
+  between successful copies.
+- If metadata reload fails after a commit error, the catalog service enters
+  degraded mode and requires a restart; this is fail-closed. External file side
+  effects already completed are not rolled back.
 - `workers.process_memory_mb` provides an optional per-process cap through
   Windows Job Objects or Linux cgroup v2 leaves under `workers.cgroup_root`; on
   Linux, `workers.cgroup_memory_mb` adds an aggregate cap on the shared parent

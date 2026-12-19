@@ -285,6 +285,22 @@ def test_wal_completion_errors_are_observable(tmp_path):
         dml.stop()
 
 
+def test_wal_rejects_future_version_and_truncation(tmp_path):
+    wal = DmlWal(tmp_path / "dml.wal")
+    DmlQueue(lambda job: 1, wal=wal, maxsize=2).submit(_spec(), "alice")
+    original = wal.path.read_bytes()
+
+    future = bytearray(original)
+    future[8] = wal.VERSION + 1
+    wal.path.write_bytes(future)
+    with pytest.raises(DmlWalError, match="unsupported DML WAL record"):
+        wal.pending()
+
+    wal.path.write_bytes(original[:10])
+    with pytest.raises(DmlWalError, match="truncated DML WAL header"):
+        wal.pending()
+
+
 def test_wal_is_binary_v2(tmp_path):
     wal = DmlWal(tmp_path / "dml.wal")
     job = DmlQueue(lambda item: 1, wal=wal, maxsize=2).submit(

@@ -695,11 +695,13 @@ manifest, garbage collection, crash recovery и публикация катал�
 таблица хранит политику партиций и manifest каждой партиции. При ingest или
 DML процесс координатора может автоматически создавать отсутствующие RANGE-партиции;
 retention может удалять просроченные партиции. Партиционные lease координируют
-DML, compaction, retention и DDL партиций; это не lease читателей.
+DML, compaction, retention и DDL партиций; читатели дополнительно держат
+version-pinned reader lease на время query ticket.
 
 Retention удаляет просроченные партиции только после commit изменения каталога.
-Старые файлы затем убираются best-effort GC; ошибка оставляет данные на диске,
-а не создаёт запись каталога, ссылающуюся на отсутствующие данные.
+При активном reader lease retention откладывается; старые файлы затем убираются
+best-effort GC. Ошибка оставляет данные на диске, а не создаёт запись каталога,
+ссылающуюся на отсутствующие данные.
 
 ### 7.4 Recovery и garbage collection
 
@@ -715,14 +717,17 @@ in-memory очередь, а startup воспроизводит незаверш
 таблицам выполняться параллельно.
 
 Garbage collection выполняется best-effort. Старые файлы после compaction
-удаляются после настроенного grace-периода; файлы, оставшиеся после неудачной
-destructive-операции, могут оставаться orphan до следующей очистки. Полная
-очистка orphan-файлов и restore drill остаются открытой работой.
+удаляются после настроенного grace-периода; при активном reader lease они
+сохраняются до освобождения lease. Startup sweep удаляет unreferenced
+managed-файлы и staging-каталоги. Restore drill выполняется интеграционным
+тестом `test_backup_metadata_and_manifest_restore_drill`.
 
-DuckDB-каталог — durable-состояние каталога, но он не заменяет операционный
-backup. Storage Contract документирует текущие гарантии и оставшиеся разрывы,
-включая reader leases, rollback in-memory metadata после ошибки persist (пока
-проект, не реализовано) и проверку checkpoint/backup каталога.
+DuckDB-каталог проходит `CHECKPOINT` после commit (POSIX: fsync файла и
+родительского каталога); ошибка commit перезагружает in-memory metadata, а при
+неудачном reload сервис переходит в degraded mode. Metadata service state —
+производный кэш и при restore должен быть перестроен. Storage Contract и
+`backup.md` описывают текущие гарантии, RPO/RTO и остаточные ограничения:
+внешние/S3-данные, cross-filesystem moves и отсутствие репликации/PITR.
 
 ### 7.5 Планируемое расширение модели таблицы
 
@@ -879,16 +884,18 @@ Session и data workers изолируют исполнение, но не яв�
 - Нет multi-node координации, репликации, автоматического failover и HA.
 - Нет глобальных многооператорных транзакций поверх parquet-таблиц;
   транзакционные команды PostgreSQL — только совместимость.
-- Нет reader leases/snapshot pinning. Compaction и удаление используют порядок
-  manifest, grace-период и partition leases для конкурентной записи; читатель
-  всё ещё может быть затронут удалением файлов. Это запланированная P1-функция.
-- Нет exactly-once для Flight ingestion/CTAS; повторный append может создать
-  дубликаты.
-- Нет формального RPO/RTO и полного backup/restore drill; durability
-  checkpoint/backup DuckDB-каталога остаётся открытой.
-- Rollback in-memory metadata после ошибки persist не реализован; текущее
-  поведение и предлагаемый reload/fail-stop описаны в vision по metadata
-  rollback.
+- Reader leases защищают managed-файлы, но не внешние/S3-объекты и не операции
+  удаления вне MDTPDB. Destructive DDL при активных читателях отклоняется или
+  откладывается (это осознанное поведение с retry).
+- Exactly-once для Flight ingestion/CTAS действует только при переданном
+  `request_id`/hint; без него append остаётся at-least-once. `request_id`
+  должен быть стабильным для повтора и не переиспользоваться для другой
+  операции.
+- RPO/RTO формализованы для single-node и backup; репликации/PITR/автоматического
+  failover нет. Backup вручную, RPO равен интервалу между успешными копиями.
+- При ошибке reload metadata catalog service переходит в degraded mode и
+  требует рестарта; это fail-closed, а не бесконечное продолжение работы.
+  Внешние побочные эффекты уже завершённых файловых операций не откатываются.
 - `workers.process_memory_mb` даёт опциональный per-process лимит через Windows
   Job Object или Linux leaf-cgroup v2 под `workers.cgroup_root`; в Linux
   `workers.cgroup_memory_mb` добавляет агрегированный лимит общего

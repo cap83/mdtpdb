@@ -54,7 +54,7 @@ available on the PostgreSQL port.
 | `CREATE TEMP TABLE ... AS SELECT` | `CREATE TEMP TABLE top AS SELECT * FROM sales` | Session-local; source tables are rewritten |
 | `CREATE TEMP TABLE <name> (<columns>)` | `CREATE TEMP TABLE top (id INT, amount DOUBLE)` | Session-local |
 | `CREATE TABLE <name> (<columns>)` | `CREATE TABLE sales.candle (time TIME, open DOUBLE)` | Creates an empty managed table and parquet file; requires `CREATE` on the schema |
-| `CREATE [OR REPLACE] TABLE ... AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Writes parquet and registers a catalog table; requires `CREATE` on the schema |
+| `CREATE [OR REPLACE] TABLE ... AS SELECT` | `CREATE TABLE archive AS SELECT * FROM temp_table` | Writes parquet and registers a catalog table; requires `CREATE` on the schema; an optional `/* mdtpdb_request_id=... */` prefix makes retries idempotent |
 | `INSERT` / `UPDATE` / `DELETE` on a TEMP table | `UPDATE tmp SET v = 2 WHERE id = 1` | Native DuckDB DML in the session; no queue/WAL; full DuckDB syntax |
 | `INSERT` / `UPDATE` / `DELETE` on a managed table | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Async permanent DML; basic subset only; see below |
 | `... WAIT [seconds]` | `DELETE FROM sales.orders WHERE id = 1 WAIT 30` | Permanent DML only; temp DML runs synchronously |
@@ -184,7 +184,13 @@ DELETE FROM sales.orders WHERE id = 1 WAIT 30;
 
 The queue is deliberately an ingestion-compatibility path, not the preferred
 bulk-loading path. For large loads use Arrow Flight (`do_put`): it streams data
-without a queue hop. Permanent DML:
+without a queue hop, and an optional `request_id` in the command JSON (Python:
+`put(..., request_id=...)`) makes retries idempotent and returns the recorded
+result. For CTAS use a leading `/* mdtpdb_request_id=job-1 */ CREATE TABLE ...
+AS SELECT ...` hint. Reader leases retain managed files while a result stream
+is active: DML/compaction may retain old files, and destructive DDL with an
+active reader fails or is deferred; retry DDL after the query finishes.
+Permanent DML:
 
 - supports basic `INSERT VALUES/SELECT`, `UPDATE` and `DELETE`; catalog tables
   referenced in `WHERE` subqueries/`USING` and qualified target columns are
@@ -337,11 +343,12 @@ System views (selected with `SELECT * FROM mdp.<name>`):
 sessions, session_metrics, resources, backup_manifest, active_queries,
 database_sizes, table_sizes, system_metrics, privileges,
 default_privileges, roles, compaction_status, compaction_tables,
-compaction_runs, compaction_errors, compaction_files, dml_queue
+compaction_runs, compaction_errors, compaction_files, dml_queue, dml_wal
 ```
 
-`privileges`, `default_privileges`, `roles`, storage, compaction and
-`dml_queue` views are superuser-only.
+`privileges`, `default_privileges`, `roles`, storage, compaction, `dml_queue`
+and `dml_wal` views are superuser-only. `mdp.dml_wal` reports the number of
+`append_done`/`compact` failures and the last error, phase and operation id.
 
 ## 5. DuckDB SQL dialect
 

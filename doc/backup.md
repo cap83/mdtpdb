@@ -16,7 +16,7 @@ This is a read-only manifest; MDTPDB does not copy anything.
 
 | Column | Meaning |
 |---|---|
-| `kind` | `catalog`, `catalog_wal`, `managed_file` or `external_table` |
+| `kind` | `catalog`, `catalog_wal`, `dml_wal`, `managed_file` or `external_table` |
 | `database` | catalog database name |
 | `schema_name` | schema name |
 | `table_name` | table name |
@@ -37,13 +37,14 @@ managed_file   demo     public sales  /app/data/demo/public/sales/part-....parqu
 external_table demo     public taxi   s3://my-bucket/taxi/
 ```
 
-The function requires a superuser. It does not include session temporary
+The function requires a superuser. For partitioned tables the manifest includes
+all files from active partition manifests. It does not include session temporary
 databases (`data/sessions`) or configuration/certificate files.
 
 ## What to copy
 
-1. `catalog` and, if present, `catalog_wal`.
-2. All `managed_file` paths.
+1. `catalog` and, if present, `catalog_wal` and `dml_wal`.
+2. All `managed_file` paths, including partition files.
 3. `external_table` rows are informational: local external folders may be
    copied separately; S3 remains in S3 and is not copied by MDTPDB.
 
@@ -102,8 +103,13 @@ snapshot version. If the target exists, it refuses to overwrite it.
 3. Put the metadata backup at the configured `metadata_db` path
    (`data/system.db` by default).
 4. Remove an old `system.db.wal`, if present, so it is not mixed with the
-   restored catalog.
-5. Start the same MDTPDB/DuckDB version and verify users, grants and tables.
+   restored catalog. If `dml.wal` was not restored from backup, remove it too;
+   if it was restored, do not mix it with another WAL.
+5. Remove `data/metadata_service.state.json`: it is a derived read-model cache
+   and must be rebuilt from the restored catalog.
+6. Start the same MDTPDB/DuckDB version and verify users, grants and tables,
+   including a partitioned table. The restore drill is
+   `tests/integration_sql/test_live_topics.py::test_backup_metadata_and_manifest_restore_drill`.
 
 ```bash
 # while the container is stopped
@@ -158,13 +164,42 @@ docker run --rm \
   alpine sh -c 'cp -a /data/. /backup/'
 ```
 
+## RPO and RTO
+
+For a single node without replication or PITR:
+
+- **Backup RPO** is the interval between successful backups. A daily schedule is
+  the recommended minimum; use shorter intervals for critical data.
+- **Acknowledged-write RPO** under process crash is 0 after a successful
+  `commit + CHECKPOINT` (plus fsync of the catalog file/directory on POSIX) and
+  fsynced parquet. Power-loss durability depends on the filesystem/disk; on
+  Windows `CHECKPOINT` runs but there is no explicit fsync of the catalog file
+  because DuckDB holds an exclusive handle.
+- **RTO** is the time to copy parquet + metadata backup, start the server and
+  verify tables. There is no fixed SLA; measure it with a restore drill on the
+  target data volume.
+
+A backup does not replace upstream data. Check consistency after copying:
+
+```sql
+SELECT kind, path
+FROM mdp.backup_manifest
+WHERE kind <> 'external_table' AND file_exists IS DISTINCT FROM true;
+```
+
+For an online backup also compare `snapshot_version` before and after copying;
+retry if it changed.
+
 ## Restore
 
 1. Stop MDTPDB.
 2. Restore the catalog file and parquet files to the **same paths** recorded
    in the manifest.
-3. Keep the same DuckDB version; catalog files are version-sensitive.
-4. Start the server and run `SELECT count(*)` on a few tables.
+3. Remove the old `data/metadata_service.state.json` and, when `dml.wal` is not
+   restored, the old `dml.wal`.
+4. Keep the same DuckDB version; catalog files are version-sensitive.
+5. Start the server and run `SELECT count(*)` on a few tables, including a
+   partitioned table.
 
 S3 external tables do not need restoring into MDTPDB; their catalog rows point
 at the existing URI.
@@ -172,6 +207,8 @@ at the existing URI.
 ## What is not in the manifest
 
 - `data/sessions` (temporary session databases);
+- `data/metadata_service.state.json` (derived read-model cache; rebuilt from the
+  catalog after restore);
 - TLS certificates, S3 credentials and `config/server.yaml`;
 - external S3 objects;
 - compaction temporary files.

@@ -86,6 +86,15 @@ def build_backup_manifest(
                     snapshot_version=snapshot_version,
                 )
             )
+        dml_wal = catalog.parent / "dml.wal"
+        if dml_wal.exists():
+            rows.append(
+                _file_row(
+                    "dml_wal",
+                    dml_wal.resolve(),
+                    snapshot_version=snapshot_version,
+                )
+            )
 
     for database in (getattr(metadata, "databases", {}) or {}).values():
         for schema in (getattr(database, "schemas", {}) or {}).values():

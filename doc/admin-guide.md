@@ -700,7 +700,10 @@ docker run --rm \
 docker start mdtpdb
 ```
 
-Restore to the **same paths** and the same DuckDB version. Session temporary
+Restore to the **same paths** and the same DuckDB version, remove the old
+`data/metadata_service.state.json` and (when not restored) `dml.wal`, and verify
+both regular and partitioned tables. Backup RPO is the interval between
+successful backups; RTO is measured by the restore drill. Session temporary
 databases (`data/sessions`) and TLS keys are not in the manifest. Full details:
 [Backup manifest](backup.md).
 

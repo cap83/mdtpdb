@@ -16,6 +16,8 @@ def test_backup_manifest_catalog_managed_and_external(tmp_path):
     catalog.write_bytes(b"catalog")
     wal = tmp_path / "system.db.wal"
     wal.write_bytes(b"wal")
+    dml_wal = tmp_path / "dml.wal"
+    dml_wal.write_bytes(b"dml")
 
     managed = tmp_path / "orders"
     managed.mkdir()
@@ -61,6 +63,7 @@ def test_backup_manifest_catalog_managed_and_external(tmp_path):
     assert by_kind["catalog"]["path"] == str(catalog.resolve())
     assert by_kind["catalog"]["size_bytes"] == len(b"catalog")
     assert by_kind["catalog_wal"]["path"] == str(wal.resolve())
+    assert by_kind["dml_wal"]["path"] == str(dml_wal.resolve())
     assert by_kind["managed_file"]["path"] == str(part)
     assert by_kind["managed_file"]["size_bytes"] == len(b"parquet")
     assert by_kind["managed_file"]["snapshot_version"] == 5
