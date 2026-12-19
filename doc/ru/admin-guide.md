@@ -538,6 +538,13 @@ docker run -d --name mdtpdb ... cap83/mdtpdb:latest
 | compaction не идёт | `compaction_status`, `compaction_errors` | проверить `enabled` и пороги |
 | внешняя таблица не читается | путь/права | путь должен видеть uid 10001 |
 | PG отвергает plaintext | TLS-only | `sslmode=require`/`verify-full` |
+| упал service-процесс | в логе `exited unexpectedly; restarting` | координатор перезапускает supervised-процесс; если он падает снова, смотрите лог и перезапустите сервер |
+
+Catalog, metadata, gateway и data-worker процессы supervised. Перезапуск
+catalog переподключает RPC-клиенты, обновляет mirror координатора и заново
+подключает DML scheduler; перезапуск metadata service восстанавливает
+сохранённый snapshot из `metadata_service.state.json` рядом с `system.db`. Не
+редактируйте catalog и state-файлы вручную при работающем сервере.
 
 Команды:
 

@@ -809,6 +809,13 @@ change may require the old binary plus the old catalog file.
 | PG plaintext rejected | TLS-only listener | use `sslmode=require` or `verify-full` |
 | data volume not writable | ownership | volume must be writable by uid 10001 |
 | high CPU without a query | host/compaction/metrics | inspect `system_metrics` and `compaction_status` |
+| service process died | server log `exited unexpectedly; restarting` | coordinator restarts the supervised process; if it keeps failing, inspect the log and restart the server |
+
+Catalog, metadata, gateway and data-worker processes are supervised. A catalog
+restart reconnects RPC clients, refreshes the coordinator mirror and reattaches
+the DML scheduler; a metadata-service restart reloads its persisted snapshot
+from `metadata_service.state.json` beside `system.db`. Do not edit catalog or
+state files manually while the server is running.
 
 Useful commands:
 
