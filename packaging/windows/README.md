@@ -121,6 +121,32 @@ catalog users (open access); create one with the `MDTPDB_USER` /
 `MDTPDB_PASSWORD` environment variables for the service, or add users through
 the catalog API.
 
+## Antivirus/EDR exclusions
+
+If Windows Defender, another antivirus or EDR scans files in real time, exclude
+the MDTPDB installation and data directories. Real-time scanning of large
+parquet files, the catalog, the DML WAL and session temporary files adds latency
+and can cause file-sharing violations, timeouts or compaction/ingestion
+failures.
+
+- per-user install: `%LOCALAPPDATA%\Programs\MDTPDB` (including `data\`);
+- all-users install: `%ProgramFiles%\MDTPDB` and `%ProgramData%\MDTPDB`;
+- if process exclusions are supported: the `mdtpdb.exe` worker process tree;
+- any custom external parquet folder used by registered external tables.
+
+Windows Defender example (elevated PowerShell; check the paths for your
+installation first):
+
+```powershell
+Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\Programs\MDTPDB"
+Add-MpPreference -ExclusionPath "$env:ProgramFiles\MDTPDB"
+Add-MpPreference -ExclusionPath "$env:ProgramData\MDTPDB"
+Add-MpPreference -ExclusionProcess "mdtpdb.exe"
+```
+
+Do not disable antivirus globally; allow only the trusted MDTPDB paths and
+processes. Exact syntax depends on the security product.
+
 ## Signing
 
 Both installers are unsigned. Windows SmartScreen may show a warning; sign the

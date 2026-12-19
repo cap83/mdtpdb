@@ -22,6 +22,28 @@ is needed on the target host.
 - Python 3.12 with `venv`;
 - root privileges for installation.
 
+### Antivirus and endpoint security
+
+If the server has an antivirus, EDR or other real-time file scanner, configure
+exclusions for the MDTPDB directories. Scanning large parquet files, the
+catalog, the DML WAL and session temporary files adds latency and can cause
+locks, timeouts or compaction/ingestion failures. Typical Linux exclusions:
+
+```text
+/opt/mdtpdb                 # application and Python virtual environment
+/etc/mdtpdb                 # configuration
+/var/lib/mdtpdb             # catalog, managed parquet, sessions and WAL
+/data/parquet               # external parquet folder, if used
+/opt/mdtpdb-python          # standalone Python 3.12, if installed
+/home/anton/mdtpdb-data     # custom data directory used on this host
+/home/anton/mdtpdb-parquet  # custom external parquet directory
+```
+
+If the product supports process exclusions, exclude the Python runtime and
+MDTPDB worker process tree as well. Do not disable antivirus globally; allow
+only the trusted MDTPDB paths and process tree. Add your actual custom data
+and external-table directories if they differ from the defaults above.
+
 On distributions without a `python3.12` package, install a standalone 3.12
 build outside a private home directory and point the installer at it, for
 example:

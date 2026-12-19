@@ -174,6 +174,17 @@ systemd-юнит с делегированием cgroup v2. На целевом 
 > даже при включённых лимитах MDTPDB возможны OOM-kill, голодание по CPU,
 > троттлинг диска и всплески задержек.
 
+**Исключения антивируса/EDR.** Если на хосте есть антивирус, EDR или другой
+сканер файлов в реальном времени, настройте исключения для доверенных
+каталогов MDTPDB: `/opt/mdtpdb`, `/etc/mdtpdb`, `/var/lib/mdtpdb` (или ваш
+каталог данных), `/data/parquet` (или каталог внешних parquet) и
+`/opt/mdtpdb-python`, если используется standalone Python. Если продукт
+поддерживает исключения процессов, исключите также дерево worker-процессов
+MDTPDB. Не отключайте антивирус глобально: исключайте только доверенные пути и
+процессы. Сканирование больших parquet-файлов, каталога, DML WAL и временных
+файлов сессий повышает задержки и может приводить к блокировкам, таймаутам и
+сбоям compaction/ingestion.
+
 Ориентир по настройке: `max_sessions` — лимит логических сессий, а не цель по
 числу одновременно тяжёлых запросов. Задайте `max_active_operations` и
 `resource_shares` равными реальной конкуренции хоста, явно задайте
@@ -352,6 +363,34 @@ sc.exe start MDTPDB
 
 Порты и каталоги данных меняются в `%ProgramData%\MDTPDB\server.yaml` с
 последующим перезапуском службы.
+
+### Исключения антивируса/EDR в Windows
+
+Если Windows Defender, другой антивирус или EDR сканирует файлы в реальном
+времени, настройте исключения для каталогов установки и данных MDTPDB.
+Сканирование больших parquet-файлов, каталога, DML WAL и временных файлов
+сессий повышает задержки и может приводить к нарушению совместного доступа к
+файлам, таймаутам и сбоям compaction/ingestion:
+
+- per-user установка: `%LOCALAPPDATA%\Programs\MDTPDB` (включая `data\`);
+- all-users установка: `%ProgramFiles%\MDTPDB` и `%ProgramData%\MDTPDB`;
+- если продукт поддерживает исключения процессов: дерево worker-процессов
+  `mdtpdb.exe`;
+- любой пользовательский каталог внешних parquet, используемый внешними
+  таблицами.
+
+Пример для Windows Defender (запускать в elevated PowerShell после проверки
+путей вашей установки):
+
+```powershell
+Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\Programs\MDTPDB"
+Add-MpPreference -ExclusionPath "$env:ProgramFiles\MDTPDB"
+Add-MpPreference -ExclusionPath "$env:ProgramData\MDTPDB"
+Add-MpPreference -ExclusionProcess "mdtpdb.exe"
+```
+
+Не отключайте антивирус глобально: исключайте только доверенные пути и
+процессы MDTPDB. Синтаксис зависит от конкретного продукта безопасности.
 
 ### Первое подключение в Windows
 

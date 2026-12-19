@@ -573,7 +573,12 @@ Tuning:
 - leave headroom for compaction and the parent;
 - use `resource_shares` to reserve memory for concurrent queries;
 - do not raise `threads_per_session` blindly: more DuckDB threads can increase
-  memory and CPU contention.
+  memory and CPU contention;
+- if antivirus/EDR scans files in real time, exclude the trusted MDTPDB
+  installation, data, WAL, session and external-parquet directories (and the
+  worker process tree where supported). Do not disable protection globally;
+  scanning large parquet files can cause latency, locks and compaction or
+  ingestion failures.
 
 ---
 

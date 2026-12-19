@@ -185,6 +185,16 @@ toolchain or internet access is needed on the target host.
 > and leave headroom for the kernel, coordinator, compaction and page cache;
 > otherwise OOM kills and throttling can happen even with MDTPDB limits enabled.
 
+**Antivirus/EDR exclusions.** Real-time scanning of large parquet files, the
+catalog, the DML WAL and session temporary files adds latency and can cause
+locks, timeouts or compaction/ingestion failures. If the host has antivirus,
+EDR or another file scanner, exclude the trusted MDTPDB directories:
+`/opt/mdtpdb`, `/etc/mdtpdb`, `/var/lib/mdtpdb` (or your custom data
+directory), `/data/parquet` (or your external parquet directory) and
+`/opt/mdtpdb-python` if standalone Python is used. If process exclusions are
+supported, exclude the MDTPDB worker process tree as well. Do not disable
+antivirus globally; allow only the trusted MDTPDB paths and processes.
+
 Sizing starting point: `max_sessions` is a logical-session cap, not a target for
 concurrent heavy queries. Set `max_active_operations` and `resource_shares` to
 the concurrency the host can really sustain, set
@@ -364,6 +374,31 @@ sc.exe start MDTPDB
 
 Change ports or data locations in `%ProgramData%\MDTPDB\server.yaml` and
 restart the service.
+
+### Antivirus/EDR exclusions on Windows
+
+If Windows Defender, another antivirus or EDR scans files in real time, exclude
+the MDTPDB installation and data directories. Scanning large parquet files, the
+catalog, the DML WAL and session temporary files adds latency and can cause
+file-sharing violations, timeouts or compaction/ingestion failures:
+
+- per-user install: `%LOCALAPPDATA%\Programs\MDTPDB` (including `data\`);
+- all-users install: `%ProgramFiles%\MDTPDB` and `%ProgramData%\MDTPDB`;
+- if process exclusions are supported: the `mdtpdb.exe` worker process tree;
+- any custom external parquet folder used by registered external tables.
+
+Windows Defender example (run in an elevated PowerShell only after checking the
+paths for your installation):
+
+```powershell
+Add-MpPreference -ExclusionPath "$env:LOCALAPPDATA\Programs\MDTPDB"
+Add-MpPreference -ExclusionPath "$env:ProgramFiles\MDTPDB"
+Add-MpPreference -ExclusionPath "$env:ProgramData\MDTPDB"
+Add-MpPreference -ExclusionProcess "mdtpdb.exe"
+```
+
+Do not disable antivirus globally; allow only the trusted MDTPDB paths and
+processes. The exact syntax depends on the security product.
 
 ### First connection on Windows
 
