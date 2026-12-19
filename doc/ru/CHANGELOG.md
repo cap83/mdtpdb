@@ -3,7 +3,7 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
-## [0.5.0] — 2026-12-19
+## [0.5.0] — 2026-12-20
 
 **Главное:** process-isolated выполнение, усиление crash recovery, сжатие и
 shared-memory ingestion, полное покрытие `DROP` для объектов каталога.

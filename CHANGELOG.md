@@ -3,7 +3,7 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## [0.5.0] — 2026-12-19
+## [0.5.0] — 2026-12-20
 
 **Headline:** process-isolated execution, crash-recovery hardening, compressed
 and shared-memory ingestion, and complete catalog DROP coverage.
