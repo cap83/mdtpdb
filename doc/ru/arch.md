@@ -172,7 +172,7 @@ metadata service.
 | DML execution RPC | процесс координатора | Отдельный пул JSON/Arrow endpoints для execution-callback'ов write scheduler, чтобы WAIT-вызов, занимающий gateway endpoint, не мог заблокировать callback, завершающий ту же задачу. |
 | Flight server | процесс Flight gateway (supervised) | Arrow Flight protocol adapter: transport запросов, do_put, ticket streaming и actions. Семантику сессий, запросов и загрузки делегирует coordinator Flight session service; перезапускается координатором после неожиданного завершения. |
 | Flight session RPC | процесс координатора | JSON/Arrow control surface для Flight gateway: login/actions, query start, pending result tickets и ingestion stream begin/finish/abort. |
-| Flight data RPC | процесс координатора | Бинарный Arrow IPC канал для батчей результата (`query_next`) и ingestion-батчей (`ingest_batch`); управляющая metadata остаётся в Flight session RPC. |
+| Flight data RPC | процесс координатора | Бинарный Arrow IPC канал для ingestion-батчей (`ingest_batch`); батчи результата запросов Flight gateway читает напрямую из shared memory session worker. |
 | Flight session service | процесс координатора | Владеет созданием сессий, семантикой actions, query tickets и ingestion streams; проверяет authentication, password-change и лимит сессий до создания session worker. |
 | Session manager | процесс координатора | Владеет реестром сессий и токенами, соблюдает лимит сессий, хранит pending result tickets и назначает ресурсы на запрос. |
 | Session reaper | процесс координатора (фоновый поток) | Останавливает простаивающие session workers по таймауту и удаляет устаревшие каталоги сессий. |
@@ -236,7 +236,8 @@ DuckDB-каталогом. Он получает baseline snapshot, а зате�
 | Compaction maintenance ↔ catalog service | ZeroMQ catalog RPC | Загрузка mirror/change log, partition leases, apply compaction/prune и commit manifest. |
 | Flight-клиент → Flight gateway | Arrow Flight | Login, запросы, загрузка, health, compaction, backup и отмена. |
 | Flight gateway ↔ coordinator Flight session RPC | ZeroMQ request/reply с JSON/Arrow значениями | Проверка session token, login/actions, запуск query tickets и begin/finish/abort ingestion streams. |
-| Flight gateway ↔ coordinator Flight data RPC | ZeroMQ request/reply с бинарными Arrow IPC payloads | Получение батчей результата по ticket и передача ingestion-батчей через coordinator session service. |
+| Flight gateway ↔ coordinator Flight data RPC | ZeroMQ request/reply с бинарными Arrow IPC payloads | Передача ingestion-батчей через coordinator session service. |
+| Flight gateway ↔ session worker shared memory | Именованные shared-memory слоты, индексы которых приходят в Flight session RPC | Прямое чтение батчей результата session worker и подтверждение освобождения слотов. |
 | Координатор ↔ catalog service | ZeroMQ request/reply с типизированными командами, путями и Arrow snapshot | Выполнение операций каталога и получение закоммиченных change set для read-only mirror. |
 | Координатор → metadata service | ZeroMQ request/reply по control-каналу | Публикация baseline snapshot или упорядоченного change set каталога. |
 | Session workers → metadata service | ZeroMQ request/reply по resolve-каналу | Получение metadata subset для конкретного запроса. |
@@ -343,9 +344,10 @@ supervised Flight gateway process; он обращается к координа
 session RPC и не хранит сессионное состояние, результаты или ingestion-буферы.
 Перезапуск gateway обрывает публичные Flight-потоки, а coordinator-owned
 session workers и pending tickets остаются под управлением session manager и
-reaper. Control-вызовы используют Flight session RPC; батчи результата и
-ingestion передаются через отдельный бинарный Arrow IPC data RPC под
-coordinator session service.
+reaper. Control-вызовы используют Flight session RPC; батчи результата
+gateway читает напрямую из shared memory session worker, а ingestion-батчи
+передаются через отдельный бинарный Arrow IPC data RPC под coordinator session
+service.
 
 Flight также несёт операции, которые не являются SQL: загрузку данных, health,
 ручной compaction, backup метаданных, отмену, завершение сессии и
@@ -379,9 +381,11 @@ Rewriter также ограничивает допустимый набор о�
 
 Большие результаты не передаются через Python-объекты по одной строке. Worker
 пишет Arrow IPC-батчи в фиксированные слоты shared-memory сегмента. Координатор
-забирает батч, возвращает слот в очередь свободных слотов и передаёт поток
-дальше в Flight или PostgreSQL. Очередь свободных слотов создаёт backpressure:
-медленный клиент не заставляет координатор буферизовать неограниченный объём.
+выдаёт индексы слотов через session RPC, возвращает освобождённые слоты в
+очередь свободных слотов и не переносит payload результата. Flight gateway
+читает байты батчей напрямую из shared memory и передаёт поток дальше в Flight
+или PostgreSQL. Очередь свободных слотов создаёт backpressure: медленный клиент
+не заставляет координатор буферизовать неограниченный объём.
 
 Координатор передаёт поток через protocol layer как Arrow-батчи. PostgreSQL-путь
 нормализует типы и выравнивает буферы для PostgreSQL/Arrow транспорта;
@@ -869,10 +873,10 @@ Session и data workers изолируют исполнение, но не яв�
 - Оба публичных frontend работают в supervised gateway-процессах; перезапуск
   gateway обрывает существующие клиентские потоки, а coordinator-owned session
   workers остаются под управлением session manager и reaper.
-- Flight gateway является protocol adapter, а bulk Arrow-батчи идут через
-  отдельный бинарный IPC data RPC, но всё ещё через coordinator session
-  service. Прямой streaming результатов от session workers к gateways остаётся
-  целевой работой.
+- Батчи результата запросов Flight gateway читает напрямую из shared memory
+  session worker. Ingestion-батчи всё ещё проходят через бинарный Arrow IPC data
+  RPC координатора; перенос ingestion data path напрямую к ingestion workers
+  остаётся целевой работой.
 - Партиционированные DML- и Flight-пути работают через workers с атомарным
   partition commit. Прямой catalog ingest fallback остаётся для
   совместимости/пустых потоков и для запусков без настроенного data worker.

@@ -172,7 +172,7 @@ publishes catalog changes to the metadata service.
 | DML execution RPC | coordinator process | Dedicated JSON/Arrow endpoint pool used by the write scheduler for DML execution callbacks, so a WAIT call holding a gateway endpoint cannot starve the callback that completes it. |
 | Flight server | Flight gateway process (supervised) | Arrow Flight protocol adapter: query, do_put, ticket streaming and action transport. It delegates session, query and ingestion semantics to the coordinator Flight session service; restarted by the coordinator after an unexpected exit. |
 | Flight session RPC | coordinator process | JSON/Arrow control surface used by the Flight gateway for login/actions, query start, pending result tickets and ingestion stream begin/finish/abort. |
-| Flight data RPC | coordinator process | Binary Arrow IPC channel for query result batches (`query_next`) and ingestion batches (`ingest_batch`); control metadata stays on the Flight session RPC. |
+| Flight data RPC | coordinator process | Binary Arrow IPC channel for ingestion batches (`ingest_batch`); query result batches are read directly from session-worker shared memory by the Flight gateway. |
 | Flight session service | coordinator process | Owns session creation, action semantics, query tickets and ingestion streams; enforces authentication, password-change and session limits before creating a session worker. |
 | Session manager | coordinator process | Owns the session registry and tokens, enforces the session limit, tracks pending result tickets and assigns per-query resources. |
 | Session reaper | coordinator process (background thread) | Suspends idle session workers after the configured timeout and removes stale session directories. |
@@ -235,7 +235,8 @@ not block a metadata resolve. A worker has no direct channel to another worker.
 | Compaction maintenance ↔ catalog service | ZeroMQ catalog RPC | Load mirror/change log, take partition leases, apply compaction/prune operations and commit manifests. |
 | Flight client → Flight gateway | Arrow Flight | Session login, queries, ingestion, health, compaction, backup and cancellation. |
 | Flight gateway ↔ coordinator Flight session RPC | ZeroMQ request/reply with JSON/Arrow values | Resolve session tokens, run login/actions, start query tickets and begin/finish/abort ingestion streams. |
-| Flight gateway ↔ coordinator Flight data RPC | ZeroMQ request/reply with binary Arrow IPC payloads | Fetch result batches by ticket and stream ingestion batches through the coordinator session service. |
+| Flight gateway ↔ coordinator Flight data RPC | ZeroMQ request/reply with binary Arrow IPC payloads | Stream ingestion batches through the coordinator session service. |
+| Flight gateway ↔ session worker shared memory | Named shared-memory slots referenced by slot indices from the Flight session RPC | Read query result batches directly from the session worker and acknowledge released slots. |
 | Coordinator ↔ catalog service | ZeroMQ request/reply with typed commands, paths and Arrow snapshots | Execute catalog operations and fetch committed change sets for the read-only mirror. |
 | Coordinator → metadata service | ZeroMQ request/reply over the control channel | Publish a baseline snapshot or an ordered catalog change set. |
 | Session workers → metadata service | ZeroMQ request/reply over the resolve channel | Resolve a query-specific metadata subset. |
@@ -344,7 +345,8 @@ supervised Flight gateway process; it reaches the coordinator through the Flight
 session RPC and keeps no session state, results or ingestion buffers. A gateway
 restart drops public Flight streams, while coordinator-owned session workers
 and pending tickets remain governed by the session manager and reaper. Control
-calls use the Flight session RPC; query result and ingestion batches use a
+calls use the Flight session RPC; query result batches are read directly from
+session-worker shared memory by the gateway, while ingestion batches use a
 separate binary Arrow IPC data RPC under the coordinator session service.
 
 Flight also carries operations that are not SQL: data ingestion, health,
@@ -378,12 +380,13 @@ earlier by the coordinator and is not part of the session rewrite surface.
 
 Large results are never copied through Python objects one row at a time. The
 worker writes Arrow IPC batches into fixed slots of a shared-memory segment.
-The coordinator consumes a batch, returns the slot to a free-slot queue, and passes
-the stream onward to Flight or PostgreSQL. The free-slot queue applies
-backpressure, so a slow client does not force unlimited buffering inside the
-coordinator.
+The coordinator hands out slot indices over the session RPC, returns released
+slots to the free-slot queue, and does not carry result payloads. The Flight
+gateway reads the batch bytes directly from shared memory and passes the stream
+onward to Flight or PostgreSQL. The free-slot queue applies backpressure, so a
+slow client does not force unlimited buffering inside the coordinator.
 
-The coordinator passes the stream through the protocol layer as Arrow batches. The
+The gateway passes the stream through the protocol layer as Arrow batches. The
 PostgreSQL path normalizes types and aligns buffers for the PostgreSQL/Arrow
 transport; the Flight path keeps the Arrow representation.
 
@@ -865,10 +868,10 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 - Both public frontends run in supervised gateway processes; gateway restarts
   drop existing client streams while coordinator-owned session workers remain
   governed by the session manager and reaper.
-- The Flight gateway is a protocol adapter and bulk Arrow batches use a
-  separate binary IPC data RPC, but those batches still pass through the
-  coordinator session service. Streaming query results directly from session
-  workers to gateways remains target work.
+- Query result batches are read by the Flight gateway directly from
+  session-worker shared memory. Ingestion batches still pass through the
+  coordinator's binary Arrow IPC data RPC; moving the ingestion data path
+  directly to ingestion workers remains target work.
 - DML and Flight partitioned data paths run through workers with atomic
   partition commits. The direct catalog ingest fallback remains for
   compatibility/empty-stream callers and for runs without a configured data
