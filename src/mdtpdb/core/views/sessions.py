@@ -120,6 +120,9 @@ ACTIVE_QUERIES_SCHEMA = pa.schema(
         ("locked_by", pa.string()),
         ("blocked_by", pa.string()),
         ("lock_state", pa.string()),
+        ("operation_id", pa.string()),
+        ("kind", pa.string()),
+        ("table_name", pa.string()),
     ]
 )
 

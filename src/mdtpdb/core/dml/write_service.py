@@ -22,6 +22,7 @@ class _WriteSchedulerRpcServer(GatewayRpcServer):
         "has_pending",
         "reset_wal",
         "snapshot",
+        "active_queries",
         "start",
         "submit",
         "job",
@@ -64,6 +65,9 @@ class _WriteQueueFacade:
 
     def snapshot(self) -> list[dict]:
         return self._scheduler.queue.snapshot()
+
+    def active_queries(self) -> list[dict]:
+        return self._scheduler.queue.active_queries()
 
     def job(self, operation_id: str) -> dict | None:
         return self._scheduler.queue.job_row(str(operation_id))
@@ -243,6 +247,9 @@ class DmlQueueClient:
 
     def snapshot(self) -> list[dict]:
         return self._clients.call("snapshot")
+
+    def active_queries(self) -> list[dict]:
+        return self._clients.call("active_queries")
 
     def wal_status(self) -> dict:
         return self._clients.call("wal_status")

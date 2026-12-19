@@ -51,6 +51,9 @@ and shared-memory ingestion, and complete catalog DROP coverage.
 
 ### Fixed
 
+- `mdp.active_queries` now includes running permanent DML jobs (with
+  `operation_id`, `kind`, `table_name` and the DELETE/UPDATE/INSERT SQL), so a
+  long DELETE no longer leaves only an unrelated session-side SELECT visible.
 - New PostgreSQL/Flight connections no longer time out while a large
   multi-row INSERT stream is running: identity reads use the published
   metadata snapshot, and large DML SQL parsing no longer holds the catalog

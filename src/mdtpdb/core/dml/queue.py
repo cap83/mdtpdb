@@ -1024,6 +1024,29 @@ class DmlQueue:
         with self._lock:
             return [job.row() for job in self._jobs.values()]
 
+    def active_queries(self) -> list[dict]:
+        """Running DML jobs with their SQL text for mdp.active_queries."""
+        with self._lock:
+            rows = []
+            for job in self._jobs.values():
+                if job.status != "running":
+                    continue
+                rows.append(
+                    {
+                        "operation_id": job.operation_id,
+                        "kind": job.spec.kind,
+                        "database": job.spec.database,
+                        "schema": job.spec.schema,
+                        "table": job.spec.table,
+                        "user": job.user,
+                        "status": job.status,
+                        "sql": job.spec.sql,
+                        "enqueued_at": job.enqueued_at,
+                        "started_at": job.started_at,
+                    }
+                )
+            return rows
+
     def job_row(self, operation_id: str) -> dict | None:
         with self._lock:
             job = self._jobs.get(operation_id)

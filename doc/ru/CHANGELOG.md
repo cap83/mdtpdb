@@ -51,6 +51,9 @@ shared-memory ingestion, полное покрытие `DROP` для объек�
 
 ### Исправлено
 
+- `mdp.active_queries` теперь показывает и выполняющиеся permanent DML-задачи
+  (`operation_id`, `kind`, `table_name` и SQL DELETE/UPDATE/INSERT), поэтому
+  долгий DELETE больше не оставляет в списке только посторонний SELECT.
 - Новые подключения PostgreSQL/Flight больше не отваливаются по таймауту во
   время потока крупных multi-row INSERT: проверка пользователя читает
   опубликованный snapshot метаданных, а разбор больших DML-запросов больше не

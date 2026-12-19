@@ -64,6 +64,33 @@ def test_queue_recovers_pending_job_from_wal(tmp_path):
         second.stop()
 
 
+def test_active_queries_lists_running_job_sql():
+    entered = threading.Event()
+    release = threading.Event()
+
+    def execute(job):
+        entered.set()
+        release.wait(5)
+        return 1
+
+    dml = DmlQueue(execute, maxsize=4)
+    dml.start()
+    try:
+        spec = _spec("DELETE FROM public.t WHERE id = 7")
+        spec.kind = "delete"
+        job = dml.submit(spec, "alice")
+        assert entered.wait(2)
+        rows = dml.active_queries()
+        assert len(rows) == 1
+        assert rows[0]["operation_id"] == job.operation_id
+        assert rows[0]["kind"] == "delete"
+        assert rows[0]["sql"] == "DELETE FROM public.t WHERE id = 7"
+        assert rows[0]["user"] == "alice"
+    finally:
+        release.set()
+        dml.stop()
+
+
 def test_queue_blocks_submit_when_full(tmp_path):
     release = threading.Event()
     entered = threading.Event()

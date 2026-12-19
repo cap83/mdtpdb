@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 from mdtpdb.catalog.metadata import Metadata
+from mdtpdb.core.logger import log
 from mdtpdb.core.resources import MIN_SESSION_MEMORY, ResourceLimitError, ResourceRequest
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
 
@@ -152,8 +153,63 @@ class ServerSessionMixin:
                     "locked_by": session.get("locked_by"),
                     "blocked_by": session.get("blocked_by"),
                     "lock_state": session.get("lock_state"),
+                    "operation_id": None,
+                    "kind": "query",
+                    "table_name": None,
                 }
             )
+
+        queue = getattr(self, "dml_queue", None)
+        if queue is not None:
+            try:
+                jobs = queue.active_queries()
+            except Exception:
+                log.warning("dml_queue: active query snapshot failed", exc_info=True)
+                jobs = []
+            for job in jobs:
+                job_user = job.get("user")
+                if (
+                    user
+                    and not self.is_superuser(user)
+                    and (job_user or "").lower() != user.lower()
+                ):
+                    continue
+                started = job.get("started_at") or job.get("enqueued_at")
+                duration = (
+                    max(0.0, now - started.timestamp())
+                    if hasattr(started, "timestamp")
+                    else None
+                )
+                rows.append(
+                    {
+                        "session_id": None,
+                        "user_name": job_user,
+                        "database_name": job.get("database"),
+                        "schema_name": job.get("schema"),
+                        "client": "dml-worker",
+                        "query": job.get("sql"),
+                        "started_at": started,
+                        "duration_seconds": duration,
+                        "progress_percent": None,
+                        "cpu_seconds": None,
+                        "cpu_percent": None,
+                        "memory_bytes": None,
+                        "read_bytes": None,
+                        "write_bytes": None,
+                        "read_ops": None,
+                        "write_ops": None,
+                        "threads": None,
+                        "memory_limit_bytes": None,
+                        "pid": None,
+                        "state": job.get("status"),
+                        "locked_by": None,
+                        "blocked_by": None,
+                        "lock_state": None,
+                        "operation_id": job.get("operation_id"),
+                        "kind": job.get("kind"),
+                        "table_name": job.get("table"),
+                    }
+                )
         return rows
 
     def system_metrics_snapshot(self) -> dict:

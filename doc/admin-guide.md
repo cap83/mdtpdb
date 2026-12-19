@@ -663,6 +663,11 @@ SELECT * FROM mdp.compaction_status;
 current RSS. `progress_percent` is DuckDB's progress estimate for the running
 query; it is `NULL` when DuckDB cannot estimate it. `cpu_percent` is relative
 to one core and can exceed 100.
+
+In addition to session SQL, `mdp.active_queries` includes running permanent
+DML jobs. Those rows have `client = 'dml-worker'`, populated `operation_id`,
+`kind`, `table_name` and `query`, and `session_id = NULL`. Use `mdp.dml_queue`
+for queued and completed jobs.
 `system_metrics` is sampled on access; `sample_interval_seconds` tells the
 interval used for the rates. Disk/network fields are `NULL` where the platform
 cannot provide them without extra dependencies (notably Windows).
