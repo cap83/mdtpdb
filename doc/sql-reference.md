@@ -216,7 +216,9 @@ Permanent DML:
 - one worker executes jobs for one table; different tables run in parallel.
   `dml.max_parallel_workers` / `MDTPDB_DML_MAX_PARALLEL_WORKERS` caps the number
   of concurrent table workers (default 4). A table's jobs remain ordered;
-- `WAIT` waits for this job to finish, not for unrelated tables;
+- `WAIT` waits for this job to finish, not for unrelated tables; waiting is
+  implemented by short status polls, so a long job does not hit the 10-minute
+  control-plane RPC timeout;
 - the in-memory dispatcher is bounded by `dml.queue_size` /
   `MDTPDB_DML_QUEUE_SIZE` (default 10000);
   when full, new submissions wait instead of losing the job;

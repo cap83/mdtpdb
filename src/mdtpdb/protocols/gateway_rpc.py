@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import queue
 import threading
+import time
 from types import SimpleNamespace
 
 import zmq
@@ -37,6 +38,8 @@ class DmlJobInfo:
         self.rows_affected = payload.get("rows_affected")
         self.error = payload.get("error")
         self.error_code = payload.get("error_code")
+        self.wait = bool(payload.get("wait", False))
+        self.wait_timeout = payload.get("wait_timeout")
 
 
 class GatewayRpcServer:
@@ -141,7 +144,11 @@ class GatewayRpcServer:
                 "rows_affected": job.rows_affected,
                 "error": job.error,
                 "error_code": job.error_code,
+                "wait": bool(getattr(job, "wait_requested", False)),
+                "wait_timeout": getattr(job, "wait_timeout", None),
             }
+        if method == "get_dml_job":
+            return self._server.get_dml_job(str(args[0]))
         if method == "metadata_version":
             current_version = getattr(
                 self._server.catalog,
@@ -511,7 +518,39 @@ class GatewayServerProxy:
         result = self._rpc("submit_dml", *args, **kwargs)
         if result is None:
             return None
-        return DmlJobInfo(result)
+        job = DmlJobInfo(result)
+        if job.wait:
+            self._wait_dml(job)
+        return job
+
+    def _wait_dml(self, job: DmlJobInfo) -> None:
+        """Wait by polling so a long job never occupies a blocking RPC."""
+        timeout = job.wait_timeout
+        deadline = (
+            None
+            if timeout is None
+            else time.monotonic() + float(timeout)
+        )
+        while True:
+            state = self._rpc("get_dml_job", job.operation_id)
+            if state:
+                job.status = str(state.get("status") or job.status)
+                job.rows_affected = state.get("rows_affected")
+                job.error = state.get("error")
+                job.error_code = state.get("error_code")
+                if job.status not in ("queued", "running"):
+                    if job.status != "succeeded":
+                        raise RewriteError(
+                            job.error or "DML job failed",
+                            job.error_code or "XX000",
+                        )
+                    return
+            if deadline is not None and time.monotonic() >= deadline:
+                raise RewriteError(
+                    f"DML wait timeout after {timeout:g}s",
+                    "57014",
+                )
+            time.sleep(0.25)
 
     def register_pg_connection(self, ip: str, port: int, connection) -> None:
         with self._pg_connections_lock:

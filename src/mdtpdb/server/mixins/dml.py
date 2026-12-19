@@ -114,18 +114,16 @@ class ServerDmlMixin:
             return None
 
         job = self.dml_queue.submit(spec, user)
-        if spec.wait:
-            if not job.wait(spec.wait_timeout):
-                raise RewriteError(
-                    f"DML wait timeout after {spec.wait_timeout:g}s",
-                    "57014",
-                )
-            if job.status != "succeeded":
-                raise RewriteError(
-                    job.error or "DML job failed",
-                    job.error_code or "XX000",
-                )
+        # The protocol gateway performs WAIT polling with small RPC calls.
+        # Keeping the coordinator RPC non-blocking allows jobs to run longer
+        # than the 10-minute control-plane timeout.
+        job.wait_requested = bool(spec.wait)
+        job.wait_timeout = spec.wait_timeout
         return job
+
+    def get_dml_job(self, operation_id: str) -> dict | None:
+        """Poll the current scheduler row for one operation."""
+        return self.dml_queue.job(operation_id)
 
     @staticmethod
     def _ingest_target(payload: dict) -> tuple[str, str, str | None, str | None, list[str]]:

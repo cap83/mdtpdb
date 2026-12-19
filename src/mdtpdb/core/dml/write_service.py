@@ -24,6 +24,7 @@ class _WriteSchedulerRpcServer(GatewayRpcServer):
         "snapshot",
         "start",
         "submit",
+        "job",
         "wal_status",
     }
 
@@ -49,20 +50,12 @@ class _WriteQueueFacade:
         wait_timeout: float | None,
     ) -> dict:
         spec = self._scheduler.parse_sql(sql, user, database)
-        spec.wait = bool(wait)
-        spec.wait_timeout = wait_timeout
+        # WAIT is implemented by polling from the protocol gateway. Blocking
+        # inside this RPC would hit the scheduler client's control timeout for
+        # long-running jobs and report a misleading transport failure.
+        spec.wait = False
+        spec.wait_timeout = None
         job = self._scheduler.queue.submit(spec, user)
-        if spec.wait:
-            if not job.wait(spec.wait_timeout):
-                raise RewriteError(
-                    f"DML wait timeout after {spec.wait_timeout:g}s",
-                    "57014",
-                )
-            if job.status != "succeeded":
-                raise RewriteError(
-                    job.error or "DML job failed",
-                    job.error_code or "XX000",
-                )
         return job.row()
 
     def start(self) -> bool:
@@ -71,6 +64,9 @@ class _WriteQueueFacade:
 
     def snapshot(self) -> list[dict]:
         return self._scheduler.queue.snapshot()
+
+    def job(self, operation_id: str) -> dict | None:
+        return self._scheduler.queue.job_row(str(operation_id))
 
     def wal_status(self) -> dict:
         return self._scheduler.queue.wal_status()
@@ -232,10 +228,13 @@ class DmlQueueClient:
             sql=spec.sql,
             user=user,
             database=spec.database,
-            wait=bool(spec.wait),
-            wait_timeout=spec.wait_timeout,
+            wait=False,
+            wait_timeout=None,
         )
         return RemoteDmlJob(row)
+
+    def job(self, operation_id: str) -> dict | None:
+        return self._clients.call("job", operation_id)
 
     def snapshot(self) -> list[dict]:
         return self._clients.call("snapshot")

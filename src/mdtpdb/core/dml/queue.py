@@ -981,6 +981,11 @@ class DmlQueue:
         with self._lock:
             return [job.row() for job in self._jobs.values()]
 
+    def job_row(self, operation_id: str) -> dict | None:
+        with self._lock:
+            job = self._jobs.get(operation_id)
+            return job.row() if job is not None else None
+
     def has_pending(self) -> bool:
         """True while a permanent DML job is queued or running."""
         with self._lock:

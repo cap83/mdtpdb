@@ -114,6 +114,58 @@ def test_gateway_rpc_round_trips_control_operations():
         rpc.close()
 
 
+class _WaitServer(_FakeServer):
+    def __init__(self):
+        super().__init__()
+        self.polls = 0
+
+    def submit_dml(self, sql, user, database, temp_tables):
+        return SimpleNamespace(
+            operation_id="op-wait",
+            spec=SimpleNamespace(kind="delete"),
+            status="queued",
+            rows_affected=None,
+            error=None,
+            error_code=None,
+            wait_requested=True,
+            wait_timeout=5.0,
+        )
+
+    def get_dml_job(self, operation_id):
+        self.polls += 1
+        if self.polls < 2:
+            return {
+                "status": "running",
+                "rows_affected": None,
+                "error": None,
+                "error_code": None,
+            }
+        return {
+            "status": "succeeded",
+            "rows_affected": 7,
+            "error": None,
+            "error_code": None,
+        }
+
+
+def test_gateway_dml_wait_polls_without_blocking_submit_rpc():
+    server = _WaitServer()
+    rpc, proxy = _proxy(server)
+    try:
+        job = proxy.submit_dml(
+            "DELETE FROM t WHERE id = 1",
+            "admin",
+            "main",
+            temp_tables=set(),
+        )
+        assert job.status == "succeeded"
+        assert job.rows_affected == 7
+        assert server.polls >= 2
+    finally:
+        proxy.close()
+        rpc.close()
+
+
 def test_gateway_metadata_cache_uses_catalog_version():
     server = _FakeServer()
     rpc, proxy = _proxy(server)
