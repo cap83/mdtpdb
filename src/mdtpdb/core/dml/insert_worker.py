@@ -451,7 +451,7 @@ class InsertWorkerProcess:
     def __init__(
         self,
         startup_timeout: float = 20.0,
-        timeout_ms: int = 300_000,
+        timeout_ms: int = 86_400_000,
         memory_limit_mb: int = 0,
         threads: int = 0,
         process_memory_mb: int = 0,
@@ -476,7 +476,9 @@ class InsertWorkerProcess:
             if self._job is not None:
                 self._job.close()
             raise
-        self.timeout_ms = timeout_ms
+        # A non-positive timeout means no RPC deadline. ZMQ uses -1 for
+        # infinite receive/send timeouts.
+        self.timeout_ms = timeout_ms if timeout_ms > 0 else -1
         self._lock = threading.RLock()
         self._zmq = zmq.Context()
         self._socket = self._connect()

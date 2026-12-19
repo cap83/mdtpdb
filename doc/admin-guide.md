@@ -299,6 +299,9 @@ DML workers are per-table; `dml.max_parallel_workers` /
 (default 4). Each DML worker gets its own DuckDB connection; `worker_memory_mb`
 and `worker_threads` set its `memory_limit` and `threads` (defaults 512 MiB and
 1; `0` disables that limit). These are DuckDB limits, not OS process caps.
+`dml.worker_timeout_seconds` / `MDTPDB_DML_WORKER_TIMEOUT_SECONDS` is an optional
+per-job worker deadline: default 86400 seconds (24 hours); set `0` to disable
+it for very large UPDATE/DELETE rewrites.
 `workers.process_memory_mb` (default 0, disabled) sets an optional per-process
 OS memory cap for DML, ingestion, compaction merge and SQL session workers. On
 Windows it uses Job Objects; on Linux it uses cgroup v2 leaves under

@@ -529,7 +529,10 @@ work description and destination paths, then validates leases and commits the
 manifest itself.
 
 - The DML worker pool has `dml.max_parallel_workers` processes and replaces a
-  dead worker on its next request.
+  dead worker on its next request. Each worker RPC has an optional deadline:
+  `dml.worker_timeout_seconds` / `MDTPDB_DML_WORKER_TIMEOUT_SECONDS` defaults to
+  24 hours; `0` disables the deadline. A timed-out worker is terminated and
+  its staging files are removed without a manifest commit.
 - The ingestion worker pool has `ingestion.worker_processes` processes (default
   2). Each is leased to one gateway upload and receives Arrow batches directly
   from that gateway; it writes only the prepared parquet path. Each worker is

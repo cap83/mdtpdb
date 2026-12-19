@@ -48,6 +48,7 @@ DEFAULT_DML_INSERT_BATCH_WAIT_MS = 250
 DEFAULT_DML_MAX_PARALLEL_WORKERS = 4
 DEFAULT_DML_WORKER_MEMORY_MB = 512
 DEFAULT_DML_WORKER_THREADS = 1
+DEFAULT_DML_WORKER_TIMEOUT_SECONDS = 86400
 DEFAULT_DML_GROUP_FSYNC = False
 DEFAULT_DML_GROUP_FSYNC_WINDOW_MS = 5.0
 DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS = 256
@@ -226,6 +227,8 @@ class DmlConfig:
     max_parallel_workers: int = DEFAULT_DML_MAX_PARALLEL_WORKERS
     worker_memory_mb: int = DEFAULT_DML_WORKER_MEMORY_MB
     worker_threads: int = DEFAULT_DML_WORKER_THREADS
+    # Per-job worker RPC deadline; 0 disables the deadline.
+    worker_timeout_seconds: int = DEFAULT_DML_WORKER_TIMEOUT_SECONDS
     group_fsync: bool = DEFAULT_DML_GROUP_FSYNC
     group_fsync_window_ms: float = DEFAULT_DML_GROUP_FSYNC_WINDOW_MS
     group_fsync_max_records: int = DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS
@@ -324,6 +327,11 @@ def _dml_config(data: dict, config_path) -> DmlConfig:
         ),
         worker_threads=_int(
             "worker_threads", DEFAULT_DML_WORKER_THREADS, 0
+        ),
+        worker_timeout_seconds=_int(
+            "worker_timeout_seconds",
+            DEFAULT_DML_WORKER_TIMEOUT_SECONDS,
+            0,
         ),
         group_fsync=group_fsync,
         group_fsync_window_ms=group_fsync_window_ms,

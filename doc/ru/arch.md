@@ -532,7 +532,11 @@ snapshot, описание работы и целевые пути, а зате�
 коммитит manifest.
 
 - DML worker pool содержит `dml.max_parallel_workers` процессов и заменяет
-  погибший worker при следующем запросе.
+  погибший worker при следующем запросе. У каждого worker RPC есть опциональный
+  deadline: `dml.worker_timeout_seconds` / `MDTPDB_DML_WORKER_TIMEOUT_SECONDS`
+  по умолчанию 24 часа; `0` отключает deadline. Worker по таймауту
+  принудительно завершается, его staging-файлы удаляются, manifest не
+  коммитится.
 - Ingestion worker pool содержит `ingestion.worker_processes` процессов
   (по умолчанию 2). Каждый арендуется на одну загрузку через gateway и получает
   Arrow-батчи напрямую от него, пишет только prepared parquet-путь; каждый

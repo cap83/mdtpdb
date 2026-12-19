@@ -149,6 +149,15 @@ class DmlExecutor:
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
+    def _dml_folder(self, spec, table) -> Path | None:
+        folder = table.location
+        if not folder:
+            database = self.metadata.databases.get(spec.database)
+            if database is None:
+                return None
+            folder = str(Path(database.location) / spec.schema / spec.table)
+        return Path(folder)
+
     def _try_remote_dml_rewrite(
         self,
         job: DmlJob,
@@ -167,24 +176,31 @@ class DmlExecutor:
         prefix = f"dml-{job.operation_id}-"
         if any(name.startswith(prefix) for name in table.files):
             return 0
-        result = self.insert_worker.execute_dml_rewrite(
-            metadata=encode_metadata(self.metadata),
-            job={
-                "operation_id": job.operation_id,
-                "sql": spec.sql,
-                "user": job.user,
-                "database": spec.database,
-            },
+        folder = self._dml_folder(spec, table)
+        staging = (
+            folder / ".dml-staging" / job.operation_id
+            if folder is not None
+            else None
         )
-        if result.get("already_applied"):
-            return 0
-        staged = {
-            str(item["name"]): Path(str(item["path"]))
-            for item in result.get("staged", [])
-        }
-        staging = Path(str(result["staging"]))
-        rows = int(result.get("rows") or 0)
         try:
+            result = self.insert_worker.execute_dml_rewrite(
+                metadata=encode_metadata(self.metadata),
+                job={
+                    "operation_id": job.operation_id,
+                    "sql": spec.sql,
+                    "user": job.user,
+                    "database": spec.database,
+                },
+            )
+            if result.get("already_applied"):
+                return 0
+            staged = {
+                str(item["name"]): Path(str(item["path"]))
+                for item in result.get("staged", [])
+            }
+            if result.get("staging"):
+                staging = Path(str(result["staging"]))
+            rows = int(result.get("rows") or 0)
             self.catalog.replace_table_files(
                 spec.parts,
                 list(table.files),
@@ -196,7 +212,8 @@ class DmlExecutor:
             )
             return rows
         finally:
-            shutil.rmtree(staging, ignore_errors=True)
+            if staging is not None:
+                shutil.rmtree(staging, ignore_errors=True)
 
     def _try_remote_partitioned_dml(
         self,
@@ -223,16 +240,12 @@ class DmlExecutor:
         if not candidate_names:
             return 0
 
-        folder = table.location
-        if not folder:
-            database = self.metadata.databases.get(spec.database)
-            if database is None:
-                return None
-            folder = str(Path(database.location) / spec.schema / spec.table)
-        folder_path = Path(folder)
+        folder_path = self._dml_folder(spec, table)
+        if folder_path is None:
+            return None
 
         lease_tokens: list[str] = []
-        staging: Path | None = None
+        staging = folder_path / ".dml-staging" / job.operation_id
         try:
             for name in sorted(candidate_names):
                 lease_tokens.append(

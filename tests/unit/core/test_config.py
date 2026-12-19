@@ -14,6 +14,7 @@ from mdtpdb.core.config import (
     DEFAULT_DML_QUEUE_SIZE,
     DEFAULT_DML_WORKER_MEMORY_MB,
     DEFAULT_DML_WORKER_THREADS,
+    DEFAULT_DML_WORKER_TIMEOUT_SECONDS,
     DEFAULT_FLIGHT_PORT,
     DEFAULT_HOST,
     DEFAULT_INGESTION_WORKER_PROCESSES,
@@ -380,6 +381,10 @@ def test_dml_defaults(workdir):
     assert cfg.dml.max_parallel_workers == DEFAULT_DML_MAX_PARALLEL_WORKERS
     assert cfg.dml.worker_memory_mb == DEFAULT_DML_WORKER_MEMORY_MB
     assert cfg.dml.worker_threads == DEFAULT_DML_WORKER_THREADS
+    assert (
+        cfg.dml.worker_timeout_seconds
+        == DEFAULT_DML_WORKER_TIMEOUT_SECONDS
+    )
     assert cfg.dml.group_fsync is DEFAULT_DML_GROUP_FSYNC
     assert cfg.dml.group_fsync_window_ms == DEFAULT_DML_GROUP_FSYNC_WINDOW_MS
     assert cfg.dml.group_fsync_max_records == DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS
@@ -397,6 +402,7 @@ def test_dml_is_parsed(workdir):
             "  max_parallel_workers: 3\n"
             "  worker_memory_mb: 768\n"
             "  worker_threads: 2\n"
+            "  worker_timeout_seconds: 3600\n"
             "  group_fsync: true\n"
             "  group_fsync_window_ms: 12.5\n"
             "  group_fsync_max_records: 7\n"
@@ -410,6 +416,7 @@ def test_dml_is_parsed(workdir):
     assert cfg.dml.max_parallel_workers == 3
     assert cfg.dml.worker_memory_mb == 768
     assert cfg.dml.worker_threads == 2
+    assert cfg.dml.worker_timeout_seconds == 3600
     assert cfg.dml.group_fsync is True
     assert cfg.dml.group_fsync_window_ms == 12.5
     assert cfg.dml.group_fsync_max_records == 7

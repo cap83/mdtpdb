@@ -111,6 +111,7 @@ def initialize_server(server, config: ServerConfig) -> None:
             memory_limit_mb=dml_settings.worker_memory_mb,
             threads=dml_settings.worker_threads,
             process_memory_mb=config.workers.process_memory_mb,
+            timeout_seconds=dml_settings.worker_timeout_seconds,
         )
     except Exception as exc:
         raise StartupError(f"Cannot start DML worker pool: {exc}") from exc

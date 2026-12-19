@@ -139,7 +139,10 @@ permanent-задачи
 (по умолчанию 4). Каждый DML worker получает собственное DuckDB-соединение;
 `worker_memory_mb` и `worker_threads` задают его `memory_limit` и `threads`
 (по умолчанию 512 МиБ и 1; `0` отключает соответствующий лимит). Это лимиты
-DuckDB, а не жёсткие лимиты процесса ОС. `workers.process_memory_mb`
+DuckDB, а не жёсткие лимиты процесса ОС. `dml.worker_timeout_seconds` /
+`MDTPDB_DML_WORKER_TIMEOUT_SECONDS` задаёт опциональный deadline одного DML-
+задания: по умолчанию 86400 секунд (24 часа); `0` отключает его для очень
+больших UPDATE/DELETE. `workers.process_memory_mb`
 (по умолчанию 0, отключено) задаёт опциональный per-process лимит памяти ОС для
 DML, ingestion, compaction merge и SQL session workers. В Windows он
 использует Job Objects; в Linux — leaf-cgroup v2 под `workers.cgroup_root`

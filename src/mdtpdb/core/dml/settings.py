@@ -21,6 +21,7 @@ class DmlRuntimeSettings:
     max_parallel_workers: int
     worker_memory_mb: int
     worker_threads: int
+    worker_timeout_seconds: int
 
 
 def _env_int(
@@ -120,6 +121,12 @@ def read_dml_runtime_settings(
             env,
             "MDTPDB_DML_WORKER_THREADS",
             dml.worker_threads,
+            0,
+        ),
+        worker_timeout_seconds=_env_int(
+            env,
+            "MDTPDB_DML_WORKER_TIMEOUT_SECONDS",
+            dml.worker_timeout_seconds,
             0,
         ),
     )
