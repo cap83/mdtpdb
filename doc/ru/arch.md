@@ -176,8 +176,8 @@ metadata service.
 | Session manager | процесс координатора | Владеет реестром сессий и токенами, соблюдает лимит сессий, хранит pending result tickets и назначает ресурсы на запрос. |
 | Session reaper | процесс координатора (фоновый поток) | Останавливает простаивающие session workers по таймауту и удаляет устаревшие каталоги сессий. |
 | Session worker | дочерний процесс | Владеет локальным для сессии DuckDB, получает metadata subset, переписывает SQL, выполняет запрос и передаёт Arrow-батчи. |
-| Catalog service | отдельный процесс | Владеет каталогом метаданных и его DuckDB-базой; выполняет DDL, изменения манифестов, партиции и recovery перемещений; содержит DML WAL/очередь scheduler. |
-| Metadata service | отдельный процесс | Хранит версионируемую read model каталога, применяет закоммиченные change set и отвечает на запросы metadata subset по resolve-каналу. |
+| Catalog service | отдельный процесс (supervised) | Владеет каталогом метаданных и его DuckDB-базой; выполняет DDL, изменения манифестов, партиции и recovery перемещений; содержит DML WAL/очередь scheduler; перезапускается координатором после неожиданного завершения. |
+| Metadata service | отдельный процесс (supervised) | Хранит версионируемую read model каталога, применяет закоммиченные change set, сохраняет последний snapshot/version и отвечает на запросы metadata subset по resolve-каналу; перезапускается координатором после неожиданного завершения. |
 | Catalog mirror | процесс координатора | Держит read-only snapshot для системных view, разбора DML и compaction; применяет закоммиченные change set и никогда не открывает каталоговую БД. |
 | Catalog metadata publisher | процесс catalog service | Публикует baseline/incremental изменения каталога в metadata service из закоммиченного change log. |
 | Write scheduler | процесс catalog service (фоновые потоки и отдельные RPC endpoints) | Владеет durable DML WAL, порядком и bounded queue по таблицам, batch coalescing и recovery WAL; просит координатор исполнять задачи через coordinator RPC. |
@@ -186,7 +186,7 @@ metadata service.
 | Ingestion worker pool | дочерние процессы (`ingestion.worker_processes`) | Получает Arrow-батчи напрямую от Flight gateway и пишет prepared parquet; каждый worker supervised и арендуется на одну загрузку, а координатор готовит путь и коммитит manifest. |
 | Compaction maintenance service | отдельный процесс (фоновый поток, supervised) | Планирует merge-батчи, проверяет DML deferral через координатор, берёт partition leases, применяет manifest CAS и выполняет GC после commit; держит собственный read-only mirror и перезапускается после неожиданного завершения. |
 | Compaction merge worker | дочерний процесс | Выполняет DuckDB COPY и fsync одного merge-батча; не открывает каталог. |
-| Worker supervision | процесс координатора | Заменяет упавшие DML/ingestion/compaction merge workers, а также PostgreSQL/Flight gateway процессы, и останавливает дочерние процессы при гибели координатора. |
+| Worker supervision | процесс координатора | Заменяет упавшие catalog/metadata services, DML/ingestion/compaction merge workers, а также PostgreSQL/Flight gateway процессы, и останавливает дочерние процессы при гибели координатора. |
 | Observability | процесс координатора | Состояние сессий, progress, счётчики, системные view и метрики. |
 | Storage | файловая система | Каталог, parquet-данные, манифесты, DML WAL, временные DuckDB-файлы сессий и состояние recovery. |
 
@@ -597,10 +597,20 @@ DuckDB-каталогом, он не подгружает данные по miss
 Metadata resolve читает последний опубликованный snapshot, а не выполняет
 cache fill из исходной базы.
 
+Процесс metadata service supervised и использует стабильные resolve/control
+endpoints. Последний применённый snapshot и version сохраняются; после
+перезапуска сервис восстанавливает это состояние, а клиенты переподключаются к
+тем же endpoints. Если публикация была прервана, catalog publisher при следующей
+попытке публикует свежий baseline вместо устаревшей read model.
+
 ### 6.3 Путь изменения каталога
 
-Catalog service работает в отдельном процессе; координатор вызывает его по RPC
-и держит read-only mirror закоммиченных изменений. DDL-операция:
+Catalog service работает в отдельном supervised-процессе со стабильным RPC
+endpoint; координатор вызывает его по RPC и держит read-only mirror
+закоммиченных изменений. При неожиданном завершении координатор перезапускает
+его на том же endpoint, обновляет mirror и заново подключает DML scheduler;
+новый catalog-процесс переоткрывает durable каталог, публикует metadata
+baseline и восстанавливает DML WAL. DDL-операция:
 
 1. проверяет имена, права, владение и состояние объектов в catalog-процессе;
 2. захватывает блокировку записи каталога;
@@ -846,10 +856,12 @@ Session и data workers изолируют исполнение, но не яв�
 - Работа DML, ingestion, compaction planning/GC и compaction merge выполняется
   в отдельных процессах; ошибка worker не заставляет координатор выполнять
   тяжёлую работу.
-- Restart supervision реализован для compaction merge, DML, ingestion,
-  compaction-maintenance и PostgreSQL gateway процессов; restart/failover policy
-  для catalog service (в котором работает DML scheduler) и metadata service
-  остаётся целевой работой.
+- Restart supervision реализован для catalog и metadata services, compaction
+  merge, DML, ingestion, compaction-maintenance и PostgreSQL/Flight gateway
+  процессов. При перезапуске catalog RPC-клиенты переподключаются, mirror
+  обновляется и DML scheduler подключается заново; metadata service
+  восстанавливает сохранённый snapshot/version. Multi-node failover/HA не
+  реализован.
 
 ### 10.2 Не гарантируется
 
@@ -914,7 +926,9 @@ planning/GC и compaction merge работают в отдельных проц�
 catalog service работает в собственном процессе, содержит DML WAL/queue
 scheduler, публикует metadata напрямую и оставляет координатору только
 read-only mirror. PostgreSQL и Flight frontend работают в отдельных supervised
-gateway-процессах. Связанные проектные документы и контракты указаны ниже.
+gateway-процессах. Catalog и metadata services также локально supervised;
+multi-node failover/HA отсутствует. Связанные проектные документы и контракты
+указаны ниже.
 
 | Решение | Обоснование | Ссылка |
 |---|---|---|

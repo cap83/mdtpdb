@@ -176,8 +176,8 @@ publishes catalog changes to the metadata service.
 | Session manager | coordinator process | Owns the session registry and tokens, enforces the session limit, tracks pending result tickets and assigns per-query resources. |
 | Session reaper | coordinator process (background thread) | Suspends idle session workers after the configured timeout and removes stale session directories. |
 | Session worker | child process | Owns a session-local DuckDB engine, resolves catalog metadata, rewrites SQL, executes queries and streams Arrow batches. |
-| Catalog service | separate process | Owns the metadata catalog and its DuckDB database; performs DDL, manifest changes, partitions and move recovery; hosts the DML WAL/per-table queue scheduler. |
-| Metadata service | separate process | Maintains a versioned metadata read model, applies committed catalog change sets and answers per-query metadata subsets over its resolve channel. |
+| Catalog service | separate process (supervised) | Owns the metadata catalog and its DuckDB database; performs DDL, manifest changes, partitions and move recovery; hosts the DML WAL/per-table queue scheduler; restarted by the coordinator after an unexpected exit. |
+| Metadata service | separate process (supervised) | Maintains a versioned metadata read model, applies committed catalog change sets, persists its last snapshot/version and answers per-query metadata subsets over its resolve channel; restarted by the coordinator after an unexpected exit. |
 | Catalog mirror | coordinator process | Keeps a read-only snapshot for system views, DML parsing and compaction; applies committed change-log sets and never opens the catalog DB. |
 | Catalog metadata publisher | catalog service process | Publishes baseline/incremental catalog changes to the metadata service from the committed change log. |
 | Write scheduler | catalog service process (background threads and dedicated RPC endpoints) | Owns the durable DML WAL, per-table ordering and bounded queue, batch coalescing and WAL recovery; asks the coordinator to execute queued jobs through the coordinator RPC. |
@@ -186,7 +186,7 @@ publishes catalog changes to the metadata service.
 | Ingestion worker pool | child processes (`ingestion.worker_processes`) | Receives Arrow batches directly from the Flight gateway, writes prepared parquet; each worker is supervised and leased for one upload, while the coordinator prepares the target and commits the manifest. |
 | Compaction maintenance service | separate process (background thread, supervised) | Plans merge batches, checks DML deferral through the coordinator, takes partition leases, applies manifest CAS and performs post-commit GC; keeps its own read-only mirror and is restarted after an unexpected exit. |
 | Compaction merge worker | child process | Runs the DuckDB COPY and fsync for one merge batch; does not open the catalog. |
-| Worker supervision | coordinator process | Replaces failed DML, ingestion and compaction merge workers and PostgreSQL/Flight gateway processes, and stops child processes when the coordinator dies. |
+| Worker supervision | coordinator process | Replaces failed catalog/metadata services, DML, ingestion and compaction merge workers and PostgreSQL/Flight gateway processes, and stops child processes when the coordinator dies. |
 | Observability | coordinator process | Session state, progress, counters, system views and metrics. |
 | Storage | filesystem | Catalog database, parquet data, table manifests, DML WAL, session DuckDB files and recovery state. |
 
@@ -596,10 +596,20 @@ catalog database connection and does not populate itself lazily on a miss or
 evict snapshots. A metadata resolve reads the last published snapshot; it is not
 a cache fill from the source database.
 
+The metadata service process is supervised and binds stable resolve/control
+endpoints. Its last applied snapshot and version are persisted; after a restart
+the service reloads that state, and clients reconnect to the same endpoints.
+If publication was interrupted, the catalog publisher publishes a fresh
+baseline on its next attempt instead of leaving the read model stale.
+
 ### 6.3 Catalog mutation path
 
-The catalog service runs in a separate process; the coordinator calls it over
-RPC and maintains a read-only mirror of committed changes. A DDL operation:
+The catalog service runs in a separate supervised process with a stable RPC
+endpoint; the coordinator calls it over RPC and maintains a read-only mirror of
+committed changes. If the process exits unexpectedly, the coordinator restarts
+it on the same endpoint, refreshes its mirror and reattaches the DML scheduler;
+the new catalog process reopens the durable catalog, republishes the metadata
+baseline and recovers the DML WAL. A DDL operation:
 
 1. validates names, privileges, ownership and object state in the catalog
    process;
@@ -843,10 +853,11 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 - DML, ingestion, compaction planning/GC and compaction merge work runs in
   separate processes; a worker failure does not make the coordinator perform
   heavy work.
-- Restart supervision is implemented for the compaction merge, DML, ingestion,
-  compaction-maintenance and PostgreSQL gateway processes; restart/failover
-  policy for the catalog service (which hosts the DML scheduler) and metadata
-  service remains target work.
+- Restart supervision is implemented for the catalog and metadata services,
+  compaction merge, DML, ingestion, compaction-maintenance and PostgreSQL/Flight
+  gateway processes. Catalog restart reconnects RPC clients, refreshes the
+  coordinator mirror and reattaches the DML scheduler; metadata restart reloads
+  its persisted snapshot/version. No multi-node failover/HA is implemented.
 
 ### 10.2 Non-guarantees
 
@@ -910,8 +921,9 @@ compaction planning/GC and compaction merge work runs in separate processes,
 and the authoritative catalog service runs in its own process, hosts the DML
 WAL/queue scheduler, publishes to the metadata service directly and the
 coordinator keeps only a read-only mirror. The PostgreSQL and Flight frontends
-run in separate supervised gateway processes. Related design records and
-contracts are linked below.
+run in separate supervised gateway processes. Catalog and metadata services are
+also supervised locally; there is no multi-node failover or HA. Related design
+records and contracts are linked below.
 
 | Decision | Rationale | Reference |
 |---|---|---|
