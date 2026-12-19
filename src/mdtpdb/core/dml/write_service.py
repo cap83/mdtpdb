@@ -259,4 +259,13 @@ class DmlQueueClient:
         except Exception:
             pass
 
+    def discard(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._clients.close()
+        except Exception:
+            pass
+
     close = stop

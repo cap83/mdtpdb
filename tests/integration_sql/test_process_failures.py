@@ -68,6 +68,91 @@ def test_metadata_publication_failure_is_visible_to_ddl(in_process_server):
         admin.close()
 
 
+def test_metadata_service_restarts_after_crash(in_process_server):
+    harness, server = in_process_server
+    client = MdtpFlightClient(harness.flight_uri)
+    try:
+        client.login(
+            user="admin",
+            password=INITIAL_PASSWORD,
+            database="main",
+        )
+        assert client.query("SELECT 1 AS value").to_pydict() == {
+            "value": [1]
+        }
+    finally:
+        client.close()
+
+    old = server.metadata_service._process
+    old.terminate()
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        current = server.metadata_service._process
+        if current is not None and current is not old and current.is_alive():
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("metadata service did not restart")
+
+    client = MdtpFlightClient(harness.flight_uri)
+    try:
+        client.login(
+            user="admin",
+            password=INITIAL_PASSWORD,
+            database="main",
+        )
+        result = client.query("SELECT 2 AS value")
+        assert result.to_pydict() == {"value": [2]}
+        del result
+        gc.collect()
+    finally:
+        client.close()
+
+    admin = harness.connect_admin()
+    try:
+        admin.execute(
+            "CREATE TABLE public.metadata_restart (id BIGINT)"
+        )
+    finally:
+        admin.close()
+
+
+def test_catalog_service_restarts_after_crash(in_process_server):
+    harness, server = in_process_server
+    old_queue = server.dml_queue
+    old = server.catalog_service_process._process
+    old.terminate()
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        current = server.catalog_service_process._process
+        if current is not None and current is not old and current.is_alive():
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("catalog service did not restart")
+
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if server.dml_queue is not old_queue:
+            break
+        time.sleep(0.1)
+    else:
+        raise AssertionError("DML scheduler was not reattached")
+
+    admin = harness.connect_admin()
+    try:
+        admin.execute("CREATE TABLE public.catalog_restart (id BIGINT)")
+        result = admin.execute(
+            "INSERT INTO public.catalog_restart VALUES (1) WAIT 10"
+        ).fetchone()
+        assert result[0] == "succeeded"
+        assert admin.execute(
+            "SELECT count(*) FROM public.catalog_restart"
+        ).fetchone()[0] == 1
+    finally:
+        admin.close()
+
+
 def test_flight_gateway_restarts_after_crash(in_process_server):
     harness, server = in_process_server
     client = MdtpFlightClient(harness.flight_uri)

@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import json
 import multiprocessing as mp
+import os
 import threading
+from pathlib import Path
 
 import zmq
 
+from mdtpdb.catalog.metadata_codec import encode_metadata
+from mdtpdb.core.logger import log
+from mdtpdb.core.net import free_tcp_port
 from mdtpdb.core.process_job import ProcessJob
 from mdtpdb.core.process_watchdog import start_parent_watchdog
 
@@ -26,22 +31,73 @@ class MetadataService:
     cannot block metadata resolution on the same socket.
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        endpoint: str | None = None,
+        control_endpoint: str | None = None,
+        state_path: str | Path | None = None,
+    ) -> None:
         self.context = zmq.Context()
-        self.control_socket, self.control_endpoint = self._bind()
-        self.resolve_socket, self.endpoint = self._bind()
+        self.control_socket, self.control_endpoint = self._bind(
+            control_endpoint
+        )
+        self.resolve_socket, self.endpoint = self._bind(endpoint)
         self.metadata = None
         self.version = 0
         self._read_model = MetadataReadModel()
         self._snapshot_lock = threading.Lock()
         self._stop = threading.Event()
+        self._state_path = Path(state_path) if state_path else None
+        self._load_state()
 
-    def _bind(self):
+    def _bind(self, endpoint: str | None = None):
         socket = self.context.socket(zmq.REP)
         socket.setsockopt(zmq.LINGER, 0)
         socket.setsockopt(zmq.RCVTIMEO, 100)
+        if endpoint:
+            socket.bind(endpoint)
+            return socket, endpoint
         port = socket.bind_to_random_port("tcp://127.0.0.1")
         return socket, f"tcp://127.0.0.1:{port}"
+
+    def _load_state(self) -> None:
+        if self._state_path is None or not self._state_path.exists():
+            return
+        try:
+            payload = json.loads(
+                self._state_path.read_text(encoding="utf-8")
+            )
+            metadata = self._read_model.load_snapshot(payload["snapshot"])
+            version = int(payload["version"])
+        except Exception:
+            log.exception(
+                "metadata: cannot load persisted state from '%s'",
+                self._state_path,
+            )
+            return
+        self.metadata = metadata
+        self.version = version
+
+    def _persist_state(self, metadata, version: int) -> None:
+        if self._state_path is None:
+            return
+        self._state_path.parent.mkdir(parents=True, exist_ok=True)
+        temp = self._state_path.with_suffix(
+            self._state_path.suffix + ".tmp"
+        )
+        with temp.open("w", encoding="utf-8") as handle:
+            json.dump(
+                {
+                    "protocol": 1,
+                    "version": int(version),
+                    "snapshot": encode_metadata(metadata),
+                },
+                handle,
+            )
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp, self._state_path)
 
     def _handle_control(self, request: dict) -> dict:
         op = request.get("op")
@@ -66,6 +122,13 @@ class MetadataService:
                 return {
                     "ok": False,
                     "error": f"invalid metadata snapshot: {exc}",
+                }
+            try:
+                self._persist_state(metadata, version)
+            except Exception as exc:
+                return {
+                    "ok": False,
+                    "error": f"cannot persist metadata snapshot: {exc}",
                 }
             with self._snapshot_lock:
                 self.metadata = metadata
@@ -93,6 +156,13 @@ class MetadataService:
                 return {
                     "ok": False,
                     "error": f"invalid metadata change set: {exc}",
+                }
+            try:
+                self._persist_state(metadata, version)
+            except Exception as exc:
+                return {
+                    "ok": False,
+                    "error": f"cannot persist metadata change set: {exc}",
                 }
             with self._snapshot_lock:
                 self.metadata = metadata
@@ -194,43 +264,152 @@ class MetadataService:
             pass
 
 
-def _service_main(ready_queue) -> None:
+def _service_main(
+    ready_queue,
+    endpoint: str,
+    control_endpoint: str,
+    state_path: str | None,
+) -> None:
     start_parent_watchdog()
-    service = MetadataService()
-    ready_queue.put((service.endpoint, service.control_endpoint))
+    try:
+        service = MetadataService(
+            endpoint=endpoint,
+            control_endpoint=control_endpoint,
+            state_path=state_path,
+        )
+    except BaseException as exc:
+        try:
+            ready_queue.put(("error", str(exc)))
+        except Exception:
+            pass
+        return
+    ready_queue.put(("ok", (service.endpoint, service.control_endpoint)))
     service.serve_forever()
 
 
 class MetadataServiceProcess:
-    """Parent-side handle for the separate metadata service process."""
+    """Parent-side handle for the supervised metadata service child."""
 
-    def __init__(self, startup_timeout: float = 20.0) -> None:
+    def __init__(
+        self,
+        startup_timeout: float = 20.0,
+        state_path: str | None = None,
+        restart_delay: float = 0.5,
+    ) -> None:
         self._context = mp.get_context("spawn")
-        self._ready = self._context.Queue()
-        self._process = self._context.Process(
-            target=_service_main,
-            args=(self._ready,),
-            name="mdtpdb-metadata",
-            daemon=True,
-        )
-        self._process.start()
-        self._job = ProcessJob.attach(self._process)
-        try:
-            ready = self._ready.get(timeout=startup_timeout)
-        except Exception:
-            self._process.terminate()
-            if self._job is not None:
-                self._job.close()
-            raise
-        if isinstance(ready, tuple):
-            self.endpoint, self.control_endpoint = ready
-        else:
-            self.endpoint = self.control_endpoint = ready
-
+        resolve_port = free_tcp_port()
+        control_port = free_tcp_port()
+        while control_port == resolve_port:
+            control_port = free_tcp_port()
+        self.endpoint = f"tcp://127.0.0.1:{resolve_port}"
+        self.control_endpoint = f"tcp://127.0.0.1:{control_port}"
+        self._startup_timeout = float(startup_timeout)
+        self._restart_delay = max(0.05, float(restart_delay))
+        self._state_path = str(state_path) if state_path else None
+        self._stop_requested = threading.Event()
+        self._state_lock = threading.RLock()
+        self._process = None
+        self._job = None
+        self._launch()
         self.client = MetadataServiceClient(
             self.endpoint,
             control_endpoint=self.control_endpoint,
         )
+        self._supervisor_thread = threading.Thread(
+            target=self._supervise,
+            name="mdtpdb-metadata-supervisor",
+            daemon=True,
+        )
+        self._supervisor_thread.start()
+
+    def _launch(self) -> None:
+        with self._state_lock:
+            if self._stop_requested.is_set():
+                return
+            ready = self._context.Queue()
+            process = self._context.Process(
+                target=_service_main,
+                args=(
+                    ready,
+                    self.endpoint,
+                    self.control_endpoint,
+                    self._state_path,
+                ),
+                name="mdtpdb-metadata",
+                daemon=True,
+            )
+            process.start()
+            job = ProcessJob.attach(process)
+            try:
+                status, value = ready.get(timeout=self._startup_timeout)
+            except Exception as exc:
+                process.terminate()
+                process.join(timeout=5)
+                if job is not None:
+                    job.close()
+                raise RuntimeError("metadata service did not start") from exc
+            if status != "ok":
+                process.terminate()
+                process.join(timeout=5)
+                if job is not None:
+                    job.close()
+                raise RuntimeError(
+                    f"Cannot start metadata service: {value}"
+                )
+            if self._stop_requested.is_set():
+                process.terminate()
+                process.join(timeout=5)
+                if job is not None:
+                    job.close()
+                return
+            self._process = process
+            self._job = job
+
+    def _current_process(self):
+        with self._state_lock:
+            return self._process
+
+    def _discard_current(self) -> None:
+        with self._state_lock:
+            process = self._process
+            job = self._job
+            self._process = None
+            self._job = None
+        if process is not None and process.is_alive():
+            process.terminate()
+            process.join(timeout=5)
+        elif process is not None:
+            process.join(timeout=1)
+        if job is not None:
+            job.close()
+
+    def _supervise(self) -> None:
+        while not self._stop_requested.is_set():
+            process = self._current_process()
+            if process is None:
+                try:
+                    self._launch()
+                except Exception:
+                    log.exception(
+                        "metadata service: restart failed; retrying"
+                    )
+                    if self._stop_requested.wait(self._restart_delay):
+                        break
+                    continue
+                process = self._current_process()
+                if process is None:
+                    if self._stop_requested.wait(self._restart_delay):
+                        break
+                    continue
+            process.join()
+            if self._stop_requested.is_set():
+                break
+            log.warning(
+                "metadata service exited unexpectedly; restarting"
+            )
+            self._discard_current()
+            if self._stop_requested.wait(self._restart_delay):
+                break
 
     def publish(self, metadata, version: int) -> None:
         self.client.publish(metadata, version)
@@ -239,21 +418,23 @@ class MetadataServiceProcess:
         self.client.apply_changes(version, changes)
 
     def close(self) -> None:
-        try:
-            self.client.stop()
-        except Exception:
-            pass
-        try:
-            self.client.close()
-        except Exception:
-            pass
-        self._process.join(timeout=5)
-        if self._process.is_alive():
-            self._process.terminate()
-            self._process.join(timeout=5)
-        if getattr(self, "_job", None) is not None:
-            self._job.close()
-            self._job = None
+        self._stop_requested.set()
+        process = self._current_process()
+        client = getattr(self, "client", None)
+        if process is not None and process.is_alive() and client is not None:
+            try:
+                client.stop()
+            except Exception:
+                pass
+        if client is not None:
+            try:
+                client.close()
+            except Exception:
+                pass
+        self._discard_current()
+        thread = getattr(self, "_supervisor_thread", None)
+        if thread is not None:
+            thread.join(timeout=5)
 
     # Backward-friendly alias.
     stop = close

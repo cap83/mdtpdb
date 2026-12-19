@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import shutil
+from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
 
 from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.catalog.metadata_codec import encode_metadata
 from mdtpdb.core.dml.queue import DmlJob, parse_dml
+from mdtpdb.core.dml.write_service import DmlQueueClient
+from mdtpdb.core.logger import log
 from mdtpdb.sql.rewrite import RewriteError
 from mdtpdb.storage.files import FileStore
 
@@ -269,6 +272,42 @@ class ServerDmlMixin:
             user=user,
             mode=mode,
         )
+
+    def catalog_service_restarted(self) -> None:
+        """Reattach coordinator state after the catalog child restarts."""
+        log.warning(
+            "catalog: service restarted; refreshing mirror and DML scheduler"
+        )
+        old_queue = getattr(self, "dml_queue", None)
+        if old_queue is not None:
+            try:
+                old_queue.discard()
+            except Exception:
+                log.exception("catalog: old DML queue client close failed")
+        try:
+            self.refresh_metadata()
+        except Exception:
+            log.exception("catalog: mirror refresh after restart failed")
+        settings = getattr(self, "_dml_settings", None)
+        wal_path = getattr(self, "_dml_wal_path", None)
+        if settings is None or wal_path is None:
+            log.error("catalog: DML scheduler settings are unavailable")
+            return
+        try:
+            endpoints = self.catalog.attach_write_scheduler(
+                asdict(settings),
+                str(wal_path),
+                self.dml_rpc.endpoints,
+            )
+            self.dml_queue = DmlQueueClient(
+                endpoints,
+                detach=self.catalog.detach_write_scheduler,
+            )
+            self.dml_queue.start()
+        except Exception:
+            log.exception(
+                "catalog: cannot reattach DML write scheduler"
+            )
 
     def compact(self, payload: dict) -> dict:
         """Manual compaction run (Flight action `compact`)."""

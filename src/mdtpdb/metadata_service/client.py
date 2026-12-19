@@ -34,6 +34,15 @@ class MetadataServiceClient:
         self.endpoint = endpoint
         self.control_endpoint = control_endpoint or endpoint
         self.timeout_ms = timeout_ms
+        self._closed = False
+        self._context = None
+        self._resolve_socket = None
+        self._control_socket = None
+        self._open()
+
+    def _open(self) -> None:
+        if self._closed:
+            raise MetadataServiceError("metadata client is closed")
         self._context = zmq.Context()
         self._resolve_socket = self._connect(self.endpoint)
         self._control_socket = (
@@ -41,6 +50,26 @@ class MetadataServiceClient:
             if self.control_endpoint == self.endpoint
             else self._connect(self.control_endpoint)
         )
+
+    def _reset(self) -> None:
+        sockets = {
+            socket
+            for socket in (self._resolve_socket, self._control_socket)
+            if socket is not None
+        }
+        for socket in sockets:
+            try:
+                socket.close(linger=0)
+            except Exception:
+                pass
+        if self._context is not None:
+            try:
+                self._context.term()
+            except Exception:
+                pass
+        self._context = None
+        self._resolve_socket = None
+        self._control_socket = None
 
     def _connect(self, endpoint: str):
         socket = self._context.socket(zmq.REQ)
@@ -56,15 +85,17 @@ class MetadataServiceClient:
         *,
         control: bool = False,
     ) -> dict[str, Any]:
+        if self._context is None:
+            self._open()
         socket = self._control_socket if control else self._resolve_socket
         try:
             socket.send(json.dumps(request).encode("utf-8"))
             payload = socket.recv()
         except zmq.Again as exc:
-            self.close()
+            self._reset()
             raise MetadataServiceError("metadata service timeout") from exc
         except Exception as exc:
-            self.close()
+            self._reset()
             raise MetadataServiceError(
                 f"metadata service request failed: {exc}"
             ) from exc
@@ -137,13 +168,5 @@ class MetadataServiceClient:
             pass
 
     def close(self) -> None:
-        sockets = {self._resolve_socket, self._control_socket}
-        for socket in sockets:
-            try:
-                socket.close(linger=0)
-            except Exception:
-                pass
-        try:
-            self._context.term()
-        except Exception:
-            pass
+        self._closed = True
+        self._reset()

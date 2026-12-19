@@ -82,15 +82,36 @@ class CatalogRpcServiceProxy:
         self.endpoint = endpoint
         self.timeout_ms = timeout_ms
         self._on_mutation = on_mutation
-        self._context = zmq.Context()
-        self._socket = self._connect()
+        self._closed = False
+        self._context = None
+        self._socket = None
         self._lock = threading.RLock()
         self._write_lock = threading.RLock()
+        self._open()
 
-    def _connect(self):
+    def _open(self):
+        if self._closed:
+            raise CatalogRpcError("catalog client is closed")
+        self._context = zmq.Context()
         socket = self._zmq_socket()
         socket.connect(self.endpoint)
-        return socket
+        self._socket = socket
+
+    def _reset(self):
+        socket = self._socket
+        self._socket = None
+        if socket is not None:
+            try:
+                socket.close(linger=0)
+            except Exception:
+                pass
+        context = self._context
+        self._context = None
+        if context is not None:
+            try:
+                context.term()
+            except Exception:
+                pass
 
     def _zmq_socket(self):
         socket = self._context.socket(zmq.REQ)
@@ -112,14 +133,16 @@ class CatalogRpcServiceProxy:
             },
         )
         with self._lock:
+            if self._socket is None:
+                self._open()
             try:
                 self._socket.send(json.dumps(request).encode("utf-8"))
                 payload = json.loads(self._socket.recv().decode("utf-8"))
             except zmq.Again as exc:
-                self.close()
+                self._reset()
                 raise CatalogRpcError("catalog service timeout") from exc
             except Exception as exc:
-                self.close()
+                self._reset()
                 raise CatalogRpcError(
                     f"catalog service request failed: {exc}"
                 ) from exc
@@ -170,14 +193,8 @@ class CatalogRpcServiceProxy:
 
     def close(self) -> None:
         with self._lock:
-            try:
-                self._socket.close(linger=0)
-            except Exception:
-                pass
-            try:
-                self._context.term()
-            except Exception:
-                pass
+            self._closed = True
+            self._reset()
 
     def __del__(self):
         try:

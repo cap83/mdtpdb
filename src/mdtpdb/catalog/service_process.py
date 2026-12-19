@@ -12,6 +12,7 @@ import multiprocessing as mp
 import threading
 import time
 from pathlib import Path
+from mdtpdb.core.net import free_tcp_port
 
 import duckdb
 import zmq
@@ -63,10 +64,19 @@ class _MetadataPublisher:
                 for change_version, payload in changes:
                     self._client.apply_changes(change_version, payload)
             self._published_version = version
-        except Exception:
-            # Catalog commits remain authoritative even if the read-model
-            # publication channel is temporarily unavailable. The next commit
-            # retries from the last published version.
+        except Exception as exc:
+            # Catalog commits remain authoritative if publication is temporarily
+            # unavailable. A restarted metadata service whose persisted snapshot
+            # is empty/ahead needs a fresh baseline; transient transport errors
+            # keep the last published version so the next commit retries only
+            # the missing change sets.
+            message = str(exc)
+            if (
+                "metadata is not ready" in message
+                or "metadata version gap" in message
+                or "metadata snapshot is not loaded" in message
+            ):
+                self._published_version = None
             log.exception("catalog: metadata publication failed")
             if strict:
                 raise
@@ -221,7 +231,12 @@ class _CatalogRpcFacade:
             thread.join(timeout=15)
 
 
-def _service_main(ready_queue, config, metadata_control_endpoint) -> None:
+def _service_main(
+    ready_queue,
+    config,
+    metadata_control_endpoint,
+    endpoint,
+) -> None:
     start_parent_watchdog()
     connection = None
     publisher = None
@@ -233,7 +248,7 @@ def _service_main(ready_queue, config, metadata_control_endpoint) -> None:
             metadata_control_endpoint,
         )
         facade = _CatalogRpcFacade(service)
-        server = CatalogRpcServer(facade)
+        server = CatalogRpcServer(facade, bind_endpoint=endpoint)
         ready_queue.put(("ok", server.endpoint))
         server.serve_forever()
     except Exception as exc:
@@ -257,68 +272,172 @@ def _service_main(ready_queue, config, metadata_control_endpoint) -> None:
 
 
 class CatalogServiceProcess:
-    """Parent-side handle for the catalog service child process."""
+    """Parent-side handle for the supervised catalog service child."""
 
     def __init__(
         self,
         config,
         metadata_control_endpoint: str,
         startup_timeout: float = 30.0,
+        restart_delay: float = 0.5,
     ) -> None:
         self._context = mp.get_context("spawn")
-        self._ready = self._context.Queue()
-        self._process = self._context.Process(
-            target=_service_main,
-            args=(self._ready, config, metadata_control_endpoint),
-            name="mdtpdb-catalog",
+        self._config = config
+        self._metadata_control_endpoint = metadata_control_endpoint
+        self._startup_timeout = float(startup_timeout)
+        self._restart_delay = max(0.05, float(restart_delay))
+        self.endpoint = f"tcp://127.0.0.1:{free_tcp_port()}"
+        self._stop_requested = threading.Event()
+        self._state_lock = threading.RLock()
+        self._process = None
+        self._job = None
+        self._restart_callback = None
+        self._launch()
+        self._supervisor_thread = threading.Thread(
+            target=self._supervise,
+            name="mdtpdb-catalog-supervisor",
             daemon=True,
         )
-        self._process.start()
-        self._job = ProcessJob.attach(self._process)
+        self._supervisor_thread.start()
+
+    def set_restart_callback(self, callback) -> None:
+        with self._state_lock:
+            self._restart_callback = callback
+
+    def _launch(self) -> None:
+        with self._state_lock:
+            if self._stop_requested.is_set():
+                return
+            ready = self._context.Queue()
+            process = self._context.Process(
+                target=_service_main,
+                args=(
+                    ready,
+                    self._config,
+                    self._metadata_control_endpoint,
+                    self.endpoint,
+                ),
+                name="mdtpdb-catalog",
+                daemon=True,
+            )
+            process.start()
+            job = ProcessJob.attach(process)
+            try:
+                status, value = ready.get(timeout=self._startup_timeout)
+            except Exception as exc:
+                process.terminate()
+                process.join(timeout=5)
+                if job is not None:
+                    job.close()
+                raise StartupError(
+                    "Catalog service did not start"
+                ) from exc
+            if status != "ok":
+                process.terminate()
+                process.join(timeout=5)
+                if job is not None:
+                    job.close()
+                raise StartupError(
+                    f"Cannot start catalog service: {value}"
+                )
+            if self._stop_requested.is_set():
+                process.terminate()
+                process.join(timeout=5)
+                if job is not None:
+                    job.close()
+                return
+            self._process = process
+            self._job = job
+
+    def _current_process(self):
+        with self._state_lock:
+            return self._process
+
+    def _discard_current(self) -> None:
+        with self._state_lock:
+            process = self._process
+            job = self._job
+            self._process = None
+            self._job = None
+        if process is not None and process.is_alive():
+            process.terminate()
+            process.join(timeout=5)
+        elif process is not None:
+            process.join(timeout=1)
+        if job is not None:
+            job.close()
+
+    def _notify_restart(self) -> None:
+        with self._state_lock:
+            callback = self._restart_callback
+        if callback is None:
+            return
         try:
-            status, value = self._ready.get(timeout=startup_timeout)
-        except Exception as exc:
-            self._process.terminate()
-            if self._job is not None:
-                self._job.close()
-            raise StartupError("Catalog service did not start") from exc
-        if status != "ok":
-            self._process.join(timeout=5)
-            raise StartupError(f"Cannot start catalog service: {value}")
-        self.endpoint = value
-        self._closed = False
+            callback()
+        except Exception:
+            log.exception(
+                "catalog service: restart callback failed"
+            )
+
+    def _supervise(self) -> None:
+        while not self._stop_requested.is_set():
+            process = self._current_process()
+            if process is None:
+                try:
+                    self._launch()
+                except Exception:
+                    log.exception(
+                        "catalog service: restart failed; retrying"
+                    )
+                    if self._stop_requested.wait(self._restart_delay):
+                        break
+                    continue
+                self._notify_restart()
+                process = self._current_process()
+                if process is None:
+                    if self._stop_requested.wait(self._restart_delay):
+                        break
+                    continue
+            process.join()
+            if self._stop_requested.is_set():
+                break
+            log.warning(
+                "catalog service exited unexpectedly; restarting"
+            )
+            self._discard_current()
+            if self._stop_requested.wait(self._restart_delay):
+                break
 
     def close(self) -> None:
-        if self._closed:
+        if self._stop_requested.is_set():
             return
-        self._closed = True
-        context = zmq.Context()
-        socket = context.socket(zmq.REQ)
-        socket.setsockopt(zmq.LINGER, 0)
-        socket.setsockopt(zmq.RCVTIMEO, 10_000)
-        socket.setsockopt(zmq.SNDTIMEO, 10_000)
-        socket.connect(self.endpoint)
-        try:
-            request = encode_request("catalog_stop", {})
-            socket.send(json.dumps(request).encode("utf-8"))
-            socket.recv()
-        except Exception:
-            pass
-        try:
-            socket.close(linger=0)
-        except Exception:
-            pass
-        try:
-            context.term()
-        except Exception:
-            pass
-        self._process.join(timeout=10)
-        if self._process.is_alive():
-            self._process.terminate()
-            self._process.join(timeout=5)
-        if getattr(self, "_job", None) is not None:
-            self._job.close()
-            self._job = None
+        self._stop_requested.set()
+        process = self._current_process()
+        if process is not None and process.is_alive():
+            context = zmq.Context()
+            socket = context.socket(zmq.REQ)
+            socket.setsockopt(zmq.LINGER, 0)
+            socket.setsockopt(zmq.RCVTIMEO, 10_000)
+            socket.setsockopt(zmq.SNDTIMEO, 10_000)
+            socket.connect(self.endpoint)
+            try:
+                request = encode_request("catalog_stop", {})
+                socket.send(json.dumps(request).encode("utf-8"))
+                socket.recv()
+            except Exception:
+                pass
+            try:
+                socket.close(linger=0)
+            except Exception:
+                pass
+            try:
+                context.term()
+            except Exception:
+                pass
+        self._discard_current()
+        thread = getattr(self, "_supervisor_thread", None)
+        if thread is not None:
+            thread.join(timeout=5)
 
     def __del__(self):
         try:

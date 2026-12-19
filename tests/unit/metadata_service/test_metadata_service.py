@@ -448,3 +448,40 @@ def test_explain_view_keeps_database_and_base_table(metadata):
         schema = subset.databases["main"].schemas["public"]
         assert "orders_view" in schema.views, sql
         assert "orders" in schema.tables, sql
+
+
+def test_metadata_snapshot_persists_across_service_restart(metadata, tmp_path):
+    state_path = tmp_path / "metadata-service.json"
+    first = MetadataService(state_path=str(state_path))
+    thread = threading.Thread(target=first.serve_forever, daemon=True)
+    thread.start()
+    client = MetadataServiceClient(
+        first.endpoint,
+        control_endpoint=first.control_endpoint,
+    )
+    try:
+        client.publish(metadata, 1)
+    finally:
+        client.stop()
+        client.close()
+        thread.join(timeout=3)
+
+    second = MetadataService(state_path=str(state_path))
+    thread = threading.Thread(target=second.serve_forever, daemon=True)
+    thread.start()
+    client = MetadataServiceClient(
+        second.endpoint,
+        control_endpoint=second.control_endpoint,
+    )
+    try:
+        subset = client.resolve(
+            "select * from orders",
+            user="alice",
+            database="main",
+            schema="public",
+        )
+        assert "orders" in subset.databases["main"].schemas["public"].tables
+    finally:
+        client.stop()
+        client.close()
+        thread.join(timeout=3)

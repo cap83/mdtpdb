@@ -69,7 +69,12 @@ def initialize_server(server, config: ServerConfig) -> None:
     )
 
     try:
-        server.metadata_service = MetadataServiceProcess()
+        server.metadata_service = MetadataServiceProcess(
+            state_path=str(
+                Path(config.metadata_db).parent
+                / "metadata_service.state.json"
+            ),
+        )
     except Exception as exc:
         raise StartupError(
             f"Cannot start metadata service: {exc}"
@@ -188,6 +193,8 @@ def initialize_server(server, config: ServerConfig) -> None:
     server.gateway_rpc = GatewayRpcServer(server, endpoint_count=8)
     server.dml_rpc = GatewayRpcServer(server, endpoint_count=4)
     wal_path = Path(server.config.metadata_db).parent / "dml.wal"
+    server._dml_settings = dml_settings
+    server._dml_wal_path = wal_path
     scheduler_endpoints = None
     try:
         scheduler_endpoints = server.catalog.attach_write_scheduler(
@@ -211,6 +218,9 @@ def initialize_server(server, config: ServerConfig) -> None:
         raise StartupError(
             f"Cannot start DML write scheduler: {exc}"
         ) from exc
+    server.catalog_service_process.set_restart_callback(
+        server.catalog_service_restarted
+    )
     try:
         server.compaction = CompactionServiceProcess(
             config,
