@@ -285,6 +285,7 @@ class CatalogClient:
         user: str | None = None,
         mode: str = "append",
         operation_id: str | None = None,
+        reject_applied: bool = False,
     ) -> dict:
         return self._service.prepare_ingest(
             parts,
@@ -293,6 +294,7 @@ class CatalogClient:
             user=user,
             mode=mode,
             operation_id=operation_id,
+            reject_applied=reject_applied,
         )
 
     def commit_ingest(

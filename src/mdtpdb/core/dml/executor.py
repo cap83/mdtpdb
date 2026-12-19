@@ -415,6 +415,13 @@ class DmlExecutor:
 
         if spec.kind == "insert":
             if table.partition_strategy:
+                prefix = f"ingest-{job.operation_id}-"
+                if any(
+                    name.startswith(prefix)
+                    for partition in table.partitions
+                    for name in partition.files
+                ):
+                    return 0
                 remote_rows = self._try_remote_partitioned_insert(
                     spec,
                     [job],
@@ -425,6 +432,8 @@ class DmlExecutor:
                 if remote_rows is None:
                     raise CatalogError("DML worker pool is not configured")
                 return int(remote_rows[0])
+            if f"dml-{job.operation_id}.parquet" in table.files:
+                return 0
             remote_rows = self._try_remote_insert(
                 spec,
                 [job],

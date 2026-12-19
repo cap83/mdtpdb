@@ -185,6 +185,7 @@ class ServerDmlMixin:
             user=user,
             mode=mode,
             operation_id=operation_id,
+            reject_applied=True,
         )
         state = {
             "user": user,
@@ -286,6 +287,7 @@ class ServerDmlMixin:
             user=user,
             mode=mode,
             operation_id=operation_id,
+            reject_applied=True,
         )
         if prepared.get("partitioned"):
             # Partition routing still needs a data-plane worker; keep the

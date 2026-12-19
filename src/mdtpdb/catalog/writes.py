@@ -222,6 +222,7 @@ class CatalogWriteService:
         user: str | None = None,
         mode: str = "append",
         operation_id: str | None = None,
+        reject_applied: bool = False,
     ) -> dict:
         """Validate an ingest and return the unique parquet destination.
 
@@ -265,7 +266,7 @@ class CatalogWriteService:
                     / table_name
                 )
 
-            if operation_id and existing is not None:
+            if reject_applied and operation_id and existing is not None:
                 if existing.partition_strategy:
                     prefixes = (
                         f"ingest-{operation_id}-",

@@ -81,7 +81,32 @@ def test_prepare_rejects_replayed_operation_file(workdir):
                 ["events"],
                 column_count=1,
                 operation_id="tok-1",
+                reject_applied=True,
             )
+    finally:
+        connection.close()
+
+
+def test_dml_replay_can_reuse_operation_file_for_manifest_check(workdir):
+    service, connection = _service()
+    try:
+        service.execute(
+            CreateDatabase(
+                name="db1",
+                location=str(workdir / "db1"),
+            )
+        )
+        service.ingest(
+            ["events"],
+            pa.table({"id": [1]}),
+            operation_id="tok-dml",
+        )
+        prepared = service.prepare_ingest(
+            ["events"],
+            column_count=1,
+            operation_id="tok-dml",
+        )
+        assert prepared["file"] == "dml-tok-dml.parquet"
     finally:
         connection.close()
 
