@@ -103,6 +103,18 @@ def initialize_server(server, config: ServerConfig) -> None:
     server.load_metadata()
     server.bootstrap_from_env()
     server.refresh_metadata()
+    try:
+        orphan_stats = server.catalog.sweep_orphans()
+        if orphan_stats.get("files_removed") or orphan_stats.get(
+            "directories_removed"
+        ):
+            log.info(
+                "catalog: swept %d orphan file(s), %d staging dir(s)",
+                orphan_stats.get("files_removed", 0),
+                orphan_stats.get("directories_removed", 0),
+            )
+    except Exception:
+        log.warning("catalog: startup orphan sweep failed", exc_info=True)
 
     dml_settings = read_dml_runtime_settings(server.config.dml)
     try:

@@ -104,6 +104,9 @@ class CatalogClient:
     def metadata_snapshot(self) -> dict:
         return self._service.metadata_snapshot()
 
+    def sweep_orphans(self) -> dict:
+        return self._service.sweep_orphans()
+
     def lock_snapshot(self) -> dict:
         return self._service.lock_snapshot()
 

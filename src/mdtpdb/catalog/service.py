@@ -20,6 +20,7 @@ from mdtpdb.catalog.lifecycle import CatalogLifecycleService
 from mdtpdb.catalog.lock import CatalogLock
 from mdtpdb.catalog.metadata_codec import encode_metadata
 from mdtpdb.catalog.move_journal import CatalogMoveJournal
+from mdtpdb.catalog.orphans import sweep_orphans
 from mdtpdb.catalog.partitions import CatalogPartitionService
 from mdtpdb.catalog.permissions import CatalogPermissionsService
 from mdtpdb.catalog.transfer import CatalogTransferService
@@ -130,6 +131,11 @@ class CatalogService:
     def lock_snapshot(self) -> dict:
         """Owner/waiters for mdp.sessions diagnostics."""
         return self._lock.snapshot()
+
+    @_synchronized
+    def sweep_orphans(self) -> dict:
+        """Startup cleanup of manifest-unreferenced managed files."""
+        return sweep_orphans(Metadata.get())
 
     @property
     def degraded_reason(self) -> str | None:
