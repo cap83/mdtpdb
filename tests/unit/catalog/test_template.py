@@ -23,6 +23,7 @@ def test_create_template_has_all_tables(workdir):
         assert "catalog_meta" in tables
         assert "catalog_move" in tables
         assert "catalog_change_log" in tables
+        assert "catalog_request" in tables
         assert read_schema_version(con) == CATALOG_SCHEMA_VERSION
     finally:
         con.close()

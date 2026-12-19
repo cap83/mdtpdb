@@ -97,13 +97,6 @@ jobs:
           docker logs mdtpdb-ci
           exit 1
 
-      - name: Performance gate
-        run: |
-          docker exec mdtpdb-ci python tools/perf_gate.py \
-            --password secret \
-            --rows 500000 --batch-rows 100000 --repeats 2 \
-            --expected-compression snappy
-
       - name: SQL regression tests
         env:
           MDTPDB_TEST_RUN: "1"
@@ -120,6 +113,13 @@ jobs:
             "duckdb==1.5.4" "numpy==2.5.5" "pyarrow==24.0.0" \
             "PyYAML==6.0.4" "sqlglot==30.12.0" pyzmq
           python -m pytest tests/integration_sql -m integration -q
+
+      - name: Performance gate
+        run: |
+          docker exec mdtpdb-ci python tools/perf_gate.py \
+            --password secret123 \
+            --rows 500000 --batch-rows 100000 --repeats 2 \
+            --expected-compression snappy
 
       - name: Self-started integration tests inside image
         run: |

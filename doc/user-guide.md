@@ -53,6 +53,7 @@ Default file: `config/server.yaml` (override with `--config <file>` or the
 | `pg_port` | `5432` | PostgreSQL port |
 | `flight_port` | `8815` | Arrow Flight port |
 | `compaction.*` | see section 9 | background compaction |
+| `parquet.compression` | `snappy` | managed parquet compression: `snappy` / `zstd` / `none` |
 | `dml.queue_size` | `10000` | maximum pending permanent DML jobs |
 | `dml.insert_batch_jobs` | `64` | maximum consecutive INSERTs coalesced into one parquet file |
 | `dml.insert_batch_wait_ms` | `250` | coalescing window for sequential INSERTs |

@@ -50,7 +50,7 @@ def _query_once(conn, sql: str) -> tuple[float, list]:
     return time.perf_counter() - started, rows
 
 
-def _check_compression(location: str, expected: str) -> dict:
+def _check_compression(location: str, expected: str, rows: int) -> dict:
     files = sorted(Path(location).rglob("*.parquet"))
     if not files:
         raise RuntimeError(f"no parquet files under {location}")
@@ -67,7 +67,13 @@ def _check_compression(location: str, expected: str) -> dict:
         raise RuntimeError(
             f"expected parquet compression {wanted}, found {sorted(actual)}"
         )
-    return {"files": len(files), "compression": sorted(actual)}
+    total_bytes = sum(path.stat().st_size for path in files)
+    return {
+        "files": len(files),
+        "compression": sorted(actual),
+        "total_bytes": total_bytes,
+        "bytes_per_row": round(total_bytes / rows, 3) if rows else None,
+    }
 
 
 def main() -> int:
@@ -108,14 +114,16 @@ def main() -> int:
         admin.execute(f'CREATE DATABASE "{database}"')
 
     client = MdtpFlightClient(f"grpc://{args.host}:{args.flight_port}")
-    started = time.perf_counter()
+    login_started = time.perf_counter()
     try:
         client.login(
             user=args.user,
             password=args.password,
             database=database,
         )
+        login_seconds = time.perf_counter() - login_started
         loaded = 0
+        ingest_started = time.perf_counter()
         while loaded < args.rows:
             count = min(args.batch_rows, args.rows - loaded)
             client.put(
@@ -126,9 +134,9 @@ def main() -> int:
                 mode="append",
             )
             loaded += count
+        ingest_seconds = time.perf_counter() - ingest_started
     finally:
         client.logout()
-    ingest_seconds = time.perf_counter() - started
 
     with psycopg.connect(
         _pg_dsn(args, database),
@@ -172,6 +180,7 @@ def main() -> int:
     compression_check = _check_compression(
         str(location[0]),
         args.expected_compression,
+        args.rows,
     )
 
     failures = []
@@ -191,6 +200,7 @@ def main() -> int:
         "passed": not failures,
         "database": database,
         "rows": args.rows,
+        "login_seconds": round(login_seconds, 4),
         "ingest_seconds": round(ingest_seconds, 4),
         "ingest_rows_per_second": round(ingest_rate, 2),
         "query_seconds": {

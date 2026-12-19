@@ -179,6 +179,10 @@ Stable 0.4.1 отказывается стартовать на каталоге
 каталогом; backup/restore должен учитывать версию. Нужна миграционная политика
 для следующего релиза и явная проверка версии при restore.
 
+**Статус после follow-up:** политика реализована, см. раздел 7.2
+(обязательный pre-migration backup каталога, `min_supported=3`, документированный
+rollback через полную резервную копию, без in-place downgrade).
+
 ### 3.4. Расхождение compression policy
 
 - Stable 0.4.1 Flight ingestion: UNCOMPRESSED, 41.4 MB на 5M строк.
@@ -193,7 +197,17 @@ Stable 0.4.1 отказывается стартовать на каталоге
   contract и добавить бенчмарк/тест политики. Выбор default — продуктовое
   решение: snappy (компактнее) vs none (быстрее загрузка, как 0.4.1).
 
+**Статус после follow-up:** реализовано, см. раздел 7.1. Дефолт — `snappy`;
+политика применена ко всем managed-writer'ам. Повторное профилирование показало,
+что основной вклад в разницу ingestion даёт process-isolation/streaming path,
+а не compression: при одинаковом `none` новый путь всё равно примерно в 2 раза
+медленнее stable 0.4.1.
+
 ## 4. Предполагаемые доработки
+
+> Исходный список первого прохода; статус выполнения наиболее важных пунктов
+> отражён в разделе 7 (compression policy, schema migration/rollback, CI
+> perf-gate, live fault-injection).
 
 ### P0/P1 перед объявлением стабильности
 
@@ -235,13 +249,17 @@ Stable 0.4.1 отказывается стартовать на каталоге
 - **Большие данные**: чтение 1B-таблицы стабильно; backup manifest покрывает
   все партиционные файлы.
 - **Производительность**: read new медленнее stable на ~6–25%; ingestion new
-  медленнее на ~2× (объяснимо snappy vs uncompressed плюс process-isolation
-  overhead); partitioned ingestion new быстрее.
-- **Блокеры для production**: параметризованный DML с `WAIT` (riffq router),
-  неопределённая compression policy, отсутствие явной schema-4 migration/
-  rollback политики. После закрытия этих пунктов ветку можно считать
-  кандидатом на стабильный релиз при условии, что зафиксированный
-  performance-профиль приемлем для целевой нагрузки.
+  медленнее на ~2×. Follow-up профилирование (раздел 7.3) показало, что при
+  одинаковом `none` разница остаётся примерно 2×; основной вклад даёт
+  process-isolation/streaming путь, а не Parquet compression. Partitioned
+  ingestion new быстрее.
+- **Блокеры для production**: на момент первого прохода — параметризованный
+  DML с `WAIT` (riffq router), неопределённая compression policy и отсутствие
+  schema-4 migration/rollback политики. В follow-up compression policy и
+  schema migration/rollback закрыты; остаётся параметризованный DML с `WAIT`.
+  Ветку можно считать кандидатом на стабильный релиз при условии, что
+  зафиксированный performance-профиль и известное ограничение WAIT приемлемы
+  для целевой нагрузки.
 
 ## 6. Воспроизведение
 
@@ -265,3 +283,153 @@ $env:MDTPDB_TEST_RUN='1'
 `mdtpdb-bench-stable`, `mdtpdb-bench-new`, `mdtpdb-stress-new`,
 `mdtpdb-stable-read`; конфиги и скрипты лежат в
 `/home/anton/mdtpdb-stabilization/` (не входят в git).
+Сырые результаты follow-up-профилирования (ingest_*_runs.jsonl,
+stage*_*.json, perf_gate_*.json) сохранены на 4070 в
+`/home/anton/mdtpdb-perf/`.
+
+## 7. Follow-up: compression policy, schema migration, perf gate и fault injection
+
+### 7.1. Compression policy
+
+Реализована явная настройка `parquet.compression`:
+
+```yaml
+parquet:
+  compression: snappy   # snappy | zstd | none
+```
+
+- Переопределение: `MDTPDB_PARQUET_COMPRESSION`.
+- Значения нормализуются; недопустимое значение завершает запуск
+  `StartupError`.
+- **Дефолт — `snappy`.** Продуктовые документы и benchmark ожидают сжатый
+  managed parquet; `snappy` сохраняет сжатие при небольшой цене CPU и совпадает
+  с форматом, который уже использовал прямой Flight streaming. `zstd` доступен
+  для меньшего размера, `none` — для максимальной скорости записи или
+  совместимости с несжатыми файлами 0.4.1.
+- Политика применена ко всем managed-writer'ам: Flight ingestion (обычный и
+  partitioned), CTAS/session export, DML INSERT/UPDATE/DELETE, переписывание
+  партиций, compaction merge, `mdp_import_duckdb`, truncate и catalog-promotion.
+  Для DuckDB `none` транслируется в `UNCOMPRESSED`, для PyArrow — в отсутствие
+  compression.
+- Старые файлы не переписываются при изменении настройки; читатели
+  поддерживают смешанные файлы. `none`/`zstd` в новых данных не меняют формат
+  каталога.
+
+Проверка: [test_parquet.py](../../tests/unit/core/test_parquet.py),
+[test_files.py](../../tests/unit/storage/test_files.py) и
+[test_compression_policy.py](../../tests/integration_sql/test_compression_policy.py).
+Интеграционный тест с `zstd` проверяет все основные пути: non-partitioned и
+partitioned Flight ingest, INSERT/UPDATE/DELETE, CTAS и compaction; у всех
+созданных файлов метаданные `ZSTD`. Полный unit-набор — `510 passed, 1 skipped`.
+
+### 7.2. Catalog schema 3 → 4: миграция и rollback
+
+Схема каталога текущей сборки — 4, минимально поддерживаемая входящая
+схема — 3. `health()["formats"]["catalog_schema"]` теперь сообщает
+`min_supported=3`, `max_supported=4`, `downgrade_supported=false`.
+
+Реализовано в [migrations.py](../../src/mdtpdb/catalog/migrations.py):
+
+- при старте на каталоге схемы 3 перед изменениями создаётся обязательная
+  standalone-копия только каталога
+  (`<metadata_db>.schema3-backup-<UTC timestamp>.bak`);
+- если backup создать не удалось, миграция не начинается — startup завершается
+  ошибкой;
+- затем добавляются `catalog_change_log`, `catalog_request` и недостающие
+  колонки, маркер версии переводится в 4;
+- каталоги новее 4 отвергаются; версии 1–2 требуют промежуточного релиза;
+  пустой файл без таблиц инициализируется как новый каталог;
+- шаблон `config/catalog_template.duckdb` перегенерирован и содержит
+  `catalog_request`.
+
+**Rollback:** in-place downgrade не поддерживается. Штатный откат на 0.4.1 —
+восстановление полной резервной копии, снятой до обновления (каталог,
+`dml.wal`, parquet), с удалением производного
+`metadata_service.state.json`. Pre-migration backup каталога — страховка от
+сбоя миграции, а не полная копия production-данных; данные, записанные после
+обновления, в него не входят. Политика и RPO-оговорка описаны в
+[versioning.md](versioning.md) и [backup.md](backup.md).
+
+Проверка: unit-тесты миграции
+([test_migrations.py](../../tests/unit/catalog/test_migrations.py)) и live-test
+([test_schema_migration.py](../../tests/integration_sql/test_schema_migration.py)):
+сервер стартует на каталоге схемы 3, создаёт backup с маркером 3, мигрирует в
+4 и обслуживает запись.
+
+### 7.3. Профилирование read/ingest и CI perf-gate
+
+Замеры ingestion на 4070 (4 × 5M строк, 2 колонки, 3 повтора; медианы):
+
+| Версия/политика | Время, s | rows/s | Размер файла (5M строк) |
+|---|---:|---:|---:|
+| Stable 0.4.1, UNCOMPRESSED | 0.9027 | 22.16M | 41.39 MB |
+| New, `none` | 1.7738 | 11.28M | 41.39 MB |
+| New, `snappy` | 1.7297 | 11.56M | 21.41 MB |
+| New, `zstd` | 1.9537 | 10.24M | 6.42 MB |
+
+Выводы профилирования:
+
+- **compression не является основной причиной разницы**: new с `none` создаёт
+  файлы того же размера, что 0.4.1, но остаётся примерно в 1.96× медленнее.
+  Разница в основном обусловлена process-isolation/streaming path
+  (gateway → ingestion worker, Arrow IPC/передача батчей), а не Parquet
+  compression;
+- `zstd` даёт ~84% экономии размера относительно `none`, `snappy` ~48%;
+  цена `zstd` по времени в этом замере ~10% против `none`, `snappy` в пределах
+  шума;
+- на 5M-таблице (3 колонки) new login ~31 мс — как stable; тёплые
+  read-запросы new медленнее на ~1.3–1.6× при абсолютных 5–17 мс. На
+  прежнем 1B-профиле чтения разница составляла ~6–25% (раздел 2.4).
+
+CI perf-gate: [perf_gate.py](../../tools/perf_gate.py) загружает 500 000 строк
+через Flight, проверяет compression policy и измеряет три read-запроса; порог
+по умолчанию — не ниже 50 000 строк/с и не дольше 5 с на запрос. Джоба Docker
+в CI запускает gate внутри контейнера после SQL regression (пароль
+`secret123`). Локальная проверка на 4070: passed, ingest ~1.1M rows/s,
+count/filtered/aggregate — единицы миллисекунд. Это широкий smoke-гейт, а не
+точный microbenchmark; стабильный/новый замер на фиксированном стенде остаётся
+ручным (раздел 7.3 выше).
+
+### 7.4. Расширение live fault-injection
+
+- **Long Flight stream + catalog restart**:
+  [test_process_failures.py](../../tests/integration_sql/test_process_failures.py)
+  запускает CTAS на 500 000 строк, читает первый chunk, убивает catalog service
+  и ждёт его перезапуска; оставшаяся часть stream читается успешно, суммарно
+  500 000 строк.
+- **DML queue_size=1**:
+  [test_dml_queue_live.py](../../tests/integration_sql/test_dml_queue_live.py)
+  стартует сервер с `MDTPDB_DML_QUEUE_SIZE=1`, `insert_batch_jobs=1`,
+  `insert_batch_wait_ms=0`; 12 одновременных INSERT-клиентов все завершаются
+  `succeeded`, итоговое число строк и записей в `mdp.dml_queue` корректно.
+- **WAL fuzz**: [test_dml_wal_fuzz.py](../../tests/unit/core/test_dml_wal_fuzz.py)
+  детерминированно переворачивает по одному биту (20 seed) и обрезает WAL
+  (20 seed + явные границы header/payload). Любое повреждение отвергается
+  `DmlWalError`; обрезка ровно по границе записи оставляет только валидные
+  записи.
+
+Джоба CI «Fault-injection and policy tests inside image» запускает
+`test_process_failures.py`, `test_dml_queue_live.py`,
+`test_dml_wal_recovery.py`, `test_compression_policy.py` и
+`test_schema_migration.py` в Docker-образе.
+
+### 7.5. Итоговая проверка follow-up
+
+- Unit: **510 passed, 1 skipped**.
+- Live fault/policy subset (`test_process_failures`, `test_dml_queue_live`,
+  `test_dml_wal_recovery`, `test_compression_policy`,
+  `test_schema_migration`): **10 passed**.
+- Полный self-started integration (14 файлов): **145 passed, 1 skipped**.
+- Внешние SQL/function-coverage наборы после follow-up: **11 passed**.
+- Профилирование и CI gate: см. 7.3; gate проходит на текущей сборке.
+
+### 7.6. Остаётся открытым
+
+- параметризованный permanent DML с `WAIT` (riffq/image rebuild) — см. 3.2;
+- process-isolation ingest/read overhead остаётся заметным (ingest ~2× на
+  стабильном сравнении); нужен отдельный профиль конкретных RPC/сериализаций,
+  если целевой throughput требует паритета с 0.4.1;
+- CI perf-gate пока широкий smoke-гейт; для строгого относительного контроля
+  нужен фиксированный benchmark-стенд stable vs new или базовые JSON-метрики;
+- rollback на 0.4.1 остаётся «через полную резервную копию до обновления»,
+  без одновременного downgrade-инструмента.
