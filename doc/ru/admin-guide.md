@@ -370,6 +370,13 @@ KILL '<session_id>';
 streams и compaction merge batches. Операции сверх лимита ждут в очереди, а не
 запускаются параллельно.
 
+### Ограничение памяти worker-процессов
+
+`workers.process_memory_mb` и `workers.cgroup_memory_mb` работают через Linux
+cgroup v2; на Windows per-process лимит использует Job Objects. Пошаговое
+включение, требования к delegation, примеры для systemd и Docker, проверка и
+поведение при OOM — в [руководстве по cgroup v2](cgroup-administration.md).
+
 ## Мониторинг
 
 ```sql

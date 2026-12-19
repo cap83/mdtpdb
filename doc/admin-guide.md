@@ -542,6 +542,13 @@ limit shared by interactive queries, DML execution, ingestion streams and
 compaction merge batches. It limits how many heavy operations run concurrently;
 queued operations wait instead of starting another one.
 
+### Worker memory limits
+
+`workers.process_memory_mb` and `workers.cgroup_memory_mb` use Linux cgroup v2;
+on Windows the per-process limit uses Job Objects. For step-by-step setup,
+delegation requirements, systemd and Docker examples, verification and OOM
+behavior, see [worker memory limits with cgroup v2](cgroup-administration.md).
+
 Tuning:
 
 - keep `max_sessions` below what RAM/`/dev/shm` can support;
