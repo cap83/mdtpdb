@@ -220,6 +220,10 @@ compaction могут сохранять старые файлы, а destructive
 - `WAIT` ждёт завершения своей задачи, а не других таблиц; ожидание
   выполняется короткими опросами состояния, поэтому долгая задача не упирается
   в 10-минутный control-plane timeout RPC;
+- известное ограничение текущего riffq image: bind-параметры (`$1`/psycopg
+  `%s`) в permanent DML с `WAIT` не доходят до binding и дают SQL parse error;
+  используйте литералы или выполните DML без `WAIT` и ждите через
+  `mdp.dml_queue`;
 - in-memory dispatcher ограничен `dml.queue_size` /
   `MDTPDB_DML_QUEUE_SIZE` (по умолчанию 10000);
   при переполнении новые задачи ждут, а не теряются;

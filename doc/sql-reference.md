@@ -219,6 +219,10 @@ Permanent DML:
 - `WAIT` waits for this job to finish, not for unrelated tables; waiting is
   implemented by short status polls, so a long job does not hit the 10-minute
   control-plane RPC timeout;
+- known limitation in the current riffq image: bind parameters (`$1`/psycopg
+  `%s`) in permanent DML with `WAIT` do not reach binding and produce a SQL
+  parse error; use SQL literals or run DML without `WAIT` and poll
+  `mdp.dml_queue`;
 - the in-memory dispatcher is bounded by `dml.queue_size` /
   `MDTPDB_DML_QUEUE_SIZE` (default 10000);
   when full, new submissions wait instead of losing the job;
