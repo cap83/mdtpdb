@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import duckdb
+import os
 import pytest
 
 psycopg = pytest.importorskip("psycopg")
+
+if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
+    pytest.skip(
+        "self-started server tests are disabled for external-only CI",
+        allow_module_level=True,
+    )
 
 from mdtpdb.catalog.duckdb_repository import (
     CHANGE_LOG_TABLE,

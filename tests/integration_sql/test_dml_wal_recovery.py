@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import time
+import os
 import uuid
 
 import pytest
 
 psycopg = pytest.importorskip("psycopg")
+
+if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
+    pytest.skip(
+        "self-started server tests are disabled for external-only CI",
+        allow_module_level=True,
+    )
 
 from mdtpdb.core.dml.queue import DmlJob, DmlSpec, DmlWal
 
