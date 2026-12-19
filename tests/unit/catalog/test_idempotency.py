@@ -52,6 +52,16 @@ def test_releasing_an_unfinished_request_allows_retry():
         connection.close()
 
 
+def test_startup_clear_releases_unfinished_requests():
+    service, connection = _service()
+    try:
+        assert service.claim_request("req-3", "ctas") is None
+        assert service.repository.clear_in_progress_requests() == 1
+        assert service.claim_request("req-3", "ctas") is None
+    finally:
+        connection.close()
+
+
 def test_prepare_rejects_replayed_operation_file(workdir):
     service, connection = _service()
     try:

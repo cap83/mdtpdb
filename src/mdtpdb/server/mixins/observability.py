@@ -6,6 +6,7 @@ import time
 
 from mdtpdb import __version__
 from mdtpdb.core.backup import backup_manifest_table, build_backup_manifest
+from mdtpdb.core.compatibility import compatibility_matrix
 from mdtpdb.core.views.compaction import (
     error_rows as compaction_error_rows,
     file_rows as compaction_file_rows,
@@ -61,6 +62,7 @@ class ServerObservabilityMixin:
             "errors": errors,
             "compaction": compaction,
             "resources": self.resources_snapshot(),
+            "formats": compatibility_matrix(),
         }
 
     def backup_manifest_rows(self) -> list[dict]:
