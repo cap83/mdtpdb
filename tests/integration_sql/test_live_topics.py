@@ -694,6 +694,8 @@ def test_plaintext_cancel_request_stops_psycopg_query(live_server):
 
 
 def test_max_sessions_per_user_is_enforced():
+    if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
+        pytest.skip("self-started live server disabled for external-only CI")
     server = LiveServer(max_sessions=4, max_sessions_per_user=1)
     try:
         server.start()
