@@ -42,6 +42,34 @@ RUN pip download riffq==0.4.1 --no-deps --no-binary=riffq -d /src \
  && pip wheel . --no-deps -w /wheels
 
 
+# Linux installation tarball wheelhouse. The public image is still the final
+# stage; build with ``--target linux-wheels`` to obtain this isolated wheel set.
+FROM python:3.12-slim AS linux-wheels
+
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_DEFAULT_TIMEOUT=120 \
+    PIP_RETRIES=20
+
+WORKDIR /build
+
+COPY --from=riffq-builder /wheels /out/wheels
+COPY pyproject.toml README.md ./
+COPY packages ./packages
+COPY src ./src
+
+RUN python -m pip install --upgrade pip wheel \
+ && python -m pip wheel --no-deps ./packages/mdtpdb-client -w /out/wheels \
+ && python -m pip wheel --no-deps . -w /out/wheels \
+ && python -m pip download --only-binary=:all: --dest /out/wheels \
+      "duckdb==1.5.4" \
+      "numpy==2.5.5" \
+      "pyarrow==24.0.0" \
+      "pyzmq==27.3.0" \
+      "sqlglot==30.12.0" \
+      "PyYAML==6.0.4"
+
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \

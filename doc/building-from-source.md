@@ -163,3 +163,41 @@ The release workflow runs:
 The SQL regression suite is documented in
 [`tests/integration_sql/README.md`](../tests/integration_sql/README.md) and
 described in the architecture chapter.
+
+
+## 5. Linux tarball (systemd)
+
+The Linux installation artifact is built on a Linux host with Docker. It does
+not need Python 3.12 or Rust on the host: Docker runs the `linux-wheels` stage
+from `Dockerfile`, which compiles the patched `riffq` wheel and collects the
+remaining CPython 3.12 Linux x86_64 wheels.
+
+```bash
+sh packaging/linux/build.sh
+```
+
+The script produces:
+
+```text
+dist/linux/mdtpdb-0.5.0-linux-x86_64.tar.gz
+dist/linux/mdtpdb-0.5.0-linux-x86_64.tar.gz.sha256
+```
+
+The tarball contains `install.sh`, `README-INSTALL.md`, `config/server.yaml`,
+`config/catalog_template.duckdb`, `systemd/mdtpdb.service`, the documentation,
+tools and the offline `wheels/` directory. Install it as root on the target
+Linux host:
+
+```bash
+tar -xzf mdtpdb-0.5.0-linux-x86_64.tar.gz
+cd mdtpdb-0.5.0
+sudo ./install.sh
+```
+
+The installer requires Python 3.12 with `venv` on the target. It creates the
+service account and directories, installs the wheelhouse into
+`/opt/mdtpdb/.venv`, installs the delegated systemd unit and starts the
+service. On systemd 254+ the unit uses `Delegate=yes` and
+`DelegateSubgroup=app`; `workers.cgroup_root` points at the unit cgroup. If the
+host cannot delegate cgroups, clear that setting and the server falls back to
+the parent-death watchdog.

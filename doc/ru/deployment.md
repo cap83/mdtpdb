@@ -1,7 +1,7 @@
 # Развёртывание
 
-MDTPDB 0.5.0. Здесь описаны запуск опубликованного контейнера и установка
-Windows-сборки. Сборка из исходников — в
+MDTPDB 0.5.0. Здесь описаны запуск опубликованного контейнера, установка
+Linux tar под systemd и установка Windows-сборки. Сборка из исходников — в
 [Сборка из источников](building-from-source.md).
 
 ## 1. Docker-контейнер
@@ -156,7 +156,80 @@ docker exec mdtpdb python tools/smoke_test.py \
 
 Smoke-тест выполняет `health`, `login`, `select 42` и `logout`.
 
-## 2. Установщик Windows
+## 2. Linux tar (systemd)
+
+Релизный артефакт — `mdtpdb-0.5.0-linux-x86_64.tar.gz` вместе с `.sha256`.
+Внутри — офлайн wheelhouse с патченным `riffq`, скрипт `install.sh` и
+systemd-юнит с делегированием cgroup v2. На целевом хосте не нужны Rust и
+доступ в интернет.
+
+Требования: Linux x86_64, Python 3.12 с `venv`, systemd и root-доступ. Для
+полного делегирования cgroup нужен systemd 254+.
+
+```bash
+sha256sum -c mdtpdb-0.5.0-linux-x86_64.tar.gz.sha256
+tar -xzf mdtpdb-0.5.0-linux-x86_64.tar.gz
+cd mdtpdb-0.5.0
+sudo ./install.sh
+```
+
+Установщик по умолчанию использует:
+
+```text
+приложение: /opt/mdtpdb
+конфиг:     /etc/mdtpdb/server.yaml
+данные:     /var/lib/mdtpdb
+юнит:       /etc/systemd/system/mdtpdb.service
+сервисный пользователь: mdtpdb
+```
+
+Он ставит wheelhouse в `/opt/mdtpdb/.venv`, устанавливает и включает
+systemd-юнит и запускает сервис. С `--no-start` сервис будет установлен и
+включён, но не запущен — удобно, чтобы сначала задать credentials.
+
+В unit-файле включены `Delegate=yes`, `DelegateSubgroup=app`,
+`MemoryAccounting=yes`; в конфиге `workers.cgroup_root` указывает на
+`/sys/fs/cgroup/system.slice/mdtpdb.service`. Лимиты памяти задаются в
+`/etc/mdtpdb/server.yaml`:
+
+```yaml
+workers:
+  process_memory_mb: 1024
+  cgroup_memory_mb: 8192
+```
+
+После изменения конфига перезапустите сервис и проверьте leaf-cgroup и логи:
+
+```bash
+sudo systemctl restart mdtpdb
+find /sys/fs/cgroup/system.slice/mdtpdb.service -maxdepth 2 \
+  -type d -name 'mdtpdb-*'
+sudo journalctl -u mdtpdb | grep -i cgroup
+```
+
+Если systemd старее 254 или хост не делегирует поддерево, очистите
+`workers.cgroup_root`; сервер продолжит работать с DuckDB-лимитами и
+parent-death watchdog. cgroup-слой ограничивает память и даёт lifecycle
+containment; CPU, I/O и PIDs он не ограничивает.
+
+В чистом каталоге нет пользователей. Перед открытием портов задайте
+bootstrap-credentials в `/etc/mdtpdb/mdtpdb.env` (`MDTPDB_USER`,
+`MDTPDB_PASSWORD`, `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0`) и перезапустите
+сервис. На существующей установке меняйте пароль через `ALTER USER`.
+
+Управление и проверка:
+
+```bash
+sudo systemctl status mdtpdb
+sudo journalctl -u mdtpdb -f
+python3 /opt/mdtpdb/tools/smoke_test.py grpc://127.0.0.1:8815 admin '<пароль>'
+```
+
+Обновление сохраняет `/etc/mdtpdb/server.yaml` и `/etc/mdtpdb/mdtpdb.env`;
+wheelhouse, catalog template и unit-файл обновляются. Подробности и удаление —
+в установленном `README-INSTALL.md`.
+
+## 3. Установщик Windows
 
 > **Установщики Windows 0.5.0 подписаны самоподписываемым сертификатом.**
 > Windows покажет «Неизвестный издатель», пока публичный сертификат не добавлен

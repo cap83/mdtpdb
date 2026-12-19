@@ -14,7 +14,8 @@ shared-memory ingestion, полное покрытие `DROP` для объек�
   services, session workers, DML write scheduler и workers, streaming ingestion
   workers и compaction maintenance — с супервизией и перезапуском.
 - Ограничение worker-процессов через Windows Job Objects и опциональный Linux
-  cgroup v2 (CPU/память), а также общую admission-очередь для тяжёлых операций.
+  cgroup v2 (память и containment), а также общую admission-очередь для тяжёлых
+  операций.
 - Типизированные JSON-протоколы между процессами; транзакционный change log
   каталога и опубликованная metadata read model.
 - Reader leases и snapshot pinning: активный поток результата удерживает
@@ -39,6 +40,8 @@ shared-memory ingestion, полное покрытие `DROP` для объек�
   ingestion workers.
 - Настраиваемый лимит сессий на пользователя (`sessions.max_sessions_per_user`,
   `0` отключает лимит); общий лимит по умолчанию поднят с 8 до 50.
+- Linux x86_64 tar для установки: офлайн wheelhouse (с патченным `riffq`),
+  `install.sh` и systemd-юнит с делегированием cgroup v2.
 
 ### Изменено
 

@@ -1,8 +1,8 @@
 # Deployment
 
-MDTPDB 0.5.0. This page covers running a published container and installing
-the Windows build. Building from sources is described in
-[Building from source](building-from-source.md).
+MDTPDB 0.5.0. This page covers running a published container, installing the
+Linux tarball under systemd and installing the Windows build. Building from
+sources is described in [Building from source](building-from-source.md).
 
 ## 1. Docker container
 
@@ -169,7 +169,81 @@ docker exec mdtpdb python tools/smoke_test.py \
 
 The smoke test performs `health`, `login`, `select 42` and `logout`.
 
-## 2. Windows installer
+## 2. Linux tarball (systemd)
+
+The release artifact is `mdtpdb-0.5.0-linux-x86_64.tar.gz` (with a matching
+`.sha256`). It contains an offline wheelhouse with the MDTPDB-patched `riffq`,
+the `install.sh` script and a systemd unit with cgroup v2 delegation. No Rust
+toolchain or internet access is needed on the target host.
+
+Requirements: Linux x86_64, Python 3.12 with `venv`, systemd, and root access.
+For full cgroup delegation, systemd 254+ is required.
+
+```bash
+sha256sum -c mdtpdb-0.5.0-linux-x86_64.tar.gz.sha256
+tar -xzf mdtpdb-0.5.0-linux-x86_64.tar.gz
+cd mdtpdb-0.5.0
+sudo ./install.sh
+```
+
+The installer defaults to:
+
+```text
+application: /opt/mdtpdb
+config:      /etc/mdtpdb/server.yaml
+data:        /var/lib/mdtpdb
+unit:        /etc/systemd/system/mdtpdb.service
+service user: mdtpdb
+```
+
+It installs the wheelhouse into `/opt/mdtpdb/.venv`, installs and enables the
+systemd unit and starts the service. Pass `--no-start` to configure credentials
+before the first start.
+
+The service unit contains `Delegate=yes`, `DelegateSubgroup=app`,
+`MemoryAccounting=yes` and sets `workers.cgroup_root` to
+`/sys/fs/cgroup/system.slice/mdtpdb.service`. Add memory limits in
+`/etc/mdtpdb/server.yaml`:
+
+```yaml
+workers:
+  process_memory_mb: 1024
+  cgroup_memory_mb: 8192
+```
+
+Restart the service after changing the config. Verify the cgroup leaves and
+logs:
+
+```bash
+sudo systemctl restart mdtpdb
+find /sys/fs/cgroup/system.slice/mdtpdb.service -maxdepth 2 \
+  -type d -name 'mdtpdb-*'
+sudo journalctl -u mdtpdb | grep -i cgroup
+```
+
+On systemd older than 254, or when the host does not delegate the subtree,
+clear `workers.cgroup_root`; the server still works with DuckDB limits and the
+parent-death watchdog. The cgroup layer limits memory and provides lifecycle
+containment; it does not limit CPU, I/O or PIDs.
+
+A fresh catalog has no users. Before exposing the service, set bootstrap
+credentials in `/etc/mdtpdb/mdtpdb.env` (`MDTPDB_USER`, `MDTPDB_PASSWORD`,
+`MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0`) and restart the service. On an
+existing installation change passwords with `ALTER USER`.
+
+Service management and verification:
+
+```bash
+sudo systemctl status mdtpdb
+sudo journalctl -u mdtpdb -f
+python3 /opt/mdtpdb/tools/smoke_test.py grpc://127.0.0.1:8815 admin '<password>'
+```
+
+Upgrades keep `/etc/mdtpdb/server.yaml` and `/etc/mdtpdb/mdtpdb.env`; the
+wheelhouse, catalog template and unit file are refreshed. See the installed
+`README-INSTALL.md` for details, including uninstall steps.
+
+## 3. Windows installer
 
 > **0.5.0 Windows installers are signed with a self-signed certificate.**
 > Windows shows an "Unknown publisher" warning until the public certificate

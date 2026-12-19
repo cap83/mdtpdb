@@ -156,3 +156,39 @@ Release workflow прогоняет unit tests, Docker image, smoke и SQL regre
 SQL-регрессия описана в
 `tests/integration_sql/README.md` и в
 главе архитектуры.
+
+
+## 5. Linux tar (systemd)
+
+Linux-артефакт установки собирается на Linux-хосте с Docker. На самом хосте не
+нужны Python 3.12 и Rust: Docker запускает stage `linux-wheels` из
+`Dockerfile`, который собирает патченный wheel `riffq` и остальные
+CPython 3.12 Linux x86_64 wheels.
+
+```bash
+sh packaging/linux/build.sh
+```
+
+Скрипт создаёт:
+
+```text
+dist/linux/mdtpdb-0.5.0-linux-x86_64.tar.gz
+dist/linux/mdtpdb-0.5.0-linux-x86_64.tar.gz.sha256
+```
+
+В tar входят `install.sh`, `README-INSTALL.md`, `config/server.yaml`,
+`config/catalog_template.duckdb`, `systemd/mdtpdb.service`, документация,
+tools и офлайн-каталог `wheels/`. Установка на целевом Linux-хосте:
+
+```bash
+tar -xzf mdtpdb-0.5.0-linux-x86_64.tar.gz
+cd mdtpdb-0.5.0
+sudo ./install.sh
+```
+
+На целевом хосте нужен Python 3.12 с `venv`. Установщик создаёт сервисного
+пользователя и каталоги, ставит wheelhouse в `/opt/mdtpdb/.venv`, устанавливает
+systemd-юнит с делегированием и запускает сервис. На systemd 254+ unit
+использует `Delegate=yes` и `DelegateSubgroup=app`; `workers.cgroup_root`
+указывает на unit-cgroup. Если хост не может делегировать cgroup, очистите эту
+настройку — сервер вернётся к parent-death watchdog.

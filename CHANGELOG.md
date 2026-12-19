@@ -14,7 +14,8 @@ and shared-memory ingestion, and complete catalog DROP coverage.
   services, session workers, DML write scheduler and workers, streaming
   ingestion workers and compaction maintenance, with supervision and restart.
 - Worker containment via Windows Job Objects and optional Linux cgroup v2
-  CPU/memory limits, plus a coordinator-wide admission queue for heavy work.
+  memory limits and process containment, plus a coordinator-wide admission
+  queue for heavy work.
 - Typed JSON process-boundary protocols; transactional catalog change log and
   published metadata read model.
 - Reader leases and snapshot pinning: active result streams retain managed
@@ -39,6 +40,8 @@ and shared-memory ingestion, and complete catalog DROP coverage.
   and ingestion workers.
 - Configurable per-user session limit (`sessions.max_sessions_per_user`, `0`
   disables it); the default total limit is raised from 8 to 50.
+- Linux x86_64 installation tarball with an offline wheelhouse (including the
+  patched `riffq`), `install.sh`, and a systemd unit with cgroup v2 delegation.
 
 ### Changed
 

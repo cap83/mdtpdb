@@ -1,0 +1,29 @@
+[Unit]
+Description=MDTPDB server
+Documentation=https://github.com/cap83/mdtpdb
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@SERVICE_USER@
+Group=@SERVICE_GROUP@
+WorkingDirectory=@DATA_DIR@
+EnvironmentFile=-@CONFIG_DIR@/mdtpdb.env
+Environment=PYTHONUNBUFFERED=1
+Environment=MDTPDB_RIFFQ_PASSTHROUGH=1
+ExecStart=@PREFIX@/.venv/bin/python -m mdtpdb.server --config @CONFIG_DIR@/server.yaml
+Restart=on-failure
+RestartSec=2
+LimitNOFILE=65536
+
+# cgroup v2 delegation for worker memory limits and process containment.
+# DelegateSubgroup requires systemd 254+; on older systemd the server falls
+# back to the parent-death watchdog if the delegated hierarchy is unavailable.
+Delegate=yes
+DelegateSubgroup=app
+MemoryAccounting=yes
+ProtectControlGroups=no
+
+[Install]
+WantedBy=multi-user.target

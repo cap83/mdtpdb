@@ -6,6 +6,7 @@
 .pytest_work
 .tmp
 build
+dist
 riffq-*.whl
 data
 *.pyc
