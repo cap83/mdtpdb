@@ -14,14 +14,17 @@ no separate registry that could be accidentally cleared.
 """
 
 import json
+import os
 import types as pytypes
 from dataclasses import fields
+from pathlib import Path
 from typing import Union, get_args, get_origin
 
 from mdtpdb.catalog.metadata import Metadata, MetadataEntity, MetadataObject
 from mdtpdb.catalog.metadata_codec import encode_change_set
 from mdtpdb.catalog.move_journal import MOVE_TABLE_DDL, MOVE_TABLE_NAME
 from mdtpdb.catalog.repository import MetadataRepository
+from mdtpdb.storage.files import fsync_directory, fsync_file
 
 CHANGE_LOG_TABLE = "catalog_change_log"
 CHANGE_LOG_DDL = f"""
@@ -319,6 +322,37 @@ class DuckDBMetadataRepository(MetadataRepository):
             f"SELECT COALESCE(MAX(version), 0) FROM {CHANGE_LOG_TABLE}"
         ).fetchone()
         return int(row[0] or 0)
+
+    def database_path(self) -> str | None:
+        """Return the on-disk path of the main catalog database, if any."""
+        for row in self.con.execute("PRAGMA database_list").fetchall():
+            if len(row) < 3:
+                continue
+            path = str(row[2] or "")
+            if path and path != ":memory:":
+                return path
+        return None
+
+    def checkpoint(self) -> None:
+        """Fold the WAL into the main catalog file and fsync the result.
+
+        ``CHECKPOINT`` makes the committed catalog a standalone DuckDB file
+        and removes the WAL. The explicit file and directory fsync below makes
+        the checkpoint durable across a power loss; in-memory test catalogs
+        have no path and are skipped.
+        """
+        path = self.database_path()
+        if path is None:
+            return
+        self.con.execute("CHECKPOINT")
+        if os.name == "nt":
+            # DuckDB keeps the catalog file open with an exclusive handle on
+            # Windows; the CHECKPOINT itself flushes the file, while opening a
+            # second handle for fsync is rejected. POSIX gets the explicit
+            # file/directory fsync below.
+            return
+        fsync_file(path)
+        fsync_directory(Path(path).parent)
 
     def change_log_after(self, version: int) -> list[tuple[int, dict]]:
         """Return ordered change sets newer than the given version."""

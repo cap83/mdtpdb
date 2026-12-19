@@ -24,6 +24,7 @@ from mdtpdb.catalog.partitions import CatalogPartitionService
 from mdtpdb.catalog.permissions import CatalogPermissionsService
 from mdtpdb.catalog.transfer import CatalogTransferService
 from mdtpdb.catalog.writes import CatalogWriteService
+from mdtpdb.core.logger import log
 from mdtpdb.core.sqltext import lookup_name
 
 from mdtpdb.catalog.commands import (
@@ -88,6 +89,7 @@ def _synchronized(method):
     @functools.wraps(method)
     def wrapper(self, *args, **kwargs):
         with self._lock:
+            self._raise_if_degraded()
             return method(self, *args, **kwargs)
     return wrapper
 
@@ -113,6 +115,7 @@ class CatalogService:
         self.default_schema = default_schema
 
         self._lock = CatalogLock()
+        self._degraded_reason: str | None = None
         self._duck = duckdb.connect(":memory:")
         self.transfer = CatalogTransferService(self)
         self.bootstrap_service = CatalogBootstrapService(self)
@@ -127,6 +130,18 @@ class CatalogService:
     def lock_snapshot(self) -> dict:
         """Owner/waiters for mdp.sessions diagnostics."""
         return self._lock.snapshot()
+
+    @property
+    def degraded_reason(self) -> str | None:
+        """Why the catalog is fail-stopped, or ``None`` when healthy."""
+        return self._degraded_reason
+
+    def _raise_if_degraded(self) -> None:
+        if self._degraded_reason:
+            raise CatalogError(
+                "catalog service is degraded; restart required: "
+                f"{self._degraded_reason}"
+            )
 
     def write_lock(self):
         """Short-lived catalog write lock for metadata writers."""
@@ -613,12 +628,54 @@ class CatalogService:
     def _remove_data(self, *args, **kwargs):
         return self.lifecycle._remove_data(*args, **kwargs)
 
+    def _commit_changes(self, *, finish_move_id: str | None = None) -> int | None:
+        self._raise_if_degraded()
+        try:
+            version = self.repository.save_changes(
+                finish_move_id=finish_move_id
+            )
+        except Exception:
+            self._recover_after_commit_failure()
+            raise
+        if version is not None or finish_move_id is not None:
+            checkpoint = getattr(self.repository, "checkpoint", None)
+            if checkpoint is not None:
+                try:
+                    checkpoint()
+                except Exception as exc:
+                    self._degraded_reason = f"catalog checkpoint failed: {exc}"
+                    log.exception(
+                        "catalog: checkpoint failed; service degraded"
+                    )
+                    raise CatalogError(
+                        "catalog checkpoint failed; restart required"
+                    ) from exc
+        return version
+
+    def _recover_after_commit_failure(self) -> None:
+        """Reload in-memory metadata after a failed repository commit.
+
+        The DuckDB transaction rolled back, so the repository is the source of
+        truth. If that reload also fails, stop writes instead of continuing
+        with a divergent metadata graph.
+        """
+        log.warning(
+            "catalog: commit failed; reloading metadata from durable catalog"
+        )
+        try:
+            self.repository.load()
+        except Exception as exc:
+            self._degraded_reason = f"metadata reload failed: {exc}"
+            log.exception(
+                "catalog: metadata reload failed; service degraded"
+            )
+
     def _persist(self) -> None:
         # Keep flat identity/grant lists in sync with objects created by
         # nested helpers (for example default privileges applied to a new
         # table). This is cheap: it does not traverse databases/tables.
         self._refresh_identity()
-        self.repository.save_changes()
+        self._commit_changes()
         self.publish()
 
     def _commit_move_changes(self, finish_move_id: str) -> None:
@@ -629,7 +686,7 @@ class CatalogService:
         rolled back on disk.
         """
         self._refresh_identity()
-        self.repository.save_changes(finish_move_id=finish_move_id)
+        self._commit_changes(finish_move_id=finish_move_id)
 
     def _refresh_identity(self) -> None:
         """Refresh flat user/role/grant lists after a targeted change."""
