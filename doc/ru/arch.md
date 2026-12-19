@@ -172,8 +172,7 @@ metadata service.
 | DML execution RPC | процесс координатора | Отдельный пул JSON/Arrow endpoints для execution-callback'ов write scheduler, чтобы WAIT-вызов, занимающий gateway endpoint, не мог заблокировать callback, завершающий ту же задачу. |
 | Flight server | процесс Flight gateway (supervised) | Arrow Flight protocol adapter: transport запросов, do_put, ticket streaming и actions. Семантику сессий, запросов и загрузки делегирует coordinator Flight session service; перезапускается координатором после неожиданного завершения. |
 | Flight session RPC | процесс координатора | JSON/Arrow control surface для Flight gateway: login/actions, query start, pending result tickets и ingestion stream begin/finish/abort. |
-| Flight data RPC | процесс координатора | Бинарный Arrow IPC канал для ingestion-батчей (`ingest_batch`); батчи результата запросов Flight gateway читает напрямую из shared memory session worker. |
-| Flight session service | процесс координатора | Владеет созданием сессий, семантикой actions, query tickets и ingestion streams; проверяет authentication, password-change и лимит сессий до создания session worker. |
+| Flight session service | процесс координатора | Владеет созданием сессий, семантикой actions, query tickets и lease ingestion streams; проверяет authentication, password-change и лимит сессий до создания session worker. |
 | Session manager | процесс координатора | Владеет реестром сессий и токенами, соблюдает лимит сессий, хранит pending result tickets и назначает ресурсы на запрос. |
 | Session reaper | процесс координатора (фоновый поток) | Останавливает простаивающие session workers по таймауту и удаляет устаревшие каталоги сессий. |
 | Session worker | дочерний процесс | Владеет локальным для сессии DuckDB, получает metadata subset, переписывает SQL, выполняет запрос и передаёт Arrow-батчи. |
@@ -184,7 +183,7 @@ metadata service.
 | Write scheduler | процесс catalog service (фоновые потоки и отдельные RPC endpoints) | Владеет durable DML WAL, порядком и bounded queue по таблицам, batch coalescing и recovery WAL; просит координатор исполнять задачи через coordinator RPC. |
 | DML execution | процесс координатора | Проверяет permanent DML, передаёт задачи write scheduler, исполняет queued-задачи через DML worker pool, берёт partition leases и коммитит manifest. |
 | DML worker pool | дочерние процессы (`dml.max_parallel_workers`) | Выполняет permanent INSERT/UPDATE/DELETE и пишет prepared parquet; не открывает каталог. |
-| Ingestion worker pool | дочерние процессы (`ingestion.worker_processes`) | Потоково пишет Arrow-батчи Flight в prepared parquet; каждый worker supervised, координатор готовит путь и коммитит manifest. |
+| Ingestion worker pool | дочерние процессы (`ingestion.worker_processes`) | Получает Arrow-батчи напрямую от Flight gateway и пишет prepared parquet; каждый worker supervised и арендуется на одну загрузку, а координатор готовит путь и коммитит manifest. |
 | Compaction maintenance service | отдельный процесс (фоновый поток, supervised) | Планирует merge-батчи, проверяет DML deferral через координатор, берёт partition leases, применяет manifest CAS и выполняет GC после commit; держит собственный read-only mirror и перезапускается после неожиданного завершения. |
 | Compaction merge worker | дочерний процесс | Выполняет DuckDB COPY и fsync одного merge-батча; не открывает каталог. |
 | Worker supervision | процесс координатора | Заменяет упавшие DML/ingestion/compaction merge workers, а также PostgreSQL/Flight gateway процессы, и останавливает дочерние процессы при гибели координатора. |
@@ -236,14 +235,14 @@ DuckDB-каталогом. Он получает baseline snapshot, а зате�
 | Compaction maintenance ↔ catalog service | ZeroMQ catalog RPC | Загрузка mirror/change log, partition leases, apply compaction/prune и commit manifest. |
 | Flight-клиент → Flight gateway | Arrow Flight | Login, запросы, загрузка, health, compaction, backup и отмена. |
 | Flight gateway ↔ coordinator Flight session RPC | ZeroMQ request/reply с JSON/Arrow значениями | Проверка session token, login/actions, запуск query tickets и begin/finish/abort ingestion streams. |
-| Flight gateway ↔ coordinator Flight data RPC | ZeroMQ request/reply с бинарными Arrow IPC payloads | Передача ingestion-батчей через coordinator session service. |
 | Flight gateway ↔ session worker shared memory | Именованные shared-memory слоты, индексы которых приходят в Flight session RPC | Прямое чтение батчей результата session worker и подтверждение освобождения слотов. |
+| Flight gateway ↔ ingestion worker pool | Прямой ZeroMQ request/reply с бинарными Arrow IPC батчами | Потоковая загрузка в арендованный ingestion worker; worker пишет prepared parquet без relay payload через координатор. |
 | Координатор ↔ catalog service | ZeroMQ request/reply с типизированными командами, путями и Arrow snapshot | Выполнение операций каталога и получение закоммиченных change set для read-only mirror. |
 | Координатор → metadata service | ZeroMQ request/reply по control-каналу | Публикация baseline snapshot или упорядоченного change set каталога. |
 | Session workers → metadata service | ZeroMQ request/reply по resolve-каналу | Получение metadata subset для конкретного запроса. |
 | Координатор ↔ session worker | ZeroMQ command/reply, разделяемая память для Arrow и общие значения состояния | Передача SQL, получение батчей, отмена, лимиты и progress. |
 | Координатор ↔ DML worker pool | ZeroMQ request/reply с metadata snapshot | Выполнение INSERT/UPDATE/DELETE и приём prepared/staged-файлов. |
-| Координатор ↔ ingestion worker pool | ZeroMQ request/reply с потоковыми Arrow IPC батчами | Преобразование Flight-потока в prepared parquet. |
+| Координатор ↔ ingestion worker pool | In-process lease и supervision | Аренда/освобождение одного supervised ingestion worker на загрузку и замена упавших workers; Arrow payload через координатор не передаётся. |
 | Координатор ↔ compaction merge worker | ZeroMQ request/reply | Выполнение одного merge-батча и возврат имени merged-файла. |
 | Data workers ↔ storage | Файловая система | Запись prepared, staged и merged parquet; изменения manifest остаются за координатором. |
 | Worker → координатор parent watchdog | multiprocessing parent liveness | Дочерние процессы завершаются при исчезновении координатора. |
@@ -346,8 +345,7 @@ session RPC и не хранит сессионное состояние, рез
 session workers и pending tickets остаются под управлением session manager и
 reaper. Control-вызовы используют Flight session RPC; батчи результата
 gateway читает напрямую из shared memory session worker, а ingestion-батчи
-передаются через отдельный бинарный Arrow IPC data RPC под coordinator session
-service.
+gateway стримит напрямую в арендованный ingestion worker.
 
 Flight также несёт операции, которые не являются SQL: загрузку данных, health,
 ручной compaction, backup метаданных, отмену, завершение сессии и
@@ -399,7 +397,7 @@ Flight-путь сохраняет Arrow-представление.
 
 | Путь | Владелец | Поведение |
 |---|---|---|
-| Arrow Flight ingestion (`do_put`) | Координатор и ingestion worker pool | Координатор потоково передаёт Arrow-батчи ingestion worker, который пишет prepared parquet; для partitioned-таблиц worker группирует строки и пишет staged-файлы по партициям, а catalog service атомарно коммитит partition manifests/регистрацию. |
+| Arrow Flight ingestion (`do_put`) | Flight gateway и арендованный ingestion worker | Координатор готовит путь и арендует worker; gateway стримит Arrow-батчи напрямую в этот worker, который пишет prepared parquet; для partitioned-таблиц worker группирует строки и пишет staged-файлы по партициям, а catalog service атомарно коммитит partition manifests/регистрацию. |
 | Permanent DML | Координатор и DML worker pool | Координатор проверяет `INSERT`/`UPDATE`/`DELETE`, пишет WAL, ставит задачи в очередь по таблицам, берёт leases и коммитит manifest. DML worker-процессы переписывают или создают parquet и пишут staged-группы partitioned INSERT; catalog service атомарно коммитит изменения партиций. |
 | `CREATE TABLE ... AS SELECT` / `CREATE OR REPLACE TABLE ... AS SELECT` | Координатор + session | Session worker пишет результат в staging parquet-файл; координатор promote-ит файл и обновляет manifest таблицы. |
 
@@ -529,9 +527,9 @@ snapshot, описание работы и целевые пути, а зате�
 - DML worker pool содержит `dml.max_parallel_workers` процессов и заменяет
   погибший worker при следующем запросе.
 - Ingestion worker pool содержит `ingestion.worker_processes` процессов
-  (по умолчанию 2). Каждый получает Arrow-поток как IPC record batches и пишет
-  только prepared parquet-путь; каждый worker supervised и заменяется после
-  ошибки потока.
+  (по умолчанию 2). Каждый арендуется на одну загрузку через gateway и получает
+  Arrow-батчи напрямую от него, пишет только prepared parquet-путь; каждый
+  worker supervised и заменяется после ошибки потока.
 - Compaction merge worker выполняет один merge-батч и supervised аналогично.
   Compaction planning/GC работает в отдельном maintenance-процессе;
   координатор supervises merge worker и обслуживает его RPC-запросы.
@@ -873,10 +871,9 @@ Session и data workers изолируют исполнение, но не яв�
 - Оба публичных frontend работают в supervised gateway-процессах; перезапуск
   gateway обрывает существующие клиентские потоки, а coordinator-owned session
   workers остаются под управлением session manager и reaper.
-- Батчи результата запросов Flight gateway читает напрямую из shared memory
-  session worker. Ingestion-батчи всё ещё проходят через бинарный Arrow IPC data
-  RPC координатора; перенос ingestion data path напрямую к ingestion workers
-  остаётся целевой работой.
+- Query result и ingestion bulk paths обходят relay payload через координатор:
+  батчи результата Flight gateway читает напрямую из shared memory session
+  worker, а ingestion-батчи стримит напрямую в арендованный ingestion worker.
 - Партиционированные DML- и Flight-пути работают через workers с атомарным
   partition commit. Прямой catalog ingest fallback остаётся для
   совместимости/пустых потоков и для запусков без настроенного data worker.
