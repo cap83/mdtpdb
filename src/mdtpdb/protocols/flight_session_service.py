@@ -17,6 +17,7 @@ import pyarrow as pa
 
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
 from mdtpdb.core.logger import log
+from mdtpdb.core.idempotency import normalize_request_id
 from mdtpdb.core.password_policy import before_password_change_allowed
 from mdtpdb.core.session.sql_session_worker import SQLSessionWorker
 
@@ -164,6 +165,42 @@ class FlightSessionService:
 
     def _session_worker(self, session_id: str | None, token: str | None):
         return self.manager.validate(session_id, token)
+
+    def _request_id(self, payload: dict) -> str | None:
+        try:
+            return normalize_request_id(payload.get("request_id"))
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
+
+    def _request_result(self, request_id: str | None) -> dict | None:
+        if not request_id:
+            return None
+        catalog = getattr(self.server, "catalog", None)
+        finder = getattr(catalog, "find_request", None)
+        if finder is None:
+            return None
+        return finder(request_id)
+
+    def _claim_request(self, request_id: str | None) -> dict | None:
+        if not request_id:
+            return None
+        catalog = getattr(self.server, "catalog", None)
+        claimer = getattr(catalog, "claim_request", None)
+        if claimer is None:
+            return self._request_result(request_id)
+        return claimer(request_id, "flight_ingest")
+
+    def _release_request(self, request_id: str | None) -> None:
+        if not request_id:
+            return
+        catalog = getattr(self.server, "catalog", None)
+        releaser = getattr(catalog, "release_request", None)
+        if releaser is None:
+            return
+        try:
+            releaser(request_id)
+        except Exception:
+            log.debug("flight: request claim release failed", exc_info=True)
 
     def login(self, payload: dict) -> dict:
         user = payload.get("user")
@@ -423,6 +460,10 @@ class FlightSessionService:
             raise RuntimeError(
                 "password change required: use ALTER USER current_user WITH PASSWORD"
             )
+        request_id = self._request_id(payload)
+        previous = self._claim_request(request_id)
+        if previous is not None:
+            return {"already_applied": True, "result": previous}
         admission = getattr(self.server, "admission", None)
         if admission is not None:
             admission.acquire()
@@ -437,6 +478,7 @@ class FlightSessionService:
             )
             lease = pool.acquire()
         except Exception:
+            self._release_request(request_id)
             if admission is not None:
                 admission.release()
             raise
@@ -484,6 +526,10 @@ class FlightSessionService:
             )
         if schema is None:
             raise RuntimeError("do_put: input schema is required")
+        request_id = self._request_id(payload)
+        previous = self._claim_request(request_id)
+        if previous is not None:
+            return previous
         admission = getattr(self.server, "admission", None)
         if admission is not None:
             admission.acquire()
@@ -497,6 +543,7 @@ class FlightSessionService:
                 user=worker.session.user,
             )
         except Exception:
+            self._release_request(request_id)
             if metrics is not None:
                 metrics.ingest_finished(
                     "error", time.perf_counter() - started
@@ -518,6 +565,7 @@ class FlightSessionService:
             )
             return result
         finally:
+            self._release_request(request_id)
             if admission is not None:
                 admission.release()
 

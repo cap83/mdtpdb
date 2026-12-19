@@ -35,6 +35,17 @@ CREATE TABLE IF NOT EXISTS {CHANGE_LOG_TABLE} (
 )
 """.strip()
 
+REQUEST_TABLE = "catalog_request"
+REQUEST_TABLE_DDL = f"""
+CREATE TABLE IF NOT EXISTS {REQUEST_TABLE} (
+    request_id VARCHAR PRIMARY KEY,
+    kind VARCHAR NOT NULL,
+    status VARCHAR NOT NULL DEFAULT 'committed',
+    result VARCHAR,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+)
+""".strip()
+
 SCALAR_TYPES = {
     int: "INTEGER",
     str: "VARCHAR",
@@ -271,7 +282,77 @@ class DuckDBMetadataRepository(MetadataRepository):
             con.execute(CHANGE_LOG_DDL)
             created.append(CHANGE_LOG_TABLE)
 
+        request_exists = con.execute(
+            "SELECT count(*) FROM information_schema.tables WHERE table_name = ?",
+            [REQUEST_TABLE],
+        ).fetchone()[0] > 0
+        if not request_exists:
+            con.execute(REQUEST_TABLE_DDL)
+            created.append(REQUEST_TABLE)
+
         return created, altered
+
+    def get_request(self, request_id: str) -> dict | None:
+        row = self.con.execute(
+            f"SELECT request_id, kind, status, result, updated_at "
+            f"FROM {REQUEST_TABLE} WHERE request_id = ?",
+            [request_id],
+        ).fetchone()
+        if row is None:
+            return None
+        return {
+            "request_id": row[0],
+            "kind": row[1],
+            "status": row[2],
+            "result": row[3],
+            "updated_at": row[4],
+        }
+
+    def claim_request(self, request_id: str, kind: str) -> dict | None:
+        existing = self.get_request(request_id)
+        if existing is not None:
+            return existing
+        self.con.execute(
+            f"INSERT INTO {REQUEST_TABLE} "
+            "(request_id, kind, status, result) VALUES (?, ?, 'in_progress', NULL)",
+            [request_id, kind],
+        )
+        return None
+
+    def save_request(
+        self,
+        request_id: str,
+        kind: str,
+        result: str,
+    ) -> None:
+        self.con.execute(
+            f"INSERT INTO {REQUEST_TABLE} "
+            "(request_id, kind, status, result) "
+            "VALUES (?, ?, 'committed', ?) "
+            "ON CONFLICT(request_id) DO UPDATE SET "
+            "kind = excluded.kind, status = 'committed', "
+            "result = excluded.result, updated_at = now()",
+            [request_id, kind, result],
+        )
+
+    def release_request(self, request_id: str) -> None:
+        self.con.execute(
+            f"DELETE FROM {REQUEST_TABLE} "
+            "WHERE request_id = ? AND status = 'in_progress'",
+            [request_id],
+        )
+
+    def clear_in_progress_requests(self) -> int:
+        row = self.con.execute(
+            f"SELECT count(*) FROM {REQUEST_TABLE} "
+            "WHERE status = 'in_progress'"
+        ).fetchone()
+        count = int(row[0] or 0) if row else 0
+        if count:
+            self.con.execute(
+                f"DELETE FROM {REQUEST_TABLE} WHERE status = 'in_progress'"
+            )
+        return count
 
     # --- data -------------------------------------------------------------
 

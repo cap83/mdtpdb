@@ -157,12 +157,14 @@ class MdtpFlightClient:
         schema: str | None = None,
         mode: str = "append",
         compression: Compression | None = None,
+        request_id: str | None = None,
     ) -> dict[str, Any]:
         """Upload a table to the server (``do_put`` -> parquet + catalog).
 
         ``database`` and ``schema`` default to the values selected by the last
         successful ``login()``. ``compression`` may be ``"lz4"`` or ``"zstd"``
-        to compress Arrow record batch buffers on the wire.
+        to compress Arrow record batch buffers on the wire. Pass a stable
+        ``request_id`` to make retries idempotent.
         """
         if compression is not None:
             compression = compression.lower()  # type: ignore[assignment]
@@ -181,6 +183,8 @@ class MdtpFlightClient:
             payload["database"] = database
         if schema is not None:
             payload["schema"] = schema
+        if request_id is not None:
+            payload["request_id"] = request_id
 
         descriptor = flight.FlightDescriptor.for_command(
             json.dumps(payload).encode()

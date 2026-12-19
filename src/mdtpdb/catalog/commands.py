@@ -25,6 +25,7 @@ import sqlglot
 from sqlglot import exp
 from sqlglot.errors import SqlglotError
 
+from mdtpdb.core.idempotency import extract_request_id
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.dialect import RegisterTable as RegisterTableExpression
 
@@ -76,6 +77,7 @@ class CreateTableAs:
     select_sql: str = ""
     if_not_exists: bool = False
     replace: bool = False
+    request_id: str | None = None
 
 
 @dataclass
@@ -426,7 +428,8 @@ def parse_create_table_as(sql: str) -> Optional[CreateTableAs]:
     Temporary tables are handled by the session rewrite, so `CREATE TEMP TABLE`
     returns None here; a plain `CREATE TABLE` without AS is not supported.
     """
-    text = sql.strip().rstrip(";").strip()
+    text, request_id = extract_request_id(sql)
+    text = text.strip().rstrip(";").strip()
     if not text:
         return None
 
@@ -466,6 +469,7 @@ def parse_create_table_as(sql: str) -> Optional[CreateTableAs]:
         select_sql=select.sql(dialect=MdtpDuckDB),
         if_not_exists=bool(expression.args.get("exists")),
         replace=bool(expression.args.get("replace")),
+        request_id=request_id,
     )
 
 

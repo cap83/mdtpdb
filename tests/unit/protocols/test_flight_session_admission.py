@@ -36,6 +36,20 @@ class _Worker:
         return None
 
 
+class _ReplayCatalog:
+    def __init__(self, result):
+        self.result = result
+        self.claims = []
+        self.released = []
+
+    def claim_request(self, request_id, kind):
+        self.claims.append((request_id, kind))
+        return self.result
+
+    def release_request(self, request_id):
+        self.released.append(request_id)
+
+
 class _Server:
     def __init__(self, manager, admission):
         self.session_manager = manager
@@ -106,6 +120,27 @@ def test_query_ticket_holds_and_releases_reader_lease():
         result["ticket"],
     )["slot"] is None
     assert server.catalog.released == ["lease-1"]
+    manager.remove("session-1")
+
+
+def test_ingest_begin_replays_a_committed_request():
+    manager = SessionManager()
+    worker = _Worker()
+    manager.register(worker, "token")
+    server = _Server(manager, AdmissionLimit(0))
+    expected = {"rows": 2, "schema": "public", "table": "events"}
+    server.catalog = _ReplayCatalog(expected)
+    service = FlightSessionService(server)
+
+    result = service.ingest_begin(
+        {"request_id": "ingest-1", "table": "events"},
+        "session-1",
+        "token",
+        pa.schema([("id", pa.int64())]),
+    )
+
+    assert result == {"already_applied": True, "result": expected}
+    assert server.catalog.claims == [("ingest-1", "flight_ingest")]
     manager.remove("session-1")
 
 

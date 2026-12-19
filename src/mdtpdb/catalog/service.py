@@ -8,6 +8,7 @@ operation.
 """
 
 import functools
+import json
 from uuid import uuid4
 
 import duckdb
@@ -198,6 +199,71 @@ class CatalogService:
         if self.has_active_readers():
             raise CatalogError(
                 f"{operation} is blocked by active readers; retry later"
+            )
+
+    def find_request(self, request_id: str | None) -> dict | None:
+        """Return a durably recorded idempotent result, if present."""
+        if not request_id:
+            return None
+        with self._lock:
+            row = self.repository.get_request(request_id)
+        if row is None or row.get("status") != "committed" or not row.get("result"):
+            return None
+        try:
+            return json.loads(row["result"])
+        except (TypeError, ValueError):
+            log.warning(
+                "catalog: invalid idempotency result for %s",
+                request_id,
+            )
+            return None
+
+    def claim_request(
+        self,
+        request_id: str | None,
+        kind: str,
+    ) -> dict | None:
+        """Reserve a request id, returning a committed replay result if any."""
+        if not request_id:
+            return None
+        with self._lock:
+            row = self.repository.claim_request(request_id, kind)
+        if row is None:
+            return None
+        if row.get("status") == "in_progress":
+            raise CatalogError(
+                f"request_id {request_id!r} is already in progress"
+            )
+        if row.get("result"):
+            try:
+                return json.loads(row["result"])
+            except (TypeError, ValueError):
+                log.warning(
+                    "catalog: invalid idempotency result for %s",
+                    request_id,
+                )
+        return None
+
+    def release_request(self, request_id: str | None) -> None:
+        if not request_id:
+            return
+        with self._lock:
+            self.repository.release_request(request_id)
+
+    def record_request(
+        self,
+        request_id: str | None,
+        kind: str,
+        result: dict,
+    ) -> None:
+        """Remember the result of an idempotent ingest/CTAS request."""
+        if not request_id:
+            return
+        with self._lock:
+            self.repository.save_request(
+                request_id,
+                kind,
+                json.dumps(result, ensure_ascii=False, default=str),
             )
 
     def write_lock(self):

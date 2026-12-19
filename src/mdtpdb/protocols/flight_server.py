@@ -150,6 +150,9 @@ class MdtpFlightServer(flight.FlightServerBase):
             token,
             first_batch.schema,
         )
+        if info.get("already_applied"):
+            writer.write(json.dumps(info["result"]).encode())
+            return
         client = None
         try:
             client = IngestionWorkerClient(info["worker_endpoint"])

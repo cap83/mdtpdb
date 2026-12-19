@@ -114,6 +114,10 @@ class GatewayRpcServer:
                 "execute",
                 "begin_promotion",
                 "finish_promotion",
+                "find_request",
+                "claim_request",
+                "record_request",
+                "release_request",
                 "import_duckdb",
                 "create_role",
                 "drop_role",
@@ -326,6 +330,18 @@ class _RemoteCatalog:
 
     def finish_promotion(self, *args, **kwargs):
         return self._call("finish_promotion", *args, **kwargs)
+
+    def find_request(self, *args, **kwargs):
+        return self._call("find_request", *args, **kwargs)
+
+    def claim_request(self, *args, **kwargs):
+        return self._call("claim_request", *args, **kwargs)
+
+    def record_request(self, *args, **kwargs):
+        return self._call("record_request", *args, **kwargs)
+
+    def release_request(self, *args, **kwargs):
+        return self._call("release_request", *args, **kwargs)
 
     def import_duckdb(self, *args, **kwargs):
         return self._call("import_duckdb", *args, **kwargs)

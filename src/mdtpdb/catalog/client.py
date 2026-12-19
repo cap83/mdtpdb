@@ -132,6 +132,27 @@ class CatalogClient:
     def assert_no_active_readers(self, operation: str) -> None:
         return self._service.assert_no_active_readers(operation)
 
+    def find_request(self, request_id: str | None) -> dict | None:
+        return self._service.find_request(request_id)
+
+    def record_request(
+        self,
+        request_id: str | None,
+        kind: str,
+        result: dict,
+    ) -> None:
+        return self._service.record_request(request_id, kind, result)
+
+    def claim_request(
+        self,
+        request_id: str | None,
+        kind: str,
+    ) -> dict | None:
+        return self._service.claim_request(request_id, kind)
+
+    def release_request(self, request_id: str | None) -> None:
+        return self._service.release_request(request_id)
+
     def write_lock(self):
         return self._service.write_lock()
 
@@ -223,6 +244,7 @@ class CatalogClient:
         user: str | None = None,
         replace: bool = False,
         if_not_exists: bool = False,
+        operation_id: str | None = None,
     ) -> dict:
         return self._service.begin_promotion(
             parts,
@@ -230,6 +252,7 @@ class CatalogClient:
             user=user,
             replace=replace,
             if_not_exists=if_not_exists,
+            operation_id=operation_id,
         )
 
     def finish_promotion(self, state: dict) -> dict:

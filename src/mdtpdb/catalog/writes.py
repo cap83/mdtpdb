@@ -33,6 +33,7 @@ class CatalogWriteService:
         user: str | None = None,
         replace: bool = False,
         if_not_exists: bool = False,
+        operation_id: str | None = None,
     ) -> dict:
         """
         Prepare a target file for `CREATE TABLE ... AS SELECT`.
@@ -44,6 +45,22 @@ class CatalogWriteService:
         with self.catalog._lock:
             database, schema, table_name = self.catalog._table_scope(parts, database_hint)
             existing = lookup_name(schema.tables, table_name)
+
+            if operation_id and existing is not None:
+                candidate = f"part-{operation_id}.parquet"
+                if candidate in existing.files:
+                    return {
+                        "skip": True,
+                        "already_applied": True,
+                        "database": database.name,
+                        "schema": schema.name,
+                        "table": table_name,
+                        "location": existing.location or "",
+                        "rows": 0,
+                        "columns": len(existing.columns),
+                        "created": False,
+                        "mode": "none",
+                    }
 
             if existing is not None:
                 if if_not_exists:
@@ -82,7 +99,7 @@ class CatalogWriteService:
                     f"cannot create table folder '{folder}': {exc}"
                 ) from exc
 
-            token = uuid4().hex[:12]
+            token = operation_id or uuid4().hex[:12]
             file_name = f"part-{token}.parquet"
             temp_name = f".part-{token}.parquet.tmp"
 
@@ -247,6 +264,25 @@ class CatalogWriteService:
                     / schema.name
                     / table_name
                 )
+
+            if operation_id and existing is not None:
+                if existing.partition_strategy:
+                    prefixes = (
+                        f"ingest-{operation_id}-",
+                        f"dml-{operation_id}-",
+                    )
+                    if any(
+                        name.startswith(prefixes)
+                        for partition in existing.partitions
+                        for name in partition.files
+                    ):
+                        raise CatalogError(
+                            "ingest operation already applied; use a new request_id"
+                        )
+                elif f"dml-{operation_id}.parquet" in existing.files:
+                    raise CatalogError(
+                        "ingest operation already applied; use a new request_id"
+                    )
 
             if existing is not None and existing.partition_strategy:
                 try:

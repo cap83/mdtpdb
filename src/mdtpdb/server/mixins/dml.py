@@ -11,6 +11,7 @@ from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.catalog.metadata_codec import encode_metadata
 from mdtpdb.core.dml.queue import DmlJob, parse_dml
 from mdtpdb.core.dml.write_service import DmlQueueClient
+from mdtpdb.core.idempotency import normalize_request_id, operation_token
 from mdtpdb.core.logger import log
 from mdtpdb.sql.rewrite import RewriteError
 from mdtpdb.storage.files import FileStore
@@ -177,12 +178,15 @@ class ServerDmlMixin:
         column_count = len(schema) if schema is not None else 0
         if column_count <= 0:
             raise ValueError("do_put: input schema is required")
+        request_id = normalize_request_id(payload.get("request_id"))
+        operation_id = operation_token(request_id) if request_id else None
         prepared = self.catalog.prepare_ingest(
             parts,
             column_count=column_count,
             database_hint=database,
             user=user,
             mode=mode,
+            operation_id=operation_id,
         )
         state = {
             "user": user,
@@ -195,9 +199,10 @@ class ServerDmlMixin:
             "column_count": column_count,
             "prepared": prepared,
             "partitioned": bool(prepared.get("partitioned")),
+            "request_id": request_id,
         }
         if state["partitioned"]:
-            operation_id = uuid4().hex[:12]
+            operation_id = operation_id or uuid4().hex[:12]
             staging = (
                 Path(prepared["location"]) / ".ingest-staging" / operation_id
             )
@@ -238,40 +243,84 @@ class ServerDmlMixin:
                 operation_id=state["prepared"].get("operation_id"),
             )
         committed["bytes"] = int(worker_result.get("bytes") or 0)
+        request_id = state.get("request_id")
+        if request_id:
+            try:
+                self.catalog.record_request(
+                    request_id,
+                    "flight_ingest",
+                    committed,
+                )
+            except Exception:
+                log.exception(
+                    "catalog: cannot record Flight ingest request %s",
+                    request_id,
+                )
         return committed
 
     def cleanup_ingest_stream(self, state: dict) -> None:
         staging = state.get("staging_dir")
         if staging:
             shutil.rmtree(staging, ignore_errors=True)
+        request_id = state.get("request_id")
+        if request_id:
+            try:
+                self.catalog.release_request(request_id)
+            except Exception:
+                log.exception(
+                    "catalog: cannot release unfinished ingest request %s",
+                    request_id,
+                )
 
     def ingest_table(self, payload: dict, data, user: str | None = None) -> dict:
         """Load a table via Flight: parquet + registration in the catalog."""
         name, mode, database, schema, parts = self._ingest_target(payload)
+        request_id = normalize_request_id(payload.get("request_id"))
+        if request_id:
+            previous = self.catalog.find_request(request_id)
+            if previous is not None:
+                return previous
+        operation_id = operation_token(request_id) if request_id else None
         prepared = self.catalog.prepare_ingest(
             parts,
             column_count=int(data.num_columns),
             database_hint=database,
             user=user,
             mode=mode,
+            operation_id=operation_id,
         )
         if prepared.get("partitioned"):
             # Partition routing still needs a data-plane worker; keep the
             # legacy single-call path until the partitioned job protocol is
             # implemented.
-            return self.catalog.ingest(
+            result = self.catalog.ingest(
                 parts,
                 data,
                 database_hint=database,
                 user=user,
                 mode=mode,
+                operation_id=operation_id,
             )
-        return self._commit_prepared_ingest(
-            prepared,
-            data,
-            user=user,
-            mode=mode,
-        )
+        else:
+            result = self._commit_prepared_ingest(
+                prepared,
+                data,
+                user=user,
+                mode=mode,
+            )
+        if request_id:
+            try:
+                self.catalog.record_request(
+                    request_id,
+                    "flight_ingest",
+                    result,
+                )
+            except Exception:
+                log.exception(
+                    "catalog: cannot record Flight ingest request %s",
+                    request_id,
+                )
+        return result
 
     def catalog_service_restarted(self) -> None:
         """Reattach coordinator state after the catalog child restarts."""

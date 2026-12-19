@@ -153,6 +153,12 @@ def _open_catalog(config, metadata_control_endpoint: str):
         if altered:
             log.info("catalog: added columns %s", ", ".join(altered))
         repository = DuckDBMetadataRepository(connection)
+        cleared = repository.clear_in_progress_requests()
+        if cleared:
+            log.info(
+                "catalog: cleared %d unfinished idempotency request(s)",
+                cleared,
+            )
         try:
             recovered = CatalogMoveJournal(repository).recover_pending()
         except CatalogError as exc:
