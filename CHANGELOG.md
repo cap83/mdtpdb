@@ -56,6 +56,9 @@ and shared-memory ingestion, and complete catalog DROP coverage.
 
 ### Fixed
 
+- A session worker killed by the OS/OOM killer no longer leaves PostgreSQL or
+  Flight query executor threads blocked until service restart. Waiting queries
+  fail promptly, the dead worker is reaped and stale cgroup leaves are cleaned.
 - PostgreSQL `CancelRequest` now works in both plaintext and TLS listeners:
   DBeaver/JDBC Cancel stops the query instead of leaving it in
   `mdp.active_queries`.

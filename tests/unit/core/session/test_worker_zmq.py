@@ -1,4 +1,6 @@
+import queue
 import threading
+import time
 
 import pyarrow.parquet as pq
 import pytest
@@ -131,3 +133,32 @@ def test_worker_restarts_after_child_crash(worker):
     )
     assert rows == 1
     assert pq.read_table(final_path).to_pylist() == [{"value": 5}]
+
+
+class _NoReplySocket:
+    def poll(self, timeout, flags):
+        time.sleep(0.001)
+        return 0
+
+
+class _DeadWorker:
+    exitcode = -9
+
+    def is_alive(self):
+        return False
+
+    def join(self, timeout=None):
+        return None
+
+
+def test_recv_reply_fails_fast_when_child_dies():
+    worker = object.__new__(SQLSessionWorker)
+    worker._reply_lock = threading.Lock()
+    worker._fallback_replies = queue.Queue()
+    worker._reply_socket = _NoReplySocket()
+    worker.worker = _DeadWorker()
+
+    started = time.monotonic()
+    with pytest.raises(RuntimeError, match="session worker exited unexpectedly"):
+        worker._recv_reply()
+    assert time.monotonic() - started < 1

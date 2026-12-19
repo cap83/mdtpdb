@@ -240,8 +240,21 @@ class SQLSessionWorker:
     # --- process lifecycle ------------------------------------------------
 
     def _start_process(self) -> None:
-        # A crash may leave the previous shared-memory segment and queues
-        # behind. Clean them before creating a new child with the same name.
+        # A crash may leave the previous shared-memory segment, cgroup leaf and
+        # queues behind. Clean them before creating a new child with the same
+        # name. A dead worker is reaped so its cgroup leaf can be released.
+        old_worker = self.worker
+        if old_worker is not None:
+            try:
+                old_worker.join(timeout=0)
+            except Exception:
+                pass
+        if self._job is not None:
+            try:
+                self._job.close()
+            except Exception:
+                pass
+            self._job = None
         if self.shm is not None:
             try:
                 self.shm.close()
@@ -337,8 +350,27 @@ class SQLSessionWorker:
         except queue.Empty:
             pass
         with self._reply_lock:
-            payload = self._reply_socket.recv()
-        return decode_value(json.loads(payload.decode("utf-8")))
+            while True:
+                # The child can be killed by the OS/OOM killer while a query
+                # is waiting for its first or next batch. Do not block forever
+                # on ZMQ: notice the dead process and let the query fail so the
+                # PG/Flight executor thread is released instead of wedging.
+                if self._reply_socket.poll(100, zmq.POLLIN):
+                    payload = self._reply_socket.recv()
+                    return decode_value(json.loads(payload.decode("utf-8")))
+                worker = self.worker
+                if worker is None or not worker.is_alive():
+                    code = worker.exitcode if worker is not None else None
+                    try:
+                        if worker is not None:
+                            worker.join(timeout=0)
+                            code = worker.exitcode
+                    except Exception:
+                        pass
+                    raise RuntimeError(
+                        "session worker exited unexpectedly"
+                        + (f" (exit code {code})" if code is not None else "")
+                    )
 
     def ensure_started(self) -> None:
         """Start the child process if it was suspended."""

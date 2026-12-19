@@ -56,6 +56,10 @@ shared-memory ingestion, полное покрытие `DROP` для объек�
 
 ### Исправлено
 
+- Session worker, убитый ОС/OOM-killer, больше не оставляет executor-потоки
+  PostgreSQL/Flight заблокированными до перезапуска сервиса: ожидающие запросы
+  быстро завершаются ошибкой, мёртвый worker reap-ится, stale cgroup-leaves
+  очищаются.
 - PostgreSQL `CancelRequest` теперь обрабатывается и в plaintext-, и в
   TLS-режиме: кнопка Cancel в DBeaver/JDBC останавливает запрос, а не
   оставляет его в `mdp.active_queries`.
