@@ -20,7 +20,7 @@ import zmq
 from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.catalog.metadata_codec import decode_metadata
 from mdtpdb.catalog.protocol import decode_request, encode_request
-from mdtpdb.core.dml.executor import DmlExecutor
+from mdtpdb.core.dml.local_executor import LocalDmlExecutor
 from mdtpdb.core.dml.queue import DmlJob, parse_dml
 from mdtpdb.core.process_job import ProcessJob
 from mdtpdb.core.process_watchdog import start_parent_watchdog
@@ -49,7 +49,7 @@ def _build_insert_tables(
     if not isinstance(raw_jobs, list) or not raw_jobs:
         raise ValueError("insert worker requires a non-empty jobs list")
 
-    executor = DmlExecutor(lambda: metadata, None)
+    executor = LocalDmlExecutor(lambda: metadata)
     connection = duckdb.connect(":memory:")
     configure_duckdb_connection(
         connection,
@@ -182,7 +182,7 @@ def execute_dml_rewrite_payload(
     )
     if spec is None or spec.kind not in ("update", "delete"):
         raise CatalogError("worker received a non-UPDATE/DELETE DML job")
-    executor = DmlExecutor(lambda: metadata, None)
+    executor = LocalDmlExecutor(lambda: metadata)
     table = executor._dml_table(spec.parts)
     if table is None:
         raise CatalogError(
@@ -269,7 +269,7 @@ def execute_partitioned_dml_payload(
     )
     if spec is None or spec.kind not in ("update", "delete"):
         raise CatalogError("worker received a non-UPDATE/DELETE DML job")
-    executor = DmlExecutor(lambda: metadata, None)
+    executor = LocalDmlExecutor(lambda: metadata)
     table = executor._dml_table(spec.parts)
     if table is None:
         raise CatalogError(
