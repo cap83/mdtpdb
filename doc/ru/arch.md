@@ -425,7 +425,9 @@ manifest; write scheduler внутри catalog service владеет WAL, по�
 5. Координатор повторно проверяет table/partition leases, фиксирует manifest
    через каталог и публикует новый snapshot. При ошибке worker отбрасывается,
    а следующая работа может создать замену. Scheduler фиксирует завершение в
-   WAL.
+   WAL. Координатор не открывает DuckDB data connection и не читает/пишет
+   parquet для permanent DML; если worker path недоступен, задача завершается
+   ошибкой без fallback-исполнения в координаторе.
 6. Статус операции виден в `mdp.dml_queue` через scheduler. При постановке в
    очередь клиент получает operation id; опциональный `WAIT` ждёт завершения
    этой задачи. Execution-callback'и DML используют отдельный пул coordinator
@@ -875,8 +877,9 @@ Session и data workers изолируют исполнение, но не яв�
   батчи результата Flight gateway читает напрямую из shared memory session
   worker, а ingestion-батчи стримит напрямую в арендованный ingestion worker.
 - Партиционированные DML- и Flight-пути работают через workers с атомарным
-  partition commit. Прямой catalog ingest fallback остаётся для
-  совместимости/пустых потоков и для запусков без настроенного data worker.
+  partition commit. Прямой catalog ingest fallback остаётся для пустых
+  Flight-потоков и bootstrap-вызовов без data worker; у permanent DML нет
+  coordinator DuckDB/parquet fallback.
 - Session process не является жёсткой OS-границей безопасности; все workers
   работают под учётной записью сервера.
 

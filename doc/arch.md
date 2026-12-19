@@ -428,7 +428,10 @@ worker pool. The path is:
 5. The coordinator revalidates table/partition leases, commits the manifest
    change through the catalog and publishes the new snapshot. On failure the
    worker is discarded and a replacement may be created for later work. The
-   scheduler records completion in the WAL.
+   scheduler records completion in the WAL. The coordinator does not open a
+   DuckDB data connection or read/write parquet for permanent DML; if the
+   worker path is unavailable the job fails instead of falling back to
+   coordinator execution.
 6. The operation status is visible in `mdp.dml_queue` through the scheduler.
    The client receives an operation id when the job is queued; an optional
    `WAIT` waits for that job to finish. DML execution callbacks use a dedicated
@@ -872,9 +875,9 @@ boundary, not a substitute for OS-level isolation of untrusted users.
   shared memory, and ingestion batches are streamed by the gateway directly to
   a leased ingestion worker.
 - DML and Flight partitioned data paths run through workers with atomic
-  partition commits. The direct catalog ingest fallback remains for
-  compatibility/empty-stream callers and for runs without a configured data
-  worker.
+  partition commits. Empty-stream Flight uploads and no-data-worker bootstrap
+  callers still use the direct catalog ingest fallback; permanent DML has no
+  coordinator DuckDB/parquet fallback.
 - A session process is not a hard OS security boundary; all workers run under
   the server account.
 
