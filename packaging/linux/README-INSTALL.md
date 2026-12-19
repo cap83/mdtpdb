@@ -228,6 +228,84 @@ subtree, clear `workers.cgroup_root` and leave cgroup mode disabled. The server
 still works with DuckDB limits and the parent-death watchdog. cgroups provide
 memory/containment; CPU, I/O and PIDs are not limited by MDTPDB's cgroup layer.
 
+## Production tuning starting point
+
+`max_sessions: 50` is a **connection/logical-session cap**, not permission to run
+50 heavy queries concurrently. Size the heavy-operation concurrency first, then
+set the session cap above it. The key controls are:
+
+- `sessions.max_active_operations` — global admission limit for interactive
+  queries, DML execution, ingestion streams and compaction merges; `0` disables
+  admission. Set this to what the host can actually run concurrently.
+- `sessions.resource_shares` — number of equal resource shares. While active
+  queries do not exceed this number, each query gets one share. Above it the
+  server switches to `os` mode, giving each session a much larger default
+  memory limit and dividing CPU threads; avoid this on purpose unless you have
+  measured the host capacity.
+- `sessions.memory_per_session_mb` and `sessions.threads_per_session` — explicit
+  per-session DuckDB limits. Set them for predictable production behavior;
+  `0` means automatic calculation from `memory_fraction`/`resource_shares`.
+- `workers.process_memory_mb` — per-execution-worker OS memory cap (SQL, DML,
+  ingestion, compaction merge); `workers.cgroup_memory_mb` is an aggregate cap
+  over all child cgroup leaves. Both are optional and independent of DuckDB
+  limits. Start with `0`; measure peak usage, then set a limit with headroom.
+  Service/gateway processes have leaves but do not receive `process_memory_mb`;
+  the coordinator is outside the worker cgroup leaves. The aggregate cap
+  includes page cache and service leaves, so do not set it so low that normal
+  workloads OOM.
+- `sessions.max_sessions_per_user` — optional per-user limit; for a shared
+  server set something like `10` instead of `0` so one user cannot occupy all
+  50 sessions.
+
+Example starting point for a dedicated **24 CPU / 32 GiB** host (adjust after
+measuring your workload; it is not a universal recipe):
+
+```yaml
+sessions:
+  max_sessions: 50
+  max_sessions_per_user: 10
+  max_active_operations: 8
+  resource_shares: 8
+  memory_per_session_mb: 2048
+  threads_per_session: 2
+  idle_timeout_seconds: 900
+
+workers:
+  cgroup_root: /sys/fs/cgroup/system.slice/mdtpdb.service
+  process_memory_mb: 0       # enable after measuring worker peak RSS
+  cgroup_memory_mb: 0        # try e.g. 24576 only after measuring aggregate use
+
+dml:
+  max_parallel_workers: 2
+  worker_memory_mb: 1024
+```
+
+This example reserves about 16 GiB for eight session shares and leaves the
+rest for DML/ingestion/compaction workers, the coordinator, kernel and page
+cache. For an 8-16 GiB host start with 2-4 shares, 512-1024 MiB per session
+and 1-2 threads per session. Set `max_active_operations` no higher than
+`resource_shares` to avoid entering `os` mode; remember that DML, ingestion and
+compaction also count toward `max_active_operations`.
+
+Other settings worth tuning:
+
+- `dml.max_parallel_workers` (default 4), `dml.worker_memory_mb` (default 512),
+  `ingestion.worker_processes` (default 2), `compaction.merge_memory_mb` and
+  `compaction.merge_threads` — bound data-worker memory and CPU;
+- `compaction.enabled: true` with `defer_if_dml_pending: true` — keep merging
+  active but let DML progress; check `compaction_runs`/`compaction_errors`;
+- `sessions.idle_timeout_seconds` — release idle DuckDB workers; `0` keeps them
+  forever;
+- put catalog, parquet data and backups on storage with free space; compaction
+  needs temporary space. Monitor `mdp.database_sizes`, `mdp.table_sizes`,
+  `mdp.resources`, `mdp.active_queries`, `mdp.dml_queue`, `mdp.system_metrics`,
+  and cgroup `memory.current`/`memory.events`.
+
+Do not apply all limits at their minimum at once. Change one dimension, restart
+the service, verify with real load, and inspect OOM/eviction counters and logs.
+cgroups can kill an offending worker, but they cannot replace proper capacity
+planning or isolate you from co-located services that consume host resources.
+
 ## Upgrade and uninstall
 
 Upgrade by unpacking the new tarball and running `sudo ./install.sh` again.

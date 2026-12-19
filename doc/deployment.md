@@ -185,6 +185,16 @@ toolchain or internet access is needed on the target host.
 > and leave headroom for the kernel, coordinator, compaction and page cache;
 > otherwise OOM kills and throttling can happen even with MDTPDB limits enabled.
 
+Sizing starting point: `max_sessions` is a logical-session cap, not a target for
+concurrent heavy queries. Set `max_active_operations` and `resource_shares` to
+the concurrency the host can really sustain, set
+`memory_per_session_mb`/`threads_per_session` explicitly, and set
+`max_sessions_per_user` for shared servers. Keep `workers.process_memory_mb` and
+`workers.cgroup_memory_mb` at `0` until measured, then add headroom. An example
+for a dedicated 24 CPU / 32 GiB host is in the installed `README-INSTALL.md`.
+Start conservative, change one dimension at a time, and inspect `mdp.resources`,
+`mdp.active_queries`, `mdp.dml_queue`, cgroup `memory.events` and service logs.
+
 Requirements: Linux x86_64, Python 3.12 with `venv`, systemd, and root access.
 For full cgroup delegation, systemd 254+ is required.
 

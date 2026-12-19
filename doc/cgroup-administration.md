@@ -286,6 +286,20 @@ If there are no warnings and leaves are visible, cgroup mode is active.
 
 ## 7. What to expect when a limit is reached
 
+### Sizing the limits
+
+Start with `workers.process_memory_mb: 0` and `workers.cgroup_memory_mb: 0`,
+run a representative workload, and inspect `memory.current`, `memory.peak`
+(where available), and `memory.events` in the leaves. Set the per-process limit
+above the measured peak with headroom; set the aggregate limit below host RAM
+while leaving room for the kernel, the MDTPDB coordinator, service/gateway
+processes and page cache. Both limits are hard: too low causes OOM. The
+aggregate includes service leaves and page cache; `process_memory_mb` does not
+apply to service processes and the coordinator is outside the worker leaves.
+Use `sessions.max_active_operations` and worker counts to bound concurrency;
+cgroup limits do not replace DuckDB limits. The tarball's `README-INSTALL.md`
+has a starting-point example for a dedicated 24 CPU / 32 GiB host.
+
 ### Per-process limit
 
 If a worker exceeds its leaf `memory.max`:

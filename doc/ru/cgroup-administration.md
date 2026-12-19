@@ -292,6 +292,20 @@ journalctl -u mdtpdb.service | grep -i cgroup
 
 ## 7. Что ожидать при достижении лимита
 
+### Как подобрать лимиты
+
+Начните с `workers.process_memory_mb: 0` и `workers.cgroup_memory_mb: 0`,
+выполните репрезентативную нагрузку и посмотрите `memory.current`,
+`memory.peak` (если есть) и `memory.events` в leaf-cgroup. Ставьте per-process
+лимит выше измеренного пика с запасом; агрегированный лимит — ниже RAM хоста,
+оставляя место ядру, координатору MDTPDB, service/gateway-процессам и page
+cache. Оба лимита жёсткие: слишком низкие приводят к OOM. Агрегированный
+учитывает service-leaves и page cache; `process_memory_mb` не применяется к
+service-процессам, а координатор находится вне worker-leaves. Ограничивайте
+конкуренцию через `sessions.max_active_operations` и число worker-процессов;
+cgroup-лимиты не заменяют DuckDB-лимиты. Пример стартовой точки для выделенного
+хоста 24 CPU / 32 GiB — в `README-INSTALL.md` из tar.
+
 ### Per-process лимит
 
 Если worker превышает `memory.max` своего leaf:

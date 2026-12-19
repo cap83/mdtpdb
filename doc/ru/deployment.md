@@ -174,6 +174,17 @@ systemd-юнит с делегированием cgroup v2. На целевом 
 > даже при включённых лимитах MDTPDB возможны OOM-kill, голодание по CPU,
 > троттлинг диска и всплески задержек.
 
+Ориентир по настройке: `max_sessions` — лимит логических сессий, а не цель по
+числу одновременно тяжёлых запросов. Задайте `max_active_operations` и
+`resource_shares` равными реальной конкуренции хоста, явно задайте
+`memory_per_session_mb`/`threads_per_session`, а для общего сервера —
+`max_sessions_per_user`. `workers.process_memory_mb` и
+`workers.cgroup_memory_mb` оставляйте `0`, пока не измерите пиковое
+потребление, затем ставьте с запасом. Пример для выделенного хоста 24 CPU /
+32 GiB — в установленном `README-INSTALL.md`. Меняйте параметры по одному,
+перезапускайте сервис и проверяйте `mdp.resources`, `mdp.active_queries`,
+`mdp.dml_queue`, cgroup `memory.events` и логи.
+
 Требования: Linux x86_64, Python 3.12 с `venv`, systemd и root-доступ. Для
 полного делегирования cgroup нужен systemd 254+.
 
