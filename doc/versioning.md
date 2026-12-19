@@ -19,12 +19,13 @@ Examples:
 - `0.4.1` — patch: storage durability hardening, journaled catalog moves and
   package-level refactor.
 
+- `0.5.0` — minor: process isolation, crash-recovery hardening, compression and shared-memory ingestion, complete DROP coverage.
 See [ROADMAP.md](../ROADMAP.md) for release themes.
 
 ## Catalog schema and migrations
 
 The current `CATALOG_SCHEMA_VERSION` is `4`; the minimum supported incoming
-schema is `3` (written by stable 0.4.1). The format matrix is exposed through
+schema is `3` (written by 0.4.1 and earlier). The format matrix is exposed through
 `health()["formats"]`; for the catalog it reports `current=4`,
 `min_supported=3`, `downgrade_supported=false`.
 

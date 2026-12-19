@@ -3,6 +3,76 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
+## [0.5.0] — 2026-12-19
+
+**Главное:** process-isolated выполнение, усиление crash recovery, сжатие и
+shared-memory ingestion, полное покрытие `DROP` для объектов каталога.
+
+### Добавлено
+
+- Process-isolated runtime: PostgreSQL/Flight gateways, catalog и metadata
+  services, session workers, DML write scheduler и workers, streaming ingestion
+  workers и compaction maintenance — с супервизией и перезапуском.
+- Ограничение worker-процессов через Windows Job Objects и опциональный Linux
+  cgroup v2 (CPU/память), а также общую admission-очередь для тяжёлых операций.
+- Типизированные JSON-протоколы между процессами; транзакционный change log
+  каталога и опубликованная metadata read model.
+- Reader leases и snapshot pinning: активный поток результата удерживает
+  managed-файлы, destructive DDL при активных readers отклоняется.
+- Идемпотентные Flight ingestion и CTAS через `request_id` или
+  `/* mdtpdb_request_id=... */`; `mdtpdb-client 0.5.0` поддерживает
+  `put(..., request_id=...)`.
+- Схема каталога 4, автоматическая миграция 3 → 4 с обязательной
+  catalog-only pre-migration копией, формальная матрица совместимости форматов
+  и startup orphan/staging sweep.
+- Backup manifest для партиционных файлов и restore drill; наблюдаемость
+  завершения/compaction в `mdp.dml_wal`; настраиваемый таймаут DML worker
+  (по умолчанию 24 часа).
+- Явная политика сжатия managed parquet (`snappy` по умолчанию, `zstd`,
+  `none`) и клиентское сжатие Flight-потока (`lz4`, `zstd`); крупные батчи
+  ingestion передаются через переиспользуемую shared memory.
+- Полное покрытие DROP: `DROP DATABASE`, `DROP SCHEMA ... [CASCADE|RESTRICT]`,
+  `DROP USER`, `DROP EXTERNAL TABLE` и существующие `DROP TABLE`/`VIEW`/`ROLE`
+  с очисткой grants/default privileges и PostgreSQL SQLSTATE.
+- Параметризованные permanent `INSERT`/`UPDATE`/`DELETE ... WAIT` направляются
+  в host; file-level predicate prefilter для UPDATE/DELETE; partitioned DML и
+  ingestion workers.
+
+### Изменено
+
+- Версия схемы каталога 4. 0.4.1 её не открывает: для обновления нужна полная
+  резервная копия, откат выполняется только восстановлением.
+- Managed parquet по умолчанию использует `snappy`; все managed-writers следуют
+  политике сжатия. Flight-загрузки 0.5.0 меньше несжатых файлов 0.4.1, но
+  требуют больше CPU.
+- Расширены self-started integration и fault-injection тесты; результаты
+  производительности и совместимости — в stabilization report.
+- Сервер зависит от `mdtpdb-client 0.5.0`.
+
+### Исправлено
+
+- Параметризованный permanent DML с `WAIT` больше не падает с ошибкой разбора
+  DataFusion в riffq.
+- Повторная доставка DML WAL после закоммиченного INSERT больше не ломает job
+  и не создаёт дубли строк.
+- DML `WAIT` опрашивает scheduler вместо удержания долгого RPC.
+- Публикация metadata read model больше не создаёт дубли колонок.
+- Миграция существующего каталога создаёт и проверяет pre-migration копию до
+  изменения схемы.
+
+### Примечания
+
+- Перед обновлением сделайте резервную копию `data/system.db`, `dml.wal` и
+  managed parquet. 0.4.1 не читает схему каталога 4; in-place downgrade
+  отсутствует.
+- По сравнению с 0.4.1 чтение стало примерно на 6–25% медленнее, локальный
+  Flight ingestion — примерно в 1.33× медленнее после shared-memory оптимизации;
+  сеть с zstd — в пределах ~9–10% от 0.4.1. См.
+  `doc/ru/stabilization-report.md`.
+- Сжатие результатов запросов Flight пока не реализовано; поддерживается
+  сжатие client-to-server `put`.
+- MDTPDB остаётся OLAP derived store; до 1.0 не рекомендуется для production.
+
 ## [0.4.1] — 2026-12-17
 
 Кратко: повышение durability операций хранения, journaled-перемещения каталога

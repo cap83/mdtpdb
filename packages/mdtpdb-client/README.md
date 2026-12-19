@@ -17,8 +17,8 @@ For `MdtpFlightClient.execute()` (pandas result):
 pip install "mdtpdb-client[pandas]"
 ```
 
-The client is versioned in step with the MDTPDB server series: client `0.4.x`
-targets MDTPDB `0.4.x`.
+The client is versioned in step with the MDTPDB server series: client `0.5.x`
+targets MDTPDB `0.5.x`.
 
 ## Usage
 
@@ -68,6 +68,26 @@ with MdtpFlightClient("grpc://127.0.0.1:8815") as client:
 
 Compression applies to the client-to-server `put` stream. Query result
 batches are still sent uncompressed by the server.
+
+### Idempotent uploads
+
+Pass a stable `request_id` to make a retry safe for `put()`:
+
+```python
+with MdtpFlightClient("grpc://127.0.0.1:8815") as client:
+    client.login(user="admin", password="secret", database="demo")
+    client.put(
+        events,
+        "events",
+        mode="append",
+        compression="zstd",
+        request_id="daily-load-2026-12-19",
+    )
+```
+
+A retry with the same `request_id` returns the recorded result instead of
+appending the rows again. Reuse a request id only for the same logical upload.
+Without `request_id`, Flight append remains at-least-once on retries.
 
 For TLS use `grpc+tls://...` and pass `tls_root_certs`:
 

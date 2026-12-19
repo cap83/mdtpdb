@@ -208,7 +208,7 @@ at the existing URI.
 
 When a schema 3 catalog is upgraded to schema 4, the server automatically
 creates a standalone catalog-only copy (`.schema3-backup-*.bak`). Rolling back
-to stable 0.4.1 requires a **full pre-upgrade backup** (catalog, `dml.wal`,
+to previous 0.4.1 requires a **full pre-upgrade backup** (catalog, `dml.wal`,
 parquet); in-place downgrade is not supported. See
 [versioning.md](versioning.md) for the complete policy. Delete
 `data/metadata_service.state.json` after restoring a catalog backup.

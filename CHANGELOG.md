@@ -3,6 +3,75 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.5.0] — 2026-12-19
+
+**Headline:** process-isolated execution, crash-recovery hardening, compressed
+and shared-memory ingestion, and complete catalog DROP coverage.
+
+### Added
+
+- Process-isolated runtime: PostgreSQL/Flight gateways, catalog and metadata
+  services, session workers, DML write scheduler and workers, streaming
+  ingestion workers and compaction maintenance, with supervision and restart.
+- Worker containment via Windows Job Objects and optional Linux cgroup v2
+  CPU/memory limits, plus a coordinator-wide admission queue for heavy work.
+- Typed JSON process-boundary protocols; transactional catalog change log and
+  published metadata read model.
+- Reader leases and snapshot pinning: active result streams retain managed
+  files, while destructive DDL is rejected while readers are active.
+- Idempotent Flight ingestion and CTAS via `request_id` or
+  `/* mdtpdb_request_id=... */`; `mdtpdb-client 0.5.0` exposes
+  `put(..., request_id=...)`.
+- Catalog schema 4, automatic 3 → 4 migration with a mandatory catalog-only
+  pre-migration backup, a formal on-disk compatibility matrix and startup
+  orphan/staging sweep.
+- Backup manifest coverage for partitioned files and a restore drill;
+  `mdp.dml_wal` completion/compaction observability; configured DML worker
+  timeout (24 hours by default).
+- Explicit managed parquet compression policy (`snappy` default, `zstd`, `none`)
+  and client-side Flight stream compression (`lz4`, `zstd`); large ingestion
+  batches use a reusable shared-memory transport.
+- Complete DROP coverage: `DROP DATABASE`, `DROP SCHEMA ... [CASCADE|RESTRICT]`,
+  `DROP USER`, `DROP EXTERNAL TABLE` and existing `DROP TABLE`/`VIEW`/`ROLE`,
+  with grant/default-privilege cleanup and PostgreSQL SQLSTATE mapping.
+- Parameterized permanent `INSERT`/`UPDATE`/`DELETE ... WAIT` routed through
+  the host; file-level predicate prefilter for UPDATE/DELETE; partitioned DML
+  and ingestion workers.
+
+### Changed
+
+- Catalog schema version 4. Version 0.4.1 cannot open it; upgrade requires a
+  full backup and downgrade is restore-only.
+- Managed parquet defaults to `snappy`, and all managed writers follow the
+  compression policy. Flight uploads written by 0.5.0 are smaller than the
+  uncompressed 0.4.1 files, with a documented CPU tradeoff.
+- Full self-started integration and fault-injection coverage was expanded;
+  the performance and compatibility findings are in the stabilization report.
+- Server dependency on `mdtpdb-client 0.5.0`.
+
+### Fixed
+
+- Parameterized permanent DML with `WAIT` no longer fails with a riffq
+  DataFusion parse error.
+- DML WAL duplicate delivery after a committed INSERT no longer fails the job
+  or duplicates rows.
+- DML `WAIT` polls the scheduler instead of holding a long-lived RPC open.
+- Metadata read-model publication no longer creates duplicate column rows.
+- Migration of an existing catalog creates and verifies its pre-migration
+  backup before changing the schema.
+
+### Notes
+
+- Back up `data/system.db`, `dml.wal` and managed parquet before upgrading.
+  0.4.1 cannot read catalog schema 4; there is no in-place downgrade.
+- Compared with 0.4.1, reads were ~6–25% slower and local Flight ingestion was
+  ~1.33× slower after shared-memory optimization; network upload with zstd was
+  within ~9–10% of 0.4.1. See `doc/ru/stabilization-report.md`.
+- Flight query-result compression is still not implemented; client-to-server
+  `put` compression is supported.
+- MDTPDB remains an OLAP derived store and is not recommended for production
+  before 1.0.
+
 ## [0.4.1] — 2026-12-17
 
 **Headline:** storage durability hardening, journaled catalog moves and the

@@ -1,7 +1,7 @@
 # Roadmap проекта
 
 **Имя проекта:** TBD — нужно придумать  
-**Статус:** активный, обновлён 2026-12-17 после `0.4.1`
+**Статус:** активный, обновлён 2026-12-19 после `0.5.0`
 **Цель:** production-usable аналитическая СУБД для одного узла с PostgreSQL
 frontend, parquet-хранилищем и выполнением в DuckDB.
 
@@ -172,6 +172,39 @@ Per-partition compaction, автоматизация lifecycle партиций 
 безопасность записи — критический объём 0.4. Partition overwrite, внешние Hive,
 dynamic join pruning и другие идеи вынесены в Ideas; общий
 coordinator/leases и backup/restore переходят в 0.5.
+
+## Релиз 0.5.0 — выпущен (2026-12-19)
+
+**Тема:** process-isolated выполнение, усиление crash recovery, сжатие и
+shared-memory ingestion, полное покрытие DROP.
+
+### Что сделано в 0.5.0
+
+- Process-isolated gateways, catalog и metadata services, session workers, DML
+  write scheduler/workers, streaming ingestion workers и compaction maintenance
+  с супервизией и перезапуском.
+- Типизированные JSON-протоколы между процессами, транзакционный change log
+  каталога и опубликованная metadata read model; reader leases и snapshot
+  pinning.
+- Схема каталога 4 с обязательной catalog-only pre-migration копией, матрица
+  совместимости форматов, startup orphan sweep, backup manifest/restore drill и
+  наблюдаемость DML WAL.
+- Идемпотентные Flight ingestion/CTAS через `request_id`; `mdtpdb-client 0.5.0`;
+  политика сжатия managed parquet (`snappy` по умолчанию) и shared-memory
+  ingestion для крупных батчей.
+- Windows Job Objects и опциональный Linux cgroup v2, лимиты worker-процессов
+  и общая admission-очередь.
+- Полное покрытие DROP для databases, schemas, users, views, tables, external
+  tables и roles с очисткой grants/default privileges.
+- Параметризованный permanent DML с `WAIT` через host и file-level
+  UPDATE/DELETE prefilter.
+
+### Открыто после 0.5.0
+
+Закрыть разрыв производительности чтения/ingestion относительно 0.4.1, добавить
+сжатие результатов запросов Flight, автоматизировать полный restore/backup
+drill, добавить journaled cross-filesystem move и продолжить reliability-работу
+из stabilization report.
 
 ## Релиз 0.4.1 — выпущен (2026-12-17)
 
@@ -602,12 +635,13 @@ retention, а агенты распределённых запросов пла�
 9. **Security/compliance:** OIDC/LDAP и RLS обязательны для 1.0 или после?
 10. **Стратегия riffq:** fork или upstream type/viewdef fixes и pinning?
 
-## Ближайшие шаги после 0.4.1
+## Ближайшие шаги после 0.5.0
 
-1. Начать фазу 0.5 «Надёжность»: полный backup/restore, общий write
-   coordinator/leases, CAS retry/exactly-once cleanup и crash recovery.
-2. Построить программу бенчмарков DML, ingestion и partitioned-query;
-   настраивать производительность и хранение от baseline 0.4.
+1. Закрыть разрыв производительности чтения и ingestion относительно 0.4.1,
+   проверить сжатие на репрезентативных данных и добавить сжатие результатов
+   запросов Flight.
+2. Автоматизировать полные restore/backup drill и завершить оставшуюся
+   crash-recovery и cross-filesystem move работу.
 3. Отдельно спроектировать идею unique-index/UPSERT; решать сроки только после
    работ по надёжности/производительности/хранению.
 4. Держать Ideas backlog в порядке; брать пункты только под конкретные сценарии.

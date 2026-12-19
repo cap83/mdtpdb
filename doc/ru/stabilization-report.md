@@ -1,6 +1,6 @@
 # Отчёт по стабилизационному тестированию MDTPDB
 
-Дата: 2026-12-19. Ветка: `test/stabilization` (от `3ab0c19`).
+Дата: 2026-12-19. Ветка: `test/stabilization` (от `3ab0c19`); влита в `main` и выпущена как `0.5.0`.
 Исправления в ветке: `4d6d517` (DML WAL duplicate recovery).
 Тестовый план: [stabilization-test-plan.md](stabilization-test-plan.md).
 

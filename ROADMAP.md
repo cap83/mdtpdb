@@ -1,7 +1,7 @@
 # Project Roadmap
 
 **Project name:** TBD — to be chosen  
-**Status:** active, updated 2026-12-17 after `0.4.1`
+**Status:** active, updated 2026-12-19 after `0.5.0`
 **Goal:** a production-usable, single-node analytical database with a PostgreSQL
 frontend, parquet storage and DuckDB execution.
 
@@ -173,6 +173,37 @@ Per-partition compaction, partition lifecycle automation and minimal partition
 write safety are the critical 0.4 scope. Partition overwrite, external Hive,
 dynamic join pruning and other partition ideas are deferred to Ideas; full
 coordinator/leases and backup/restore move to 0.5.
+
+## Release 0.5.0 — shipped (2026-12-19)
+
+**Theme:** process-isolated execution, crash-recovery hardening, compressed and shared-memory ingestion, and complete DROP coverage.
+
+### Delivered in 0.5.0
+
+- Process-isolated gateways, catalog and metadata services, session workers, DML
+  write scheduler/workers, streaming ingestion workers and compaction
+  maintenance, with supervision and restart.
+- Typed JSON process-boundary protocols, transactional catalog change log and
+  published metadata read model; reader leases and snapshot pinning.
+- Catalog schema 4 with a mandatory catalog-only pre-migration backup, format
+  compatibility matrix, startup orphan sweep, backup manifest/restore drill and
+  DML WAL observability.
+- Idempotent Flight ingest/CTAS via `request_id`; `mdtpdb-client 0.5.0`;
+  managed parquet compression policy (`snappy` default) and shared-memory
+  ingestion for large batches.
+- Windows Job Objects and optional Linux cgroup v2 containment, worker resource
+  caps and a coordinator-wide admission queue.
+- Complete DROP support for databases, schemas, users, views, tables, external
+  tables and roles, with grant/default-privilege cleanup.
+- Parameterized permanent DML with `WAIT` through the host and file-level
+  UPDATE/DELETE prefilter.
+
+### Open after 0.5.0
+
+Close the release-to-release read/ingestion performance gap, add Flight
+query-result compression, automate full restore/backup drills, add a journaled
+cross-filesystem move path and continue the reliability work identified in the
+stabilization report.
 
 ## Release 0.4.1 — shipped (2026-12-17)
 
@@ -593,14 +624,14 @@ promises; promote an item only when a concrete scenario requires it.
 10. **riffq strategy:** keep maintaining a fork, or upstream the type/viewdef
     fixes and pin releases?
 
-## Immediate next steps after 0.4.1
+## Immediate next steps after 0.5.0
 
-1. Start Phase 0.5 reliability: full backup/restore, shared write
-   coordinator/leases, CAS retry/exactly-once cleanup and crash recovery.
-2. Build the DML, ingestion and partitioned-query benchmark program; tune
-   performance and storage using the 0.4 baseline.
-3. Design the unique-index/UPSERT idea separately; decide scheduling only
-   after reliability/performance/storage work.
+1. Close the read and ingestion performance gap against 0.4.1, test compression
+   on representative data, and add Flight query-result compression.
+2. Automate full restore/backup drills and finish the remaining crash-recovery
+   and cross-filesystem move work.
+3. Design the unique-index/UPSERT idea separately; decide scheduling only after
+   reliability/performance/storage work.
 4. Keep the Ideas backlog triaged; promote items only for concrete scenarios.
 
 ## Success metrics
