@@ -45,11 +45,28 @@ class WorkerProcessSupervisor:
                     pass
                 raise
 
-    def write_stream(self, *args, **kwargs):
-        return self.call("write_stream", *args, **kwargs)
+    def endpoint(self) -> str:
+        with self._lock:
+            if self._closed:
+                raise RuntimeError(f"{self.name} supervisor is closed")
+            if self._worker is None or not self._worker.is_alive():
+                log.warning("%s worker died; starting a replacement", self.name)
+                self._worker = self._factory()
+            worker = self._worker
+        endpoint = getattr(worker, "endpoint", None)
+        if not endpoint:
+            raise RuntimeError(f"{self.name} worker has no direct endpoint")
+        return str(endpoint)
 
-    def write_partitioned_stream(self, *args, **kwargs):
-        return self.call("write_partitioned_stream", *args, **kwargs)
+    def invalidate(self) -> None:
+        with self._lock:
+            worker = self._worker
+            self._worker = None
+        if worker is not None:
+            try:
+                worker.close()
+            except Exception:
+                pass
 
     def merge_batch(self, *args, **kwargs):
         return self.call("merge_batch", *args, **kwargs)

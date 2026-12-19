@@ -138,11 +138,6 @@ class ServerLifecycleMixin:
         thread = getattr(self, "_flight_gateway_thread", None)
         if thread is not None:
             thread.join(timeout=5)
-        if getattr(self, "flight_data_rpc", None) is not None:
-            try:
-                self.flight_data_rpc.close()
-            except Exception:
-                log.exception("flight data RPC: shutdown failed")
         if getattr(self, "flight_rpc", None) is not None:
             try:
                 self.flight_rpc.close()

@@ -3,11 +3,8 @@
 from __future__ import annotations
 
 import shutil
-from itertools import chain
 from pathlib import Path
 from uuid import uuid4
-
-import pyarrow as pa
 
 from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.catalog.metadata_codec import encode_metadata
@@ -171,6 +168,80 @@ class ServerDmlMixin:
         result["bytes"] = int(getattr(data, "nbytes", 0) or 0)
         return result
 
+    def prepare_ingest_stream(self, payload: dict, schema, user: str | None = None) -> dict:
+        """Prepare an ingestion target for a direct gateway-to-worker stream."""
+        name, mode, database, schema_name, parts = self._ingest_target(payload)
+        column_count = len(schema) if schema is not None else 0
+        if column_count <= 0:
+            raise ValueError("do_put: input schema is required")
+        prepared = self.catalog.prepare_ingest(
+            parts,
+            column_count=column_count,
+            database_hint=database,
+            user=user,
+            mode=mode,
+        )
+        state = {
+            "user": user,
+            "parts": list(parts),
+            "mode": mode,
+            "database_hint": database,
+            "database": prepared["database"],
+            "schema": prepared["schema"],
+            "table": prepared["table"],
+            "column_count": column_count,
+            "prepared": prepared,
+            "partitioned": bool(prepared.get("partitioned")),
+        }
+        if state["partitioned"]:
+            operation_id = uuid4().hex[:12]
+            staging = (
+                Path(prepared["location"]) / ".ingest-staging" / operation_id
+            )
+            state.update(
+                {
+                    "operation_id": operation_id,
+                    "staging_dir": str(staging),
+                    "metadata": encode_metadata(self.metadata),
+                }
+            )
+        else:
+            state.update(
+                {
+                    "operation_id": prepared.get("operation_id"),
+                    "file_path": prepared["file_path"],
+                }
+            )
+        return state
+
+    def finish_ingest_stream(self, state: dict, worker_result: dict) -> dict:
+        if state["partitioned"]:
+            committed = self.catalog.commit_partitioned_ingest(
+                state["parts"],
+                worker_result.get("groups") or [],
+                column_count=int(state["column_count"]),
+                database_hint=state["database_hint"],
+                user=state["user"],
+                mode=state["mode"],
+                operation_id=state["operation_id"],
+            )
+        else:
+            committed = self.catalog.commit_ingest(
+                state["prepared"],
+                rows=int(worker_result.get("rows") or 0),
+                column_count=int(state["column_count"]),
+                user=state["user"],
+                mode=state["mode"],
+                operation_id=state["prepared"].get("operation_id"),
+            )
+        committed["bytes"] = int(worker_result.get("bytes") or 0)
+        return committed
+
+    def cleanup_ingest_stream(self, state: dict) -> None:
+        staging = state.get("staging_dir")
+        if staging:
+            shutil.rmtree(staging, ignore_errors=True)
+
     def ingest_table(self, payload: dict, data, user: str | None = None) -> dict:
         """Load a table via Flight: parquet + registration in the catalog."""
         name, mode, database, schema, parts = self._ingest_target(payload)
@@ -198,97 +269,6 @@ class ServerDmlMixin:
             user=user,
             mode=mode,
         )
-
-    def ingest_reader(self, payload: dict, reader, user: str | None = None) -> dict:
-        """Stream Flight Arrow batches to the ingestion worker."""
-        name, mode, database, schema, parts = self._ingest_target(payload)
-
-        def batches():
-            # FlightStreamReader yields FlightStreamChunk objects, while a
-            # direct Arrow reader yields RecordBatch instances.
-            for chunk in reader:
-                batch = getattr(chunk, "data", chunk)
-                if batch is not None:
-                    yield batch
-
-        iterator = iter(batches())
-        try:
-            first = next(iterator)
-        except StopIteration:
-            data = reader.read_all()
-            return self.ingest_table(payload, data, user=user)
-
-        prepared = self.catalog.prepare_ingest(
-            parts,
-            column_count=int(first.num_columns),
-            database_hint=database,
-            user=user,
-            mode=mode,
-        )
-        worker = getattr(self, "ingest_worker", None)
-        if prepared.get("partitioned"):
-            if worker is not None and hasattr(
-                worker,
-                "write_partitioned_stream",
-            ):
-                token = uuid4().hex[:12]
-                staging = (
-                    Path(prepared["location"]) / ".ingest-staging" / token
-                )
-                try:
-                    result = worker.write_partitioned_stream(
-                        metadata=encode_metadata(self.metadata),
-                        database=prepared["database"],
-                        schema=prepared["schema"],
-                        table=prepared["table"],
-                        staging_dir=str(staging),
-                        operation_id=token,
-                        batches=chain([first], iterator),
-                    )
-                    committed = self.catalog.commit_partitioned_ingest(
-                        parts,
-                        result["groups"],
-                        column_count=int(first.num_columns),
-                        database_hint=database,
-                        user=user,
-                        mode=mode,
-                        operation_id=token,
-                    )
-                    committed["bytes"] = int(result.get("bytes") or 0)
-                    return committed
-                finally:
-                    shutil.rmtree(staging, ignore_errors=True)
-            data = pa.Table.from_batches([first, *iterator])
-            return self.catalog.ingest(
-                parts,
-                data,
-                database_hint=database,
-                user=user,
-                mode=mode,
-            )
-
-        if worker is None:
-            data = pa.Table.from_batches([first, *iterator])
-            return self._commit_prepared_ingest(
-                prepared,
-                data,
-                user=user,
-                mode=mode,
-            )
-
-        result = worker.write_stream(
-            prepared["file_path"],
-            chain([first], iterator),
-        )
-        committed = self.catalog.commit_ingest(
-            prepared,
-            rows=int(result["rows"]),
-            column_count=int(first.num_columns),
-            user=user,
-            mode=mode,
-        )
-        committed["bytes"] = int(result.get("bytes") or 0)
-        return committed
 
     def compact(self, payload: dict) -> dict:
         """Manual compaction run (Flight action `compact`)."""

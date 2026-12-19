@@ -30,10 +30,7 @@ from mdtpdb.core.session.manager import SessionManager
 from mdtpdb.core.session.reaper import cleanup_session_storage
 from mdtpdb.metadata_service import MetadataServiceProcess
 from mdtpdb.protocols.flight_gateway import FlightGatewayProcess
-from mdtpdb.protocols.flight_rpc import (
-    FlightDataRpcServer,
-    FlightRpcServer,
-)
+from mdtpdb.protocols.flight_rpc import FlightRpcServer
 from mdtpdb.protocols.flight_session_service import FlightSessionService
 from mdtpdb.protocols.gateway_rpc import GatewayRpcServer
 from mdtpdb.protocols.pg.gateway import PgGatewayProcess
@@ -176,18 +173,12 @@ def initialize_server(server, config: ServerConfig) -> None:
         server.flight_service,
         endpoint_count=8,
     )
-    server.flight_data_rpc = FlightDataRpcServer(
-        server.flight_service,
-        endpoint_count=4,
-    )
     try:
         server.flight_gateway = FlightGatewayProcess(
             config,
             server.flight_rpc.endpoints,
-            server.flight_data_rpc.endpoints,
         )
     except Exception as exc:
-        server.flight_data_rpc.close()
         server.flight_rpc.close()
         raise StartupError(
             f"Cannot start flight gateway on "

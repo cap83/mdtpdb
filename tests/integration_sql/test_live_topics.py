@@ -50,6 +50,37 @@ def _new_database(server, admin) -> str:
     return name
 
 
+def test_flight_empty_upload_registers_empty_table(live_server):
+    admin = live_server.connect_admin()
+    db = _new_database(live_server, admin)
+    admin.close()
+
+    client = MdtpFlightClient(live_server.flight_uri)
+    try:
+        client.login(
+            user="admin",
+            password=ADMIN_PASSWORD,
+            database=db,
+        )
+        empty = pa.table(
+            {"id": pa.array([], type=pa.int64())}
+        )
+        result = client.put(
+            empty,
+            "empty_upload",
+            database=db,
+            schema="public",
+            mode="append",
+        )
+        assert result["rows"] == 0
+        with live_server.connect(database=db) as conn:
+            assert conn.execute(
+                "SELECT count(*) FROM public.empty_upload"
+            ).fetchone()[0] == 0
+    finally:
+        client.logout()
+
+
 def test_flight_loading_append_overwrite_and_import(live_server):
     admin = live_server.connect_admin()
     db = _new_database(live_server, admin)

@@ -223,6 +223,87 @@ def _close_state(state: dict, *, commit: bool) -> None:
             pass
 
 
+class IngestionWorkerClient:
+    """Gateway-side direct client for one leased ingestion worker."""
+
+    def __init__(self, endpoint: str, timeout_ms: int = 600_000) -> None:
+        self.endpoint = str(endpoint)
+        self.timeout_ms = int(timeout_ms)
+        self._zmq = zmq.Context()
+        self._socket = self._zmq.socket(zmq.REQ)
+        self._socket.setsockopt(zmq.LINGER, 0)
+        self._socket.setsockopt(zmq.RCVTIMEO, self.timeout_ms)
+        self._socket.setsockopt(zmq.SNDTIMEO, self.timeout_ms)
+        self._socket.connect(self.endpoint)
+
+    def _request(self, op: str, payload: dict, binary: bytes | None = None) -> dict:
+        request = encode_request(op, payload)
+        header = json.dumps(request).encode("utf-8")
+        if binary is None:
+            self._socket.send(header)
+        else:
+            self._socket.send_multipart([header, binary])
+        response = json.loads(self._socket.recv().decode("utf-8"))
+        if not response.get("ok"):
+            raise IngestionWorkerError(
+                str(response.get("error") or "ingestion worker error")
+            )
+        return response
+
+    def begin_file(self, file_path: str) -> dict:
+        return self._request("begin", {"file_path": str(file_path)})
+
+    def begin_partitioned(
+        self,
+        *,
+        metadata: dict,
+        database: str,
+        schema: str,
+        table: str,
+        staging_dir: str,
+        operation_id: str,
+    ) -> dict:
+        return self._request(
+            "begin_partitioned",
+            {
+                "metadata": metadata,
+                "database": database,
+                "schema": schema,
+                "table": table,
+                "staging_dir": str(staging_dir),
+                "operation_id": str(operation_id),
+            },
+        )
+
+    def send_batch(self, batch) -> dict:
+        return self._request(
+            "batch",
+            {},
+            encode_record_batch(batch),
+        )
+
+    def finish(self) -> dict:
+        return self._request("finish", {})
+
+    def abort(self) -> None:
+        try:
+            self._socket.setsockopt(zmq.RCVTIMEO, 5000)
+            self._socket.setsockopt(zmq.SNDTIMEO, 5000)
+            self._request("abort", {})
+        except Exception:
+            pass
+
+    def close(self) -> None:
+        try:
+            self._socket.close(linger=0)
+        except Exception:
+            pass
+        try:
+            self._zmq.term()
+        except Exception:
+            pass
+
+
 class IngestionWorkerProcess:
     """Coordinator-side handle for the streaming ingestion worker."""
 

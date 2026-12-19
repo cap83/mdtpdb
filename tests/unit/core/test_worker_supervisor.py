@@ -33,13 +33,13 @@ def test_supervisor_replaces_a_failed_worker():
     supervisor = WorkerProcessSupervisor(factory, name="test")
     try:
         try:
-            supervisor.write_stream("ignored")
+            supervisor.call("write_stream", "ignored")
         except RuntimeError:
             pass
         else:
             raise AssertionError("first worker should have failed")
 
-        result = supervisor.write_stream("ignored")
+        result = supervisor.call("write_stream", "ignored")
         assert result == {"worker": 1}
         assert created[0].closed is True
         assert supervisor.is_alive() is True

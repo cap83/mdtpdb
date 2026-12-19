@@ -8,6 +8,22 @@ from mdtpdb.core.worker_supervisor import WorkerProcessSupervisor
 from mdtpdb.storage.ingest_worker import IngestionWorkerProcess
 
 
+class IngestionLease:
+    """Pinned ingestion worker endpoint for a direct gateway upload."""
+
+    def __init__(self, pool, supervisor, endpoint: str) -> None:
+        self._pool = pool
+        self._supervisor = supervisor
+        self.endpoint = endpoint
+
+    def release(self, *, failed: bool = False) -> None:
+        pool = self._pool
+        if pool is None:
+            return
+        self._pool = None
+        pool.release(self, failed=failed)
+
+
 class IngestionWorkerPool:
     """Borrow one supervised ingestion worker per Flight upload."""
 
@@ -33,19 +49,20 @@ class IngestionWorkerPool:
             self.close()
             raise
 
-    def write_stream(self, *args, **kwargs) -> dict:
+    def acquire(self) -> IngestionLease:
         supervisor = self._free.get()
         try:
-            return supervisor.write_stream(*args, **kwargs)
-        finally:
+            endpoint = supervisor.endpoint()
+        except Exception:
             self._free.put(supervisor)
+            raise
+        return IngestionLease(self, supervisor, endpoint)
 
-    def write_partitioned_stream(self, *args, **kwargs) -> dict:
-        supervisor = self._free.get()
-        try:
-            return supervisor.write_partitioned_stream(*args, **kwargs)
-        finally:
-            self._free.put(supervisor)
+    def release(self, lease: IngestionLease, *, failed: bool = False) -> None:
+        supervisor = lease._supervisor
+        if failed:
+            supervisor.invalidate()
+        self._free.put(supervisor)
 
     def close(self) -> None:
         for supervisor in list(self._supervisors):

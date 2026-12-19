@@ -8,7 +8,6 @@ contract can be used by a local adapter or a Flight gateway process.
 from __future__ import annotations
 
 import json
-import queue
 import secrets
 import threading
 import time
@@ -20,10 +19,6 @@ from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
 from mdtpdb.core.logger import log
 from mdtpdb.core.password_policy import before_password_change_allowed
 from mdtpdb.core.session.sql_session_worker import SQLSessionWorker
-
-
-_INGEST_END = object()
-_INGEST_ABORT = object()
 
 
 class _QueryTicket:
@@ -66,100 +61,35 @@ class _QueryTicket:
             self._admission.release()
 
 
-class _RemoteIngestReader:
-    def __init__(self, batches, schema=None) -> None:
-        self._batches = batches
-        self._schema = schema
-        self._finished = False
+class _IngestState:
+    """One direct gateway-to-ingestion-worker stream."""
 
-    def __iter__(self):
-        return self
-
-    def __next__(self):
-        item = self._batches.get()
-        if item is _INGEST_END:
-            self._finished = True
-            raise StopIteration
-        if item is _INGEST_ABORT:
-            self._finished = True
-            raise RuntimeError("ingest aborted")
-        if isinstance(item, BaseException):
-            self._finished = True
-            raise item
-        return item
-
-    def read_all(self):
-        if self._finished:
-            if self._schema is not None:
-                return pa.Table.from_batches([], schema=self._schema)
-            return pa.table({})
-        batches = []
-        for batch in self:
-            batches.append(batch)
-        if self._schema is not None:
-            return pa.Table.from_batches(batches, schema=self._schema)
-        return pa.Table.from_batches(batches)
-
-
-class _IngestStream:
     def __init__(
         self,
-        service,
-        payload: dict,
-        user: str | None,
-        schema=None,
-        on_finish=None,
+        *,
+        stream_id: str,
+        session_id: str | None,
+        state: dict,
+        lease,
+        admission,
     ) -> None:
-        self._service = service
-        self._on_finish = on_finish
-        self._payload = payload
-        self._user = user
-        self._batches = queue.Queue()
-        self._reader = _RemoteIngestReader(self._batches, schema=schema)
-        self._aborted = threading.Event()
-        self._done = threading.Event()
-        self.result = None
-        self.error = None
+        self.stream_id = stream_id
+        self.session_id = session_id
+        self.state = state
+        self.lease = lease
+        self.admission = admission
         self.started = time.perf_counter()
-        self._thread = threading.Thread(
-            target=self._run,
-            name="mdtpdb-flight-ingest",
-            daemon=True,
-        )
-        self._thread.start()
+        self.released = False
 
-    def _run(self) -> None:
+    def release(self, *, failed: bool = False) -> None:
+        if self.released:
+            return
+        self.released = True
         try:
-            result = self._service._ingest_reader(
-                self._payload,
-                self._reader,
-                self._user,
-            )
-            if self._aborted.is_set():
-                raise RuntimeError("ingest aborted")
-            self.result = result
-        except BaseException as exc:
-            self.error = exc
+            self.lease.release(failed=failed)
         finally:
-            self._done.set()
-            if self._on_finish is not None:
-                self._on_finish()
-
-    def put(self, table: pa.Table) -> None:
-        for batch in table.to_batches():
-            self._batches.put(batch)
-
-    def finish(self) -> dict:
-        self._batches.put(_INGEST_END)
-        self._thread.join()
-        if self.error is not None:
-            raise self.error
-        return dict(self.result or {})
-
-    def abort(self) -> None:
-        self._aborted.set()
-        self._batches.put(_INGEST_ABORT)
-        self._thread.join()
+            if self.admission is not None:
+                self.admission.release()
 
 
 class FlightSessionService:
@@ -424,7 +354,7 @@ class FlightSessionService:
         session_id: str | None,
         token: str | None,
         schema=None,
-    ) -> str:
+    ) -> dict:
         worker = self._session_worker(session_id, token)
         if self.server.user_must_change_password(worker.session.user):
             raise RuntimeError(
@@ -433,78 +363,150 @@ class FlightSessionService:
         admission = getattr(self.server, "admission", None)
         if admission is not None:
             admission.acquire()
-        stream_id = uuid.uuid4().hex
         try:
-            stream = _IngestStream(
-                self,
+            pool = getattr(self.server, "ingest_worker", None)
+            if pool is None:
+                raise RuntimeError("ingestion worker pool is not configured")
+            state = self.server.prepare_ingest_stream(
                 payload,
-                worker.session.user,
-                schema=schema,
-                on_finish=(
-                    admission.release if admission is not None else None
-                ),
+                schema,
+                user=worker.session.user,
             )
+            lease = pool.acquire()
         except Exception:
             if admission is not None:
                 admission.release()
             raise
+        stream_id = uuid.uuid4().hex
+        ingest_state = _IngestState(
+            stream_id=stream_id,
+            session_id=worker.session.session_id,
+            state=state,
+            lease=lease,
+            admission=admission,
+        )
         with self._lock:
-            self._ingest[stream_id] = stream
-        return stream_id
+            self._ingest[stream_id] = ingest_state
+        info = {
+            "stream_id": stream_id,
+            "worker_endpoint": lease.endpoint,
+            "mode": "partitioned" if state["partitioned"] else "file",
+        }
+        if state["partitioned"]:
+            info.update(
+                {
+                    "metadata": state["metadata"],
+                    "database": state["database"],
+                    "schema": state["schema"],
+                    "table": state["table"],
+                    "staging_dir": state["staging_dir"],
+                    "operation_id": state["operation_id"],
+                }
+            )
+        else:
+            info["file_path"] = state["file_path"]
+        return info
 
-    def ingest_batch(self, stream_id: str, table: pa.Table) -> None:
-        stream = self._stream(stream_id)
-        stream.put(table)
-
-    def ingest_finish(self, stream_id: str) -> dict:
-        stream = self._pop_stream(stream_id)
+    def ingest_empty(
+        self,
+        payload: dict,
+        session_id: str | None,
+        token: str | None,
+        schema=None,
+    ) -> dict:
+        worker = self._session_worker(session_id, token)
+        if self.server.user_must_change_password(worker.session.user):
+            raise RuntimeError(
+                "password change required: use ALTER USER current_user WITH PASSWORD"
+            )
+        if schema is None:
+            raise RuntimeError("do_put: input schema is required")
+        admission = getattr(self.server, "admission", None)
+        if admission is not None:
+            admission.acquire()
         metrics = getattr(self.server, "metrics", None)
+        started = time.perf_counter()
         try:
-            result = stream.finish()
+            data = pa.Table.from_batches([], schema=schema)
+            result = self.server.ingest_table(
+                payload,
+                data,
+                user=worker.session.user,
+            )
         except Exception:
             if metrics is not None:
                 metrics.ingest_finished(
-                    "error", time.perf_counter() - stream.started
+                    "error", time.perf_counter() - started
                 )
             raise
-        if metrics is not None:
-            metrics.ingest_finished(
-                "ok",
-                time.perf_counter() - stream.started,
-                rows=int(result.get("rows") or 0),
-                bytes_=int(result.get("bytes") or 0),
+        else:
+            if metrics is not None:
+                metrics.ingest_finished(
+                    "ok",
+                    time.perf_counter() - started,
+                    rows=int(result.get("rows") or 0),
+                    bytes_=int(result.get("bytes") or 0),
+                )
+            log.info(
+                "flight: ingested %s row(s) into %s.%s",
+                result.get("rows"),
+                result.get("schema"),
+                result.get("table"),
             )
-        log.info(
-            "flight: ingested %s row(s) into %s.%s",
-            result.get("rows"),
-            result.get("schema"),
-            result.get("table"),
-        )
-        return result
+            return result
+        finally:
+            if admission is not None:
+                admission.release()
 
-    def ingest_abort(self, stream_id: str) -> None:
+    def ingest_finish(self, stream_id: str, worker_result: dict) -> dict:
+        state = self._pop_stream(stream_id)
+        metrics = getattr(self.server, "metrics", None)
         try:
-            stream = self._pop_stream(stream_id)
+            result = self.server.finish_ingest_stream(
+                state.state,
+                worker_result,
+            )
+        except Exception:
+            if metrics is not None:
+                metrics.ingest_finished(
+                    "error", time.perf_counter() - state.started
+                )
+            raise
+        else:
+            if metrics is not None:
+                metrics.ingest_finished(
+                    "ok",
+                    time.perf_counter() - state.started,
+                    rows=int(result.get("rows") or 0),
+                    bytes_=int(result.get("bytes") or 0),
+                )
+            log.info(
+                "flight: ingested %s row(s) into %s.%s",
+                result.get("rows"),
+                result.get("schema"),
+                result.get("table"),
+            )
+            return result
+        finally:
+            self.server.cleanup_ingest_stream(state.state)
+            state.release()
+
+    def ingest_abort(self, stream_id: str, failed: bool = False) -> None:
+        try:
+            state = self._pop_stream(stream_id)
         except RuntimeError:
             return
-        stream.abort()
+        try:
+            self.server.cleanup_ingest_stream(state.state)
+        finally:
+            state.release(failed=bool(failed))
 
-    def _stream(self, stream_id: str) -> _IngestStream:
-        with self._lock:
-            stream = self._ingest.get(stream_id)
-        if stream is None:
-            raise RuntimeError("ingest stream not found")
-        return stream
-
-    def _pop_stream(self, stream_id: str) -> _IngestStream:
+    def _pop_stream(self, stream_id: str) -> _IngestState:
         with self._lock:
             stream = self._ingest.pop(stream_id, None)
         if stream is None:
             raise RuntimeError("ingest stream not found")
         return stream
-
-    def _ingest_reader(self, payload: dict, reader, user: str | None) -> dict:
-        return self.server.ingest_reader(payload, reader, user=user)
 
     def close(self) -> None:
         with self._lock:
@@ -512,9 +514,10 @@ class FlightSessionService:
             self._ingest.clear()
         for stream in streams:
             try:
-                stream.abort()
+                self.server.cleanup_ingest_stream(stream.state)
             except Exception:
-                log.exception("flight: ingest abort failed during shutdown")
+                log.exception("flight: ingest cleanup failed during shutdown")
+            stream.release(failed=True)
         for worker in self.manager.snapshot():
             session_id = worker.session.session_id
             self.manager.remove(session_id)

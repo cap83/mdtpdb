@@ -7,6 +7,7 @@ import pyarrow as pa
 from pyarrow import flight
 
 from mdtpdb.core.session.slots import read_slot_batch
+from mdtpdb.storage.ingest_worker import IngestionWorkerClient
 
 
 class SessionMiddleware(flight.ServerMiddleware):
@@ -124,30 +125,75 @@ class MdtpFlightServer(flight.FlightServerBase):
             )
 
         session_id, token = self._session_context(context)
-        stream_id = self._call(
+        iterator = iter(reader)
+        first_batch = None
+        for chunk in iterator:
+            batch = getattr(chunk, "data", chunk)
+            if batch is not None:
+                first_batch = batch
+                break
+        if first_batch is None:
+            result = self._call(
+                "ingest_empty",
+                payload,
+                session_id,
+                token,
+                getattr(reader, "schema", None),
+            )
+            writer.write(json.dumps(result).encode())
+            return
+
+        info = self._call(
             "ingest_begin",
             payload,
             session_id,
             token,
-            getattr(reader, "schema", None),
+            first_batch.schema,
         )
+        client = None
         try:
-            for chunk in reader:
+            client = IngestionWorkerClient(info["worker_endpoint"])
+            if info["mode"] == "partitioned":
+                client.begin_partitioned(
+                    metadata=info["metadata"],
+                    database=info["database"],
+                    schema=info["schema"],
+                    table=info["table"],
+                    staging_dir=info["staging_dir"],
+                    operation_id=info["operation_id"],
+                )
+            else:
+                client.begin_file(info["file_path"])
+            client.send_batch(first_batch)
+            for chunk in iterator:
                 batch = getattr(chunk, "data", chunk)
                 if batch is None:
                     continue
-                self._call(
-                    "ingest_batch",
-                    stream_id,
-                    pa.Table.from_batches([batch]),
-                )
-            result = self._call("ingest_finish", stream_id)
+                client.send_batch(batch)
+            worker_result = client.finish()
+            result = self._call(
+                "ingest_finish",
+                info["stream_id"],
+                worker_result,
+            )
         except Exception:
+            if client is not None:
+                try:
+                    client.abort()
+                except Exception:
+                    pass
             try:
-                self._call("ingest_abort", stream_id)
+                self._call(
+                    "ingest_abort",
+                    info["stream_id"],
+                    True,
+                )
             except Exception:
                 pass
             raise
+        finally:
+            if client is not None:
+                client.close()
 
         writer.write(json.dumps(result).encode())
 
