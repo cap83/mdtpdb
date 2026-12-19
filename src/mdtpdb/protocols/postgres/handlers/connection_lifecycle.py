@@ -1,0 +1,137 @@
+"""PostgreSQL connection lifecycle and query dispatch."""
+
+from __future__ import annotations
+
+import time
+from typing import Callable, Optional
+
+from mdtpdb.catalog.api.lock import metadata_actor
+from mdtpdb.runtime.logger import log
+from mdtpdb.protocols.postgres.text import redact_sql
+
+
+class ConnectionLifecycleMixin:
+    """Connection mixin for connect, auth, query dispatch and disconnect."""
+
+    def handle_connect(
+        self,
+        ip: str,
+        port: int,
+        server_name: str = None,
+        metadata=None,
+        callback: Callable[..., None] = lambda *a, **k: None,
+    ) -> None:
+        self.client_addr = f"{ip}:{port}"
+        self.client_metadata = metadata or {}
+        register = getattr(self.server, "register_pg_connection", None)
+        if register is not None:
+            register(ip, port, self)
+        return callback(True)
+
+    def handle_auth(
+        self,
+        user: str,
+        password: str,
+        host: str,
+        database: Optional[str] = None,
+        callback: Callable[..., None] = lambda *a, **k: None,
+    ) -> None:
+        ok = False
+        try:
+            ok = bool(self.server.authenticate(user or "", password or ""))
+        except Exception:
+            log.exception("pg: authentication error for user %r", user)
+
+        if ok:
+            self.user = user
+            self.password = password
+            self.database = database
+            log.info("pg: auth ok user=%s database=%s", user, database)
+        else:
+            log.warning("pg: auth failed user=%s database=%s", user, database)
+            metrics = getattr(self.server, "metrics", None)
+            if metrics is not None:
+                metrics.auth_failure("invalid")
+
+        callback(ok)
+
+    def handle_query(
+        self,
+        sql: str,
+        callback: Callable[..., None] = lambda *a, **k: None,
+        **kwargs,
+    ) -> None:
+        # riffq calls the handler on a single thread; a long query would otherwise
+        # block the other connections (including session monitoring).
+        self.executor.submit(self._run_query, sql, callback, **kwargs)
+
+    def _run_query(
+        self,
+        sql: str,
+        callback: Callable[..., None],
+        **kwargs,
+    ) -> None:
+        metrics = getattr(self.server, "metrics", None)
+        started = time.perf_counter()
+        status = "ok"
+        code: str | None = None
+
+        if metrics is not None:
+            metrics.query_started("pg")
+
+        def observed(*args, **kwargs):
+            nonlocal status, code
+            payload = args[0] if args else None
+            if kwargs.get("is_error") or (
+                isinstance(payload, tuple) and payload and payload[0] == "ERROR"
+            ):
+                status = "error"
+                if isinstance(payload, tuple) and len(payload) > 1:
+                    code = str(payload[1])
+            return callback(*args, **kwargs)
+
+        try:
+            with metadata_actor(
+                session_id=self._session_id,
+                user=self.user,
+                query=redact_sql(sql),
+            ):
+                self._handle_query(sql, observed, **kwargs)
+        except Exception:
+            status = "error"
+            code = code or "XX000"
+            log.exception("pg: unhandled query error")
+            try:
+                observed(("ERROR", "XX000", "internal error"), is_error=True)
+            except Exception:
+                log.exception("pg: failed to report error")
+        finally:
+            if metrics is not None:
+                metrics.query_finished(
+                    "pg",
+                    status,
+                    time.perf_counter() - started,
+                    code,
+                )
+
+    def handle_disconnect(
+        self,
+        ip: str,
+        port: int,
+        callback: Callable[..., None] = lambda *a, **k: None,
+    ) -> None:
+        if self._client is not None:
+            try:
+                self._client.logout()
+            except Exception:
+                log.exception("pg: failed to close flight session")
+
+        if self._session_id is not None:
+            log.info("pg: disconnect session=%s user=%s", self._session_id, self.user)
+        unregister = getattr(self.server, "unregister_pg_connection", None)
+        if unregister is not None:
+            unregister(ip, port)
+
+        self._client = None
+        self._session_id = None
+        return callback(True)

@@ -34,7 +34,7 @@ from pathlib import Path
 
 import duckdb
 
-from mdtpdb.core.auth import hash_password
+from mdtpdb.runtime.auth import hash_password
 
 
 def reset_password(catalog: Path, user: str, password: str) -> str:

@@ -1,7 +1,7 @@
 import duckdb
 
-from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
-from mdtpdb.catalog.metadata import (
+from mdtpdb.catalog.persistence.duckdb_repository import DuckDBMetadataRepository
+from mdtpdb.catalog.metadata.model import (
     DatabaseMetadata,
     Metadata,
     MetadataObject,

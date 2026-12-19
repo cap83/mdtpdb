@@ -249,5 +249,5 @@ rules above.
 - [ADR-0001: Target process architecture](0001-target-process-architecture.md)
 - [Architecture](../arch.md)
 - [Storage Compatibility Contract](../ru/storage-compatibility-contract.md)
-- [Typed metadata codec](../../src/mdtpdb/catalog/metadata_codec.py)
-- [Typed catalog command codec](../../src/mdtpdb/catalog/protocol.py)
+- [Typed metadata codec](../../src/mdtpdb/catalog/metadata/codec.py)
+- [Typed catalog command codec](../../src/mdtpdb/catalog/api/protocol.py)

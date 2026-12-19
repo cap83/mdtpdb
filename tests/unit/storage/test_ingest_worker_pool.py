@@ -1,4 +1,4 @@
-from mdtpdb.storage import ingest_worker_pool
+from mdtpdb.storage.ingestion import ingest_worker_pool
 
 
 class _FakeSupervisor:

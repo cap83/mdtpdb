@@ -3,7 +3,7 @@ import threading
 import time
 from types import SimpleNamespace
 
-from mdtpdb.core.session.reaper import SessionReaper, cleanup_session_storage
+from mdtpdb.session.reaper import SessionReaper, cleanup_session_storage
 
 
 class FakeWorker:

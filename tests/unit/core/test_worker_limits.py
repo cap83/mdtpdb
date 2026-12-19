@@ -1,6 +1,6 @@
 import duckdb
 
-from mdtpdb.core.worker_limits import configure_duckdb_connection
+from mdtpdb.runtime.worker_limits import configure_duckdb_connection
 
 
 def test_worker_limits_apply_duckdb_settings():

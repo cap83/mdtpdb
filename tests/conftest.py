@@ -17,7 +17,7 @@ import pytest
 @pytest.fixture
 def metadata_snapshot():
     """Small catalog used by metadata-service and session-worker tests."""
-    from mdtpdb.catalog.metadata import (
+    from mdtpdb.catalog.metadata.model import (
         ColumnMetadata,
         DatabaseMetadata,
         GrantMetadata,

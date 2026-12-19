@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from mdtpdb.server.mixins.sessions import ServerSessionMixin
+from mdtpdb.server.components.sessions import ServerSessionMixin
 
 
 class _Queue:

@@ -1,7 +1,7 @@
 import pytest
 
-from mdtpdb.catalog.protocol import CatalogProtocolError
-from mdtpdb.catalog.write_protocol import (
+from mdtpdb.catalog.api.protocol import CatalogProtocolError
+from mdtpdb.catalog.api.write_protocol import (
     PreparedFile,
     PreparedWrite,
     WriteJob,

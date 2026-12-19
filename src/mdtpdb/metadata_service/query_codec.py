@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from mdtpdb.catalog.metadata_codec import decode_entity, encode_entity
+from mdtpdb.catalog.metadata.codec import decode_entity, encode_entity
 from mdtpdb.metadata_service.subset import (
     QueryDatabase,
     QueryMetadata,

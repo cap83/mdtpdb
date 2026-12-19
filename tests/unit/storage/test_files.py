@@ -2,8 +2,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from mdtpdb.storage import files as files_module
-from mdtpdb.storage.files import FileStore, fsync_directory
+from mdtpdb.storage.files import store as files_module
+from mdtpdb.storage.files.store import FileStore, fsync_directory
 
 
 def test_write_parquet_atomic_creates_table(tmp_path):

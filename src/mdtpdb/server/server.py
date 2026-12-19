@@ -1,12 +1,12 @@
 """Server composition root."""
 
-from mdtpdb.core.config import ServerConfig
-from mdtpdb.server.mixins.dml import ServerDmlMixin
-from mdtpdb.server.mixins.lifecycle import ServerLifecycleMixin
-from mdtpdb.server.mixins.metadata import ServerMetadataMixin
-from mdtpdb.server.mixins.observability import ServerObservabilityMixin
-from mdtpdb.server.mixins.sessions import ServerSessionMixin
-from mdtpdb.server.mixins.users import ServerUserMixin
+from mdtpdb.runtime.config import ServerConfig
+from mdtpdb.server.components.dml import ServerDmlMixin
+from mdtpdb.server.components.lifecycle import ServerLifecycleMixin
+from mdtpdb.server.components.metadata import ServerMetadataMixin
+from mdtpdb.server.components.observability import ServerObservabilityMixin
+from mdtpdb.server.components.sessions import ServerSessionMixin
+from mdtpdb.server.components.users import ServerUserMixin
 from mdtpdb.server.startup import initialize_server
 
 

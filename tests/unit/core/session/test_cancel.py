@@ -2,8 +2,8 @@ import threading
 import time
 from types import SimpleNamespace
 
-from mdtpdb.core.session import sql_session_worker as module
-from mdtpdb.core.session.sql_session_worker import SQLSessionWorker
+from mdtpdb.session import sql_session_worker as module
+from mdtpdb.session.sql_session_worker import SQLSessionWorker
 
 
 class ReadyQueue:

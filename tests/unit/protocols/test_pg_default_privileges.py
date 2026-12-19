@@ -1,7 +1,7 @@
 import pytest
 
-from mdtpdb.catalog.commands import AlterDefaultPrivileges, CommandError
-from mdtpdb.protocols.pg.parsing import _default_privileges_call
+from mdtpdb.catalog.api.commands import AlterDefaultPrivileges, CommandError
+from mdtpdb.protocols.postgres.parsing import _default_privileges_call
 
 
 def test_default_privileges_call_is_parsed():

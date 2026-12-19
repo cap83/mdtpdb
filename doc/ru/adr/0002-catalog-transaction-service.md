@@ -246,5 +246,5 @@ service; если публикация недоступна, результат 
 - [ADR-0001: Целевая процессная архитектура](0001-target-process-architecture.md)
 - [Архитектура](../arch.md)
 - [Storage Compatibility Contract](../storage-compatibility-contract.md)
-- [Типизированный metadata codec](../../../src/mdtpdb/catalog/metadata_codec.py)
-- [Типизированный catalog command codec](../../../src/mdtpdb/catalog/protocol.py)
+- [Типизированный metadata codec](../../../src/mdtpdb/catalog/metadata/codec.py)
+- [Типизированный catalog command codec](../../../src/mdtpdb/catalog/api/protocol.py)

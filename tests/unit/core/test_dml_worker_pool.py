@@ -1,4 +1,4 @@
-from mdtpdb.core.dml import insert_worker_pool
+from mdtpdb.dml.workers import insert_worker_pool
 
 
 class _FakeWorker:

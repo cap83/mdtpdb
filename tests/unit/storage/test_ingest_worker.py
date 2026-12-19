@@ -1,7 +1,7 @@
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from mdtpdb.storage.ingest_worker import (
+from mdtpdb.storage.ingestion.ingest_worker import (
     SHM_BATCH_OVERHEAD_BYTES,
     IngestionWorkerClient,
     IngestionWorkerProcess,

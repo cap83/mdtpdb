@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from mdtpdb.catalog.metadata import (
+from mdtpdb.catalog.metadata.model import (
     DatabaseMetadata,
     DefaultPrivilegeMetadata,
     GrantMetadata,
@@ -9,16 +9,16 @@ from mdtpdb.catalog.metadata import (
     TableMetadata,
     UserMetadata,
 )
-from mdtpdb.core.views.sessions import (
+from mdtpdb.system_views.sessions import (
     execute_system_query,
     referenced_system_tables,
 )
-from mdtpdb.core.views.system import (
+from mdtpdb.system_views.system import (
     default_privilege_rows,
     privilege_rows,
     storage_rows,
 )
-from mdtpdb.core.proc_stats import process_stats
+from mdtpdb.runtime.proc_stats import process_stats
 
 
 def make_metadata(tmp_path: Path):

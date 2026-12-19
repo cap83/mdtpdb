@@ -1,4 +1,4 @@
-"""File-level predicate prefilter for permanent UPDATE/DELETE."""
+﻿"""File-level predicate prefilter for permanent UPDATE/DELETE."""
 
 from __future__ import annotations
 
@@ -7,15 +7,15 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from mdtpdb.catalog.metadata import (
+from mdtpdb.catalog.metadata.model import (
     ColumnMetadata,
     DatabaseMetadata,
     Metadata,
     SchemaMetadata,
     TableMetadata,
 )
-from mdtpdb.core.dml.local_executor import LocalDmlExecutor
-from mdtpdb.core.dml.queue import DmlJob, parse_dml
+from mdtpdb.dml.workers.local_executor import LocalDmlExecutor
+from mdtpdb.dml.scheduler.queue import DmlJob, parse_dml
 
 
 def _metadata(root):
@@ -70,7 +70,7 @@ def _metadata(root):
 
 
 def test_parse_dml_parses_before_metadata_lock(workdir, monkeypatch):
-    from mdtpdb.core.dml import queue as dml_queue
+    from mdtpdb.dml.scheduler import queue as dml_queue
 
     metadata = _metadata(workdir)
     lock = threading.RLock()

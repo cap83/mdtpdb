@@ -3,7 +3,7 @@ import time
 
 import pytest
 
-from mdtpdb.core.admission import AdmissionLimit
+from mdtpdb.runtime.admission import AdmissionLimit
 
 
 def test_admission_limit_blocks_until_release():

@@ -1,6 +1,6 @@
 import time
 
-from mdtpdb.core.rpc_service_process import RpcServiceProcess
+from mdtpdb.runtime.rpc_service_process import RpcServiceProcess
 
 
 def _service_child(ready, stop):

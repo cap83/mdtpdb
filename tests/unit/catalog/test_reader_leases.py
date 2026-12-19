@@ -8,10 +8,10 @@ import duckdb
 import pyarrow as pa
 import pytest
 
-from mdtpdb.catalog.commands import CreateDatabase, CreateSchema, Drop
-from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
-from mdtpdb.catalog.metadata import Metadata
-from mdtpdb.catalog.service import CatalogError, CatalogService
+from mdtpdb.catalog.api.commands import CreateDatabase, CreateSchema, Drop
+from mdtpdb.catalog.persistence.duckdb_repository import DuckDBMetadataRepository
+from mdtpdb.catalog.metadata.model import Metadata
+from mdtpdb.catalog.operations.service import CatalogError, CatalogService
 
 
 def _service():

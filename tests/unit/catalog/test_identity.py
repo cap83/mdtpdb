@@ -1,10 +1,10 @@
 import duckdb
 import pytest
 
-from mdtpdb.catalog.client import CatalogClient
-from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
-from mdtpdb.catalog.metadata import Metadata
-from mdtpdb.catalog.service import CatalogService
+from mdtpdb.catalog.api.client import CatalogClient
+from mdtpdb.catalog.persistence.duckdb_repository import DuckDBMetadataRepository
+from mdtpdb.catalog.metadata.model import Metadata
+from mdtpdb.catalog.operations.service import CatalogService
 from mdtpdb.sql.rewrite import RewriteError
 
 

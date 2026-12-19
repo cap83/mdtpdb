@@ -1,6 +1,6 @@
 import pytest
 
-from mdtpdb.catalog.commands import (
+from mdtpdb.catalog.api.commands import (
     AlterDefaultPrivileges,
     AlterObjectSchema,
     AlterOwner,
@@ -22,7 +22,7 @@ from mdtpdb.catalog.commands import (
     ShowTables,
     TruncateTable,
 )
-from mdtpdb.catalog.protocol import (
+from mdtpdb.catalog.api.protocol import (
     RpcRequest,
     CatalogProtocolError,
     decode_command,

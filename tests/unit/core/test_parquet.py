@@ -1,8 +1,8 @@
 import pytest
 
-from mdtpdb.core.config import ServerConfig
-from mdtpdb.core.errors import StartupError
-from mdtpdb.core.parquet import (
+from mdtpdb.runtime.config import ServerConfig
+from mdtpdb.runtime.errors import StartupError
+from mdtpdb.storage.parquet import (
     DEFAULT_PARQUET_COMPRESSION,
     duckdb_compression,
     normalize_parquet_compression,

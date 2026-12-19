@@ -4,9 +4,9 @@ import argparse
 import os
 import sys
 
-from mdtpdb.core.config import DEFAULT_CONFIG_PATH, ServerConfig
-from mdtpdb.core.errors import StartupError
-from mdtpdb.core.logger import log
+from mdtpdb.runtime.config import DEFAULT_CONFIG_PATH, ServerConfig
+from mdtpdb.runtime.errors import StartupError
+from mdtpdb.runtime.logger import log
 from mdtpdb.server.server import MdtpServer
 
 

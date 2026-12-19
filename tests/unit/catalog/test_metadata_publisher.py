@@ -1,6 +1,6 @@
 import pytest
 
-from mdtpdb.catalog.service_process import _MetadataPublisher
+from mdtpdb.catalog.rpc.service_process import _MetadataPublisher
 
 
 class _Repository:

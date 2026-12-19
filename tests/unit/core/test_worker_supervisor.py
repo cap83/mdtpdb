@@ -1,4 +1,4 @@
-from mdtpdb.core.worker_supervisor import WorkerProcessSupervisor
+from mdtpdb.runtime.worker_supervisor import WorkerProcessSupervisor
 
 
 class _FakeWorker:

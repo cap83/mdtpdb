@@ -1,6 +1,9 @@
-"""Compatibility import for the standalone ``mdtpdb-client`` package."""
+"""Compatibility import for the old Flight client module path.
 
-from mdtpdb_client.flight_client import (
+The implementation lives in ``mdtpdb.protocols.flight.flight_client``.
+"""
+
+from .flight.flight_client import (
     MdtpFlightClient,
     SessionClientMiddleware,
     SessionClientMiddlewareFactory,

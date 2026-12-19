@@ -1,6 +1,6 @@
 import pytest
 
-from mdtpdb.catalog.metadata import (
+from mdtpdb.catalog.metadata.model import (
     ColumnMetadata,
     DatabaseMetadata,
     GrantMetadata,

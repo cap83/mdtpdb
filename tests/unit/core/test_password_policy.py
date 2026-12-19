@@ -1,4 +1,4 @@
-from mdtpdb.core.password_policy import before_password_change_allowed
+from mdtpdb.runtime.password_policy import before_password_change_allowed
 
 
 def test_bootstrap_metadata_and_session_queries_are_allowed():

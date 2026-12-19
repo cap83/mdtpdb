@@ -1,6 +1,6 @@
 import threading
 
-from mdtpdb.protocols.pg.gateway import PgGatewayProcess
+from mdtpdb.protocols.postgres.gateway import PgGatewayProcess
 
 
 class _FakeProcess:

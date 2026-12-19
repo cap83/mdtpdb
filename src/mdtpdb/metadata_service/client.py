@@ -7,7 +7,7 @@ from typing import Any
 
 import zmq
 
-from mdtpdb.catalog.metadata_codec import encode_metadata
+from mdtpdb.catalog.metadata.codec import encode_metadata
 
 from .query_codec import decode_query_metadata
 

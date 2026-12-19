@@ -7,7 +7,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
 
-from mdtpdb.catalog.commands import (
+from mdtpdb.catalog.api.commands import (
     AlterDefaultPrivileges,
     AlterObjectSchema,
     AlterOwner,
@@ -24,8 +24,8 @@ from mdtpdb.catalog.commands import (
     ShowTables,
     TruncateTable,
 )
-from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
-from mdtpdb.catalog.metadata import (
+from mdtpdb.catalog.persistence.duckdb_repository import DuckDBMetadataRepository
+from mdtpdb.catalog.metadata.model import (
     DEFAULT_SCHEMA,
     DefaultPrivilegeMetadata,
     GrantMetadata,
@@ -35,7 +35,7 @@ from mdtpdb.catalog.metadata import (
     RoleUserMetadata,
     UserMetadata,
 )
-from mdtpdb.catalog.service import CatalogError, CatalogService
+from mdtpdb.catalog.operations.service import CatalogError, CatalogService
 
 
 @pytest.fixture

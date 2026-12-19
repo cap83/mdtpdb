@@ -1,7 +1,7 @@
 import threading
 import time
 
-from mdtpdb.catalog.lock import CatalogLock, metadata_actor
+from mdtpdb.catalog.api.lock import CatalogLock, metadata_actor
 
 
 def test_lock_reports_owner_and_waiter():

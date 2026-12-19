@@ -1,7 +1,7 @@
 import pytest
 
-from mdtpdb.core.config import SessionsConfig
-from mdtpdb.core.resources import (
+from mdtpdb.runtime.config import SessionsConfig
+from mdtpdb.runtime.resources import (
     MB,
     MIN_SESSION_MEMORY,
     ResourceLimitError,

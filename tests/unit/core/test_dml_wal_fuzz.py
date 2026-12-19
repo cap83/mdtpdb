@@ -6,7 +6,7 @@ import random
 
 import pytest
 
-from mdtpdb.core.dml.queue import DmlQueue, DmlSpec, DmlWal, DmlWalError
+from mdtpdb.dml.scheduler.queue import DmlQueue, DmlSpec, DmlWal, DmlWalError
 
 
 def _spec(index: int) -> DmlSpec:

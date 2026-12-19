@@ -18,8 +18,8 @@ if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
         allow_module_level=True,
     )
 
-from mdtpdb.core.config import ServerConfig
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb.runtime.config import ServerConfig
+from mdtpdb.protocols.flight.flight_client import MdtpFlightClient
 from mdtpdb.server.server import MdtpServer
 
 from live_server import ADMIN_PASSWORD, INITIAL_PASSWORD, LiveServer

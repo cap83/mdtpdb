@@ -12,7 +12,7 @@ import pytest
 
 psycopg = pytest.importorskip("psycopg")
 
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb.protocols.flight.flight_client import MdtpFlightClient
 
 from live_server import ADMIN_PASSWORD, LiveServer
 

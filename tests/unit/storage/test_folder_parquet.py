@@ -1,7 +1,7 @@
 import duckdb
 import pytest
 
-from mdtpdb.storage.folder_parquet import (
+from mdtpdb.storage.files.folder_parquet import (
     ParquetFolderError,
     describe_parquet,
     load_parquet_metadata,

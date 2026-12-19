@@ -6,7 +6,7 @@ import threading
 
 import pytest
 
-from mdtpdb.catalog.metadata import (
+from mdtpdb.catalog.metadata.model import (
     ColumnMetadata,
     DatabaseMetadata,
     GrantMetadata,
@@ -103,8 +103,8 @@ def test_resolve_only_referenced_table_and_grant(metadata):
 
 
 def test_apply_change_set_updates_snapshot_and_is_idempotent(metadata):
-    from mdtpdb.catalog.metadata import MetadataObject, TableMetadata
-    from mdtpdb.catalog.metadata_codec import encode_change_set
+    from mdtpdb.catalog.metadata.model import MetadataObject, TableMetadata
+    from mdtpdb.catalog.metadata.codec import encode_change_set
 
     service = MetadataService()
     thread = threading.Thread(target=service.serve_forever, daemon=True)
@@ -196,7 +196,7 @@ def test_control_channel_does_not_block_resolution(metadata, monkeypatch):
 
 
 def test_invalid_snapshot_does_not_replace_current_snapshot(metadata):
-    from mdtpdb.catalog.metadata_codec import encode_metadata
+    from mdtpdb.catalog.metadata.codec import encode_metadata
 
     service = MetadataService()
     published = service._handle(
@@ -315,7 +315,7 @@ def test_missing_object_keeps_database_context(metadata):
 
 
 def _add_table(metadata, database, schema, name):
-    from mdtpdb.catalog.metadata import TableMetadata
+    from mdtpdb.catalog.metadata.model import TableMetadata
 
     database_obj = metadata.get_database(database)
     schema_obj = database_obj.schemas[schema]
@@ -340,7 +340,7 @@ def test_subset_join_and_multi_schema(metadata):
     tables = subset.databases["main"].schemas["public"].tables
     assert {"orders", "other"} <= set(tables)
 
-    from mdtpdb.catalog.metadata import DatabaseMetadata, SchemaMetadata
+    from mdtpdb.catalog.metadata.model import DatabaseMetadata, SchemaMetadata
 
     another = metadata.add_database(
         DatabaseMetadata(name="analytics", location="/tmp/analytics")
@@ -358,7 +358,7 @@ def test_subset_join_and_multi_schema(metadata):
 
 
 def test_subset_nested_view_and_cycle(metadata):
-    from mdtpdb.catalog.metadata import ViewMetadata
+    from mdtpdb.catalog.metadata.model import ViewMetadata
 
     schema = metadata.get_database("main").schemas["public"]
     _add_table(metadata, "main", "public", "base")
@@ -390,7 +390,7 @@ def test_subset_nested_view_and_cycle(metadata):
 
 
 def test_subset_quoted_case_and_role_grant(metadata):
-    from mdtpdb.catalog.metadata import (
+    from mdtpdb.catalog.metadata.model import (
         GrantMetadata,
         RoleMetadata,
         RoleUserMetadata,

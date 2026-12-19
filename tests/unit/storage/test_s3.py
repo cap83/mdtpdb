@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from mdtpdb.storage.s3 import configure_duckdb_s3, is_s3_uri, s3_glob
+from mdtpdb.storage.files.s3 import configure_duckdb_s3, is_s3_uri, s3_glob
 
 
 class _FakeConnection:

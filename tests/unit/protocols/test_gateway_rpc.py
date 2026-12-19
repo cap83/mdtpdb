@@ -3,9 +3,9 @@ from types import SimpleNamespace
 import pyarrow as pa
 import pytest
 
-from mdtpdb.catalog.metadata import Metadata
-from mdtpdb.core.resources import ResourceRequest
-from mdtpdb.protocols.gateway_rpc import (
+from mdtpdb.catalog.metadata.model import Metadata
+from mdtpdb.runtime.resources import ResourceRequest
+from mdtpdb.protocols.control.gateway_rpc import (
     GatewayRpcServer,
     GatewayServerProxy,
 )

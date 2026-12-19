@@ -1,6 +1,6 @@
 import duckdb
 
-from mdtpdb.catalog.template import (
+from mdtpdb.catalog.persistence.template import (
     CATALOG_SCHEMA_VERSION,
     create_template,
     prepare_catalog,

@@ -1,8 +1,8 @@
 import pyarrow.parquet as pq
 
-from mdtpdb.catalog.metadata import UserMetadata
-from mdtpdb.catalog.metadata_codec import encode_metadata
-from mdtpdb.core.dml.insert_worker import InsertWorkerProcess
+from mdtpdb.catalog.metadata.model import UserMetadata
+from mdtpdb.catalog.metadata.codec import encode_metadata
+from mdtpdb.dml.workers.insert_worker import InsertWorkerProcess
 
 
 def test_insert_worker_runs_duckdb_and_writes_prepared_file(

@@ -4,9 +4,9 @@ from types import SimpleNamespace
 
 import pyarrow as pa
 
-from mdtpdb.core.admission import AdmissionLimit
-from mdtpdb.core.session.manager import SessionManager
-from mdtpdb.protocols.flight_session_service import FlightSessionService
+from mdtpdb.runtime.admission import AdmissionLimit
+from mdtpdb.session.manager import SessionManager
+from mdtpdb.protocols.flight.flight_session_service import FlightSessionService
 
 
 class _Worker:

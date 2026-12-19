@@ -7,36 +7,36 @@ import time
 from dataclasses import asdict
 from pathlib import Path
 
-from mdtpdb.catalog.client import CatalogClient
-from mdtpdb.catalog.metadata import MetadataVersion
-from mdtpdb.catalog.mirror import CatalogMirror
-from mdtpdb.catalog.rpc import CatalogRpcServiceProxy
-from mdtpdb.catalog.service_process import CatalogServiceProcess
-from mdtpdb.core.admission import AdmissionLimit
-from mdtpdb.core.config import ServerConfig
-from mdtpdb.core.dml.executor import DmlExecutor
-from mdtpdb.core.dml.insert_worker_pool import DmlWorkerPool
-from mdtpdb.core.dml.write_service import DmlQueueClient
-from mdtpdb.core.worker_supervisor import WorkerProcessSupervisor
-from mdtpdb.core.dml.settings import read_dml_runtime_settings
-from mdtpdb.core.errors import StartupError
-from mdtpdb.core.host_metrics import HostMetricsSampler
-from mdtpdb.core.logger import log
-from mdtpdb.core.metrics import Metrics, MetricsServer
-from mdtpdb.core.paths import ensure_writable_dir
-from mdtpdb.core.process_job import configure_cgroup_root
-from mdtpdb.core.resources import ResourceManager
-from mdtpdb.core.session.manager import SessionManager
-from mdtpdb.core.session.reaper import cleanup_session_storage
+from mdtpdb.catalog.api.client import CatalogClient
+from mdtpdb.catalog.metadata.model import MetadataVersion
+from mdtpdb.catalog.metadata.mirror import CatalogMirror
+from mdtpdb.catalog.rpc.rpc import CatalogRpcServiceProxy
+from mdtpdb.catalog.rpc.service_process import CatalogServiceProcess
+from mdtpdb.runtime.admission import AdmissionLimit
+from mdtpdb.runtime.config import ServerConfig
+from mdtpdb.dml.workers.executor import DmlExecutor
+from mdtpdb.dml.workers.insert_worker_pool import DmlWorkerPool
+from mdtpdb.dml.scheduler.write_service import DmlQueueClient
+from mdtpdb.runtime.worker_supervisor import WorkerProcessSupervisor
+from mdtpdb.dml.scheduler.settings import read_dml_runtime_settings
+from mdtpdb.runtime.errors import StartupError
+from mdtpdb.runtime.host_metrics import HostMetricsSampler
+from mdtpdb.runtime.logger import log
+from mdtpdb.runtime.metrics import Metrics, MetricsServer
+from mdtpdb.runtime.paths import ensure_writable_dir
+from mdtpdb.runtime.process_job import configure_cgroup_root
+from mdtpdb.runtime.resources import ResourceManager
+from mdtpdb.session.manager import SessionManager
+from mdtpdb.session.reaper import cleanup_session_storage
 from mdtpdb.metadata_service import MetadataServiceProcess
-from mdtpdb.protocols.flight_gateway import FlightGatewayProcess
-from mdtpdb.protocols.flight_rpc import FlightRpcServer
-from mdtpdb.protocols.flight_session_service import FlightSessionService
-from mdtpdb.protocols.gateway_rpc import GatewayRpcServer
-from mdtpdb.protocols.pg.gateway import PgGatewayProcess
-from mdtpdb.storage.compaction_merge_worker import CompactionMergeWorkerProcess
-from mdtpdb.storage.compaction_service import CompactionServiceProcess
-from mdtpdb.storage.ingest_worker_pool import IngestionWorkerPool
+from mdtpdb.protocols.flight.flight_gateway import FlightGatewayProcess
+from mdtpdb.protocols.flight.flight_rpc import FlightRpcServer
+from mdtpdb.protocols.flight.flight_session_service import FlightSessionService
+from mdtpdb.protocols.control.gateway_rpc import GatewayRpcServer
+from mdtpdb.protocols.postgres.gateway import PgGatewayProcess
+from mdtpdb.storage.compaction.merge_worker import CompactionMergeWorkerProcess
+from mdtpdb.storage.compaction.service import CompactionServiceProcess
+from mdtpdb.storage.ingestion.ingest_worker_pool import IngestionWorkerPool
 
 
 def initialize_server(server, config: ServerConfig) -> None:

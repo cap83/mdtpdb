@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import pytest
 
-from mdtpdb.catalog.metadata_codec import (
+from mdtpdb.catalog.metadata.codec import (
     SNAPSHOT_FORMAT,
     decode_change_set,
     decode_metadata,
 )
-from mdtpdb.catalog.template import CATALOG_SCHEMA_VERSION
-from mdtpdb.core.compatibility import compatibility_matrix
-from mdtpdb.core.dml.queue import DmlWal
+from mdtpdb.catalog.persistence.template import CATALOG_SCHEMA_VERSION
+from mdtpdb.runtime.compatibility import compatibility_matrix
+from mdtpdb.dml.scheduler.queue import DmlWal
 
 
 def test_compatibility_matrix_matches_runtime_constants():

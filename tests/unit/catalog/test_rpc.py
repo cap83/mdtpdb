@@ -2,12 +2,12 @@ import threading
 
 import duckdb
 
-from mdtpdb.catalog.client import CatalogClient
-from mdtpdb.catalog.commands import CreateDatabase, ShowDatabases
-from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
-from mdtpdb.catalog.metadata import Metadata, MetadataObject
-from mdtpdb.catalog.rpc import CatalogRpcServer, CatalogRpcServiceProxy
-from mdtpdb.catalog.service import CatalogService
+from mdtpdb.catalog.api.client import CatalogClient
+from mdtpdb.catalog.api.commands import CreateDatabase, ShowDatabases
+from mdtpdb.catalog.persistence.duckdb_repository import DuckDBMetadataRepository
+from mdtpdb.catalog.metadata.model import Metadata, MetadataObject
+from mdtpdb.catalog.rpc.rpc import CatalogRpcServer, CatalogRpcServiceProxy
+from mdtpdb.catalog.operations.service import CatalogService
 
 
 def test_catalog_rpc_proxy_executes_commands_and_reads_snapshot(workdir):

@@ -4,7 +4,7 @@ import time
 
 import pytest
 
-from mdtpdb.core.process_job import ProcessJob
+from mdtpdb.runtime.process_job import ProcessJob
 
 
 def _sleep_forever():

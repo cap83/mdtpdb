@@ -1,8 +1,8 @@
 import duckdb
 import pytest
 
-from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository, SQLGenerator
-from mdtpdb.catalog.metadata import (
+from mdtpdb.catalog.persistence.duckdb_repository import DuckDBMetadataRepository, SQLGenerator
+from mdtpdb.catalog.metadata.model import (
     ColumnMetadata,
     DatabaseMetadata,
     GrantMetadata,

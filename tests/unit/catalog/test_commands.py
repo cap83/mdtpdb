@@ -1,7 +1,7 @@
 import pytest
 import sqlglot
 
-from mdtpdb.catalog.commands import (
+from mdtpdb.catalog.api.commands import (
     AlterDefaultPrivileges,
     AlterObjectSchema,
     CreateTable,

@@ -2,8 +2,8 @@
 
 from types import SimpleNamespace
 
-from mdtpdb.core.auth import hash_password
-from mdtpdb.server.mixins.users import ServerUserMixin
+from mdtpdb.runtime.auth import hash_password
+from mdtpdb.server.components.users import ServerUserMixin
 
 
 class _BlockedCatalog:

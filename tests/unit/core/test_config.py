@@ -1,6 +1,6 @@
 import pytest
 
-from mdtpdb.core.config import (
+from mdtpdb.runtime.config import (
     DEFAULT_COMPACTION_MERGE_MEMORY_MB,
     DEFAULT_COMPACTION_MERGE_THREADS,
     DEFAULT_COMPACTION_MIN_FILES,
@@ -24,7 +24,7 @@ from mdtpdb.core.config import (
     DEFAULT_WORKER_PROCESS_MEMORY_MB,
     ServerConfig,
 )
-from mdtpdb.core.errors import StartupError
+from mdtpdb.runtime.errors import StartupError
 
 
 def write_config(workdir, text: str) -> str:

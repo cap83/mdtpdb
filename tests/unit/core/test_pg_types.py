@@ -1,6 +1,6 @@
 import pyarrow as pa
 
-from mdtpdb.core.pg_types import (
+from mdtpdb.protocols.postgres.pg_types import (
     materialize_dictionaries,
     normalize_batch_for_pg,
     normalize_for_pg,

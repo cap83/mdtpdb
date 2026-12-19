@@ -2,8 +2,8 @@ from datetime import datetime
 
 import pyarrow as pa
 
-from mdtpdb.core.proc_io import process_io
-from mdtpdb.core.views.sessions import (
+from mdtpdb.runtime.proc_io import process_io
+from mdtpdb.system_views.sessions import (
     active_queries_table,
     execute_system_query,
     is_system_query,

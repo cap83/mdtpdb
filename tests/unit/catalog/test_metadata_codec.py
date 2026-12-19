@@ -1,4 +1,4 @@
-from mdtpdb.catalog.metadata import (
+from mdtpdb.catalog.metadata.model import (
     ColumnMetadata,
     DefaultPrivilegeMetadata,
     FunctionMetadata,
@@ -9,7 +9,7 @@ from mdtpdb.catalog.metadata import (
     TableMetadata,
     ViewMetadata,
 )
-from mdtpdb.catalog.metadata_codec import (
+from mdtpdb.catalog.metadata.codec import (
     decode_metadata,
     encode_change_set,
     encode_metadata,

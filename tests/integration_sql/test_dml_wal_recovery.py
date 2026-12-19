@@ -16,7 +16,7 @@ if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
         allow_module_level=True,
     )
 
-from mdtpdb.core.dml.queue import DmlJob, DmlSpec, DmlWal
+from mdtpdb.dml.scheduler.queue import DmlJob, DmlSpec, DmlWal
 
 from live_server import LiveServer
 

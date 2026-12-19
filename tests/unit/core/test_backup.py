@@ -3,12 +3,12 @@ from types import SimpleNamespace
 
 import pyarrow as pa
 
-from mdtpdb.core.backup import (
+from mdtpdb.storage.backup import (
     backup_manifest_issues,
     backup_manifest_table,
     build_backup_manifest,
 )
-from mdtpdb.core.views.sessions import execute_system_query, is_backup_query
+from mdtpdb.system_views.sessions import execute_system_query, is_backup_query
 
 
 def test_backup_manifest_catalog_managed_and_external(tmp_path):

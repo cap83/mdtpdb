@@ -1,4 +1,4 @@
-from mdtpdb.core.sqltext import lookup_name, quote_identifier, quote_string_literal
+from mdtpdb.sql.text import lookup_name, quote_identifier, quote_string_literal
 
 
 def test_lookup_name_exact_and_case_insensitive():

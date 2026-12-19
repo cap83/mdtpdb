@@ -1,10 +1,10 @@
 from pathlib import Path
 
-from mdtpdb.catalog.client import CatalogClient
-from mdtpdb.catalog.commands import CreateDatabase
-from mdtpdb.catalog.rpc import CatalogRpcServiceProxy
-from mdtpdb.catalog.service_process import CatalogServiceProcess
-from mdtpdb.core.config import ServerConfig
+from mdtpdb.catalog.api.client import CatalogClient
+from mdtpdb.catalog.api.commands import CreateDatabase
+from mdtpdb.catalog.rpc.rpc import CatalogRpcServiceProxy
+from mdtpdb.catalog.rpc.service_process import CatalogServiceProcess
+from mdtpdb.runtime.config import ServerConfig
 from mdtpdb.metadata_service import MetadataServiceProcess
 
 

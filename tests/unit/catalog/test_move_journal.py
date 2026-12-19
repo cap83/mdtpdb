@@ -3,10 +3,10 @@ import shutil
 import duckdb
 import pytest
 
-from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
-from mdtpdb.catalog.errors import CatalogError
-from mdtpdb.catalog.metadata import Metadata
-from mdtpdb.catalog.move_journal import CatalogMoveJournal
+from mdtpdb.catalog.persistence.duckdb_repository import DuckDBMetadataRepository
+from mdtpdb.catalog.api.errors import CatalogError
+from mdtpdb.catalog.metadata.model import Metadata
+from mdtpdb.catalog.persistence.move_journal import CatalogMoveJournal
 
 
 @pytest.fixture

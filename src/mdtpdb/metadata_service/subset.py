@@ -16,7 +16,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.scope import traverse_scope
 
-from mdtpdb.catalog.metadata import (
+from mdtpdb.catalog.metadata.model import (
     DefaultPrivilegeMetadata,
     GrantMetadata,
     Metadata,
@@ -26,7 +26,7 @@ from mdtpdb.catalog.metadata import (
     UserMetadata,
     ViewMetadata,
 )
-from mdtpdb.core.sqltext import lookup_name
+from mdtpdb.sql.text import lookup_name
 from mdtpdb.sql.dialect import MdtpDuckDB
 
 

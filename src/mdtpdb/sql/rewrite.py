@@ -28,7 +28,7 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.scope import traverse_scope
 
-from mdtpdb.catalog.metadata import (
+from mdtpdb.catalog.metadata.model import (
     DEFAULT_SCHEMA,
     GrantMetadata,
     Metadata,
@@ -38,10 +38,10 @@ from mdtpdb.catalog.metadata import (
     TableMetadata,
     UserMetadata,
 )
-from mdtpdb.core.partitioning import partition_may_match
-from mdtpdb.core.sqltext import lookup_name
+from mdtpdb.catalog.partitioning import partition_may_match
+from mdtpdb.sql.text import lookup_name
 from mdtpdb.sql.dialect import MdtpDuckDB
-from mdtpdb.storage.s3 import is_s3_uri, s3_glob
+from mdtpdb.storage.files.s3 import is_s3_uri, s3_glob
 
 # Function names that read/write files, execute dynamic SQL, or otherwise
 # bypass the catalog. Checked both as table sources and as nested calls.

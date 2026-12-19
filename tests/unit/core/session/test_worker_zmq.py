@@ -3,7 +3,7 @@ import threading
 import pyarrow.parquet as pq
 import pytest
 
-from mdtpdb.core.session.sql_session_worker import SQLSessionWorker
+from mdtpdb.session.sql_session_worker import SQLSessionWorker
 from mdtpdb.metadata_service import MetadataService, MetadataServiceClient
 
 

@@ -7,7 +7,7 @@ import duckdb
 import pyarrow as pa
 import pytest
 
-from mdtpdb.catalog.commands import (
+from mdtpdb.catalog.api.commands import (
     AlterObjectSchema,
     AlterPartition,
     AlterPartitionPolicy,
@@ -18,9 +18,9 @@ from mdtpdb.catalog.commands import (
     TruncateTable,
     parse_command,
 )
-from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
-from mdtpdb.catalog.metadata import Metadata
-from mdtpdb.catalog.service import CatalogError, CatalogService
+from mdtpdb.catalog.persistence.duckdb_repository import DuckDBMetadataRepository
+from mdtpdb.catalog.metadata.model import Metadata
+from mdtpdb.catalog.operations.service import CatalogError, CatalogService
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import SessionContext, rewrite_sql
 
@@ -242,7 +242,7 @@ def test_range_overlap_and_drop(catalog):
 
 def test_catalog_table_persistence_uses_named_columns():
     """Adding catalog fields must not shift values in an older catalog."""
-    from mdtpdb.catalog.metadata import (
+    from mdtpdb.catalog.metadata.model import (
         ColumnMetadata,
         DatabaseMetadata,
         SchemaMetadata,

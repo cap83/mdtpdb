@@ -10,11 +10,11 @@ from pathlib import Path
 
 import zmq
 
-from mdtpdb.catalog.metadata_codec import encode_metadata
-from mdtpdb.core.logger import log
-from mdtpdb.core.net import free_tcp_port
-from mdtpdb.core.process_job import ProcessJob
-from mdtpdb.core.process_watchdog import start_parent_watchdog
+from mdtpdb.catalog.metadata.codec import encode_metadata
+from mdtpdb.runtime.logger import log
+from mdtpdb.runtime.net import free_tcp_port
+from mdtpdb.runtime.process_job import ProcessJob
+from mdtpdb.runtime.process_watchdog import start_parent_watchdog
 
 from .client import MetadataServiceClient
 from .query_codec import encode_query_metadata

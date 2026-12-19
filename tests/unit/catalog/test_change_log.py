@@ -2,18 +2,18 @@ import json
 
 import duckdb
 
-from mdtpdb.catalog.duckdb_repository import (
+from mdtpdb.catalog.persistence.duckdb_repository import (
     CHANGE_LOG_TABLE,
     DuckDBMetadataRepository,
 )
-from mdtpdb.catalog.metadata import (
+from mdtpdb.catalog.metadata.model import (
     DatabaseMetadata,
     Metadata,
     MetadataObject,
     SchemaMetadata,
     TableMetadata,
 )
-from mdtpdb.catalog.metadata_codec import decode_change_set
+from mdtpdb.catalog.metadata.codec import decode_change_set
 
 
 def _repository():

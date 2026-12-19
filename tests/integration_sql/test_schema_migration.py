@@ -14,11 +14,11 @@ if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
         allow_module_level=True,
     )
 
-from mdtpdb.catalog.duckdb_repository import (
+from mdtpdb.catalog.persistence.duckdb_repository import (
     CHANGE_LOG_TABLE,
     REQUEST_TABLE,
 )
-from mdtpdb.catalog.template import (
+from mdtpdb.catalog.persistence.template import (
     CATALOG_SCHEMA_VERSION,
     create_template,
     read_schema_version,

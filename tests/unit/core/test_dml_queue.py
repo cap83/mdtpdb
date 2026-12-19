@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from mdtpdb.core.dml.queue import DmlQueue, DmlSpec, DmlWal, DmlWalError
+from mdtpdb.dml.scheduler.queue import DmlQueue, DmlSpec, DmlWal, DmlWalError
 
 
 def _spec(sql: str = "INSERT INTO public.t VALUES (1)") -> DmlSpec:

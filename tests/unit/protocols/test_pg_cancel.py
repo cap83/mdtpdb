@@ -1,4 +1,4 @@
-from mdtpdb.protocols.pg.parsing import _cancel_target
+from mdtpdb.protocols.postgres.parsing import _cancel_target
 
 
 def test_cancel_target_is_parsed():

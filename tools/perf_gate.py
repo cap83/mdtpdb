@@ -20,7 +20,7 @@ import psycopg
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb.protocols.flight.flight_client import MdtpFlightClient
 
 
 def _pg_dsn(args, database: str) -> str:

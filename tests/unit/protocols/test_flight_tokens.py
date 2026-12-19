@@ -1,4 +1,4 @@
-from mdtpdb.protocols.flight_client import (
+from mdtpdb.protocols.flight.flight_client import (
     SessionClientMiddleware,
     SessionClientMiddlewareFactory,
 )

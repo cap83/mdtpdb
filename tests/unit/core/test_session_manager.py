@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from mdtpdb.core.session.manager import (
+from mdtpdb.session.manager import (
     SessionManager,
     SessionNotFound,
     SessionTokenError,

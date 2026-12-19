@@ -3,18 +3,18 @@ from __future__ import annotations
 import duckdb
 import pytest
 
-from mdtpdb.catalog import migrations
-from mdtpdb.catalog.duckdb_repository import (
+from mdtpdb.catalog.persistence import migrations
+from mdtpdb.catalog.persistence.duckdb_repository import (
     CHANGE_LOG_TABLE,
     REQUEST_TABLE,
 )
-from mdtpdb.catalog.migrations import migrate_catalog
-from mdtpdb.catalog.template import (
+from mdtpdb.catalog.persistence.migrations import migrate_catalog
+from mdtpdb.catalog.persistence.template import (
     CATALOG_SCHEMA_VERSION,
     create_template,
     read_schema_version,
 )
-from mdtpdb.core.errors import StartupError
+from mdtpdb.runtime.errors import StartupError
 
 
 def _schema3_catalog(tmp_path):

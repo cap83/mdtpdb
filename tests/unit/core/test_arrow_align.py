@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pyarrow as pa
 
-from mdtpdb.core.arrow_align import (
+from mdtpdb.runtime.arrow_align import (
     aligned_reader,
     aligned_stream_reader,
     align_batch,

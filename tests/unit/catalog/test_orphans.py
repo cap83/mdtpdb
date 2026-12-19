@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from mdtpdb.catalog.orphans import sweep_orphans
+from mdtpdb.catalog.persistence.orphans import sweep_orphans
 
 
 def test_sweep_removes_only_unreferenced_managed_files_and_staging(workdir):

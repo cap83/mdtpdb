@@ -2,11 +2,11 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from mdtpdb.catalog.commands import CreateDatabase
-from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
-from mdtpdb.catalog.metadata import Metadata
-from mdtpdb.catalog.service import CatalogService
-from mdtpdb.storage.files import FileStore
+from mdtpdb.catalog.api.commands import CreateDatabase
+from mdtpdb.catalog.persistence.duckdb_repository import DuckDBMetadataRepository
+from mdtpdb.catalog.metadata.model import Metadata
+from mdtpdb.catalog.operations.service import CatalogService
+from mdtpdb.storage.files.store import FileStore
 
 
 def test_prepare_and_commit_ingest_writes_outside_catalog_lock(workdir):

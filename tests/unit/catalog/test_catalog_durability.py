@@ -8,10 +8,10 @@ import duckdb
 
 import pytest
 
-from mdtpdb.catalog.commands import CreateDatabase
-from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
-from mdtpdb.catalog.metadata import Metadata, MetadataObject
-from mdtpdb.catalog.service import CatalogError, CatalogService
+from mdtpdb.catalog.api.commands import CreateDatabase
+from mdtpdb.catalog.persistence.duckdb_repository import DuckDBMetadataRepository
+from mdtpdb.catalog.metadata.model import Metadata, MetadataObject
+from mdtpdb.catalog.operations.service import CatalogError, CatalogService
 
 
 def test_catalog_commit_checkpoints_and_reopens(workdir):

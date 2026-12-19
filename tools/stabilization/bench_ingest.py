@@ -18,7 +18,7 @@ import uuid
 import psycopg
 import pyarrow as pa
 
-from mdtpdb.protocols.flight_client import MdtpFlightClient
+from mdtpdb.protocols.flight.flight_client import MdtpFlightClient
 
 
 def _pg_dsn(

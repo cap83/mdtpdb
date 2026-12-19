@@ -8,13 +8,13 @@ import duckdb
 import pyarrow as pa
 import pytest
 
-from mdtpdb.catalog.commands import CreateDatabase, parse_command
-from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
-from mdtpdb.catalog.metadata import DEFAULT_SCHEMA, Metadata
-from mdtpdb.catalog.service import CatalogService
-from mdtpdb.core.views.compaction import file_rows, table_rows
-from mdtpdb.core.config import CompactionConfig
-from mdtpdb.storage.compaction import CompactionWorker
+from mdtpdb.catalog.api.commands import CreateDatabase, parse_command
+from mdtpdb.catalog.persistence.duckdb_repository import DuckDBMetadataRepository
+from mdtpdb.catalog.metadata.model import DEFAULT_SCHEMA, Metadata
+from mdtpdb.catalog.operations.service import CatalogService
+from mdtpdb.system_views.compaction import file_rows, table_rows
+from mdtpdb.runtime.config import CompactionConfig
+from mdtpdb.storage.compaction.worker import CompactionWorker
 
 
 @pytest.fixture
@@ -223,7 +223,7 @@ def test_external_table_without_manifest_is_skipped(catalog, workdir):
         )
     con.close()
 
-    from mdtpdb.catalog.commands import RegisterTable
+    from mdtpdb.catalog.api.commands import RegisterTable
 
     service.execute(RegisterTable(parts=["ext"], location=str(folder)))
 
@@ -243,7 +243,7 @@ def test_compaction_stops_at_run_deadline(catalog, workdir, monkeypatch):
     table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
     before = list(table.files)
 
-    import mdtpdb.storage.compaction as compaction_module
+    import mdtpdb.storage.compaction.worker as compaction_module
 
     clock = iter([0.0, 2.0, 2.1, 2.2])
     monkeypatch.setattr(

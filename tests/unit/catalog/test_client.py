@@ -1,10 +1,10 @@
 import duckdb
 
-from mdtpdb.catalog.client import CatalogClient
-from mdtpdb.catalog.commands import CreateDatabase
-from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
-from mdtpdb.catalog.metadata import Metadata, MetadataObject
-from mdtpdb.catalog.service import CatalogService
+from mdtpdb.catalog.api.client import CatalogClient
+from mdtpdb.catalog.api.commands import CreateDatabase
+from mdtpdb.catalog.persistence.duckdb_repository import DuckDBMetadataRepository
+from mdtpdb.catalog.metadata.model import Metadata, MetadataObject
+from mdtpdb.catalog.operations.service import CatalogService
 
 
 def test_client_executes_typed_command_and_exposes_control_reads(workdir):

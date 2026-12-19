@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from mdtpdb.catalog.metadata import Metadata, MetadataEntity
-from mdtpdb.catalog.metadata_codec import (
+from mdtpdb.catalog.metadata.model import Metadata, MetadataEntity
+from mdtpdb.catalog.metadata.codec import (
     build_metadata,
     decode_change_set,
     decode_entities,

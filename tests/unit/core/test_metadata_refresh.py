@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 import threading
 
-from mdtpdb.catalog.metadata import MetadataVersion
+from mdtpdb.catalog.metadata.model import MetadataVersion
 from mdtpdb.server import MdtpServer
 
 

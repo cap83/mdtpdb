@@ -1,9 +1,9 @@
 import duckdb
 
-from mdtpdb.catalog.client import CatalogClient
-from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
-from mdtpdb.catalog.metadata import Metadata
-from mdtpdb.catalog.service import CatalogService
+from mdtpdb.catalog.api.client import CatalogClient
+from mdtpdb.catalog.persistence.duckdb_repository import DuckDBMetadataRepository
+from mdtpdb.catalog.metadata.model import Metadata
+from mdtpdb.catalog.operations.service import CatalogService
 
 
 def test_bootstrap_database_user_and_ownership_are_catalog_commits(workdir):

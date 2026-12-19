@@ -9,7 +9,7 @@ from pathlib import Path
 
 import duckdb
 
-from mdtpdb.core.auth import hash_password, verify_password
+from mdtpdb.runtime.auth import hash_password, verify_password
 
 ROOT = Path(__file__).resolve().parents[3]
 

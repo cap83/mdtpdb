@@ -2,8 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from mdtpdb.core.cgroup import CgroupV2Job
-from mdtpdb.core.process_job import ProcessJob, configure_cgroup_root
+from mdtpdb.runtime.cgroup import CgroupV2Job
+from mdtpdb.runtime.process_job import ProcessJob, configure_cgroup_root
 
 
 def _cgroup_root(tmp_path):
@@ -52,7 +52,7 @@ def test_process_job_uses_configured_cgroup_when_linux(
     monkeypatch,
     tmp_path,
 ):
-    import mdtpdb.core.process_job as process_job
+    import mdtpdb.runtime.process_job as process_job
 
     root = _cgroup_root(tmp_path)
     configure_cgroup_root(str(root))

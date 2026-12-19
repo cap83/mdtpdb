@@ -3,9 +3,9 @@ from pathlib import Path
 
 import pyarrow as pa
 
-from mdtpdb.catalog.metadata import Metadata
-from mdtpdb.core.resources import ResourceRequest
-from mdtpdb.core.rpc_codec import decode_value, encode_value
+from mdtpdb.catalog.metadata.model import Metadata
+from mdtpdb.runtime.resources import ResourceRequest
+from mdtpdb.runtime.rpc_codec import decode_value, encode_value
 
 
 def test_rpc_codec_round_trips_supported_values():

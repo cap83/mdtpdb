@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from mdtpdb.core.dml.settings import read_dml_runtime_settings
+from mdtpdb.dml.scheduler.settings import read_dml_runtime_settings
 
 
 def _config():

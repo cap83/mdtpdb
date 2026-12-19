@@ -2,7 +2,7 @@ from types import SimpleNamespace
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from mdtpdb.core.metrics import Metrics, MetricsServer
+from mdtpdb.runtime.metrics import Metrics, MetricsServer
 
 
 class _CatalogObject:

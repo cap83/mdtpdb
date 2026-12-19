@@ -2,8 +2,8 @@ from types import SimpleNamespace
 
 import pytest
 
-import mdtpdb.core.dml.executor as executor_module
-from mdtpdb.core.dml.executor import DmlExecutor
+import mdtpdb.dml.workers.executor as executor_module
+from mdtpdb.dml.workers.executor import DmlExecutor
 
 
 def test_partitioned_dml_timeout_removes_staging(workdir, monkeypatch):
