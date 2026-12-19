@@ -11,7 +11,7 @@ import riffq
 from mdtpdb.runtime.logger import log
 from mdtpdb.protocols.postgres.catalog_source import _PgCatalogSource
 from mdtpdb.protocols.postgres.connection import MdtpPostgresConnection
-from mdtpdb.protocols.postgres.tls import PgTlsProxy
+from mdtpdb.protocols.postgres.proxy import PgProxy
 
 
 def _free_loopback_port() -> int:
@@ -28,7 +28,7 @@ class MdtpPostgresServer:
     def __init__(self, server, host: str, port: int) -> None:
         self.server = server
         self.address = f"{host}:{port}"
-        self._tls_proxy = None
+        self._proxy = None
         self._serve_thread = None
 
         connection_cls = type(
@@ -37,11 +37,11 @@ class MdtpPostgresServer:
             {"server": server},
         )
 
+        backend_port = _free_loopback_port()
+        backend_address = f"127.0.0.1:{backend_port}"
+        self._server = riffq.RiffqServer(backend_address, connection_cls)
         if server.config.tls.enabled:
-            backend_port = _free_loopback_port()
-            backend_address = f"127.0.0.1:{backend_port}"
-            self._server = riffq.RiffqServer(backend_address, connection_cls)
-            self._tls_proxy = PgTlsProxy(
+            self._proxy = PgProxy(
                 host,
                 port,
                 "127.0.0.1",
@@ -51,7 +51,13 @@ class MdtpPostgresServer:
                 on_cancel=self._cancel_by_peer,
             )
         else:
-            self._server = riffq.RiffqServer(self.address, connection_cls)
+            self._proxy = PgProxy(
+                host,
+                port,
+                "127.0.0.1",
+                backend_port,
+                on_cancel=self._cancel_by_peer,
+            )
 
         # psql/BI clients read pg_catalog and information_schema, we serve them
         # from the live catalog rather than from the session DuckDB.
@@ -87,20 +93,16 @@ class MdtpPostgresServer:
             log.exception("pg: backend listener stopped unexpectedly")
 
     def serve(self) -> None:
-        if self._tls_proxy is not None:
-            log.info("pg: TLS-only listener on %s", self.address)
-            self._serve_thread = threading.Thread(
-                target=self._serve_backend,
-                name="mdtpdb-pg-backend",
-                daemon=True,
-            )
-            self._serve_thread.start()
-            self._tls_proxy.serve_forever()
-            return
-
-        log.info("pg: listening on %s", self.address)
-        self._server.start(tls=False, catalog_emulation=True)
+        mode = "TLS-only " if self.server.config.tls.enabled else ""
+        log.info("pg: %slistener on %s", mode, self.address)
+        self._serve_thread = threading.Thread(
+            target=self._serve_backend,
+            name="mdtpdb-pg-backend",
+            daemon=True,
+        )
+        self._serve_thread.start()
+        self._proxy.serve_forever()
 
     def stop(self) -> None:
-        if self._tls_proxy is not None:
-            self._tls_proxy.stop()
+        if self._proxy is not None:
+            self._proxy.stop()

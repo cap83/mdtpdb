@@ -529,6 +529,10 @@ KILL '<session_id>';
 A regular user may cancel/kill only their own sessions; a superuser may target
 any session. The current session cannot be killed (`55000`).
 
+DBeaver/JDBC uses PostgreSQL `CancelRequest` for its Cancel button. MDTPDB
+handles it in both plaintext and TLS modes: the running query is cancelled and
+the session stays connected.
+
 Per-session resource requests:
 
 ```sql

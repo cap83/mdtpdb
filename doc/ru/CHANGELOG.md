@@ -51,6 +51,9 @@ shared-memory ingestion, полное покрытие `DROP` для объек�
 
 ### Исправлено
 
+- PostgreSQL `CancelRequest` теперь обрабатывается и в plaintext-, и в
+  TLS-режиме: кнопка Cancel в DBeaver/JDBC останавливает запрос, а не
+  оставляет его в `mdp.active_queries`.
 - `mdp.active_queries` теперь показывает и выполняющиеся permanent DML-задачи
   (`operation_id`, `kind`, `table_name` и SQL DELETE/UPDATE/INSERT), поэтому
   долгий DELETE больше не оставляет в списке только посторонний SELECT.

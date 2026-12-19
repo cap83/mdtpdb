@@ -6,9 +6,9 @@ per-client connection class (:class:`MdtpPostgresConnection`).
 The implementation is split into:
 
 - ``server.py`` / ``connection.py`` — main classes;
-- ``mixins/`` — connection workflow mixins;
+- ``handlers/`` — connection workflow handlers;
 - ``parsing.py`` / ``text.py`` / ``catalog_source.py`` — shared helpers;
-- ``tls.py`` — TLS proxy.
+- ``proxy.py`` — plaintext/TLS frontend proxy and CancelRequest handling.
 """
 
 from mdtpdb.protocols.postgres.connection import MdtpPostgresConnection

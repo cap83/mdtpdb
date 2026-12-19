@@ -15,6 +15,8 @@ from __future__ import annotations
 import datetime
 import os
 import shutil
+import threading
+import time
 import uuid
 from decimal import Decimal
 from pathlib import Path
@@ -634,3 +636,58 @@ def test_pg_database_listing_reflects_new_database(live_server):
         ).fetchall()
         assert (db,) in qualified
 
+
+
+def test_plaintext_cancel_request_stops_psycopg_query(live_server):
+    admin = live_server.connect_admin()
+    conn = live_server.connect()
+    outcome = {}
+    query = "SELECT count(*) FROM range(20000000000)"
+
+    def run():
+        try:
+            conn.execute(query).fetchone()
+        except Exception as exc:  # noqa: BLE001 - assert on the driver error below
+            outcome["error"] = exc
+
+    worker = threading.Thread(target=run, daemon=True)
+    try:
+        worker.start()
+        session_id = None
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            row = admin.execute(
+                "SELECT session_id FROM mdp.active_queries "
+                "WHERE query LIKE 'SELECT count(*) FROM range(20000000000)%' "
+                "AND state = 'running'"
+            ).fetchone()
+            if row:
+                session_id = row[0]
+                break
+            if not worker.is_alive():
+                break
+            time.sleep(0.05)
+        assert session_id is not None, "query did not become visible"
+        assert worker.is_alive(), "query finished before cancel"
+
+        conn.cancel()
+        worker.join(timeout=15)
+        assert not worker.is_alive(), "CancelRequest did not stop the query"
+        error = outcome.get("error")
+        assert error is not None, "cancelled query unexpectedly succeeded"
+        assert "57014" in str(error) or "canceling statement" in str(error).lower()
+
+        assert conn.execute("SELECT 1").fetchone()[0] == 1
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            remaining = admin.execute(
+                "SELECT count(*) FROM mdp.active_queries "
+                f"WHERE session_id = '{session_id}'"
+            ).fetchone()[0]
+            if remaining == 0:
+                break
+            time.sleep(0.05)
+        assert remaining == 0
+    finally:
+        conn.close()
+        admin.close()

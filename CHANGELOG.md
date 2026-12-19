@@ -51,6 +51,9 @@ and shared-memory ingestion, and complete catalog DROP coverage.
 
 ### Fixed
 
+- PostgreSQL `CancelRequest` now works in both plaintext and TLS listeners:
+  DBeaver/JDBC Cancel stops the query instead of leaving it in
+  `mdp.active_queries`.
 - `mdp.active_queries` now includes running permanent DML jobs (with
   `operation_id`, `kind`, `table_name` and the DELETE/UPDATE/INSERT SQL), so a
   long DELETE no longer leaves only an unrelated session-side SELECT visible.

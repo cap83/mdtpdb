@@ -1,19 +1,14 @@
-"""TLS-only PostgreSQL listener.
+"""PostgreSQL frontend proxy.
 
-riffq's TLS support encrypts when a client asks for it, but also accepts a
-plaintext startup packet. This proxy closes that gap: it binds the public PG
-port, requires the PostgreSQL SSLRequest handshake, terminates TLS, and forwards
-the decrypted stream to riffq on loopback.
+The proxy binds the public PG port and forwards client connections to riffq on
+loopback.  It rewrites riffq's shared BackendKeyData ``(0, 0)`` with a unique
+key per connection and handles PostgreSQL ``CancelRequest`` packets, which are
+used by JDBC/DBeaver for their Cancel button.
 
-Only the 8-byte SSLRequest is accepted in clear text. Anything else (including
-a plaintext StartupMessage) is answered with a FATAL ErrorResponse and closed.
-
-A PostgreSQL CancelRequest is a separate, short, plaintext connection carrying
-the backend key (pid, secret) that was sent in the BackendKeyData message of the
-main connection. JDBC/DBeaver use it for their Cancel button. The proxy tracks
-the backend key of each proxied connection and, on a matching CancelRequest,
-closes that connection; MDTPDB's disconnect handler then stops the session's
-DuckDB child and unwinds the query.
+In TLS mode the proxy requires the SSLRequest handshake and terminates TLS. In
+plaintext mode it answers SSLRequest with ``N`` and forwards the following
+StartupMessage unencrypted. In both modes a CancelRequest targets only the
+connection that owns the matching backend key.
 """
 
 from __future__ import annotations
@@ -104,24 +99,29 @@ def _pump(src: socket.socket, dst: socket.socket, on_backend_key=None) -> None:
             pass
 
 
-class PgTlsProxy:
+class PgProxy:
     def __init__(
         self,
         host: str,
         port: int,
         backend_host: str,
         backend_port: int,
-        cert_file: str,
-        key_file: str,
+        cert_file: str | None = None,
+        key_file: str | None = None,
         on_cancel=None,
     ) -> None:
         self.backend_host = backend_host
         self.backend_port = backend_port
         self.address = f"{host}:{port}"
+        self._tls_enabled = cert_file is not None or key_file is not None
 
-        self._context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        self._context.minimum_version = ssl.TLSVersion.TLSv1_2
-        self._context.load_cert_chain(cert_file, key_file)
+        self._context = None
+        if self._tls_enabled:
+            if not cert_file or not key_file:
+                raise ValueError("both cert_file and key_file are required for TLS")
+            self._context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+            self._context.minimum_version = ssl.TLSVersion.TLSv1_2
+            self._context.load_cert_chain(cert_file, key_file)
 
         self._listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         self._listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -130,7 +130,7 @@ class PgTlsProxy:
         self._stopped = threading.Event()
         self._cancel_lock = threading.Lock()
         self._on_cancel = on_cancel
-        # (backend pid, secret) -> (TLS client socket, internal riffq socket)
+        # (backend pid, secret) -> (frontend socket, internal riffq socket)
         self._cancel_keys: dict[tuple[int, int], tuple[socket.socket, socket.socket]] = {}
 
     def serve_forever(self) -> None:
@@ -142,7 +142,7 @@ class PgTlsProxy:
             threading.Thread(
                 target=self._handle,
                 args=(client,),
-                name="mdtpdb-pg-tls",
+                name="mdtpdb-pg-proxy",
                 daemon=True,
             ).start()
 
@@ -154,7 +154,7 @@ class PgTlsProxy:
             pass
 
     def _cancel_backend(self, pid: int, secret: int) -> bool:
-        """Close the main connection that owns this PostgreSQL backend key."""
+        """Cancel the query that owns this PostgreSQL backend key."""
         with self._cancel_lock:
             target = self._cancel_keys.get((pid, secret))
         if target is None:
@@ -186,6 +186,7 @@ class PgTlsProxy:
 
     def _handle(self, client: socket.socket) -> None:
         tls = None
+        frontend = client
         backend = None
         cancel_key = None
 
@@ -202,7 +203,7 @@ class PgTlsProxy:
                 )
                 with self._cancel_lock:
                     if candidate not in self._cancel_keys:
-                        self._cancel_keys[candidate] = (tls, backend)
+                        self._cancel_keys[candidate] = (frontend, backend)
                         cancel_key = candidate
                         return candidate
 
@@ -220,40 +221,54 @@ class PgTlsProxy:
                     self._cancel_backend(pid, secret)
                 return
 
-            if length != 8 or code != SSL_REQUEST_CODE:
-                if code == STARTUP_CODE:
+            startup = None
+            if length == 8 and code == SSL_REQUEST_CODE:
+                if self._tls_enabled:
+                    client.sendall(b"S")
+                    tls = self._context.wrap_socket(client, server_side=True)
+                    tls.settimeout(10)
+                    frontend = tls
+                    startup = _read_exact(tls, 8)
+                    if len(startup) != 8:
+                        return
+                    inner_length, inner_code = struct.unpack("!ii", startup)
+                    if inner_length == 16 and inner_code == CANCEL_REQUEST_CODE:
+                        rest = _read_exact(tls, 8)
+                        if len(rest) == 8:
+                            pid, secret = struct.unpack("!ii", rest)
+                            self._cancel_backend(pid, secret)
+                        return
+                    if inner_length != 8 or inner_code != STARTUP_CODE:
+                        return
+                else:
+                    # Plaintext fallback: the client follows with StartupMessage
+                    # on the same socket. The pumps below forward it as-is.
+                    client.sendall(b"N")
+                    startup = None
+            elif code == STARTUP_CODE:
+                if self._tls_enabled:
                     client.sendall(_error_response("TLS is required"))
-                return
-
-            client.sendall(b"S")
-            tls = self._context.wrap_socket(client, server_side=True)
-            tls.settimeout(10)
-            initial = _read_exact(tls, 8)
-            if len(initial) != 8:
-                return
-            inner_length, inner_code = struct.unpack("!ii", initial)
-            if inner_length == 16 and inner_code == CANCEL_REQUEST_CODE:
-                rest = _read_exact(tls, 8)
-                if len(rest) == 8:
-                    pid, secret = struct.unpack("!ii", rest)
-                    self._cancel_backend(pid, secret)
+                    return
+                startup = header
+            else:
                 return
 
             backend = socket.create_connection(
                 (self.backend_host, self.backend_port), timeout=10
             )
-            backend.sendall(initial)
+            if startup is not None:
+                backend.sendall(startup)
             backend.settimeout(None)
-            tls.settimeout(None)
+            frontend.settimeout(None)
 
             upstream = threading.Thread(
                 target=_pump,
-                args=(tls, backend),
-                name="mdtpdb-pg-tls-up",
+                args=(frontend, backend),
+                name="mdtpdb-pg-proxy-up",
                 daemon=True,
             )
             upstream.start()
-            _pump(backend, tls, register_key)
+            _pump(backend, frontend, register_key)
             upstream.join(timeout=5)
         except (OSError, ssl.SSLError):
             return
@@ -261,7 +276,7 @@ class PgTlsProxy:
             if cancel_key is not None:
                 with self._cancel_lock:
                     current = self._cancel_keys.get(cancel_key)
-                    if current is not None and current[0] is tls:
+                    if current is not None and current[0] is frontend:
                         self._cancel_keys.pop(cancel_key, None)
             for sock in (tls, backend, client):
                 if sock is None:
