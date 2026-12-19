@@ -138,6 +138,11 @@ metrics:
   token: "change-me"
 ```
 
+For every parameter, its type, default, validation, environment override and
+operational caveats, see the separate
+[Configuration reference](configuration-reference.md). Changes are read at
+startup; restart the server after editing the file or environment.
+
 ---
 
 ## 3. First start and the administrator account
