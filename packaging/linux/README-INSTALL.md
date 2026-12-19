@@ -85,8 +85,10 @@ service user: mdtpdb
 - starts/restarts the service unless `--no-start` is passed.
 
 Environment overrides: `MDTPDB_PREFIX`, `MDTPDB_CONFIG_DIR`, `MDTPDB_DATA_DIR`,
-`MDTPDB_SERVICE_USER`, `MDTPDB_SERVICE_GROUP`, `MDTPDB_SERVICE_NAME`,
-`MDTPDB_PYTHON`.
+`MDTPDB_WORKING_DIR`, `MDTPDB_SERVICE_USER`, `MDTPDB_SERVICE_GROUP`,
+`MDTPDB_SERVICE_NAME`, `MDTPDB_PYTHON`. The service working directory defaults
+to the data directory; set it to the original working directory when reusing a
+catalog whose paths are relative (for example `/app` for Docker data).
 
 ## First start and credentials
 
@@ -200,6 +202,7 @@ above are those compatibility paths.
 
 ```bash
 sudo MDTPDB_DATA_DIR=/home/anton/mdtpdb-data \
+  MDTPDB_WORKING_DIR=/app \
   MDTPDB_PYTHON=/opt/mdtpdb-python/cpython-3.12*/bin/python3.12 \
   ./install.sh --no-start
 sudo systemctl start mdtpdb
@@ -208,7 +211,10 @@ sudo systemctl start mdtpdb
 Use `--no-start` so credentials and cgroup settings can be checked first. An
 existing catalog keeps its users and data. If the catalog uses additional
 absolute paths, create equivalent symlinks or adjust the deployment paths
-without editing binary catalog files.
+without editing binary catalog files. A Docker-created catalog may store
+managed table paths relative to `/app` (for example `data/...`); in that case
+`MDTPDB_WORKING_DIR=/app` is required even if `MDTPDB_DATA_DIR` points to the
+host bind-mount directory, otherwise table reads fail with `No files found`.
 
 ## cgroup v2
 

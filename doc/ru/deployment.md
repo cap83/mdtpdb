@@ -267,12 +267,15 @@ sudo ln -sfn /home/anton/mdtpdb-parquet /data/parquet
 установщик с существующим каталогом данных:
 
 ```bash
-sudo MDTPDB_DATA_DIR=/home/anton/mdtpdb-data ./install.sh --no-start
+sudo MDTPDB_DATA_DIR=/home/anton/mdtpdb-data MDTPDB_WORKING_DIR=/app \
+  ./install.sh --no-start
 sudo systemctl start mdtpdb
 ```
 
 Установщик не перезаписывает существующий `server.yaml` и не сбрасывает
-каталог: пользователи и данные сохраняются. Полные команды и установка
+каталог: пользователи и данные сохраняются. Для каталога из Docker с
+относительными путями `data/...` задайте `MDTPDB_WORKING_DIR=/app`, иначе
+чтение таблиц падает с `No files found`. Полные команды и установка
 standalone Python 3.12 — в `README-INSTALL.md` из tar.
 
 В чистом каталоге нет пользователей. Перед открытием портов задайте

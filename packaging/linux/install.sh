@@ -10,6 +10,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREFIX="${MDTPDB_PREFIX:-/opt/mdtpdb}"
 CONFIG_DIR="${MDTPDB_CONFIG_DIR:-/etc/mdtpdb}"
 DATA_DIR="${MDTPDB_DATA_DIR:-/var/lib/mdtpdb}"
+WORKING_DIR="${MDTPDB_WORKING_DIR:-$DATA_DIR}"
 SERVICE_USER="${MDTPDB_SERVICE_USER:-mdtpdb}"
 SERVICE_GROUP="${MDTPDB_SERVICE_GROUP:-$SERVICE_USER}"
 SERVICE_NAME="${MDTPDB_SERVICE_NAME:-mdtpdb}"
@@ -27,6 +28,7 @@ Environment overrides:
   MDTPDB_PREFIX          installation prefix       (default: /opt/mdtpdb)
   MDTPDB_CONFIG_DIR      configuration directory   (default: /etc/mdtpdb)
   MDTPDB_DATA_DIR        catalog/data directory    (default: /var/lib/mdtpdb)
+  MDTPDB_WORKING_DIR     service working directory (default: data directory)
   MDTPDB_SERVICE_USER    service account            (default: mdtpdb)
   MDTPDB_SERVICE_GROUP   service group              (default: account name)
   MDTPDB_SERVICE_NAME    systemd unit name          (default: mdtpdb)
@@ -143,6 +145,7 @@ sed \
     -e "s|@PREFIX@|$PREFIX|g" \
     -e "s|@CONFIG_DIR@|$CONFIG_DIR|g" \
     -e "s|@DATA_DIR@|$DATA_DIR|g" \
+    -e "s|@WORKING_DIR@|$WORKING_DIR|g" \
     -e "s|@SERVICE_USER@|$SERVICE_USER|g" \
     -e "s|@SERVICE_GROUP@|$SERVICE_GROUP|g" \
     "$HERE/systemd/mdtpdb.service" > "$UNIT_PATH"
@@ -159,6 +162,7 @@ echo "MDTPDB installed."
 echo "  service:  $SERVICE_UNIT"
 echo "  config:   $CONFIG_DIR/server.yaml"
 echo "  data:     $DATA_DIR"
+echo "  workdir:  $WORKING_DIR"
 echo "  cgroup:   /sys/fs/cgroup/system.slice/$SERVICE_UNIT"
 echo "  logs:     journalctl -u $SERVICE_UNIT -f"
 echo

@@ -56,6 +56,9 @@ and shared-memory ingestion, and complete catalog DROP coverage.
 
 ### Fixed
 
+- Linux systemd installations reusing Docker data can set
+  `MDTPDB_WORKING_DIR=/app`; relative catalog paths (`data/...`) now resolve
+  correctly instead of failing with `No files found`.
 - A session worker killed by the OS/OOM killer no longer leaves PostgreSQL or
   Flight query executor threads blocked until service restart. Waiting queries
   fail promptly, the dead worker is reaped and stale cgroup leaves are cleaned.

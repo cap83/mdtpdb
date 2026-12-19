@@ -56,6 +56,9 @@ shared-memory ingestion, полное покрытие `DROP` для объек�
 
 ### Исправлено
 
+- В Linux systemd-установке при reuse данных из Docker можно задать
+  `MDTPDB_WORKING_DIR=/app`: относительные пути каталога (`data/...`)
+  разрешаются корректно и не дают ошибку `No files found`.
 - Session worker, убитый ОС/OOM-killer, больше не оставляет executor-потоки
   PostgreSQL/Flight заблокированными до перезапуска сервиса: ожидающие запросы
   быстро завершаются ошибкой, мёртвый worker reap-ится, stale cgroup-leaves

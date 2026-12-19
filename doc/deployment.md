@@ -277,13 +277,16 @@ the published `pg_port`/`flight_port` values, set `workers.cgroup_root` to
 existing data directory:
 
 ```bash
-sudo MDTPDB_DATA_DIR=/home/anton/mdtpdb-data ./install.sh --no-start
+sudo MDTPDB_DATA_DIR=/home/anton/mdtpdb-data MDTPDB_WORKING_DIR=/app \
+  ./install.sh --no-start
 sudo systemctl start mdtpdb
 ```
 
 The installer keeps an existing `server.yaml` and catalog; it does not reset
-users or data. The full commands, including standalone Python 3.12 setup, are
-in the tarball's `README-INSTALL.md`.
+users or data. Set `MDTPDB_WORKING_DIR=/app` for a Docker-origin catalog with
+relative `data/...` paths; otherwise table reads fail with `No files found`.
+The full commands, including standalone Python 3.12 setup, are in the tarball's
+`README-INSTALL.md`.
 
 A fresh catalog has no users. Before exposing the service, set bootstrap
 credentials in `/etc/mdtpdb/mdtpdb.env` (`MDTPDB_USER`, `MDTPDB_PASSWORD`,
