@@ -16,6 +16,7 @@ def _config():
         worker_memory_mb=512,
         worker_threads=1,
         worker_timeout_seconds=86400,
+        file_prefilter=True,
     )
 
 
@@ -32,6 +33,7 @@ def test_defaults_come_from_config():
     assert settings.worker_memory_mb == 512
     assert settings.worker_threads == 1
     assert settings.worker_timeout_seconds == 86400
+    assert settings.file_prefilter is True
 
 
 def test_environment_overrides_config():
@@ -49,6 +51,7 @@ def test_environment_overrides_config():
             "MDTPDB_DML_WORKER_MEMORY_MB": "768",
             "MDTPDB_DML_WORKER_THREADS": "2",
             "MDTPDB_DML_WORKER_TIMEOUT_SECONDS": "3600",
+            "MDTPDB_DML_FILE_PREFILTER": "false",
         },
     )
     assert settings.queue_size == 7
@@ -62,6 +65,7 @@ def test_environment_overrides_config():
     assert settings.worker_memory_mb == 768
     assert settings.worker_threads == 2
     assert settings.worker_timeout_seconds == 3600
+    assert settings.file_prefilter is False
 
 
 def test_invalid_numeric_values_fall_back_to_config():
@@ -92,6 +96,7 @@ def test_minimum_values_are_clamped():
             "MDTPDB_DML_WORKER_MEMORY_MB": "-1",
             "MDTPDB_DML_WORKER_THREADS": "-1",
             "MDTPDB_DML_WORKER_TIMEOUT_SECONDS": "-1",
+            "MDTPDB_DML_FILE_PREFILTER": "0",
         },
     )
     assert settings.queue_size == 1
@@ -104,3 +109,4 @@ def test_minimum_values_are_clamped():
     assert settings.worker_memory_mb == 0
     assert settings.worker_threads == 0
     assert settings.worker_timeout_seconds == 0
+    assert settings.file_prefilter is False

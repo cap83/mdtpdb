@@ -31,12 +31,14 @@ compaction:
 #   MDTPDB_DML_INSERT_BATCH_JOBS
 #   MDTPDB_DML_INSERT_BATCH_WAIT_MS
 #   MDTPDB_DML_WORKER_TIMEOUT_SECONDS
+#   MDTPDB_DML_FILE_PREFILTER
 dml:
   queue_size: 10000        # pending permanent DML jobs
   insert_batch_jobs: 64    # max consecutive INSERTs in one parquet file
   insert_batch_wait_ms: 250 # coalescing window for sequential INSERTs
   max_parallel_workers: 4   # global cap of per-table DML workers
   worker_timeout_seconds: 86400 # per-job worker deadline (24h); 0 = no timeout
+  file_prefilter: true      # optional file-level WHERE prefilter for UPDATE/DELETE
   group_fsync: false        # batch WAL fsyncs across concurrent enqueues
   group_fsync_window_ms: 5  # max wait before a group fsync
   group_fsync_max_records: 256

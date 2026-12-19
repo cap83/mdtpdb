@@ -33,10 +33,12 @@ class DmlExecutor:
         metadata_getter: Callable[[], Metadata],
         catalog,
         insert_worker=None,
+        file_prefilter: bool = False,
     ) -> None:
         self._metadata_getter = metadata_getter
         self.catalog = catalog
         self.insert_worker = insert_worker
+        self.file_prefilter = bool(file_prefilter)
 
     @property
     def metadata(self) -> Metadata:
@@ -190,6 +192,7 @@ class DmlExecutor:
                     "sql": spec.sql,
                     "user": job.user,
                     "database": spec.database,
+                    "file_prefilter": self.file_prefilter,
                 },
             )
             if result.get("already_applied"):
@@ -264,6 +267,7 @@ class DmlExecutor:
                     "sql": spec.sql,
                     "user": job.user,
                     "database": spec.database,
+                    "file_prefilter": self.file_prefilter,
                 },
                 candidate_names=sorted(candidate_names),
             )

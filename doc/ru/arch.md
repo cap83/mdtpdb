@@ -537,6 +537,13 @@ snapshot, описание работы и целевые пути, а зате�
   по умолчанию 24 часа; `0` отключает deadline. Worker по таймауту
   принудительно завершается, его staging-файлы удаляются, manifest не
   коммитится.
+- Для UPDATE/DELETE доступен опциональный file-level predicate prefilter:
+  `dml.file_prefilter` / `MDTPDB_DML_FILE_PREFILTER` включён по умолчанию и
+  отключается значением `false`. Для partitioned-таблиц prefilter работает
+  только внутри партиций, уже выбранных partition pruning. Затем только файлы
+  с совпадениями переписываются обычным per-file DML-проходом; если запрос
+  prefilter нельзя построить для оператора, worker откатывается на полный
+  per-file scan.
 - Ingestion worker pool содержит `ingestion.worker_processes` процессов
   (по умолчанию 2). Каждый арендуется на одну загрузку через gateway и получает
   Arrow-батчи напрямую от него, пишет только prepared parquet-путь; каждый

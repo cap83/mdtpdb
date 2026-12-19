@@ -203,7 +203,10 @@ without a queue hop. Permanent DML:
 - exposes queued, failed and completed jobs through `mdp.dml_queue`;
 - does not provide transactions or rollback. `UPDATE`/`DELETE` rewrite only
   the parquet files that contain matching rows, then swap the manifest once;
-  the old files remain for compaction/readers;
+  the old files remain for compaction/readers. By default a file-level
+  prefilter (`dml.file_prefilter=true`) first runs the predicate over
+  `read_parquet(..., filename=true)` and passes only matching files to the
+  rewrite pass; set it to `false` to force a full per-file scan;
 - one worker executes jobs for one table; different tables run in parallel.
   `dml.max_parallel_workers` / `MDTPDB_DML_MAX_PARALLEL_WORKERS` caps the number
   of concurrent table workers (default 4). A table's jobs remain ordered;

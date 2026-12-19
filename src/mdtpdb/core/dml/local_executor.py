@@ -12,12 +12,14 @@ from typing import Callable
 
 import duckdb
 import pyarrow as pa
+import sqlglot
 from sqlglot import exp
 
 from mdtpdb.catalog.metadata import Metadata
 from mdtpdb.catalog.service import CatalogError
 from mdtpdb.core.dml.lookup import find_dml_table
 from mdtpdb.core.dml.queue import DmlJob
+from mdtpdb.core.logger import log
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import SessionContext, rewrite_sql
 from mdtpdb.storage.files import FileStore
@@ -26,8 +28,14 @@ from mdtpdb.storage.files import FileStore
 class LocalDmlExecutor:
     """Per-worker DML rewrite helpers; runs only inside DML workers."""
 
-    def __init__(self, metadata_getter: Callable[[], Metadata]) -> None:
+    def __init__(
+        self,
+        metadata_getter: Callable[[], Metadata],
+        *,
+        file_prefilter: bool = False,
+    ) -> None:
         self._metadata_getter = metadata_getter
+        self.file_prefilter = bool(file_prefilter)
 
     @property
     def metadata(self) -> Metadata:
@@ -68,7 +76,7 @@ class LocalDmlExecutor:
             "SELECT * FROM __dmp_insert"
         ).fetch_arrow_table()
 
-    def _rewrite_dml_statement(self, spec, job) -> str:
+    def _dml_expression(self, spec, job):
         modified = spec.expression.copy()
         target = modified.this
         if isinstance(target, exp.Schema):
@@ -91,6 +99,10 @@ class LocalDmlExecutor:
                     continue
                 column.set("db", None)
                 column.set("catalog", None)
+        return modified, target
+
+    def _rewrite_dml_statement(self, spec, job) -> str:
+        modified, target = self._dml_expression(spec, job)
         target.set("this", exp.Identifier(this="__dmp_file"))
         target.set("db", None)
         target.set("catalog", None)
@@ -101,6 +113,105 @@ class LocalDmlExecutor:
             temp_tables={"__dmp_file"},
             implicit_alias=True,
         )
+
+    def _prefilter_file_names(
+        self,
+        connection,
+        spec,
+        job,
+        files: dict[str, Path],
+    ) -> set[str] | None:
+        """Return manifest names whose files match the DML predicate.
+
+        ``None`` means "use every file" (filter disabled or no predicate).
+        The query reads only the file-name column plus the predicate columns;
+        it is still a scan over all candidate files, but avoids repeated
+        per-file DML statements for files that cannot match.
+        """
+        if not self.file_prefilter or not files:
+            return None
+        modified, target = self._dml_expression(spec, job)
+        where = modified.args.get("where")
+        extra_sources = []
+        using = modified.args.get("using")
+        if isinstance(using, list):
+            extra_sources.extend(item.copy() for item in using)
+        from_ = modified.args.get("from_") or modified.args.get("from")
+        if isinstance(from_, exp.From) and from_.this is not None:
+            extra_sources.append(from_.this.copy())
+        if (where is None or where.this is None) and not extra_sources:
+            return None
+
+        alias = target.alias_or_name or spec.table
+        alias_sql = exp.to_identifier(alias).sql(dialect=MdtpDuckDB)
+        parts = [
+            f"SELECT DISTINCT {alias_sql}.filename",
+            f"FROM __dmp_files AS {alias_sql}",
+        ]
+        for item in extra_sources:
+            parts.append(", " + item.sql(dialect=MdtpDuckDB))
+        if where is not None:
+            parts.append(where.sql(dialect=MdtpDuckDB))
+        query = rewrite_sql(
+            " ".join(parts),
+            self.metadata,
+            SessionContext(user=job.user, database=spec.database),
+            temp_tables={"__dmp_files"},
+            implicit_alias=True,
+        )
+        parsed = sqlglot.parse_one(query, read=MdtpDuckDB)
+        paths = [str(path) for path in files.values()]
+        source = exp.Table(
+            this=exp.Anonymous(
+                this="read_parquet",
+                expressions=[
+                    exp.Array(
+                        expressions=[
+                            exp.Literal.string(path) for path in paths
+                        ]
+                    ),
+                    exp.EQ(
+                        this=exp.Identifier(this="filename"),
+                        expression=exp.Boolean(this=True),
+                    ),
+                ],
+            )
+        )
+        for table_ref in parsed.find_all(exp.Table):
+            if table_ref.name.lower() == "__dmp_files":
+                table_ref.set("this", source.this)
+                table_ref.set("db", None)
+                table_ref.set("catalog", None)
+                break
+        try:
+            rows = connection.execute(
+                parsed.sql(dialect=MdtpDuckDB)
+            ).fetchall()
+        except Exception as exc:
+            log.warning(
+                "dml: file prefilter failed; using per-file scan: %s",
+                exc,
+            )
+            return None
+        by_path = {str(path): name for name, path in files.items()}
+        matched = {
+            by_path[str(row[0])]
+            for row in rows
+            if row and str(row[0]) in by_path
+        }
+        if len(matched) < len(rows):
+            # DuckDB may normalize separators/symlinks; fall back to basename
+            # only for unmatched paths whose name is unambiguous.
+            by_name: dict[str, list[str]] = {}
+            for name, path in files.items():
+                by_name.setdefault(Path(path).name, []).append(name)
+            for row in rows:
+                if not row or not row[0] or str(row[0]) in by_path:
+                    continue
+                names = by_name.get(Path(str(row[0])).name) or []
+                if len(names) == 1:
+                    matched.add(names[0])
+        return matched
 
     def prepare_partitioned_dml(
         self,
@@ -126,11 +237,28 @@ class LocalDmlExecutor:
                     partition.directory or f"partitions/{partition.name}"
                 )
                 expected = list(partition.files)
+                file_map = {
+                    name: partition_folder / name for name in expected
+                }
+                affected_names = self._prefilter_file_names(
+                    connection,
+                    spec,
+                    job,
+                    file_map,
+                )
+                if affected_names is not None and not affected_names:
+                    continue
                 staged: dict[str, Path] = {}
                 new_files: list[str] = []
                 deleted = 0
                 changed = False
                 for index, name in enumerate(expected):
+                    if (
+                        affected_names is not None
+                        and name not in affected_names
+                    ):
+                        new_files.append(name)
+                        continue
                     source_path = partition_folder / name
                     connection.execute(
                         "CREATE OR REPLACE TABLE __dmp_file AS "
@@ -208,8 +336,23 @@ class LocalDmlExecutor:
         new_files: list[str] = []
         staged: dict[str, Path] = {}
         rows_affected = 0
+        file_map = {
+            name: folder_path / name for name in table.files
+        }
+        affected_names = self._prefilter_file_names(
+            connection,
+            spec,
+            job,
+            file_map,
+        )
         try:
             for index, name in enumerate(table.files):
+                if (
+                    affected_names is not None
+                    and name not in affected_names
+                ):
+                    new_files.append(name)
+                    continue
                 source_path = folder_path / name
                 connection.execute(
                     "CREATE OR REPLACE TABLE __dmp_file AS "

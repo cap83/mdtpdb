@@ -119,6 +119,7 @@ def initialize_server(server, config: ServerConfig) -> None:
         lambda: server.metadata,
         server.catalog,
         insert_worker=server.dml_worker_pool,
+        file_prefilter=dml_settings.file_prefilter,
     )
 
     try:

@@ -182,7 +182,10 @@ def execute_dml_rewrite_payload(
     )
     if spec is None or spec.kind not in ("update", "delete"):
         raise CatalogError("worker received a non-UPDATE/DELETE DML job")
-    executor = LocalDmlExecutor(lambda: metadata)
+    executor = LocalDmlExecutor(
+        lambda: metadata,
+        file_prefilter=bool(raw_job.get("file_prefilter")),
+    )
     table = executor._dml_table(spec.parts)
     if table is None:
         raise CatalogError(
@@ -269,7 +272,10 @@ def execute_partitioned_dml_payload(
     )
     if spec is None or spec.kind not in ("update", "delete"):
         raise CatalogError("worker received a non-UPDATE/DELETE DML job")
-    executor = LocalDmlExecutor(lambda: metadata)
+    executor = LocalDmlExecutor(
+        lambda: metadata,
+        file_prefilter=bool(raw_job.get("file_prefilter")),
+    )
     table = executor._dml_table(spec.parts)
     if table is None:
         raise CatalogError(

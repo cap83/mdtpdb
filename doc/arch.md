@@ -533,6 +533,13 @@ manifest itself.
   `dml.worker_timeout_seconds` / `MDTPDB_DML_WORKER_TIMEOUT_SECONDS` defaults to
   24 hours; `0` disables the deadline. A timed-out worker is terminated and
   its staging files are removed without a manifest commit.
+- UPDATE/DELETE use an optional file-level predicate prefilter:
+  `dml.file_prefilter` / `MDTPDB_DML_FILE_PREFILTER` is enabled by default and
+  can be disabled with `false`. For partitioned tables the prefilter runs only
+  inside partitions already selected by partition pruning. Files matching the
+  predicate are then rewritten by the existing per-file DML pass; if the
+  prefilter query cannot be built for a statement, the worker falls back to
+  the full per-file scan.
 - The ingestion worker pool has `ingestion.worker_processes` processes (default
   2). Each is leased to one gateway upload and receives Arrow batches directly
   from that gateway; it writes only the prepared parquet path. Each worker is

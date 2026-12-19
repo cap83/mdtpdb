@@ -22,6 +22,7 @@ class DmlRuntimeSettings:
     worker_memory_mb: int
     worker_threads: int
     worker_timeout_seconds: int
+    file_prefilter: bool
 
 
 def _env_int(
@@ -66,6 +67,16 @@ def read_dml_runtime_settings(
         "1" if dml.group_fsync else "0",
     )
     group_fsync = raw_group_fsync.strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+    raw_file_prefilter = env.get(
+        "MDTPDB_DML_FILE_PREFILTER",
+        "1" if dml.file_prefilter else "0",
+    )
+    file_prefilter = raw_file_prefilter.strip().lower() in (
         "1",
         "true",
         "yes",
@@ -129,4 +140,5 @@ def read_dml_runtime_settings(
             dml.worker_timeout_seconds,
             0,
         ),
+        file_prefilter=file_prefilter,
     )

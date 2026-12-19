@@ -142,7 +142,11 @@ permanent-задачи
 DuckDB, а не жёсткие лимиты процесса ОС. `dml.worker_timeout_seconds` /
 `MDTPDB_DML_WORKER_TIMEOUT_SECONDS` задаёт опциональный deadline одного DML-
 задания: по умолчанию 86400 секунд (24 часа); `0` отключает его для очень
-больших UPDATE/DELETE. `workers.process_memory_mb`
+больших UPDATE/DELETE. `dml.file_prefilter` / `MDTPDB_DML_FILE_PREFILTER`
+(по умолчанию `true`) сначала определяет через
+`read_parquet(..., filename = true)`, какие parquet-файлы совпадают с
+предикатом UPDATE/DELETE, и переписывает только их; `false` возвращает полный
+per-file scan. `workers.process_memory_mb`
 (по умолчанию 0, отключено) задаёт опциональный per-process лимит памяти ОС для
 DML, ingestion, compaction merge и SQL session workers. В Windows он
 использует Job Objects; в Linux — leaf-cgroup v2 под `workers.cgroup_root`

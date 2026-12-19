@@ -202,7 +202,10 @@ DELETE FROM sales.orders WHERE id = 1 WAIT 30;
 - статусы и ошибки видны в `mdp.dml_queue`;
 - не даёт транзакций и отката. `UPDATE`/`DELETE` переписывают только те
   parquet-файлы, где есть совпадения, затем один раз меняют manifest; старые
-  файлы остаются для читателей и compaction;
+  файлы остаются для читателей и compaction. По умолчанию file-level
+  prefilter (`dml.file_prefilter=true`) сначала выполняет предикат по
+  `read_parquet(..., filename=true)` и передаёт на rewrite только совпавшие
+  файлы; `false` возвращает полный per-file scan;
 - одну таблицу обрабатывает один worker; разные таблицы выполняются
   параллельно. `dml.max_parallel_workers` / `MDTPDB_DML_MAX_PARALLEL_WORKERS`
   ограничивает число одновременных table workers (по умолчанию 4). Порядок

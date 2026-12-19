@@ -49,6 +49,7 @@ DEFAULT_DML_MAX_PARALLEL_WORKERS = 4
 DEFAULT_DML_WORKER_MEMORY_MB = 512
 DEFAULT_DML_WORKER_THREADS = 1
 DEFAULT_DML_WORKER_TIMEOUT_SECONDS = 86400
+DEFAULT_DML_FILE_PREFILTER = True
 DEFAULT_DML_GROUP_FSYNC = False
 DEFAULT_DML_GROUP_FSYNC_WINDOW_MS = 5.0
 DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS = 256
@@ -229,6 +230,8 @@ class DmlConfig:
     worker_threads: int = DEFAULT_DML_WORKER_THREADS
     # Per-job worker RPC deadline; 0 disables the deadline.
     worker_timeout_seconds: int = DEFAULT_DML_WORKER_TIMEOUT_SECONDS
+    # Optional file-level WHERE prefilter for UPDATE/DELETE.
+    file_prefilter: bool = DEFAULT_DML_FILE_PREFILTER
     group_fsync: bool = DEFAULT_DML_GROUP_FSYNC
     group_fsync_window_ms: float = DEFAULT_DML_GROUP_FSYNC_WINDOW_MS
     group_fsync_max_records: int = DEFAULT_DML_GROUP_FSYNC_MAX_RECORDS
@@ -284,6 +287,16 @@ def _dml_config(data: dict, config_path) -> DmlConfig:
             "must be a boolean"
         )
 
+    file_prefilter = raw.get(
+        "file_prefilter",
+        DEFAULT_DML_FILE_PREFILTER,
+    )
+    if not isinstance(file_prefilter, bool):
+        raise StartupError(
+            f"Config file '{config_path}': 'dml.file_prefilter' "
+            "must be a boolean"
+        )
+
     try:
         group_fsync_window_ms = float(
             raw.get(
@@ -333,6 +346,7 @@ def _dml_config(data: dict, config_path) -> DmlConfig:
             DEFAULT_DML_WORKER_TIMEOUT_SECONDS,
             0,
         ),
+        file_prefilter=file_prefilter,
         group_fsync=group_fsync,
         group_fsync_window_ms=group_fsync_window_ms,
         group_fsync_max_records=group_fsync_max_records,
