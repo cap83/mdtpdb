@@ -226,6 +226,36 @@ clear `workers.cgroup_root`; the server still works with DuckDB limits and the
 parent-death watchdog. The cgroup layer limits memory and provides lifecycle
 containment; it does not limit CPU, I/O or PIDs.
 
+### Reusing existing Docker data
+
+If the catalog was created in Docker, managed table paths may be absolute
+`/app/data/...` paths and external tables may point at `/data/parquet/...`.
+Stop the Docker container, back up the catalog, and keep those host paths
+available with compatibility symlinks (or equivalent mount points):
+
+```bash
+sudo setfacl -m u:mdtpdb:x /home/anton   # only needed if data is under a home directory
+sudo mkdir -p /app /data
+sudo ln -sfn /home/anton/mdtpdb-data /app/data
+sudo ln -sfn /home/anton/mdtpdb-parquet /data/parquet
+```
+
+Create the host service account with the container's UID/GID (`10001`) when
+the data is owned by `10001`. Copy the old `server.yaml` to
+`/etc/mdtpdb/server.yaml` before installation, rewrite its data paths, keep
+the published `pg_port`/`flight_port` values, set `workers.cgroup_root` to
+`/sys/fs/cgroup/system.slice/mdtpdb.service`, and run the installer with the
+existing data directory:
+
+```bash
+sudo MDTPDB_DATA_DIR=/home/anton/mdtpdb-data ./install.sh --no-start
+sudo systemctl start mdtpdb
+```
+
+The installer keeps an existing `server.yaml` and catalog; it does not reset
+users or data. The full commands, including standalone Python 3.12 setup, are
+in the tarball's `README-INSTALL.md`.
+
 A fresh catalog has no users. Before exposing the service, set bootstrap
 credentials in `/etc/mdtpdb/mdtpdb.env` (`MDTPDB_USER`, `MDTPDB_PASSWORD`,
 `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0`) and restart the service. On an

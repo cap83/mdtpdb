@@ -212,6 +212,36 @@ sudo journalctl -u mdtpdb | grep -i cgroup
 parent-death watchdog. cgroup-слой ограничивает память и даёт lifecycle
 containment; CPU, I/O и PIDs он не ограничивает.
 
+### Перенос данных из Docker
+
+Если каталог был создан в Docker, managed-таблицы могут содержать абсолютные
+пути `/app/data/...`, а внешние таблицы — ссылаться на `/data/parquet/...`.
+Остановите Docker-контейнер, сделайте backup каталога и оставьте эти пути
+доступными на хосте через symlink или mount point:
+
+```bash
+sudo setfacl -m u:mdtpdb:x /home/anton   # только если данные лежат в home
+sudo mkdir -p /app /data
+sudo ln -sfn /home/anton/mdtpdb-data /app/data
+sudo ln -sfn /home/anton/mdtpdb-parquet /data/parquet
+```
+
+Создайте системного пользователя с UID/GID контейнера (`10001`), если данные
+ему принадлежат. Скопируйте старый `server.yaml` в `/etc/mdtpdb/server.yaml`
+до установки, поправьте пути к данным, сохраните опубликованные
+`pg_port`/`flight_port`, задайте
+`workers.cgroup_root: /sys/fs/cgroup/system.slice/mdtpdb.service` и запустите
+установщик с существующим каталогом данных:
+
+```bash
+sudo MDTPDB_DATA_DIR=/home/anton/mdtpdb-data ./install.sh --no-start
+sudo systemctl start mdtpdb
+```
+
+Установщик не перезаписывает существующий `server.yaml` и не сбрасывает
+каталог: пользователи и данные сохраняются. Полные команды и установка
+standalone Python 3.12 — в `README-INSTALL.md` из tar.
+
 В чистом каталоге нет пользователей. Перед открытием портов задайте
 bootstrap-credentials в `/etc/mdtpdb/mdtpdb.env` (`MDTPDB_USER`,
 `MDTPDB_PASSWORD`, `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0`) и перезапустите
