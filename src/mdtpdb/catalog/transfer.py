@@ -19,6 +19,7 @@ from mdtpdb.catalog.commands import CreateDatabase, CreateSchema, RegisterTable
 from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.catalog.metadata import Metadata
 from mdtpdb.core.logger import log
+from mdtpdb.core.parquet import duckdb_compression
 from mdtpdb.core.sqltext import quote_identifier, quote_string_literal
 from mdtpdb.storage.files import fsync_directory, fsync_file
 
@@ -249,7 +250,8 @@ class CatalogTransferService:
                     ).fetchone()[0]
                     src.execute(
                         f"COPY (SELECT * FROM {q_schema}.{q_table}) "
-                        f"TO '{q_path}' (FORMAT PARQUET)"
+                        f"TO '{q_path}' (FORMAT PARQUET, "
+                        f"COMPRESSION {duckdb_compression(self.catalog.parquet_compression)})"
                     )
                     fsync_file(target_file)
                     fsync_directory(table_dir)

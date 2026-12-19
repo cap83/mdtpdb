@@ -156,9 +156,12 @@ The background compactor also handles this automatically; see
 
 - **Arrow, not text.** Do not write CSV for ingestion unless the source is CSV;
   build Arrow arrays directly.
-- **Compression.** Managed parquet is written with DuckDB defaults; choose
-  column types deliberately (timestamps instead of strings, decimals instead of
-  floats where precision matters).
+- **Compression.** Managed parquet uses `parquet.compression` in
+  `server.yaml` (`snappy` by default; `zstd` for smaller files; `none` for
+  maximum write speed). The setting applies to all managed writers, while
+  existing files keep their format until rewritten. Choose column types
+  deliberately (timestamps instead of strings, decimals instead of floats
+  where precision matters).
 - **Network.** Flight is binary; for remote servers use TLS and avoid
   compressing already-compressed Arrow payloads.
 - **Parent memory.** The server materializes the incoming Arrow table before

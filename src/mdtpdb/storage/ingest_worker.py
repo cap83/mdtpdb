@@ -21,6 +21,11 @@ import zmq
 
 from mdtpdb.catalog.metadata_codec import decode_metadata
 from mdtpdb.catalog.protocol import decode_request, encode_request
+from mdtpdb.core.parquet import (
+    DEFAULT_PARQUET_COMPRESSION,
+    normalize_parquet_compression,
+    pyarrow_compression,
+)
 from mdtpdb.core.process_job import ProcessJob
 from mdtpdb.core.process_watchdog import start_parent_watchdog
 from mdtpdb.storage.files import fsync_directory, fsync_file
@@ -48,7 +53,10 @@ def decode_record_batch(data: bytes) -> pa.RecordBatch:
     return reader.read_next_batch()
 
 
-def _begin_partitioned_state(payload: dict) -> dict:
+def _begin_partitioned_state(
+    payload: dict,
+    parquet_compression: str,
+) -> dict:
     metadata = decode_metadata(payload.get("metadata"))
     return begin_partitioned_staging(
         metadata,
@@ -57,10 +65,14 @@ def _begin_partitioned_state(payload: dict) -> dict:
         table=str(payload.get("table") or ""),
         staging_dir=payload.get("staging_dir"),
         operation_id=str(payload.get("operation_id") or ""),
+        parquet_compression=parquet_compression,
     )
 
 
-def _worker_main(ready_queue) -> None:
+def _worker_main(
+    ready_queue,
+    parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
+) -> None:
     start_parent_watchdog()
     context = zmq.Context()
     socket = context.socket(zmq.REP)
@@ -103,6 +115,7 @@ def _worker_main(ready_queue) -> None:
                             "tmp_path": file_path.parent
                             / f".ingest-{uuid4().hex}.tmp",
                             "writer": None,
+                            "parquet_compression": parquet_compression,
                             "rows": 0,
                             "bytes": 0,
                         }
@@ -110,7 +123,10 @@ def _worker_main(ready_queue) -> None:
                     elif op == "begin_partitioned":
                         if state is not None:
                             _close_state(state, commit=False)
-                        state = _begin_partitioned_state(envelope.payload)
+                        state = _begin_partitioned_state(
+                            envelope.payload,
+                            parquet_compression,
+                        )
                         result = {}
                     elif op == "batch":
                         if state is None or len(parts) < 2:
@@ -126,6 +142,9 @@ def _worker_main(ready_queue) -> None:
                                 state["writer"] = pq.ParquetWriter(
                                     state["tmp_path"],
                                     batch.schema,
+                                    compression=pyarrow_compression(
+                                        state["parquet_compression"]
+                                    ),
                                 )
                             state["writer"].write_batch(batch)
                             state["rows"] += int(batch.num_rows)
@@ -312,12 +331,14 @@ class IngestionWorkerProcess:
         startup_timeout: float = 20.0,
         timeout_ms: int = 600_000,
         process_memory_mb: int = 0,
+        parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     ) -> None:
         self._context = mp.get_context("spawn")
         self._ready = self._context.Queue()
+        compression = normalize_parquet_compression(parquet_compression)
         self._process = self._context.Process(
             target=_worker_main,
-            args=(self._ready,),
+            args=(self._ready, compression),
             name="mdtpdb-ingest",
             daemon=True,
         )

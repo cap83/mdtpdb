@@ -96,7 +96,13 @@ compaction through the Flight `compact` action remains available when
 background compaction indefinitely; inspect `deferred_runs` and
 `last_defer_reason` in `mdp.compaction_status`.
 
-## 4. `dml`
+## 4. `parquet`
+
+| Key | Type | Default | Constraints | Env | Purpose |
+|---|---|---|---:|---|---|
+| `compression` | string | `snappy` | `snappy`, `zstd`, `none` | `MDTPDB_PARQUET_COMPRESSION` | Compression for every managed parquet file written by MDTPDB: Flight ingestion, CTAS, DML INSERT/UPDATE/DELETE, partition rewrites, compaction and DuckDB import. `none` writes uncompressed files. A config change affects new writes and rewrites (DML/compaction), not existing files; readers support mixed compression. `snappy` keeps files compressed at a modest CPU cost, `zstd` gives smaller files, and `none` maximizes write throughput or preserves the uncompressed output behavior of 0.4.1. |
+
+## 5. `dml`
 
 Permanent DML (INSERT/UPDATE/DELETE on managed tables), queue and WAL settings.
 TEMP-table DML is executed by the session DuckDB and is not affected by these
@@ -130,7 +136,7 @@ Operational notes:
 - `group_fsync` trades some enqueue latency for fewer fsync barriers;
   `max_records`/`max_bytes` bound one group and `window_ms` bounds its delay.
 
-## 5. `ingestion`
+## 6. `ingestion`
 
 | Key | Type | Default | Constraints | Purpose |
 |---|---|---|---:|---|
@@ -140,7 +146,7 @@ Operational notes:
 `sessions.max_active_operations`; it only sizes the pool of processes that
 write Flight payloads.
 
-## 6. `workers`
+## 7. `workers`
 
 | Key | Type | Default | Constraints | Purpose |
 |---|---|---|---:|---|
@@ -152,7 +158,7 @@ These are OS limits on worker processes, not DuckDB `memory_limit` values. Use
 `dml.worker_memory_mb`, `compaction.merge_memory_mb` and session settings for
 DuckDB buffer limits; use `workers.process_memory_mb` for OS-level caps.
 
-## 7. `sessions`
+## 8. `sessions`
 
 | Key | Type | Default | Constraints | Purpose |
 |---|---|---|---:|---|
@@ -173,7 +179,7 @@ the host. A user can request other limits with `SET mdp_memory_limit` /
 `SET mdp_threads` (requires `CONNECT` on a database or superuser). The current
 plan and load are visible in `mdp.resources` and `/health`.
 
-## 8. `metrics`
+## 9. `metrics`
 
 | Key | Type | Default | Constraints | Env | Purpose |
 |---|---|---|---:|---|---|
@@ -185,7 +191,7 @@ plan and load are visible in `mdp.resources` and `/health`.
 Metrics boolean env values use the truthy list (`1`, `true`, `yes`, `on`).
 When `tls.enabled` is true, the same certificate is used for HTTPS metrics.
 
-## 9. `tls`
+## 10. `tls`
 
 | Key | Type | Default | Constraints | Env | Purpose |
 |---|---|---|---:|---|---|
@@ -197,7 +203,7 @@ When `tls.enabled` is true, the same certificate is used for HTTPS metrics.
 `MDTPDB_TLS_*` uses truthy parsing for `enabled`; the other variables are path
 strings. TLS changes require a restart.
 
-## 10. `s3`
+## 11. `s3`
 
 S3 is supported only for **read-only external tables**; managed tables,
 ingestion, CTAS and compaction stay local. See [S3 external tables](s3.md).
@@ -214,7 +220,7 @@ ingestion, CTAS and compaction stay local. See [S3 external tables](s3.md).
 | `use_ssl` | bool | `true` | boolean | `MDTPDB_S3_USE_SSL` | Use HTTPS for S3. Set `false` for an HTTP local MinIO endpoint. |
 | `install_extension` | bool | `true` | boolean | `MDTPDB_S3_INSTALL_EXTENSION` | Allow `INSTALL httpfs` when needed; disable for air-gapped/preinstalled environments. |
 
-## 11. Environment variables
+## 12. Environment variables
 
 ### 11.1. Core and bootstrap
 
@@ -233,13 +239,14 @@ ingestion, CTAS and compaction stay local. See [S3 external tables](s3.md).
 ### 11.2. DML, S3, TLS and metrics
 
 The full variable lists are in the sections above: `MDTPDB_DML_*` (12),
-`MDTPDB_S3_*` (9), `MDTPDB_TLS_*` (4), `MDTPDB_METRICS_*` (4). Boolean env
+`MDTPDB_S3_*` (9), `MDTPDB_TLS_*` (4), `MDTPDB_METRICS_*` (4), and
+`MDTPDB_PARQUET_COMPRESSION` (1). Boolean env
 values treat `1`, `true`, `yes`, `on` (case-insensitive) as true and everything
 else as false. For DML, unparseable numeric env values fall back to the
 YAML/default value, and values below the minimum are raised to the minimum;
 neither case aborts startup.
 
-## 12. Practical notes
+## 13. Practical notes
 
 - **Secrets.** Prefer env/secret stores for `s3.secret_access_key`, session
   tokens, `metrics.token`, TLS keys and the bootstrap password. User passwords

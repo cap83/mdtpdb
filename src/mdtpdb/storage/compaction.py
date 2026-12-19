@@ -34,6 +34,11 @@ import duckdb
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
 from mdtpdb.core.config import CompactionConfig
 from mdtpdb.core.logger import log
+from mdtpdb.core.parquet import (
+    DEFAULT_PARQUET_COMPRESSION,
+    duckdb_compression,
+    normalize_parquet_compression,
+)
 from mdtpdb.core.sqltext import lookup_name, quote_string_literal
 from mdtpdb.storage.files import fsync_directory, fsync_file
 from mdtpdb.storage.s3 import is_s3_uri
@@ -49,12 +54,16 @@ class CompactionWorker(threading.Thread):
         config: CompactionConfig,
         dml_pending=None,
         merge_worker=None,
+        parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     ) -> None:
         super().__init__(name="mdtpdb-compaction", daemon=True)
 
         self.catalog = catalog
         self.snapshot = snapshot
         self.config = config
+        self.parquet_compression = normalize_parquet_compression(
+            parquet_compression
+        )
         self._dml_pending = dml_pending
         self.merge_worker = merge_worker
 
@@ -791,11 +800,12 @@ class CompactionWorker(threading.Thread):
             try:
                 connection.execute(
                     "COPY (SELECT * FROM read_parquet([{}])) "
-                    "TO {} (FORMAT parquet)".format(
+                    "TO {} (FORMAT parquet, COMPRESSION {})".format(
                         ", ".join(
                             quote_string_literal(str(folder / name)) for name in batch
                         ),
                         quote_string_literal(str(out_path)),
+                        duckdb_compression(self.parquet_compression),
                     )
                 )
                 fsync_file(out_path)

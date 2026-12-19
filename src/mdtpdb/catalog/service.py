@@ -28,6 +28,10 @@ from mdtpdb.catalog.permissions import CatalogPermissionsService
 from mdtpdb.catalog.transfer import CatalogTransferService
 from mdtpdb.catalog.writes import CatalogWriteService
 from mdtpdb.core.logger import log
+from mdtpdb.core.parquet import (
+    DEFAULT_PARQUET_COMPRESSION,
+    normalize_parquet_compression,
+)
 from mdtpdb.core.sqltext import lookup_name
 
 from mdtpdb.catalog.commands import (
@@ -111,11 +115,15 @@ class CatalogService:
         publish,
         default_database: str | None = None,
         default_schema: str = DEFAULT_SCHEMA,
+        parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     ) -> None:
         self.repository = repository
         self.publish = publish
         self.default_database = default_database
         self.default_schema = default_schema
+        self.parquet_compression = normalize_parquet_compression(
+            parquet_compression
+        )
 
         self._lock = CatalogLock()
         self._degraded_reason: str | None = None

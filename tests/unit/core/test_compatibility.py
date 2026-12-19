@@ -18,6 +18,8 @@ def test_compatibility_matrix_matches_runtime_constants():
     matrix = compatibility_matrix()
 
     assert matrix["catalog_schema"]["current"] == CATALOG_SCHEMA_VERSION
+    assert matrix["catalog_schema"]["min_supported"] == 3
+    assert matrix["catalog_schema"]["max_supported"] == CATALOG_SCHEMA_VERSION
     assert matrix["metadata_snapshot"]["current"] == SNAPSHOT_FORMAT
     assert matrix["dml_wal"]["current"] == DmlWal.VERSION
     assert all(

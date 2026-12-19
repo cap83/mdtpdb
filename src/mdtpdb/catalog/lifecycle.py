@@ -107,7 +107,11 @@ class CatalogLifecycleService:
             data = connection.execute(
                 "SELECT * FROM __truncate WHERE FALSE"
             ).fetch_arrow_table()
-            FileStore.write_parquet_atomic(data, staged_path)
+            FileStore.write_parquet_atomic(
+                data,
+                staged_path,
+                compression=self.catalog.parquet_compression,
+            )
             self.catalog.replace_table_files(
                 command.parts,
                 list(table.files),

@@ -15,6 +15,11 @@ from uuid import uuid4
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from mdtpdb.core.parquet import (
+    DEFAULT_PARQUET_COMPRESSION,
+    pyarrow_compression,
+)
+
 
 def fsync_file(path: Path | str) -> None:
     """Flush a file's data and metadata to the storage device.
@@ -50,7 +55,7 @@ class FileStore:
         table: pa.Table,
         path: Path | str,
         *,
-        compression: str | None = None,
+        compression: str | None = DEFAULT_PARQUET_COMPRESSION,
         row_group_size: int | None = None,
     ) -> Path:
         """Write parquet through a sibling temp file and atomically replace it."""
@@ -61,7 +66,7 @@ class FileStore:
             pq.write_table(
                 table,
                 temporary,
-                compression=compression,
+                compression=pyarrow_compression(compression),
                 row_group_size=row_group_size,
             )
             fsync_file(temporary)

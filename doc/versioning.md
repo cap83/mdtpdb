@@ -20,3 +20,51 @@ Examples:
   package-level refactor.
 
 See [ROADMAP.md](../ROADMAP.md) for release themes.
+
+## Catalog schema and migrations
+
+The current `CATALOG_SCHEMA_VERSION` is `4`; the minimum supported incoming
+schema is `3` (written by stable 0.4.1). The format matrix is exposed through
+`health()["formats"]`; for the catalog it reports `current=4`,
+`min_supported=3`, `downgrade_supported=false`.
+
+### Upgrade 3 -> 4
+
+Schema 4 adds the transactional `catalog_change_log` and the idempotent
+`catalog_request` registry. The first start of the new build on a schema 3
+catalog migrates it in place:
+
+1. a standalone catalog-only backup is created before any schema change
+   (`<metadata_db>.schema3-backup-<UTC timestamp>.bak`);
+2. missing tables and columns are added;
+3. the schema marker is set to `4`.
+
+If the mandatory pre-migration backup cannot be created, startup fails before
+the migration starts. Catalogs newer than this build are rejected; catalogs
+with schemas 1-2 need an intermediate release.
+
+The pre-migration backup contains **catalog metadata only**, not parquet files
+or `dml.wal`. It protects against a failed migration, not against loss of
+production data written after the upgrade.
+
+### Rollback policy
+
+Stable 0.4.1 can open only schema 3 and rejects schema 4 before migration.
+Therefore:
+
+- **in-place downgrade is not supported**: do not manually lower the schema
+  marker and expect a supported start of a schema 4 catalog;
+- the supported rollback to 0.4.1 is restoring a **full pre-upgrade backup**
+  taken with the server stopped (catalog, `dml.wal`, parquet files; see
+  [backup.md](backup.md));
+- the automatic catalog-only backup is suitable for aborting a failed migration
+  before the first writes, but it does not contain data written after the
+  upgrade;
+- after restoring a catalog or backup, delete the derived
+  `metadata_service.state.json` so the next upgrade cannot reuse a stale
+  read-model snapshot;
+- rolling back after new writes means accepting an RPO window: rows and files
+  created after the backup are not present in the restored schema 3 catalog.
+
+For rollback without data loss, take a full stopped backup and perform the
+upgrade in an agreed maintenance window.

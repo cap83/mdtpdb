@@ -16,6 +16,10 @@ import yaml
 
 from mdtpdb.core.errors import StartupError
 from mdtpdb.core.logger import log
+from mdtpdb.core.parquet import (
+    DEFAULT_PARQUET_COMPRESSION,
+    normalize_parquet_compression,
+)
 
 DEFAULT_CONFIG_PATH = "config/server.yaml"
 DEFAULT_METADATA_DB = "data/system.db"
@@ -454,6 +458,36 @@ def _compaction_config(data: dict, config_path) -> CompactionConfig:
 
 
 @dataclass
+class ParquetConfig:
+    """Compression policy for managed parquet files."""
+
+    compression: str = DEFAULT_PARQUET_COMPRESSION
+
+
+def _parquet_config(data: dict, config_path) -> ParquetConfig:
+    raw = data.get("parquet")
+    if raw is None:
+        return ParquetConfig()
+    if not isinstance(raw, dict):
+        raise StartupError(
+            f"Config file '{config_path}': 'parquet' must be a mapping"
+        )
+
+    value = raw.get("compression", DEFAULT_PARQUET_COMPRESSION)
+    env_value = os.environ.get("MDTPDB_PARQUET_COMPRESSION")
+    if env_value is not None:
+        value = env_value
+    try:
+        compression = normalize_parquet_compression(value)
+    except (TypeError, ValueError) as exc:
+        raise StartupError(
+            f"Config file '{config_path}': 'parquet.compression' "
+            "must be one of snappy, zstd, none"
+        ) from exc
+    return ParquetConfig(compression=compression)
+
+
+@dataclass
 class IngestionConfig:
     """Streaming Flight ingestion worker pool."""
 
@@ -698,6 +732,7 @@ class ServerConfig:
     pg_port: int = DEFAULT_PG_PORT
     flight_port: int = DEFAULT_FLIGHT_PORT
     compaction: CompactionConfig = field(default_factory=CompactionConfig)
+    parquet: ParquetConfig = field(default_factory=ParquetConfig)
     dml: DmlConfig = field(default_factory=DmlConfig)
     workers: WorkersConfig = field(default_factory=WorkersConfig)
     ingestion: IngestionConfig = field(default_factory=IngestionConfig)
@@ -787,6 +822,7 @@ class ServerConfig:
             pg_port=_as_port(data, "pg_port", DEFAULT_PG_PORT),
             flight_port=flight_port,
             compaction=_compaction_config(data, config_path),
+            parquet=_parquet_config(data, config_path),
             dml=_dml_config(data, config_path),
             workers=_workers_config(data, config_path),
             ingestion=_ingestion_config(data, config_path),

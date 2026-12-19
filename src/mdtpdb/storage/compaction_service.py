@@ -90,6 +90,7 @@ def _service_main(
             config.compaction,
             dml_pending=lambda: bool(coordinator.call("dml_pending")),
             merge_worker=_RemoteMergeWorker(coordinator),
+            parquet_compression=config.parquet.compression,
         )
         if config.compaction.enabled:
             worker.start()

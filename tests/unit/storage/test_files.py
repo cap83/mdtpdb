@@ -17,6 +17,25 @@ def test_write_parquet_atomic_creates_table(tmp_path):
     assert list(path.parent.glob(".part.parquet.*.tmp")) == []
 
 
+@pytest.mark.parametrize(
+    ("policy", "expected"),
+    [("snappy", "SNAPPY"), ("zstd", "ZSTD"), ("none", "UNCOMPRESSED")],
+)
+def test_write_parquet_atomic_uses_compression_policy(
+    tmp_path,
+    policy,
+    expected,
+):
+    path = tmp_path / f"{policy}.parquet"
+    FileStore.write_parquet_atomic(
+        pa.table({"id": [1, 2]}),
+        path,
+        compression=policy,
+    )
+    metadata = pq.read_metadata(path)
+    assert metadata.row_group(0).column(0).compression == expected
+
+
 def test_write_parquet_atomic_replaces_existing_file(tmp_path):
     path = tmp_path / "part.parquet"
     FileStore.write_parquet_atomic(pa.table({"id": [1]}), path)

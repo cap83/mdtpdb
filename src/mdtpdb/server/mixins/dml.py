@@ -155,7 +155,11 @@ class ServerDmlMixin:
         mode: str,
     ) -> dict:
         try:
-            FileStore.write_parquet_atomic(data, prepared["file_path"])
+            FileStore.write_parquet_atomic(
+                data,
+                prepared["file_path"],
+                compression=self.config.parquet.compression,
+            )
         except Exception as exc:
             raise CatalogError(
                 f"cannot write parquet '{prepared['file_path']}': {exc}"

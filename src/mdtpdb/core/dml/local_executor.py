@@ -20,6 +20,10 @@ from mdtpdb.catalog.service import CatalogError
 from mdtpdb.core.dml.lookup import find_dml_table
 from mdtpdb.core.dml.queue import DmlJob
 from mdtpdb.core.logger import log
+from mdtpdb.core.parquet import (
+    DEFAULT_PARQUET_COMPRESSION,
+    normalize_parquet_compression,
+)
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import SessionContext, rewrite_sql
 from mdtpdb.storage.files import FileStore
@@ -33,9 +37,13 @@ class LocalDmlExecutor:
         metadata_getter: Callable[[], Metadata],
         *,
         file_prefilter: bool = False,
+        parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     ) -> None:
         self._metadata_getter = metadata_getter
         self.file_prefilter = bool(file_prefilter)
+        self.parquet_compression = normalize_parquet_compression(
+            parquet_compression
+        )
 
     @property
     def metadata(self) -> Metadata:
@@ -285,7 +293,11 @@ class LocalDmlExecutor:
                     ).fetch_arrow_table()
                     new_name = f"{prefix}{partition.name}-{index:06d}.parquet"
                     staged_path = staging / new_name
-                    FileStore.write_parquet_atomic(data, staged_path)
+                    FileStore.write_parquet_atomic(
+                        data,
+                        staged_path,
+                        compression=self.parquet_compression,
+                    )
                     staged[new_name] = staged_path
                     new_files.append(new_name)
                 if not changed:
@@ -377,7 +389,11 @@ class LocalDmlExecutor:
                 ).fetch_arrow_table()
                 new_name = f"{prefix}{index:06d}.parquet"
                 staged_path = staging / new_name
-                FileStore.write_parquet_atomic(data, staged_path)
+                FileStore.write_parquet_atomic(
+                    data,
+                    staged_path,
+                    compression=self.parquet_compression,
+                )
                 staged[new_name] = staged_path
                 new_files.append(new_name)
             if not new_files:
@@ -393,7 +409,11 @@ class LocalDmlExecutor:
                 ).fetch_arrow_table()
                 new_name = f"{prefix}empty.parquet"
                 staged_path = staging / new_name
-                FileStore.write_parquet_atomic(data, staged_path)
+                FileStore.write_parquet_atomic(
+                    data,
+                    staged_path,
+                    compression=self.parquet_compression,
+                )
                 staged[new_name] = staged_path
                 new_files.append(new_name)
         except Exception:

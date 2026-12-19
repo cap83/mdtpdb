@@ -35,6 +35,7 @@ class LiveServer:
         *,
         max_sessions: int = 4,
         max_active_operations: int = 0,
+        parquet_compression: str | None = None,
     ) -> None:
         self.root = ROOT / ".pytest_work" / f"live-topic-{uuid.uuid4().hex}"
         self.root.mkdir(parents=True)
@@ -42,6 +43,7 @@ class LiveServer:
         self.flight_port = _free_port()
         self.max_sessions = max_sessions
         self.max_active_operations = max_active_operations
+        self.parquet_compression = parquet_compression
         self.config = self.root / "server.yaml"
         self.log = self.root / "server.log"
         self.process: subprocess.Popen | None = None
@@ -69,6 +71,7 @@ compaction:
   min_files: 4
   target_file_size_mb: 128
   grace_seconds: 300
+{self._parquet_config()}
 sessions:
   max_sessions: {self.max_sessions}
   max_active_operations: {self.max_active_operations}
@@ -93,6 +96,14 @@ flight_port: {self.flight_port}
 """.strip()
             + "\n",
             encoding="utf-8",
+        )
+
+    def _parquet_config(self) -> str:
+        if not self.parquet_compression:
+            return ""
+        return (
+            "parquet:\n"
+            f"  compression: {self.parquet_compression}\n"
         )
 
     def _command(self) -> list[str]:

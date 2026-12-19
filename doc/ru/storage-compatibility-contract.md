@@ -85,11 +85,21 @@ manifest commit в пути записи parquet не было. После 2026-
 
 ### Catalog schema
 
-- `CATALOG_SCHEMA_VERSION = 4` (`catalog_meta.schema_version`).
-- При старте более новая версия каталога отвергается до миграции.
+- `CATALOG_SCHEMA_VERSION = 4` (`catalog_meta.schema_version`);
+  `MIN_SUPPORTED_CATALOG_SCHEMA = 3`. Поддерживается автоматическое
+  обновление 3 → 4; версии новее текущей отвергаются, версии 1–2 требуют
+  промежуточного релиза.
+- Перед миграцией 3 → 4 создаётся обязательная standalone-копия только
+  каталога (`<metadata_db>.schema3-backup-<timestamp>.bak`). Если копию
+  создать не удалось, сервер не начинает миграцию. Копия содержит метаданные
+  каталога, но не parquet и не `dml.wal`; для полного отката нужна полная
+  резервная копия, снятая до обновления.
 - `ensure_catalog_db()` добавляет недостающие колонки и служебные таблицы
-  `catalog_move` и `catalog_change_log`; полноценная стратегия downgrade
-  между версиями не описана.
+  `catalog_move`, `catalog_change_log` и `catalog_request`.
+- In-place downgrade не поддерживается (`downgrade_supported=false`).
+  Штатный откат на 0.4.1 — восстановление полной резервной копии схемы 3;
+  после восстановления нужно удалить производный `metadata_service.state.json`.
+  Политика подробно описана в [versioning.md](versioning.md).
 - `catalog_change_log` хранит версию и change set каждого commit. Запись
   change log и изменения каталога выполняются в одной DuckDB-транзакции;
   версия snapshot берётся из этого журнала.
@@ -98,6 +108,18 @@ manifest commit в пути записи parquet не было. После 2026-
   metadata commit удаляет его в той же транзакции. Startup recovery
   откатывает незавершённый rename `target -> source`.
 - Cross-filesystem move пока запрещён явной ошибкой.
+
+### Parquet compression
+
+- Политика задаётся `parquet.compression` (`snappy`/`zstd`/`none`), по умолчанию
+  `snappy`; env-переопределение — `MDTPDB_PARQUET_COMPRESSION`.
+- Одна политика применяется всеми managed-writer'ами: Flight ingestion, CTAS,
+  DML INSERT/UPDATE/DELETE, переписывание партиций, compaction и импорт
+  DuckDB. `none` соответствует DuckDB `UNCOMPRESSED` и PyArrow без сжатия.
+- Настройка не меняет формат каталога и читаемость данных; старые файлы не
+  переписываются до DML/compaction. Читатели поддерживают смешанные файлы.
+- Изменение политики требует рестарта. Это настройка записи, а не миграция
+  формата.
 
 ### Metadata service state
 

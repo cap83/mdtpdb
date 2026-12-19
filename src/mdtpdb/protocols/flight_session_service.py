@@ -234,6 +234,7 @@ class FlightSessionService:
             sessions_dir=str(self.server.sessions_dir),
             s3_config=self.server.config.s3,
             process_memory_mb=self.server.config.workers.process_memory_mb,
+            parquet_compression=self.server.config.parquet.compression,
         )
         session_id = worker.session.session_id
         session_token = secrets.token_urlsafe(32)

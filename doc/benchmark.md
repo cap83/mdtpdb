@@ -6,6 +6,15 @@ Measurements on synthetic data: `tools/benchmark.py`.
 > hardware, DuckDB version, parquet layout, cache state and concurrent load.
 > Re-run `tools/benchmark.py` on your deployment before making capacity decisions.
 
+## CI performance gate
+
+`tools/perf_gate.py` is a broad CI smoke gate: it loads 500,000 rows through
+Flight, verifies `snappy` managed-file compression and measures three read
+queries. Default thresholds are at least 50,000 rows/s and at most 5 s per
+query; they can be overridden with arguments. The CI Docker job runs the gate
+inside the container next to the server. It protects against order-of-magnitude
+regressions and compression-policy breakage, not microbenchmark noise.
+
 
 ## Test Bench
 

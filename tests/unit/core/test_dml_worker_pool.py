@@ -44,6 +44,7 @@ def test_pool_passes_process_memory_limit_to_workers(monkeypatch):
             "threads": 3,
             "process_memory_mb": 1024,
             "timeout_ms": 86_400_000,
+            "parquet_compression": "snappy",
         }
     finally:
         pool.close()

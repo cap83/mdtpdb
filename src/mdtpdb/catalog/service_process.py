@@ -20,16 +20,12 @@ import zmq
 from mdtpdb.catalog.duckdb_repository import DuckDBMetadataRepository
 from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA, Metadata
+from mdtpdb.catalog.migrations import migrate_catalog
 from mdtpdb.catalog.move_journal import CatalogMoveJournal
 from mdtpdb.catalog.protocol import encode_request
 from mdtpdb.catalog.rpc import CatalogRpcServer
 from mdtpdb.catalog.service import CatalogService
-from mdtpdb.catalog.template import (
-    CATALOG_SCHEMA_VERSION,
-    ensure_meta_table,
-    prepare_catalog,
-    read_schema_version,
-)
+from mdtpdb.catalog.template import prepare_catalog
 from mdtpdb.core.dml.settings import DmlRuntimeSettings
 from mdtpdb.core.dml.write_service import DmlWriteScheduler
 from mdtpdb.core.errors import StartupError
@@ -140,14 +136,9 @@ def _open_catalog(config, metadata_control_endpoint: str):
     try:
         if config.s3.enabled:
             configure_duckdb_s3(connection, config.s3, install=True)
-        version = read_schema_version(connection)
-        if version > CATALOG_SCHEMA_VERSION:
-            raise StartupError(
-                f"Catalog schema version {version} is newer than supported "
-                f"{CATALOG_SCHEMA_VERSION}: upgrade mdtpdb"
-            )
-        created, altered = DuckDBMetadataRepository.ensure_catalog_db(connection)
-        ensure_meta_table(connection)
+        migration = migrate_catalog(connection, config.metadata_db)
+        created = migration["created"]
+        altered = migration["altered"]
         if created:
             log.info("catalog: created tables %s", ", ".join(created))
         if altered:
@@ -178,6 +169,7 @@ def _open_catalog(config, metadata_control_endpoint: str):
         publisher.publish_strict,
         default_database=config.default_db_name,
         default_schema=DEFAULT_SCHEMA,
+        parquet_compression=config.parquet.compression,
     )
     publisher.publish(strict=True)
     return connection, service, publisher

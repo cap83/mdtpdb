@@ -6,13 +6,16 @@ from __future__ import annotations
 def compatibility_matrix() -> dict:
     """Return the current format matrix reported by health and docs."""
     from mdtpdb.catalog.metadata_codec import SNAPSHOT_FORMAT
-    from mdtpdb.catalog.template import CATALOG_SCHEMA_VERSION
+    from mdtpdb.catalog.template import (
+        CATALOG_SCHEMA_VERSION,
+        MIN_SUPPORTED_CATALOG_SCHEMA,
+    )
     from mdtpdb.core.dml.queue import DmlWal
 
     return {
         "catalog_schema": {
             "current": CATALOG_SCHEMA_VERSION,
-            "min_supported": CATALOG_SCHEMA_VERSION,
+            "min_supported": MIN_SUPPORTED_CATALOG_SCHEMA,
             "max_supported": CATALOG_SCHEMA_VERSION,
             "downgrade_supported": False,
         },

@@ -10,6 +10,10 @@
 | `stress_parallel_ingest.py` | Несколько параллельных Flight-писателей в одну managed-таблицу |
 | `stress_reader_lease.py` | Активный Flight stream + DELETE; проверка, что старые parquet-файлы не удаляются |
 
+Для CI используется отдельный [`../perf_gate.py`](../perf_gate.py): он
+загружает 500 000 строк через Flight, проверяет compression policy и
+пороговые значения read-запросов.
+
 Пример запуска внутри контейнера:
 
 ```bash

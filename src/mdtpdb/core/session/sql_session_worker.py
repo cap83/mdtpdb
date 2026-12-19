@@ -17,6 +17,11 @@ import pyarrow as pa
 import pyarrow.flight as flight
 import zmq
 from mdtpdb.catalog.metadata import DEFAULT_SCHEMA
+from mdtpdb.core.parquet import (
+    DEFAULT_PARQUET_COMPRESSION,
+    duckdb_compression,
+    normalize_parquet_compression,
+)
 from mdtpdb.core.process_job import ProcessJob
 from mdtpdb.core.process_watchdog import start_parent_watchdog
 from mdtpdb.core.rpc_codec import decode_value, encode_value
@@ -152,8 +157,12 @@ class SQLSessionWorker:
         sessions_dir: str | None = None,
         s3_config=None,
         process_memory_mb: int = 0,
+        parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     ):
         self.process_memory_mb = int(process_memory_mb or 0)
+        self.parquet_compression = normalize_parquet_compression(
+            parquet_compression
+        )
         self.session = SQLSession(
             user=user,
             database=database,
@@ -269,6 +278,7 @@ class SQLSessionWorker:
                 self.session.current_schema,
                 str(self.db_path),
                 self.s3_config,
+                self.parquet_compression,
             ),
         )
 
@@ -731,6 +741,7 @@ class SQLSessionWorker:
         schema,
         db_path,
         s3_config=None,
+        parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     ):
         start_parent_watchdog()
         context = SessionContext(user=user, database=database, schema=schema)
@@ -901,7 +912,9 @@ class SQLSessionWorker:
                     self.query_running.value = 1
                     try:
                         copied = conn.execute(
-                            f"COPY ({export_sql}) TO '{target}' (FORMAT PARQUET)"
+                            f"COPY ({export_sql}) TO '{target}' "
+                            "(FORMAT PARQUET, "
+                            f"COMPRESSION {duckdb_compression(parquet_compression)})"
                         ).fetchone()
                         rows = int(copied[0]) if copied else 0
                         fsync_file(temp_path)

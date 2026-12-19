@@ -8,6 +8,11 @@ from uuid import uuid4
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from mdtpdb.core.parquet import (
+    DEFAULT_PARQUET_COMPRESSION,
+    normalize_parquet_compression,
+    pyarrow_compression,
+)
 from mdtpdb.core.partitioning import (
     DATE_TYPES,
     TIMESTAMP_TYPES,
@@ -100,7 +105,9 @@ def begin_partitioned_staging(
     table: str,
     staging_dir,
     operation_id: str,
+    parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
 ) -> dict:
+    compression = normalize_parquet_compression(parquet_compression)
     found = table_from_snapshot(metadata, database, schema, table)
     if not found.partition_strategy:
         raise ValueError(f"table '{schema}.{table}' is not partitioned")
@@ -127,6 +134,7 @@ def begin_partitioned_staging(
         "key_name": key_name,
         "staging_dir": directory,
         "operation_id": str(operation_id or uuid4().hex[:12]),
+        "parquet_compression": compression,
         "writers": {},
         "cache": {},
         "rows": 0,
@@ -156,7 +164,13 @@ def write_partitioned_batch(state: dict, batch: pa.RecordBatch) -> None:
             )
             file_path = state["staging_dir"] / file_name
             info = {
-                "writer": pq.ParquetWriter(file_path, batch.schema),
+                "writer": pq.ParquetWriter(
+                    file_path,
+                    batch.schema,
+                    compression=pyarrow_compression(
+                        state["parquet_compression"]
+                    ),
+                ),
                 "file_name": file_name,
                 "file_path": file_path,
                 "rows": 0,

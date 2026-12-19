@@ -97,6 +97,13 @@ jobs:
           docker logs mdtpdb-ci
           exit 1
 
+      - name: Performance gate
+        run: |
+          docker exec mdtpdb-ci python tools/perf_gate.py \
+            --password secret \
+            --rows 500000 --batch-rows 100000 --repeats 2 \
+            --expected-compression snappy
+
       - name: SQL regression tests
         env:
           MDTPDB_TEST_RUN: "1"
@@ -122,6 +129,15 @@ jobs:
             -e MDTPDB_TEST_RIFFQ_TYPE_PATCH=1 \
             mdtpdb:ci \
             python -m pytest tests/integration_sql/test_catalog_persistence.py tests/integration_sql/test_live_topics.py tests/integration_sql/test_dbeaver_jdbc.py tests/integration_sql/test_type_matrix.py tests/integration_sql/test_ownership.py tests/integration_sql/test_bootstrap.py tests/integration_sql/test_grants_ctas.py tests/integration_sql/test_async_dml.py -q
+
+      - name: Fault-injection and policy tests inside image
+        run: |
+          docker run --rm \
+            --shm-size=1g \
+            -e MDTPDB_TEST_RUN=1 \
+            -e MDTPDB_TEST_RIFFQ_TYPE_PATCH=1 \
+            mdtpdb:ci \
+            python -m pytest tests/integration_sql/test_process_failures.py tests/integration_sql/test_dml_queue_live.py tests/integration_sql/test_dml_wal_recovery.py tests/integration_sql/test_compression_policy.py tests/integration_sql/test_schema_migration.py -q
 
       - name: Server logs and cleanup
         if: always()

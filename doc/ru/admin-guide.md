@@ -446,6 +446,9 @@ compaction:
   merge_threads: 1
   defer_if_dml_pending: true
 
+parquet:
+  compression: snappy
+
 dml:
   queue_size: 10000
   insert_batch_jobs: 64

@@ -150,7 +150,11 @@ class CatalogWriteService:
         file_path = Path(state["file_path"])
 
         try:
-            FileStore.write_parquet_atomic(data, file_path)
+            FileStore.write_parquet_atomic(
+                data,
+                file_path,
+                compression=self.catalog.parquet_compression,
+            )
             state["rows"] = data.num_rows
             return self.catalog.finish_promotion(state)
         except Exception:
@@ -524,7 +528,11 @@ class CatalogWriteService:
         # Write to a temporary file and rename: readers and registration
         # never see a partially written parquet file.
         try:
-            FileStore.write_parquet_atomic(data, file_path)
+            FileStore.write_parquet_atomic(
+                data,
+                file_path,
+                compression=self.catalog.parquet_compression,
+            )
         except Exception as exc:
             raise CatalogError(
                 f"cannot write parquet '{file_path}': {exc}"
@@ -631,7 +639,11 @@ class CatalogWriteService:
 
             final_path = folder / file_name
             try:
-                FileStore.write_parquet_atomic(data, final_path)
+                FileStore.write_parquet_atomic(
+                    data,
+                    final_path,
+                    compression=self.catalog.parquet_compression,
+                )
             except Exception as exc:
                 try:
                     final_path.unlink(missing_ok=True)

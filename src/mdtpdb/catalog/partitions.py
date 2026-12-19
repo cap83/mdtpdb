@@ -18,6 +18,7 @@ from sqlglot import exp
 from mdtpdb.catalog.errors import CatalogError
 from mdtpdb.catalog.metadata import Metadata, PartitionMetadata, TableMetadata
 from mdtpdb.core.logger import log
+from mdtpdb.core.parquet import duckdb_compression
 from mdtpdb.core.partitioning import (
     DATE_TYPES,
     TIMESTAMP_TYPES,
@@ -157,7 +158,8 @@ class CatalogPartitionService:
                     f"COPY (SELECT *, {format_sql} AS \"__mdp_partition\" "
                     f"FROM {read_sql}) TO "
                     f"{exp.Literal.string(str(staging)).sql(dialect=MdtpDuckDB)} "
-                    "(FORMAT PARQUET, PARTITION_BY (__mdp_partition))"
+                    "(FORMAT PARQUET, PARTITION_BY (__mdp_partition), "
+                    f"COMPRESSION {duckdb_compression(self.catalog.parquet_compression)})"
                 )
                 for entry in plan:
                     partition = PartitionMetadata(
@@ -187,7 +189,8 @@ class CatalogPartitionService:
                             copied = connection.execute(
                                 f"COPY ({export_sql}) TO "
                                 f"{exp.Literal.string(str(temporary)).sql(dialect=MdtpDuckDB)} "
-                                "(FORMAT PARQUET)"
+                                "(FORMAT PARQUET, "
+                                f"COMPRESSION {duckdb_compression(self.catalog.parquet_compression)})"
                             ).fetchone()
                             fsync_file(temporary)
                             os.replace(temporary, final_path)
@@ -939,7 +942,11 @@ class CatalogPartitionService:
             destination = partition_folder / file_name
             subset = data.take(pa.array(indices, type=pa.int64()))
             try:
-                FileStore.write_parquet_atomic(subset, destination)
+                FileStore.write_parquet_atomic(
+                    subset,
+                    destination,
+                    compression=self.catalog.parquet_compression,
+                )
             except Exception as exc:
                 raise CatalogError(
                     f"cannot write partition parquet '{destination}': {exc}"

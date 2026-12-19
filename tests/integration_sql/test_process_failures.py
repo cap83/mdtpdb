@@ -6,6 +6,7 @@ import gc
 import socket
 import threading
 import time
+import uuid
 
 import pytest
 
@@ -33,7 +34,7 @@ def _wait_port(port, timeout=30.0):
 
 @pytest.fixture
 def in_process_server(monkeypatch):
-    harness = LiveServer(max_sessions=2)
+    harness = LiveServer(max_sessions=4)
     monkeypatch.setenv("MDTPDB_USER", "admin")
     monkeypatch.setenv("MDTPDB_PASSWORD", INITIAL_PASSWORD)
     config = ServerConfig.load(str(harness.config))
@@ -115,6 +116,55 @@ def test_metadata_service_restarts_after_crash(in_process_server):
         )
     finally:
         admin.close()
+
+
+def test_long_flight_stream_survives_catalog_restart(in_process_server):
+    harness, server = in_process_server
+    admin = harness.connect(password=INITIAL_PASSWORD)
+    try:
+        database = "stream_" + uuid.uuid4().hex[:8]
+        admin.execute(f"CREATE DATABASE {database}")
+    finally:
+        admin.close()
+    with harness.connect(
+        password=INITIAL_PASSWORD,
+        database=database,
+    ) as conn:
+        conn.execute(
+            "CREATE TABLE public.stream_items AS "
+            "SELECT i::BIGINT AS id FROM range(500000) AS t(i)"
+        )
+
+    client = MdtpFlightClient(harness.flight_uri)
+    try:
+        client.login(
+            user="admin",
+            password=INITIAL_PASSWORD,
+            database=database,
+        )
+        stream = client.query_reader(
+            "SELECT id FROM public.stream_items ORDER BY id"
+        )
+        first = stream.read_chunk()
+        assert first.data.num_rows > 0
+        assert first.data.num_rows < 500000
+
+        old = server.catalog_service_process._process
+        old.terminate()
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            current = server.catalog_service_process._process
+            if current is not None and current is not old and current.is_alive():
+                break
+            time.sleep(0.1)
+        else:
+            raise AssertionError("catalog service did not restart")
+
+        rest = stream.read_all()
+        assert first.data.num_rows + rest.num_rows == 500000
+        assert stream.read_all().num_rows == 0
+    finally:
+        client.close()
 
 
 def test_catalog_service_restarts_after_crash(in_process_server):
