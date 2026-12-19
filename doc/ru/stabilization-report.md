@@ -556,3 +556,33 @@ self-started integration — **145 passed, 1 skipped**; целевой
 `test_compression_policy` (включая 200k Flight-батч через shared memory) —
 passed; `perf_gate.py --stream-compression zstd` — passed;
 `test_schema_migration` остаётся зелёным.
+
+
+## 9. DROP для всех создаваемых объектов
+
+Добавлена поддержка `DROP` для всех типов объектов, которые можно создать
+через SQL/MDTPDB:
+
+- `DROP DATABASE [IF EXISTS] <name>` — владелец или superuser; нельзя удалить
+  текущую или последнюю базу; после фиксации каталога удаляются managed-файлы
+  и папка базы, а также grant/default privilege, ссылающиеся на её объекты;
+- `DROP SCHEMA [IF EXISTS] [db.]<name> [CASCADE|RESTRICT]` — владелец или
+  superuser; по умолчанию `RESTRICT` (непустая схема требует `CASCADE`);
+  `CASCADE` удаляет таблицы/view схемы и managed-файлы, внешние папки не
+  удаляются;
+- `DROP USER [IF EXISTS] <name>` — superuser; текущего пользователя удалить
+  нельзя; пользователь не должен владеть объектами (`REASSIGN OWNED`), при
+  удалении очищаются членства, grant и default privilege;
+- `DROP TABLE` / `DROP VIEW` — уже были; добавлена очистка grant и учтён
+  `DROP EXTERNAL TABLE` как синоним `DROP TABLE`;
+- `DROP ROLE` — уже был; для ролей также очищаются их default privileges.
+
+Ошибки удаления маппятся в PostgreSQL SQLSTATE: `42501` — нет прав,
+`42704` — объект не найден, `55006` — открытая/последняя база или active
+readers, `2BP01` — непустая схема/пользователь владеет объектами.
+
+Проверки: unit — **523 passed, 1 skipped**; полный live-topics набор —
+**14 passed**; новый live-тест проверяет `DROP SCHEMA ... CASCADE`,
+`DROP EXTERNAL TABLE`, `DROP USER`, запрет удаления текущей базы и удаление
+базы с папкой данных. В образе `cap83/mdtpdb:test-1fcd126` live-тест DROP
+также проходит; сервер на 4070 переключён на этот образ.
