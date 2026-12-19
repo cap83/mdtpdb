@@ -12,6 +12,7 @@ import json
 import multiprocessing as mp
 import os
 import threading
+from multiprocessing import shared_memory
 from pathlib import Path
 from uuid import uuid4
 
@@ -21,6 +22,7 @@ import zmq
 
 from mdtpdb.catalog.metadata_codec import decode_metadata
 from mdtpdb.catalog.protocol import decode_request, encode_request
+from mdtpdb.core.logger import log
 from mdtpdb.core.parquet import (
     DEFAULT_PARQUET_COMPRESSION,
     normalize_parquet_compression,
@@ -37,6 +39,40 @@ from mdtpdb.storage.partitioned_staging import (
 )
 
 
+SHM_BATCH_THRESHOLD_BYTES = 1024 * 1024
+SHM_BATCH_OVERHEAD_BYTES = 4 * 1024 * 1024
+_SHM_CACHE: dict[str, tuple[str, shared_memory.SharedMemory]] = {}
+_SHM_CACHE_LIMIT = 8
+_SHM_CACHE_LOCK = threading.Lock()
+
+
+def _map_worker_shm(
+    worker: str,
+    name: str,
+) -> shared_memory.SharedMemory:
+    """Keep the gateway's mapping warm across uploads to one worker."""
+    with _SHM_CACHE_LOCK:
+        entry = _SHM_CACHE.get(worker)
+        if entry is not None and entry[0] == name:
+            return entry[1]
+        shm = shared_memory.SharedMemory(name=name)
+        if entry is not None:
+            _SHM_CACHE.pop(worker, None)
+            try:
+                entry[1].close()
+            except Exception:
+                pass
+        if len(_SHM_CACHE) >= _SHM_CACHE_LIMIT:
+            old_worker, (_, old) = next(iter(_SHM_CACHE.items()))
+            _SHM_CACHE.pop(old_worker, None)
+            try:
+                old.close()
+            except Exception:
+                pass
+        _SHM_CACHE[worker] = (name, shm)
+        return shm
+
+
 class IngestionWorkerError(RuntimeError):
     """The ingestion worker is unavailable or rejected a stream."""
 
@@ -48,9 +84,73 @@ def encode_record_batch(batch: pa.RecordBatch) -> bytes:
     return sink.getvalue().to_pybytes()
 
 
+def encode_record_batch_into(batch: pa.RecordBatch, buffer) -> int:
+    """Encode a batch directly into a caller-owned writable buffer."""
+    writer = pa.FixedSizeBufferWriter(pa.py_buffer(buffer))
+    with pa.ipc.new_stream(writer, batch.schema) as stream:
+        stream.write_batch(batch)
+    return int(writer.tell())
+
+
 def decode_record_batch(data: bytes) -> pa.RecordBatch:
     reader = pa.ipc.open_stream(pa.BufferReader(data))
     return reader.read_next_batch()
+
+
+def decode_record_batch_buffer(buffer) -> pa.RecordBatch:
+    reader = pa.ipc.open_stream(pa.py_buffer(buffer))
+    return reader.read_next_batch()
+
+
+def _ensure_worker_shm(
+    shm,
+    name: str | None,
+    size: int,
+    required: int,
+):
+    required = int(required or 0)
+    if required <= 0:
+        return shm, name, size
+    required = max(required, SHM_BATCH_THRESHOLD_BYTES)
+    if shm is not None and int(size) >= required:
+        return shm, name, size
+    try:
+        new_shm = shared_memory.SharedMemory(create=True, size=required)
+    except Exception:
+        log.warning(
+            "ingest: cannot prepare worker shared memory; "
+            "falling back to ZMQ batch transport",
+            exc_info=True,
+        )
+        return shm, name, size
+    if shm is not None:
+        try:
+            shm.close()
+        except Exception:
+            pass
+        try:
+            shm.unlink()
+        except Exception:
+            pass
+    return new_shm, new_shm.name, int(new_shm.size)
+
+
+def _write_ingest_batch(state: dict, batch: pa.RecordBatch) -> dict:
+    if state["mode"] == "partitioned":
+        write_partitioned_batch(state, batch)
+        return {"rows": state["rows"]}
+    if state["writer"] is None:
+        state["writer"] = pq.ParquetWriter(
+            state["tmp_path"],
+            batch.schema,
+            compression=pyarrow_compression(
+                state["parquet_compression"]
+            ),
+        )
+    state["writer"].write_table(pa.Table.from_batches([batch]))
+    state["rows"] += int(batch.num_rows)
+    state["bytes"] += int(batch.nbytes)
+    return {"rows": state["rows"]}
 
 
 def _begin_partitioned_state(
@@ -80,6 +180,9 @@ def _worker_main(
     port = socket.bind_to_random_port("tcp://127.0.0.1")
     ready_queue.put(f"tcp://127.0.0.1:{port}")
     state = None
+    batch_shm = None
+    batch_shm_name = None
+    batch_shm_size = 0
     try:
         while True:
             parts = socket.recv_multipart()
@@ -119,7 +222,20 @@ def _worker_main(
                             "rows": 0,
                             "bytes": 0,
                         }
+                        batch_shm, batch_shm_name, batch_shm_size = (
+                            _ensure_worker_shm(
+                                batch_shm,
+                                batch_shm_name,
+                                batch_shm_size,
+                                int(envelope.payload.get("shm_bytes") or 0),
+                            )
+                        )
                         result = {}
+                        if batch_shm is not None:
+                            result = {
+                                "shm_name": batch_shm_name,
+                                "shm_size": batch_shm_size,
+                            }
                     elif op == "begin_partitioned":
                         if state is not None:
                             _close_state(state, commit=False)
@@ -127,29 +243,51 @@ def _worker_main(
                             envelope.payload,
                             parquet_compression,
                         )
+                        batch_shm, batch_shm_name, batch_shm_size = (
+                            _ensure_worker_shm(
+                                batch_shm,
+                                batch_shm_name,
+                                batch_shm_size,
+                                int(envelope.payload.get("shm_bytes") or 0),
+                            )
+                        )
                         result = {}
-                    elif op == "batch":
-                        if state is None or len(parts) < 2:
+                        if batch_shm is not None:
+                            result = {
+                                "shm_name": batch_shm_name,
+                                "shm_size": batch_shm_size,
+                            }
+                    elif op in ("batch", "batch_shm"):
+                        if state is None:
                             raise ValueError(
                                 "ingest batch arrived without an active stream"
                             )
-                        batch = decode_record_batch(parts[1])
-                        if state["mode"] == "partitioned":
-                            write_partitioned_batch(state, batch)
-                            result = {"rows": state["rows"]}
-                        else:
-                            if state["writer"] is None:
-                                state["writer"] = pq.ParquetWriter(
-                                    state["tmp_path"],
-                                    batch.schema,
-                                    compression=pyarrow_compression(
-                                        state["parquet_compression"]
-                                    ),
+                        batch = None
+                        try:
+                            if op == "batch":
+                                if len(parts) < 2:
+                                    raise ValueError(
+                                        "ingest batch arrived without data"
+                                    )
+                                batch = decode_record_batch(parts[1])
+                            else:
+                                shm_size = int(
+                                    envelope.payload.get("size") or 0
                                 )
-                            state["writer"].write_batch(batch)
-                            state["rows"] += int(batch.num_rows)
-                            state["bytes"] += int(batch.nbytes)
-                            result = {"rows": state["rows"]}
+                                if (
+                                    batch_shm is None
+                                    or shm_size <= 0
+                                    or shm_size > batch_shm_size
+                                ):
+                                    raise ValueError(
+                                        "ingest shared-memory batch is invalid"
+                                    )
+                                batch = decode_record_batch_buffer(
+                                    batch_shm.buf[:shm_size]
+                                )
+                            result = _write_ingest_batch(state, batch)
+                        finally:
+                            batch = None
                     elif op == "finish":
                         if state is None:
                             raise ValueError("ingest finish without a stream")
@@ -206,6 +344,15 @@ def _worker_main(
     finally:
         if state is not None:
             _close_state(state, commit=False)
+        if batch_shm is not None:
+            try:
+                batch_shm.close()
+            except Exception:
+                pass
+            try:
+                batch_shm.unlink()
+            except Exception:
+                pass
         try:
             socket.close(linger=0)
         except Exception:
@@ -254,6 +401,8 @@ class IngestionWorkerClient:
         self._socket.setsockopt(zmq.RCVTIMEO, self.timeout_ms)
         self._socket.setsockopt(zmq.SNDTIMEO, self.timeout_ms)
         self._socket.connect(self.endpoint)
+        self._shm = None
+        self._shm_size = 0
 
     def _request(self, op: str, payload: dict, binary: bytes | None = None) -> dict:
         request = encode_request(op, payload)
@@ -269,8 +418,34 @@ class IngestionWorkerClient:
             )
         return response
 
-    def begin_file(self, file_path: str) -> dict:
-        return self._request("begin", {"file_path": str(file_path)})
+    def _attach_shm(self, response: dict) -> None:
+        name = response.get("shm_name")
+        size = int(response.get("shm_size") or 0)
+        if not name or size <= 0:
+            return
+        try:
+            shm = _map_worker_shm(self.endpoint, str(name))
+        except Exception:
+            log.warning(
+                "ingest: cannot map worker shared memory '%s'; "
+                "using ZMQ batch transport",
+                name,
+                exc_info=True,
+            )
+            return
+        self._shm = shm
+        self._shm_size = size
+
+    def begin_file(self, file_path: str, *, shm_bytes: int = 0) -> dict:
+        response = self._request(
+            "begin",
+            {
+                "file_path": str(file_path),
+                "shm_bytes": int(shm_bytes or 0),
+            },
+        )
+        self._attach_shm(response)
+        return response
 
     def begin_partitioned(
         self,
@@ -281,8 +456,9 @@ class IngestionWorkerClient:
         table: str,
         staging_dir: str,
         operation_id: str,
+        shm_bytes: int = 0,
     ) -> dict:
-        return self._request(
+        response = self._request(
             "begin_partitioned",
             {
                 "metadata": metadata,
@@ -291,10 +467,23 @@ class IngestionWorkerClient:
                 "table": table,
                 "staging_dir": str(staging_dir),
                 "operation_id": str(operation_id),
+                "shm_bytes": int(shm_bytes or 0),
             },
         )
+        self._attach_shm(response)
+        return response
 
     def send_batch(self, batch) -> dict:
+        if (
+            self._shm is not None
+            and int(batch.nbytes) + SHM_BATCH_OVERHEAD_BYTES
+            <= self._shm_size
+        ):
+            size = encode_record_batch_into(batch, self._shm.buf)
+            return self._request(
+                "batch_shm",
+                {"size": size},
+            )
         return self._request(
             "batch",
             {},
@@ -313,6 +502,9 @@ class IngestionWorkerClient:
             pass
 
     def close(self) -> None:
+        # The mapping is owned by the gateway-level cache and is reused by
+        # the next upload to the same worker.
+        self._shm = None
         try:
             self._socket.close(linger=0)
         except Exception:

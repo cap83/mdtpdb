@@ -121,6 +121,14 @@ jobs:
             --rows 500000 --batch-rows 100000 --repeats 2 \
             --expected-compression snappy
 
+      - name: Performance gate with compressed Flight stream
+        run: |
+          docker exec mdtpdb-ci python tools/perf_gate.py \
+            --password secret123 \
+            --rows 250000 --batch-rows 50000 --repeats 1 \
+            --expected-compression snappy \
+            --stream-compression zstd
+
       - name: Self-started integration tests inside image
         run: |
           docker run --rm \

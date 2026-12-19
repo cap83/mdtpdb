@@ -7,7 +7,11 @@ import pyarrow as pa
 from pyarrow import flight
 
 from mdtpdb.core.session.slots import read_slot_batch
-from mdtpdb.storage.ingest_worker import IngestionWorkerClient
+from mdtpdb.storage.ingest_worker import (
+    SHM_BATCH_OVERHEAD_BYTES,
+    SHM_BATCH_THRESHOLD_BYTES,
+    IngestionWorkerClient,
+)
 
 
 class SessionMiddleware(flight.ServerMiddleware):
@@ -156,6 +160,11 @@ class MdtpFlightServer(flight.FlightServerBase):
         client = None
         try:
             client = IngestionWorkerClient(info["worker_endpoint"])
+            shm_bytes = 0
+            if int(first_batch.nbytes) >= SHM_BATCH_THRESHOLD_BYTES:
+                shm_bytes = (
+                    int(first_batch.nbytes) + SHM_BATCH_OVERHEAD_BYTES
+                )
             if info["mode"] == "partitioned":
                 client.begin_partitioned(
                     metadata=info["metadata"],
@@ -164,9 +173,13 @@ class MdtpFlightServer(flight.FlightServerBase):
                     table=info["table"],
                     staging_dir=info["staging_dir"],
                     operation_id=info["operation_id"],
+                    shm_bytes=shm_bytes,
                 )
             else:
-                client.begin_file(info["file_path"])
+                client.begin_file(
+                    info["file_path"],
+                    shm_bytes=shm_bytes,
+                )
             client.send_batch(first_batch)
             for chunk in iterator:
                 batch = getattr(chunk, "data", chunk)

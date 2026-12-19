@@ -59,6 +59,13 @@ def test_compression_policy_applies_to_all_managed_writers():
                 schema="public",
                 mode="append",
             )
+            client.put(
+                pa.table({"id": pa.array(range(200_000), type=pa.int64())}),
+                "large_events",
+                database=database,
+                schema="public",
+                mode="append",
+            )
         finally:
             client.logout()
 
@@ -125,7 +132,12 @@ def test_compression_policy_applies_to_all_managed_writers():
 
         with server.connect(database=database) as conn:
             locations = {}
-            for table in ("events", "ctas_events", "part_events"):
+            for table in (
+                "events",
+                "ctas_events",
+                "part_events",
+                "large_events",
+            ):
                 row = conn.execute(
                     "SELECT location FROM mdp.table_sizes "
                     f"WHERE table_name = '{table}'"
@@ -141,6 +153,9 @@ def test_compression_policy_applies_to_all_managed_writers():
             assert conn.execute(
                 "SELECT count(*) FROM public.part_events"
             ).fetchone()[0] == 3
+            assert conn.execute(
+                "SELECT count(*) FROM public.large_events"
+            ).fetchone()[0] == 200_000
 
         for table, location in locations.items():
             files = list(Path(location).rglob("*.parquet"))

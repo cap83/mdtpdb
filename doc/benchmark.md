@@ -14,6 +14,8 @@ queries. Default thresholds are at least 50,000 rows/s and at most 5 s per
 query; they can be overridden with arguments. The CI Docker job runs the gate
 inside the container next to the server. It protects against order-of-magnitude
 regressions and compression-policy breakage, not microbenchmark noise.
+`--stream-compression none|lz4|zstd` controls Flight stream compression
+independently of the checked `parquet.compression` file setting.
 
 
 ## Test Bench

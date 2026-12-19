@@ -21,9 +21,15 @@ import pyarrow as pa
 from mdtpdb.protocols.flight_client import MdtpFlightClient
 
 
-def _pg_dsn(port: int, database: str, user: str, password: str) -> str:
+def _pg_dsn(
+    host: str,
+    port: int,
+    database: str,
+    user: str,
+    password: str,
+) -> str:
     return (
-        f"postgresql://{user}:{password}@127.0.0.1:{port}/{database}"
+        f"postgresql://{user}:{password}@{host}:{port}/{database}"
         "?sslmode=disable"
     )
 
@@ -46,6 +52,7 @@ def _table(rows: int, start: int, partitioned: bool) -> pa.Table:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--pg-port", type=int, default=5432)
     parser.add_argument("--flight-port", type=int, default=8815)
     parser.add_argument("--user", default="admin")
@@ -53,19 +60,37 @@ def main() -> None:
     parser.add_argument("--rows-per-batch", type=int, default=1_000_000)
     parser.add_argument("--batches", type=int, default=8)
     parser.add_argument("--partitioned", action="store_true")
+    parser.add_argument(
+        "--stream-compression",
+        choices=("none", "lz4", "zstd"),
+        default="none",
+        help="Arrow Flight IPC stream compression for put()",
+    )
     parser.add_argument("--table", default="events")
     parser.add_argument("--database-prefix", default="bench_ingest")
     args = parser.parse_args()
 
     database = f"{args.database_prefix}_{uuid.uuid4().hex[:8]}"
     with psycopg.connect(
-        _pg_dsn(args.pg_port, "main", args.user, args.password),
+        _pg_dsn(
+            args.host,
+            args.pg_port,
+            "main",
+            args.user,
+            args.password,
+        ),
         connect_timeout=20,
         autocommit=True,
     ) as conn:
         conn.execute(f'CREATE DATABASE "{database}"')
     with psycopg.connect(
-        _pg_dsn(args.pg_port, database, args.user, args.password),
+        _pg_dsn(
+            args.host,
+            args.pg_port,
+            database,
+            args.user,
+            args.password,
+        ),
         connect_timeout=20,
         autocommit=True,
     ) as conn:
@@ -80,7 +105,7 @@ def main() -> None:
                 "SET PARTITION INTERVAL '1 month'"
             )
 
-    client = MdtpFlightClient(f"grpc://127.0.0.1:{args.flight_port}")
+    client = MdtpFlightClient(f"grpc://{args.host}:{args.flight_port}")
     batches = []
     total_rows = 0
     total_bytes = 0
@@ -105,6 +130,11 @@ def main() -> None:
                 database=database,
                 schema="public",
                 mode="append",
+                compression=(
+                    None
+                    if args.stream_compression == "none"
+                    else args.stream_compression
+                ),
             )
             elapsed = time.perf_counter() - started
             sizes = table.nbytes
@@ -127,7 +157,13 @@ def main() -> None:
         client.logout()
 
     with psycopg.connect(
-        _pg_dsn(args.pg_port, database, args.user, args.password),
+        _pg_dsn(
+            args.host,
+            args.pg_port,
+            database,
+            args.user,
+            args.password,
+        ),
         connect_timeout=20,
         autocommit=True,
     ) as conn:
@@ -137,6 +173,8 @@ def main() -> None:
 
     report = {
         "database": database,
+        "host": args.host,
+        "stream_compression": args.stream_compression,
         "table": args.table,
         "partitioned": bool(args.partitioned),
         "rows_per_batch": args.rows_per_batch,

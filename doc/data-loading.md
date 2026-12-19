@@ -102,7 +102,11 @@ with MdtpFlightClient("grpc://127.0.0.1:8815") as client:
 
 The context manager logs out automatically. To compress uploaded Arrow record
 batch buffers on the wire, pass `compression="lz4"` or `"zstd"` to `put()`.
-Query result batches are currently sent uncompressed by the server.
+Query result batches are currently sent uncompressed by the server. This is
+**stream compression** and is independent of `parquet.compression`: the server
+setting controls files on disk, while the client compresses the Flight stream.
+On a fast LAN or CPU-bound host, `None` may be faster; on a slower link,
+`lz4`/`zstd` usually speed up uploads.
 
 Response:
 
@@ -162,11 +166,14 @@ The background compactor also handles this automatically; see
   existing files keep their format until rewritten. Choose column types
   deliberately (timestamps instead of strings, decimals instead of floats
   where precision matters).
-- **Network.** Flight is binary; for remote servers use TLS and avoid
-  compressing already-compressed Arrow payloads.
-- **Parent memory.** The server materializes the incoming Arrow table before
-  writing it, so very large single batches need memory in the parent process.
-  Prefer several medium batches over one enormous one.
+- **Network.** Flight is binary; for remote servers use TLS and test
+  `put(compression="lz4")` / `"zstd"`. Stream compression is independent of
+  `parquet.compression` and often helps on a slow link; on localhost it may be
+  slower because of compression CPU cost.
+- **Parent memory.** The Flight gateway and ingestion worker hold one batch at
+  a time. A very large single batch needs memory in both the gateway and the
+  worker (including the shared-memory segment), so prefer several medium
+  batches over one enormous one.
 - **Fresh data.** After `put`, a new session/query sees the new snapshot; an
   already-running query keeps its snapshot.
 

@@ -92,6 +92,12 @@ def main() -> int:
         default="snappy",
     )
     parser.add_argument(
+        "--stream-compression",
+        choices=("none", "lz4", "zstd"),
+        default="none",
+        help="Arrow Flight IPC stream compression for put()",
+    )
+    parser.add_argument(
         "--min-ingest-rows-per-second",
         type=float,
         default=50_000.0,
@@ -132,6 +138,11 @@ def main() -> int:
                 database=database,
                 schema="public",
                 mode="append",
+                compression=(
+                    None
+                    if args.stream_compression == "none"
+                    else args.stream_compression
+                ),
             )
             loaded += count
         ingest_seconds = time.perf_counter() - ingest_started
@@ -200,6 +211,7 @@ def main() -> int:
         "passed": not failures,
         "database": database,
         "rows": args.rows,
+        "stream_compression": args.stream_compression,
         "login_seconds": round(login_seconds, 4),
         "ingest_seconds": round(ingest_seconds, 4),
         "ingest_rows_per_second": round(ingest_rate, 2),

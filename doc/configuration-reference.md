@@ -102,6 +102,12 @@ background compaction indefinitely; inspect `deferred_runs` and
 |---|---|---|---:|---|---|
 | `compression` | string | `snappy` | `snappy`, `zstd`, `none` | `MDTPDB_PARQUET_COMPRESSION` | Compression for every managed parquet file written by MDTPDB: Flight ingestion, CTAS, DML INSERT/UPDATE/DELETE, partition rewrites, compaction and DuckDB import. `none` writes uncompressed files. A config change affects new writes and rewrites (DML/compaction), not existing files; readers support mixed compression. `snappy` keeps files compressed at a modest CPU cost, `zstd` gives smaller files, and `none` maximizes write throughput or preserves the uncompressed output behavior of 0.4.1. |
 
+This is **file** compression, not Flight stream compression. Stream
+compression is a separate client-side choice:
+`MdtpFlightClient.put(..., compression="lz4" | "zstd")`; `None` (the default)
+sends Arrow batches uncompressed. The two settings are independent: for
+example, files can be `snappy` while the stream uses `zstd`, or the reverse.
+
 ## 5. `dml`
 
 Permanent DML (INSERT/UPDATE/DELETE on managed tables), queue and WAL settings.
@@ -145,6 +151,13 @@ Operational notes:
 `ingestion.worker_processes` is not a session limit and does not replace
 `sessions.max_active_operations`; it only sizes the pool of processes that
 write Flight payloads.
+
+Batches larger than 1 MiB cross from the Flight gateway to the worker through
+shared memory (the worker's segment grows to fit the first large batch and is
+reused); small batches use ZMQ. If shared memory is unavailable the server
+falls back to ZMQ automatically. A large batch occupies memory in both the
+gateway and the worker, so several medium batches are preferable to one huge
+batch.
 
 ## 7. `workers`
 
