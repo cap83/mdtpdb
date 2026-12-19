@@ -54,7 +54,7 @@ ENV PIP_NO_CACHE_DIR=1 \
 WORKDIR /build
 
 COPY --from=riffq-builder /wheels /out/wheels
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
 COPY packages ./packages
 COPY src ./src
 
