@@ -45,6 +45,18 @@ class ServerUserMixin:
             update=update,
         )
 
+    def drop_user(
+        self,
+        name: str,
+        if_exists: bool = False,
+        user: str | None = None,
+    ) -> dict:
+        return self.catalog.drop_user(
+            name,
+            if_exists=if_exists,
+            user=user,
+        )
+
     def user_must_change_password(self, user: str | None) -> bool:
         return self.catalog.user_must_change_password(user)
 

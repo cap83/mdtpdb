@@ -21,7 +21,9 @@
 | Команда | Пример | Примечание |
 |---|---|---|
 | `CREATE DATABASE [IF NOT EXISTS] <name> [LOCATION '<path>']` | `CREATE DATABASE demo;` | При настроенных пользователях — только суперпользователь |
+| `DROP DATABASE [IF EXISTS] <name>` | `DROP DATABASE demo;` | Владелец или superuser; нельзя удалить текущую или последнюю базу; каталог и managed-данные удаляются |
 | `CREATE SCHEMA [IF NOT EXISTS] <name>` | `CREATE SCHEMA sales;` | Нужен `CREATE` на базе |
+| `DROP SCHEMA [IF EXISTS] [db.]<name> [CASCADE\|RESTRICT]` | `DROP SCHEMA sales CASCADE;` | Владелец или superuser; по умолчанию RESTRICT; CASCADE удаляет таблицы/view схемы и managed-файлы |
 | `CREATE VIEW <name> AS <select>` | `CREATE VIEW sales.big AS SELECT ...` | Создатель должен читать все базовые таблицы/view |
 | `CREATE EXTERNAL TABLE <name> STORED AS PARQUET LOCATION '<path>'` | `CREATE EXTERNAL TABLE events STORED AS PARQUET LOCATION '/data/events';` | Нужен `CREATE` на схеме; read-only; Hive-папки `key=value` выводятся как колонки партиций |
 | `REGISTER TABLE <name> FROM '<path>'` | `REGISTER TABLE events FROM '/data/events';` | Регистрирует существующую parquet-папку |
@@ -30,6 +32,7 @@
 | `ALTER TABLE <name> SET SCHEMA <schema>` | `ALTER TABLE sales.orders SET SCHEMA archive;` | Владелец или superuser; нужен `CREATE` на целевой схеме; папка managed-таблицы переносится |
 | `ALTER VIEW <name> SET SCHEMA <schema>` | `ALTER VIEW sales.big SET SCHEMA archive;` | Владелец или superuser; нужен `CREATE` на целевой схеме; ссылки view остаются привязаны к старой схеме |
 | `DROP TABLE [IF EXISTS] <name>` | `DROP TABLE sales.copy;` | Нужен `DELETE` на таблице |
+| `DROP EXTERNAL TABLE [IF EXISTS] <name>` | `DROP EXTERNAL TABLE events;` | Синоним `DROP TABLE`; внешняя папка не удаляется |
 | `DROP VIEW [IF EXISTS] <name>` | `DROP VIEW sales.big;` | Нужен `DELETE` на view |
 | `ALTER TABLE <name> OWNER TO <user_or_role>` | `ALTER TABLE sales.orders OWNER TO alice;` | Только владелец или superuser |
 | `ALTER VIEW <name> OWNER TO <user_or_role>` | `ALTER VIEW sales.big OWNER TO alice;` | Только владелец или superuser |
@@ -38,11 +41,12 @@
 | `REASSIGN OWNED BY <old_owner> TO <new_owner>` | `REASSIGN OWNED BY alice TO bob;` | Только superuser; переносит database, schema, table и view |
 | `SHOW DATABASES` / `SHOW SCHEMAS` / `SHOW TABLES` | `SHOW TABLES;` | Списки каталога |
 | `CREATE USER <name> WITH PASSWORD '<password>' [SUPERUSER]` | `CREATE USER alice WITH PASSWORD 'initial1';` | Суперпользователь; новый пользователь меняет пароль при первом входе |
+| `DROP USER [IF EXISTS] <name>` | `DROP USER alice;` | Суперпользователь; объекты должны быть предварительно переназначены через `REASSIGN OWNED`; текущего пользователя удалить нельзя |
 | `ALTER USER current_user WITH PASSWORD '<password>'` | `ALTER USER current_user WITH PASSWORD 'new';` | Смена своего пароля; суперпользователь может изменить чужой |
 
 `CREATE DATABASE` создаёт запись каталога и папку данных. `CREATE SCHEMA`,
-`CREATE VIEW`, `CREATE EXTERNAL TABLE` и `REGISTER TABLE` доступны на
-PostgreSQL-порту.
+`CREATE VIEW`, `CREATE EXTERNAL TABLE`, `REGISTER TABLE`, `DROP EXTERNAL TABLE`
+и `DROP USER` доступны на PostgreSQL-порту.
 
 ## 2. Запросы и изменение данных
 

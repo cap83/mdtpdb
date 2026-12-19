@@ -67,12 +67,23 @@ class CatalogCommandMixin:
 
             log.info("pg: catalog command failed: %s", exc)
             self.server.record_error()
-            code = (
-                "42501"
-                if "permission denied" in str(exc).lower()
-                else "XX000"
-            )
-            callback(("ERROR", code, str(exc)), is_error=True)
+            message = str(exc)
+            lowered = message.lower()
+            if "permission denied" in lowered:
+                code = "42501"
+            elif missing:
+                code = "42704"
+            elif (
+                "currently open database" in lowered
+                or "last database" in lowered
+                or "active readers" in lowered
+            ):
+                code = "55006"
+            elif "not empty" in lowered or "owns objects" in lowered:
+                code = "2BP01"
+            else:
+                code = "XX000"
+            callback(("ERROR", code, message), is_error=True)
             return
         except Exception as exc:
             log.exception("pg: catalog command failed")

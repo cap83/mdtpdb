@@ -407,6 +407,82 @@ def test_catalog_command_matrix(live_server):
         assert conn.execute("SELECT 1").fetchone()[0] == 1
 
 
+def test_drop_database_schema_and_user(live_server):
+    admin = live_server.connect_admin()
+    db = f"dropdb_{uuid.uuid4().hex[:8]}"
+    db2 = f"dropdb2_{uuid.uuid4().hex[:8]}"
+    db_location = live_server.root / "drop_objects" / db
+    db2_location = live_server.root / "drop_objects" / db2
+    admin.execute(
+        f"CREATE DATABASE {db} LOCATION '{db_location.as_posix()}'"
+    )
+    admin.execute(
+        f"CREATE DATABASE {db2} LOCATION '{db2_location.as_posix()}'"
+    )
+    admin.close()
+
+    external = live_server.root / "drop_external"
+    external.mkdir()
+    pq.write_table(pa.table({"id": [1]}), external / "part.parquet")
+
+    with live_server.connect(database=db) as conn:
+        conn.execute("CREATE SCHEMA staging")
+        conn.execute("CREATE TABLE staging.events (id BIGINT)")
+        conn.execute("INSERT INTO staging.events VALUES (1) WAIT 10")
+        conn.execute(
+            "CREATE VIEW staging.events_view AS SELECT id FROM staging.events"
+        )
+        conn.execute(
+            f"CREATE EXTERNAL TABLE staging.external_events "
+            f"STORED AS PARQUET LOCATION '{external.as_posix()}'"
+        )
+        with pytest.raises(psycopg.Error):
+            conn.execute("DROP SCHEMA staging")
+        conn.execute("DROP SCHEMA staging CASCADE")
+        assert not (db_location / "staging").exists()
+        assert external.exists()
+
+        conn.execute(
+            f"CREATE EXTERNAL TABLE public.ext_to_drop "
+            f"STORED AS PARQUET LOCATION '{external.as_posix()}'"
+        )
+        conn.execute("DROP EXTERNAL TABLE public.ext_to_drop")
+        assert external.exists()
+
+    user = f"dropuser_{uuid.uuid4().hex[:8]}"
+    with live_server.connect(database=db) as conn:
+        conn.execute(
+            f"CREATE USER {user} WITH PASSWORD '{USER_PASSWORD}'"
+        )
+        conn.execute(f"DROP USER {user}")
+        with pytest.raises(psycopg.Error):
+            conn.execute("DROP USER admin")
+        with pytest.raises(psycopg.OperationalError):
+            live_server.connect(
+                user=user,
+                password=USER_PASSWORD,
+                database=db,
+            )
+
+    with live_server.connect(database="main") as conn:
+        with pytest.raises(psycopg.Error):
+            conn.execute("DROP DATABASE main")
+        conn.execute(f"DROP DATABASE {db2}")
+        names = {
+            row[0]
+            for row in conn.execute("SELECT datname FROM pg_database").fetchall()
+        }
+        assert db2 not in names
+    assert not db2_location.exists()
+
+    admin = live_server.connect_admin()
+    try:
+        admin.execute(f"DROP DATABASE {db}")
+    finally:
+        admin.close()
+    assert not db_location.exists()
+
+
 def test_system_functions(live_server):
     admin = live_server.connect_admin()
     admin.close()

@@ -265,6 +265,22 @@ class CatalogPermissionsService:
             )
         return name
 
+    def _owned_object_names(self, owner_oid: int) -> list[str]:
+        owned: list[str] = []
+        for database in Metadata.get().databases.values():
+            if database.owner_oid == owner_oid:
+                owned.append(f"database {database.name}")
+            for schema in database.schemas.values():
+                if schema.owner_oid == owner_oid:
+                    owned.append(f"schema {database.name}.{schema.name}")
+                for table in schema.tables.values():
+                    if table.owner_oid == owner_oid:
+                        owned.append(f"table {schema.name}.{table.name}")
+                for view in schema.views.values():
+                    if view.owner_oid == owner_oid:
+                        owned.append(f"view {schema.name}.{view.name}")
+        return owned
+
     def create_role(self, name: str, user: str | None = None) -> dict:
         self.catalog._require_superuser(user, "CREATE ROLE")
         name = self.catalog._role_name(name)
@@ -293,19 +309,7 @@ class CatalogPermissionsService:
         # PostgreSQL refuses to drop a role that still owns objects. Leaving
         # owner_oid pointing at a removed role would silently lock the object
         # away from every non-superuser.
-        owned = []
-        for database in Metadata.get().databases.values():
-            if database.owner_oid == role.oid:
-                owned.append(f"database {database.name}")
-            for schema in database.schemas.values():
-                if schema.owner_oid == role.oid:
-                    owned.append(f"schema {database.name}.{schema.name}")
-                for table in schema.tables.values():
-                    if table.owner_oid == role.oid:
-                        owned.append(f"table {schema.name}.{table.name}")
-                for view in schema.views.values():
-                    if view.owner_oid == role.oid:
-                        owned.append(f"view {schema.name}.{view.name}")
+        owned = self._owned_object_names(role.oid)
         if owned:
             raise CatalogError(
                 f"role '{role.name}' owns objects; REASSIGN OWNED first: "
@@ -318,10 +322,50 @@ class CatalogPermissionsService:
         for grant in list(catalog.get_all(GrantMetadata)):
             if grant.subject_oid == role.oid:
                 self.catalog._remove_entity(grant)
+        for default in list(catalog.get_all(DefaultPrivilegeMetadata)):
+            if default.subject_oid == role.oid or default.owner_oid == role.oid:
+                self.catalog._remove_entity(default)
         self.catalog._remove_entity(role)
         self.catalog._refresh_identity()
         self.catalog._persist()
-        return {"role": name, "dropped": True}
+        return {"role": role.name, "dropped": True}
+
+    def drop_user(
+        self,
+        name: str,
+        if_exists: bool = False,
+        user: str | None = None,
+    ) -> dict:
+        self.catalog._require_superuser(user, "DROP USER")
+        target = self.catalog._user(name)
+        if target is None:
+            if if_exists:
+                return {"user": name, "dropped": False}
+            raise CatalogError(f"user '{name}' does not exist")
+        if user and target.name.lower() == user.lower():
+            raise CatalogError("current user cannot be dropped")
+
+        owned = self._owned_object_names(target.oid)
+        if owned:
+            raise CatalogError(
+                f"user '{target.name}' owns objects; REASSIGN OWNED first: "
+                + ", ".join(owned[:5])
+            )
+
+        catalog = MetadataObject.catalog
+        for membership in list(catalog.get_all(RoleUserMetadata)):
+            if membership.user_id == target.id:
+                self.catalog._remove_entity(membership)
+        for grant in list(catalog.get_all(GrantMetadata)):
+            if grant.subject_oid == target.oid:
+                self.catalog._remove_entity(grant)
+        for default in list(catalog.get_all(DefaultPrivilegeMetadata)):
+            if default.subject_oid == target.oid or default.owner_oid == target.oid:
+                self.catalog._remove_entity(default)
+        self.catalog._remove_entity(target)
+        self.catalog._refresh_identity()
+        self.catalog._persist()
+        return {"user": target.name, "dropped": True}
 
     def grant_role(
         self,

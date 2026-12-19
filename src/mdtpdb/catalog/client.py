@@ -213,6 +213,18 @@ class CatalogClient:
             user=user,
         )
 
+    def drop_user(
+        self,
+        name: str,
+        if_exists: bool = False,
+        user: str | None = None,
+    ) -> dict:
+        return self._service.drop_user(
+            name,
+            if_exists=if_exists,
+            user=user,
+        )
+
     def grant_role(
         self,
         role_name: str,

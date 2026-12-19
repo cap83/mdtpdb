@@ -605,6 +605,10 @@ class CatalogService:
         return self.permissions.drop_role(*args, **kwargs)
 
     @_synchronized
+    def drop_user(self, *args, **kwargs):
+        return self.permissions.drop_user(*args, **kwargs)
+
+    @_synchronized
     def grant_role(self, *args, **kwargs):
         return self.permissions.grant_role(*args, **kwargs)
 

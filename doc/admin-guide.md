@@ -161,6 +161,7 @@ PostgreSQL-compatible user management is available over the PG port:
 ```sql
 CREATE USER alice WITH PASSWORD 'initial-password';
 CREATE USER alice WITH PASSWORD 'initial-password' SUPERUSER;
+DROP USER alice;  -- after REASSIGN OWNED when the user owns objects
 ```
 
 New users (and a freshly bootstrapped administrator) must replace the initial

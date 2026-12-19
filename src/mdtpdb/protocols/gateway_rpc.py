@@ -124,6 +124,7 @@ class GatewayRpcServer:
                 "import_duckdb",
                 "create_role",
                 "drop_role",
+                "drop_user",
                 "grant_role",
                 "revoke_role",
             }:
@@ -186,6 +187,7 @@ class GatewayRpcServer:
             "cancel_query",
             "change_password",
             "create_user",
+            "drop_user",
             "export_session_parquet",
             "health",
             "is_superuser",
@@ -359,6 +361,9 @@ class _RemoteCatalog:
     def drop_role(self, *args, **kwargs):
         return self._call("drop_role", *args, **kwargs)
 
+    def drop_user(self, *args, **kwargs):
+        return self._call("drop_user", *args, **kwargs)
+
     def grant_role(self, *args, **kwargs):
         return self._call("grant_role", *args, **kwargs)
 
@@ -480,6 +485,9 @@ class GatewayServerProxy:
 
     def create_user(self, *args, **kwargs):
         return self._rpc("create_user", *args, **kwargs)
+
+    def drop_user(self, *args, **kwargs):
+        return self._rpc("drop_user", *args, **kwargs)
 
     def change_password(self, *args, **kwargs):
         return self._rpc("change_password", *args, **kwargs)

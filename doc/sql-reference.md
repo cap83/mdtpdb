@@ -22,7 +22,9 @@ below.
 | Command | Example | Notes |
 |---|---|---|
 | `CREATE DATABASE [IF NOT EXISTS] <name> [LOCATION '<path>']` | `CREATE DATABASE demo;` | Superuser when users are configured |
+| `DROP DATABASE [IF EXISTS] <name>` | `DROP DATABASE demo;` | Owner or superuser; cannot drop the current or last database; catalog and managed data are removed |
 | `CREATE SCHEMA [IF NOT EXISTS] <name>` | `CREATE SCHEMA sales;` | Requires `CREATE` on the database |
+| `DROP SCHEMA [IF EXISTS] [db.]<name> [CASCADE\|RESTRICT]` | `DROP SCHEMA sales CASCADE;` | Owner or superuser; RESTRICT is the default; CASCADE removes the schema's tables/views and managed data |
 | `CREATE VIEW <name> AS <select>` | `CREATE VIEW sales.big AS SELECT ...` | Base tables/views must be readable by the creator |
 | `CREATE EXTERNAL TABLE <name> STORED AS PARQUET LOCATION '<path>'` | `CREATE EXTERNAL TABLE events STORED AS PARQUET LOCATION '/data/events';` | Requires `CREATE` on the schema; read-only; Hive `key=value` folders become inferred partition columns |
 | `REGISTER TABLE <name> FROM '<path>'` | `REGISTER TABLE events FROM '/data/events';` | Registers an existing parquet folder |
@@ -31,6 +33,7 @@ below.
 | `ALTER TABLE <name> SET SCHEMA <schema>` | `ALTER TABLE sales.orders SET SCHEMA archive;` | Owner or superuser; requires `CREATE` on the target schema; moves the managed table folder |
 | `ALTER VIEW <name> SET SCHEMA <schema>` | `ALTER VIEW sales.big SET SCHEMA archive;` | Owner or superuser; requires `CREATE` on the target schema; view references stay bound to the old schema |
 | `DROP TABLE [IF EXISTS] <name>` | `DROP TABLE sales.copy;` | Requires `DELETE` on the table |
+| `DROP EXTERNAL TABLE [IF EXISTS] <name>` | `DROP EXTERNAL TABLE events;` | Alias for `DROP TABLE`; the external folder is not removed |
 | `DROP VIEW [IF EXISTS] <name>` | `DROP VIEW sales.big;` | Requires `DELETE` on the view |
 | `ALTER TABLE <name> OWNER TO <user_or_role>` | `ALTER TABLE sales.orders OWNER TO alice;` | Owner or superuser only |
 | `ALTER VIEW <name> OWNER TO <user_or_role>` | `ALTER VIEW sales.big OWNER TO alice;` | Owner or superuser only |
@@ -39,11 +42,12 @@ below.
 | `REASSIGN OWNED BY <old_owner> TO <new_owner>` | `REASSIGN OWNED BY alice TO bob;` | Superuser only; moves database, schema, table and view ownership |
 | `SHOW DATABASES` / `SHOW SCHEMAS` / `SHOW TABLES` | `SHOW TABLES;` | Catalog listing |
 | `CREATE USER <name> WITH PASSWORD '<password>' [SUPERUSER]` | `CREATE USER alice WITH PASSWORD 'initial1';` | Superuser; new users change the password on first login |
+| `DROP USER [IF EXISTS] <name>` | `DROP USER alice;` | Superuser; owned objects must be reassigned first (`REASSIGN OWNED`); the current user cannot be dropped |
 | `ALTER USER current_user WITH PASSWORD '<password>'` | `ALTER USER current_user WITH PASSWORD 'new';` | Self-service password change; a superuser may target another user |
 
 `CREATE DATABASE` creates the catalog entry and the data folder. `CREATE
-SCHEMA`, `CREATE VIEW`, `CREATE EXTERNAL TABLE` and `REGISTER TABLE` are
-available on the PostgreSQL port.
+SCHEMA`, `CREATE VIEW`, `CREATE EXTERNAL TABLE`, `REGISTER TABLE`,
+`DROP EXTERNAL TABLE` and `DROP USER` are available on the PostgreSQL port.
 
 ## 2. Queries and data modification
 

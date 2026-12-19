@@ -52,6 +52,7 @@ CREATE USER alice WITH PASSWORD 'initial-password' SUPERUSER;
 
 ALTER USER current_user WITH PASSWORD 'new-password';
 ALTER USER alice WITH PASSWORD 'reset-password';  -- superuser
+DROP USER alice;                                  -- после REASSIGN OWNED, если нужен
 ```
 
 Новый пользователь и bootstrap-администратор должны сменить начальный пароль
