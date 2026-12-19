@@ -24,6 +24,7 @@ class _WriteSchedulerRpcServer(GatewayRpcServer):
         "snapshot",
         "start",
         "submit",
+        "wal_status",
     }
 
     def _dispatch(self, method: str, args: list, kwargs: dict):
@@ -70,6 +71,9 @@ class _WriteQueueFacade:
 
     def snapshot(self) -> list[dict]:
         return self._scheduler.queue.snapshot()
+
+    def wal_status(self) -> dict:
+        return self._scheduler.queue.wal_status()
 
     def has_pending(self) -> bool:
         return self._scheduler.queue.has_pending()
@@ -235,6 +239,9 @@ class DmlQueueClient:
 
     def snapshot(self) -> list[dict]:
         return self._clients.call("snapshot")
+
+    def wal_status(self) -> dict:
+        return self._clients.call("wal_status")
 
     def has_pending(self) -> bool:
         return bool(self._clients.call("has_pending"))

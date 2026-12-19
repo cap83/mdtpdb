@@ -123,6 +123,7 @@ class ServerObservabilityMixin:
             "compaction_errors",
             "compaction_files",
             "dml_queue",
+            "dml_wal",
             "table_partitions",
         }
         if privileged and not self.is_superuser(user):
@@ -172,6 +173,11 @@ class ServerObservabilityMixin:
             if "dml_queue" in referenced and getattr(self, "dml_queue", None)
             else []
         )
+        dml_wal_data = (
+            [self.dml_queue.wal_status()]
+            if "dml_wal" in referenced and getattr(self, "dml_queue", None)
+            else []
+        )
         table_partition_data = (
             partition_rows(self.metadata)
             if "table_partitions" in referenced
@@ -206,5 +212,6 @@ class ServerObservabilityMixin:
             compaction_error_rows=compaction_errors_data,
             compaction_file_rows=compaction_files_data,
             dml_queue_rows=dml_queue_data,
+            dml_wal_rows=dml_wal_data,
             table_partition_rows=table_partition_data,
         )

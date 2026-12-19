@@ -229,6 +229,18 @@ DML_QUEUE_SCHEMA = pa.schema(
     ]
 )
 
+DML_WAL_SCHEMA = pa.schema(
+    [
+        ("wal_enabled", pa.bool_()),
+        ("wal_path", pa.string()),
+        ("error_count", pa.int64()),
+        ("last_phase", pa.string()),
+        ("last_operation_id", pa.string()),
+        ("last_error", pa.string()),
+        ("last_error_at", pa.timestamp("us")),
+    ]
+)
+
 TABLE_PARTITIONS_SCHEMA = pa.schema(
     [
         ("database_name", pa.string()),
@@ -373,6 +385,7 @@ SYSTEM_TABLES = frozenset(
         "compaction_errors",
         "compaction_files",
         "dml_queue",
+        "dml_wal",
         "table_partitions",
     }
 )
@@ -423,6 +436,10 @@ def active_queries_table(rows: list[dict]) -> pa.Table:
 
 def dml_queue_table(rows: list[dict]) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=DML_QUEUE_SCHEMA)
+
+
+def dml_wal_table(rows: list[dict]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=DML_WAL_SCHEMA)
 
 
 def database_sizes_table(rows: list[dict]) -> pa.Table:
@@ -506,6 +523,7 @@ def execute_system_query(
     compaction_error_rows: list[dict] | None = None,
     compaction_file_rows: list[dict] | None = None,
     dml_queue_rows: list[dict] | None = None,
+    dml_wal_rows: list[dict] | None = None,
     table_partition_rows: list[dict] | None = None,
 ) -> pa.Table:
     """Execute a user query against the session snapshot."""
@@ -561,6 +579,9 @@ def execute_system_query(
         )
         connection.register(
             "sys_dml_queue", dml_queue_table(dml_queue_rows or [])
+        )
+        connection.register(
+            "sys_dml_wal", dml_wal_table(dml_wal_rows or [])
         )
         connection.register(
             "sys_table_partitions",
@@ -634,6 +655,10 @@ def execute_system_query(
         connection.execute(
             "CREATE OR REPLACE VIEW mdp.dml_queue "
             "AS SELECT * FROM sys_dml_queue"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdp.dml_wal "
+            "AS SELECT * FROM sys_dml_wal"
         )
         connection.execute(
             "CREATE OR REPLACE VIEW mdp.table_partitions "

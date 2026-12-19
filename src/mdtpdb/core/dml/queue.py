@@ -31,6 +31,7 @@ import sqlglot
 from sqlglot import exp
 
 from mdtpdb.catalog.metadata import Metadata, TableMetadata
+from mdtpdb.core.logger import log
 from mdtpdb.core.sqltext import lookup_name
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
@@ -771,6 +772,8 @@ class DmlQueue:
         self._active_keys: set[tuple[str, ...]] = set()
         self._active_jobs: list[DmlJob] = []
         self._worker_threads: list[threading.Thread] = []
+        self._wal_error_count = 0
+        self._wal_errors: deque[dict] = deque(maxlen=50)
         self._scheduler_thread = threading.Thread(
             target=self._scheduler,
             name="mdtpdb-dml-scheduler",
@@ -1050,6 +1053,42 @@ class DmlQueue:
                 self._active_keys.discard(key)
                 self._condition.notify_all()
 
+    def _record_wal_error(
+        self,
+        phase: str,
+        operation_id: str | None,
+        exc: Exception,
+    ) -> None:
+        entry = {
+            "phase": phase,
+            "operation_id": operation_id,
+            "error": str(exc),
+            "at": datetime.now(timezone.utc),
+        }
+        with self._lock:
+            self._wal_error_count += 1
+            self._wal_errors.append(entry)
+        log.exception(
+            "dml: WAL %s failed%s: %s",
+            phase,
+            f" for {operation_id}" if operation_id else "",
+            exc,
+        )
+
+    def wal_status(self) -> dict:
+        """Expose DML WAL write/compaction failures for diagnostics."""
+        with self._lock:
+            last = self._wal_errors[-1] if self._wal_errors else {}
+            return {
+                "wal_enabled": self._wal is not None,
+                "wal_path": str(self._wal.path) if self._wal is not None else None,
+                "error_count": self._wal_error_count,
+                "last_phase": last.get("phase"),
+                "last_operation_id": last.get("operation_id"),
+                "last_error": last.get("error"),
+                "last_error_at": last.get("at"),
+            }
+
     def _execute_batch(self, batch: list[DmlJob]) -> None:
         try:
             if len(batch) > 1 and self._batch_execute is not None:
@@ -1080,14 +1119,18 @@ class DmlQueue:
                 if self._wal is not None:
                     try:
                         self._wal.append_done(item)
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        self._record_wal_error(
+                            "done",
+                            item.operation_id,
+                            exc,
+                        )
                 item.done.set()
             if self._wal is not None:
                 try:
                     self._wal.compact()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    self._record_wal_error("compact", None, exc)
             self._prune()
             with self._condition:
                 self._active_jobs = [
