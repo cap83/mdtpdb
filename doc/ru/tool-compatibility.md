@@ -8,6 +8,7 @@
 
 - [Что мы тестируем](#что-мы-тестируем)
 - [SQL-клиенты](#sql-клиенты)
+- [SQLAlchemy](#sqlalchemy)
 - [DBeaver](#dbeaver)
 - [Power BI DirectQuery](#power-bi-directquery)
   - [Проверенные DAX-функции](#проверенные-dax-функции)
@@ -18,6 +19,7 @@
 | --- | --- | --- |
 | PostgreSQL wire-клиенты | `psql`, JDBC/pgJDBC, `psycopg` | Аутентификация, simple и extended protocol, catalog-запросы, транзакции, отмена, DML и prepared statements |
 | Каталог и SQL-поверхность | `psql`, JDBC/pgJDBC, DBeaver | `pg_catalog`/`information_schema`, DDL, команды каталога, метаданные типов и SQL-совместимость |
+| Python SQL toolkit | SQLAlchemy Core (`mdtpdb-sqlalchemy`) | Подключение через psycopg, отражение схем/таблиц/вью/колонок, parameterized SELECT, DML с `WAIT` и документированные границы транзакций |
 | GUI/SQL UI | DBeaver | Ручные проверки подключения, просмотра метаданных, DDL/SQL editor и редактирования данных |
 | BI-коннектор | Встроенный PostgreSQL-коннектор Power BI Desktop | DirectQuery-подключение, обнаружение типов Npgsql, сброс сессии и базовые запросы отчётов |
 | BI semantic layer | Локальный SSAS Power BI Desktop | Ручное покрытие DAX через локальный Analysis Services |
@@ -28,6 +30,26 @@
 протокольными и интеграционными тестами. См.
 [руководство по integration SQL-тестам](../../tests/integration_sql/README.md),
 [руководство пользователя](user-guide.md) и [SQL reference](sql-reference.md).
+
+## SQLAlchemy
+
+SQLAlchemy Core подключается через опциональный диалект `mdtpdb-sqlalchemy`,
+который оборачивает PostgreSQL-диалект SQLAlchemy для `psycopg`. Проверенный
+путь — SQLAlchemy 2.1.10 и psycopg 3:
+
+- схемы, таблицы, вью и колонки отражаются из метаданных MDTPDB;
+- parameterized `SELECT` идёт через PostgreSQL extended protocol;
+- постоянные `INSERT`, `UPDATE` и `DELETE` компилируются с `WAIT`, поэтому
+  запрос возвращается только после завершения поставленной в очередь мутации;
+  многострочные вставки отправляются через `executemany`;
+- метаданные primary key, foreign key, индексов, unique/check-ограничений и
+  комментариев пусты, потому что MDTPDB не моделирует такие объекты.
+
+Команды `BEGIN`, `COMMIT`, `ROLLBACK` и savepoint принимаются, но не дают
+ACID-изоляцию и откат постоянного DML MDTPDB. `RETURNING` не поддерживается.
+Диалект рассчитан на SQLAlchemy Core; полное поведение ORM не заявляется.
+Установка и использование описаны в
+[`README пакета mdtpdb-sqlalchemy`](../../packages/mdtpdb-sqlalchemy/README.md).
 
 ## DBeaver
 

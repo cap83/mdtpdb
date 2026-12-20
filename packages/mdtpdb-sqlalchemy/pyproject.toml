@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mdtpdb-sqlalchemy"
+version = "0.1.0"
+description = "SQLAlchemy dialect for MDTPDB"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "licenses/**/*"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "SQLAlchemy>=2.0,<2.2",
+    "psycopg[binary]>=3.2",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=9.0"]
+
+[project.urls]
+Homepage = "https://github.com/cap83/mdtpdb"
+Repository = "https://github.com/cap83/mdtpdb"
+Issues = "https://github.com/cap83/mdtpdb/issues"
+
+[project.entry-points."sqlalchemy.dialects"]
+"mdtpdb" = "mdtpdb_sqlalchemy.dialect:MDTPDBDialect"
+"mdtpdb.psycopg" = "mdtpdb_sqlalchemy.dialect:MDTPDBDialect"
+
+[tool.setuptools.packages.find]
+where = ["src"]

@@ -5,6 +5,13 @@ Notable changes in each released version. The same notes are published on the
 
 ## Unreleased
 
+- Added the initial `mdtpdb-sqlalchemy` package: a SQLAlchemy Core dialect
+  built on the PostgreSQL `psycopg` dialect, with MDTPDB reflection for
+  schemas, tables, views and columns, parameterized SELECT, synchronous
+  permanent DML through `WAIT`, and documented transaction/ORM boundaries.
+  Server-side prerequisites: SELECT parameter binding in the Describe path,
+  savepoint and `DEALLOCATE` command tags, and table aliases for
+  schema-qualified columns.
 - Renamed the online-store demo to RoastDuckStore: directory, module, database
   defaults, scripts, documentation and sample queries now use
   `examples/roastduckstore` and `roastduckstore`.

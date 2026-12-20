@@ -2,6 +2,7 @@
 
 - [Quick start](quickstart.md)
 - [Tool compatibility](tool-compatibility.md)
+- [SQLAlchemy dialect](../packages/mdtpdb-sqlalchemy/README.md)
 - [Power BI DAX coverage](powerbi-dax-coverage.md)
 - [Use cases](use-cases.md)
 - [Data loading](data-loading.md)

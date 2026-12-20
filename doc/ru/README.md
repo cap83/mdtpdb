@@ -2,6 +2,7 @@
 
 - [Быстрый старт](quickstart.md)
 - [Совместимость инструментов](tool-compatibility.md)
+- [Диалект SQLAlchemy](../../packages/mdtpdb-sqlalchemy/README.md)
 - [Проверенные DAX-функции Power BI](powerbi-dax-coverage.md)
 - [Сценарии использования](use-cases.md)
 - [Загрузка данных](data-loading.md)

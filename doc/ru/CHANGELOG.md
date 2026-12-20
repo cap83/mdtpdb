@@ -5,6 +5,12 @@
 
 ## Unreleased
 
+- Добавлен первый пакет `mdtpdb-sqlalchemy`: диалект SQLAlchemy Core на базе
+  PostgreSQL-диалекта `psycopg`, с отражением схем, таблиц, вью и колонок
+  MDTPDB, parameterized SELECT, синхронным постоянным DML через `WAIT` и
+  документированными границами транзакций/ORM. Серверные предпосылки:
+  привязка параметров SELECT в Describe, command tags для savepoint и
+  `DEALLOCATE`, алиасы таблиц для колонок с квалификацией схемой.
 - Демо-магазин переименован в RoastDuckStore: каталог, модуль, имя базы по
   умолчанию, скрипты, документация и примеры запросов теперь используют
   `examples/roastduckstore` и `roastduckstore`.

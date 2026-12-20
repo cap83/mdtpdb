@@ -19,6 +19,9 @@ branch pushes do not start CI.
 - `CREATE`/`DELETE` grants for CTAS and `DROP TABLE`;
 - cross-database permissions;
 - `COMMENT` handling and prepared statements (including CTAS);
+- SQLAlchemy Core through `mdtpdb-sqlalchemy`: connection through psycopg,
+  schema/table/view/column reflection, parameterized SELECT, synchronous DML
+  and schema-qualified queries;
 - TEMP vs permanent table resolution: native TEMP DML capabilities, temporary
   shadowing of unqualified names, schema-qualified catalog access, and
   permanent DML with qualified targets, subqueries/`USING` and commented
@@ -104,10 +107,10 @@ The suite creates unique `sqltest_<random>` databases, users and roles; it is
 intended for a disposable test instance. It never reuses names between runs.
 
 `test_catalog_persistence.py`, `test_live_topics.py`,
-`test_dbeaver_jdbc.py` and `test_powerbi.py` start their own short-lived server
-so they can test
+`test_dbeaver_jdbc.py`, `test_powerbi.py`, `test_sqlalchemy_prereqs.py` and
+`test_sqlalchemy.py` start their own short-lived server so they can test
 restart persistence, Flight loading, catalog commands, system functions,
-joins, metadata backup and the DBeaver/JDBC handshake. Set
+joins, metadata backup, the DBeaver/JDBC handshake and SQLAlchemy Core. Set
 `MDTPDB_TEST_SERVER_EXE` to run the topic suite against a built server (for
 example `dist/mdtpdb/mdtpdb.exe`). Set
 `MDTPDB_TEST_RIFFQ_TYPE_PATCH=1` when the riffq wheel includes the
