@@ -9,7 +9,7 @@ and privileges; SQL is rewritten from that catalog before it reaches the
 per-session DuckDB engine.
 
 **AI-friendly.** MDTPDB is an AI-friendly analytical database: a developer
-with an AI coding assistant can add a typical feature in a couple of hours.
+with an AI coding assistant can add a typical feature relatively quickly.
 The control plane is written in Python and kept compact, modular and testable,
 so work on catalog rules, SQL dispatch, sessions, storage orchestration and
 similar functionality does not require a long native-code build cycle. Both
