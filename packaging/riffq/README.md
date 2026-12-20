@@ -44,9 +44,20 @@ the Arrow-to-PG cases that are unambiguously wrong:
 already contain UTC-normalized values. `TIMESTAMP_NS` is text by default; set
 `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` for the lossy `timestamp` type.
 
+## Licensing and modifications
+
+The upstream riffq and pgwire code is dual-licensed under Apache-2.0 and MIT.
+MDTPDB's patches are Copyright 2026 Anton Kocherin and are provided under
+Apache-2.0. See `THIRD_PARTY_NOTICES.md`, `licenses/riffq/MODIFICATIONS.md` and
+`licenses/pgwire/MODIFICATIONS.md`. The `*-mdtpdb-notice.patch` files add the
+required modification notice to every modified source file.
+
 ## Apply
 
-The patches target riffq `release-0.4.1`:
+The patches target riffq `release-0.4.1`. The final notice patch adds the
+MDTPDB modification notice required by Apache-2.0 section 4(b); it is applied
+after all functional patches. The corresponding license texts and modification
+notices are in `licenses/riffq/` and `licenses/pgwire/`.
 
 ```bash
 git clone https://github.com/ybrs/riffq.git
@@ -54,8 +65,19 @@ cd riffq
 git checkout release-0.4.1
 git apply /path/to/riffq-passthrough.patch
 git apply /path/to/riffq-type-compat.patch
+git apply /path/to/riffq-user-catalog.patch
+git apply /path/to/riffq-streaming.patch
 git apply /path/to/riffq-comment-passthrough.patch
 git apply /path/to/riffq-param-wait.patch
+git apply /path/to/riffq-mdtpdb-notice.patch
+
+# pgwire is vendored and patched by the Docker build as well:
+curl -fsSL https://static.crates.io/crates/pgwire/pgwire-0.42.1.crate -o /tmp/pgwire.crate
+tar -xzf /tmp/pgwire.crate -C ..
+git -C ../pgwire-0.42.1 apply /path/to/pgwire-portal.patch
+git -C ../pgwire-0.42.1 apply /path/to/pgwire-mdtpdb-notice.patch
+printf '\n[patch.crates-io]\npgwire = { path = "../pgwire-0.42.1" }\n' >> Cargo.toml
+
 pip wheel . --no-deps -w wheels
 ```
 

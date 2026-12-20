@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Server metadata publication, runtime snapshot and request counters."""
 
 from __future__ import annotations

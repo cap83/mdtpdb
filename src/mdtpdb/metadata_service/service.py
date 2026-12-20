@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Metadata service process: published read model plus separate control and resolve channels."""
 
 from __future__ import annotations

@@ -139,6 +139,10 @@ fi
 if [ -f "$HERE/THIRD_PARTY_NOTICES.md" ]; then
     install -m 0644 "$HERE/THIRD_PARTY_NOTICES.md" "$PREFIX/THIRD_PARTY_NOTICES.md"
 fi
+if [ -d "$HERE/licenses" ]; then
+    rm -rf "$PREFIX/licenses"
+    cp -a "$HERE/licenses" "$PREFIX/licenses"
+fi
 chown -R "$SERVICE_USER:$SERVICE_GROUP" "$PREFIX" "$DATA_DIR"
 
 sed \

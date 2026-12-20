@@ -114,3 +114,10 @@ Trusted Publisher for the `mdtpdb-client` project with environment `pypi`.
 - [MDTPDB repository](https://github.com/cap83/mdtpdb)
 - [Data loading guide](https://github.com/cap83/mdtpdb/blob/main/doc/data-loading.md)
 - [User guide](https://github.com/cap83/mdtpdb/blob/main/doc/user-guide.md)
+
+
+## License
+
+MDTPDB client is licensed under the **Apache License 2.0**. See
+[LICENSE](LICENSE), [NOTICE](NOTICE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+and the third-party license texts in [`licenses/`](licenses/).

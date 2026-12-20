@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Startup cleanup for files left behind by failed catalog/data operations.
 
 The catalog manifest is authoritative. At server startup there are no active

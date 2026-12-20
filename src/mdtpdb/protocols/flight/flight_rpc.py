@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """RPC surface between the Flight gateway and the coordinator."""
 
 from __future__ import annotations

@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Flight gateway process.
 
 The public Arrow Flight listener runs outside the coordinator. It has no

@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Process-isolated Flight ingestion writer.
 
 The coordinator validates the target, prepares the catalog destination and

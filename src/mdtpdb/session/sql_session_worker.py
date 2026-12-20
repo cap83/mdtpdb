@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 
 from mdtpdb.session.sql_session import SQLSession
 import json
@@ -1223,5 +1226,3 @@ class SQLSessionWorker:
 
     def read_slot_schema(self, slot):
         return read_slot_schema(self.shm.buf, slot)
-
-

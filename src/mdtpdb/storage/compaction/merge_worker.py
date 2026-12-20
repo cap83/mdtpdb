@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Process-isolated parquet merge for compaction.
 
 The compaction coordinator still selects files, owns leases, performs manifest

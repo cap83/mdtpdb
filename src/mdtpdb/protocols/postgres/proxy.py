@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """PostgreSQL frontend proxy.
 
 The proxy binds the public PG port and forwards client connections to riffq on

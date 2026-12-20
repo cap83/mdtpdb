@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Supervised long-lived RPC service processes.
 
 A service child exposes its control RPC endpoints through a ready queue. The

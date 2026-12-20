@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Catalog client facade.
 
 Today the service implementation is still in-process, but all coordinator,

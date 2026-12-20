@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Process-neutral value codec for internal RPC payloads.
 
 The wire format is JSON with explicit markers for paths, datetimes, Arrow

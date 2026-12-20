@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Read-only catalog mirror for coordinator-side control/parsing paths.
 
 The catalog process owns the DuckDB catalog. The coordinator keeps an

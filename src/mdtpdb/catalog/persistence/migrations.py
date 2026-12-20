@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Catalog schema migrations and pre-upgrade backup policy.
 
 The catalog is upgraded in place before the service starts serving requests.

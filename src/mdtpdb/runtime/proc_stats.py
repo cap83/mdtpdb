@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Cross-platform per-process resource counters.
 
 The server has no psutil dependency: Linux reads /proc, Windows uses the

@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """PostgreSQL backend connection and listener classes."""
 
 from __future__ import annotations

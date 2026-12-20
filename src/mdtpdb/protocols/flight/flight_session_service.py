@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Coordinator-side implementation of Arrow Flight session operations.
 
 The Flight protocol server is a transport adapter. This service owns session

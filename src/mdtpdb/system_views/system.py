@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Row builders for the storage and ACL system views."""
 
 from __future__ import annotations

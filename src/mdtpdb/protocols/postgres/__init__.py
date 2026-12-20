@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """PostgreSQL wire frontend.
 
 Public entry points are the listener (:class:`MdtpPostgresServer`) and the

@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Server health, backup manifests/metadata and system-query assembly."""
 
 from __future__ import annotations

@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Separate process for permanent INSERT execution.
 
 The coordinator keeps the DML WAL/queue and catalog commit. It sends a metadata

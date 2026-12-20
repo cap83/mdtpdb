@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Catalog/transaction service process.
 
 The child owns the DuckDB catalog connection and the in-memory catalog graph.

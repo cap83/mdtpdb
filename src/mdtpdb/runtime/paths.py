@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """
 Filesystem helpers for startup: turn a missing folder or a
 permissions problem into a clear StartupError instead of a raw

@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Idempotency helpers for durable request ids."""
 
 from __future__ import annotations

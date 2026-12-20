@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Live catalog source for riffq pg_catalog/information_schema metadata."""
 
 from __future__ import annotations

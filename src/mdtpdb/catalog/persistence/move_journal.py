@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Durable journal for metadata moves (schema changes and DETACH).
 
 A move intent is committed before the filesystem rename. The final metadata

@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Server facade for catalog-owned user and authentication operations."""
 
 from __future__ import annotations

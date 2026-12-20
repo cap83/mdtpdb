@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Host CPU, memory, disk and network rates for mdp.system_metrics.
 
 Linux uses /proc; Windows supplies CPU and memory through kernel32. Disk and

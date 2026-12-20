@@ -3,7 +3,9 @@
 MDTPDB — Metadata-Driven Tabular Platform, DuckDB Backend.
 
 Published installers are attached to the GitHub release:
-<https://github.com/cap83/mdtpdb/releases/tag/v0.3.1>.
+<https://github.com/cap83/mdtpdb/releases>. The portable bundle and installers
+include `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md` and the full third-party
+license texts in `licenses/`.
 
 Three artifacts are produced:
 
@@ -17,15 +19,14 @@ Three artifacts are produced:
 ## Required riffq patch
 
 The installer must be built with the MDTPDB-patched riffq wheel, not the
-official PyPI wheel. The patch adds query passthrough and routes
-`GRANT`/`REVOKE`/`DROP ROLE` to the MDTPDB host.
+official PyPI wheel. The patches add query passthrough, route
+`GRANT`/`REVOKE`/`DROP ROLE` to the MDTPDB host, compatibility fixes and the
+Apache-2.0 modification notices.
 
-```text
-packaging/riffq/riffq-passthrough.patch
-```
-
-Build and install the patched wheel before running the installer build; the
-full local/Windows procedure is in
+See `packaging/riffq/README.md` for the complete patch list and
+`licenses/riffq/MODIFICATIONS.md` for the licensing notice. Build and install
+the patched wheel before running the installer build; the full local/Windows
+procedure is in
 [Building from source](../../doc/building-from-source.md#2-local-python-environment).
 
 ## Build

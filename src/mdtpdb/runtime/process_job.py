@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """OS-level containment for worker processes.
 
 On Windows each worker is attached to its own Job Object with

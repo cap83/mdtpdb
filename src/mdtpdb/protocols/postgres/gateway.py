@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """PostgreSQL gateway process.
 
 The public PostgreSQL listener and its connection handlers run in a supervised

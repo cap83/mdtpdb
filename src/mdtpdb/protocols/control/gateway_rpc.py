@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Coordinator RPC surface for protocol gateway processes.
 
 The PostgreSQL gateway runs in its own process. It keeps no catalog, DML queue

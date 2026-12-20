@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Build the small metadata slice needed for one SQL statement.
 
 The full catalog can contain thousands of tables. A session only needs the

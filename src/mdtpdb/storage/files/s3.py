@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Read-only S3 helpers.
 
 DuckDB's httpfs extension reads ``s3://`` URIs. MDTPDB loads it explicitly in

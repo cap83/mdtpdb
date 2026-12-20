@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """
 Alignment of wide Arrow buffers for arrow-rs (riffq).
 

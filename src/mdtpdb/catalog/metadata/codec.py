@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Typed, process-neutral representation of a catalog metadata snapshot.
 
 The catalog write model uses Python dataclasses linked through a class-level

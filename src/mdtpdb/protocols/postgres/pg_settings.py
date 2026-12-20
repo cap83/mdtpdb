@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """PostgreSQL pg_settings compatibility.
 
 DBeaver/JDBC issue several shapes of:

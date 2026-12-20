@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Catalog permissions, roles, grants and ownership operations.
 
 The service is a transitional extraction from CatalogService; low-level

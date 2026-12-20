@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Server DML queue, Flight ingest and compaction adapters."""
 
 from __future__ import annotations

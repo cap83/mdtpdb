@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Typed control messages for data-write worker transactions.
 
 A catalog service sends a ``WriteJob`` to a data worker. The worker returns a

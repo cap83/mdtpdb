@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Worker-side DuckDB/parquet helpers for permanent DML.
 
 This module must only be imported by data-worker processes. The coordinator

@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Permanent-DML coordination in the coordinator process.
 
 The write scheduler owns the durable queue/WAL and invokes this executor;

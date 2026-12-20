@@ -1,0 +1,60 @@
+diff --git a/Cargo.toml b/Cargo.toml
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,3 +1,8 @@
++# MDTPDB modification notice:
++# Modified by MDTPDB from riffq 0.4.1.
++# Modifications Copyright 2026 Anton Kocherin; Apache-2.0.
++# See THIRD_PARTY_NOTICES.md and licenses/riffq/MODIFICATIONS.md.
++
+ [package]
+ name = "riffq"
+ version = "0.4.1"
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,3 +1,8 @@
++// MDTPDB modification notice:
++// Modified by MDTPDB from riffq 0.4.1.
++// Modifications Copyright 2026 Anton Kocherin; Apache-2.0.
++// See THIRD_PARTY_NOTICES.md and licenses/riffq/MODIFICATIONS.md.
++
+ use async_trait::async_trait;
+ use datafusion::sql::sqlparser::dialect::PostgreSqlDialect;
+ use datafusion_pg_catalog::session::{ClientOpts, execute_sql, set_session_user};
+diff --git a/src/sql_batch.rs b/src/sql_batch.rs
+--- a/src/sql_batch.rs
++++ b/src/sql_batch.rs
+@@ -1,3 +1,8 @@
++// MDTPDB modification notice:
++// Modified by MDTPDB from riffq 0.4.1.
++// Modifications Copyright 2026 Anton Kocherin; Apache-2.0.
++// See THIRD_PARTY_NOTICES.md and licenses/riffq/MODIFICATIONS.md.
++
+ //! Split a simple-query batch into its individual statements.
+ //!
+ //! The `PostgreSQL` simple query protocol lets one Query message carry several
+diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
+--- a/src/pg/arrow_map.rs
++++ b/src/pg/arrow_map.rs
+@@ -1,3 +1,8 @@
++// MDTPDB modification notice:
++// Modified by MDTPDB from riffq 0.4.1.
++// Modifications Copyright 2026 Anton Kocherin; Apache-2.0.
++// See THIRD_PARTY_NOTICES.md and licenses/riffq/MODIFICATIONS.md.
++
+ //! Arrow to pgwire type mapping.
+ //!
+ //! Keep this in one place so the encoder, DESCRIBE-only execution
+diff --git a/pysrc/riffq/connection.py b/pysrc/riffq/connection.py
+--- a/pysrc/riffq/connection.py
++++ b/pysrc/riffq/connection.py
+@@ -1,3 +1,8 @@
++# MDTPDB modification notice:
++# Modified by MDTPDB from riffq 0.4.1.
++# Modifications Copyright 2026 Anton Kocherin; Apache-2.0.
++# See THIRD_PARTY_NOTICES.md and licenses/riffq/MODIFICATIONS.md.
++
+ """Connection primitives and the high-level server wrapper.
+ 
+ This module defines two main concepts:

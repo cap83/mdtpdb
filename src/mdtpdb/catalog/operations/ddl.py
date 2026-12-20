@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Catalog DDL: databases, schemas, tables, views and schema moves."""
 
 from __future__ import annotations

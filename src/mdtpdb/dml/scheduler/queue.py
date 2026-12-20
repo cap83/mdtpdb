@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Asynchronous DML queue.
 
 Permanent-table ``INSERT``/``UPDATE``/``DELETE`` cannot be executed in the

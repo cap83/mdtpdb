@@ -82,6 +82,7 @@ service user: mdtpdb
 - installs the wheelhouse offline into `/opt/mdtpdb/.venv`;
 - creates `/etc/mdtpdb/server.yaml` and the catalog template;
 - installs and enables `mdtpdb.service`;
+- installs `LICENSE`, `NOTICE`, `THIRD_PARTY_NOTICES.md` and `licenses/`;
 - starts/restarts the service unless `--no-start` is passed.
 
 Environment overrides: `MDTPDB_PREFIX`, `MDTPDB_CONFIG_DIR`, `MDTPDB_DATA_DIR`,

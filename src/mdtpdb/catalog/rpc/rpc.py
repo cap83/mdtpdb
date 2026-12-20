@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Request/reply transport for an out-of-process catalog service.
 
 The wire payload is JSON with explicit markers for filesystem paths, typed

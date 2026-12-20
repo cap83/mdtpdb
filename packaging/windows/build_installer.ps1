@@ -64,6 +64,17 @@ try {
         throw "Inno Setup failed with exit code $LASTEXITCODE"
     }
 
+    # The installer includes the legal files explicitly; copy them into the
+    # portable bundle too so a standalone unzip carries the same notices.
+    Foreach ($name in @("LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md")) {
+        Copy-Item (Join-Path $root $name) (Join-Path $root "dist\mdtpdb\$name") -Force
+    }
+    if (Test-Path (Join-Path $root "licenses")) {
+        $bundleLicenses = Join-Path $root "dist\mdtpdb\licenses"
+        if (Test-Path $bundleLicenses) { Remove-Item $bundleLicenses -Recurse -Force }
+        Copy-Item (Join-Path $root "licenses") $bundleLicenses -Recurse -Force
+    }
+
     Write-Host "==> Done:"
     Write-Host "    dist\installer\MDTPDB-Setup-0.5.0.exe"
     Write-Host "    dist\installer\MDTPDB-AllUsers-Setup-0.5.0.exe"

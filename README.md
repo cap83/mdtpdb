@@ -290,7 +290,8 @@ import `mdtpdb.protocols.flight_client` remains as a compatibility shim.
 ## License
 
 MDTPDB is licensed under the **Apache License 2.0**. See [LICENSE](LICENSE),
-[NOTICE](NOTICE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[NOTICE](NOTICE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the full
+third-party license texts in [`licenses/`](licenses/).
 
 ---
 

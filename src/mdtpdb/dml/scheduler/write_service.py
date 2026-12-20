@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """DML queue/WAL scheduler hosted by the catalog/transaction service.
 
 The scheduler owns the durable DML WAL and per-table ordering, but not the DML

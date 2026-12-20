@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Catalog backup and DuckDB-import services.
 
 This is a transitional extraction from CatalogService: the transfer service

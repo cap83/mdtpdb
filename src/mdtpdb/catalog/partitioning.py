@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Helpers for catalog-managed range/list partitions.
 
 The catalog is the source of truth for partition bounds.  Values in the

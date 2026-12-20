@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Compaction planning/GC service process.
 
 The planner owns no SQL engine and no merge execution: it maintains a

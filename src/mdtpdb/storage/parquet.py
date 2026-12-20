@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Parquet compression policy shared by all managed-file writers."""
 
 from __future__ import annotations

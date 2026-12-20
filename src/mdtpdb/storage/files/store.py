@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Filesystem helpers for managed parquet files.
 
 The contract is atomic visibility via write-to-temp + replace. Before the

@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Small SQL/name text helpers shared by catalog and protocol code."""
 
 from __future__ import annotations

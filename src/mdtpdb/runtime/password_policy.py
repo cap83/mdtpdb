@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Which statements are allowed before a first-login password change.
 
 The bootstrap password flag is intentionally restrictive: while it is active,

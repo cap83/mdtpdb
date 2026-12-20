@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Linux cgroup v2 process containment.
 
 The cgroup backend is opt-in: ``workers.cgroup_root`` must point to a delegated

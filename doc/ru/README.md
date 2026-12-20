@@ -22,6 +22,7 @@
 - [История версий](CHANGELOG.md)
 - [Лицензия](../../LICENSE)
 - [Third-party notices](../../THIRD_PARTY_NOTICES.md)
+- [Тексты лицензий сторонних компонентов](../../licenses/)
 
 ## Черновики
 

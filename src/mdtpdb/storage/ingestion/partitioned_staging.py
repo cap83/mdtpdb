@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Shared partition routing and staging for data workers."""
 
 from __future__ import annotations

@@ -3,6 +3,16 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## Unreleased
+
+- Added complete third-party license texts under `licenses/`, including
+  bundled Python, Rust and packaging-tool licenses.
+- Added Apache-2.0 copyright/SPDX headers to first-party implementation source
+  files and explicit modification notices for the patched `riffq` and `pgwire`
+  sources.
+- Packaging now ships `NOTICE`, `THIRD_PARTY_NOTICES.md` and `licenses/` in the
+  Windows portable bundle/installers, Linux tarball and Docker image.
+
 ## [0.5.0] — 2026-12-20
 
 **Headline:** process-isolated execution, crash-recovery hardening, compressed

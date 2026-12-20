@@ -16,9 +16,9 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
       | sh -s -- -y --profile minimal
 ENV PATH="/root/.cargo/bin:${PATH}"
 
-# Build the official riffq sdist with the small MDTPDB passthrough patch.
-# The patch is the only fork artifact in this repository; drop it once upstream
-# provides an equivalent hook.
+# Build the official riffq sdist with the MDTPDB compatibility patches.
+# The patches are the only fork artifacts in this repository; drop them once
+# upstream provides equivalent hooks.
 COPY packaging/riffq/riffq-passthrough.patch /tmp/riffq-passthrough.patch
 COPY packaging/riffq/riffq-type-compat.patch /tmp/riffq-type-compat.patch
 COPY packaging/riffq/riffq-user-catalog.patch /tmp/riffq-user-catalog.patch
@@ -26,6 +26,8 @@ COPY packaging/riffq/riffq-streaming.patch /tmp/riffq-streaming.patch
 COPY packaging/riffq/riffq-comment-passthrough.patch /tmp/riffq-comment-passthrough.patch
 COPY packaging/riffq/riffq-param-wait.patch /tmp/riffq-param-wait.patch
 COPY packaging/riffq/pgwire-portal.patch /tmp/pgwire-portal.patch
+COPY packaging/riffq/riffq-mdtpdb-notice.patch /tmp/riffq-mdtpdb-notice.patch
+COPY packaging/riffq/pgwire-mdtpdb-notice.patch /tmp/pgwire-mdtpdb-notice.patch
 RUN pip download riffq==0.4.1 --no-deps --no-binary=riffq -d /src \
  && tar -xzf /src/riffq-0.4.1.tar.gz -C /src \
  && cd /src/riffq-0.4.1 \
@@ -35,9 +37,11 @@ RUN pip download riffq==0.4.1 --no-deps --no-binary=riffq -d /src \
  && patch -p1 < /tmp/riffq-streaming.patch \
  && patch -p1 < /tmp/riffq-comment-passthrough.patch \
  && patch -p1 < /tmp/riffq-param-wait.patch \
+ && patch -p1 < /tmp/riffq-mdtpdb-notice.patch \
  && curl -fsSL https://static.crates.io/crates/pgwire/pgwire-0.42.1.crate -o /tmp/pgwire.crate \
  && tar -xzf /tmp/pgwire.crate -C /src \
  && patch -p1 -d /src/pgwire-0.42.1 < /tmp/pgwire-portal.patch \
+ && patch -p1 -d /src/pgwire-0.42.1 < /tmp/pgwire-mdtpdb-notice.patch \
  && printf '\n[patch.crates-io]\npgwire = { path = "/src/pgwire-0.42.1" }\n' >> Cargo.toml \
  && pip wheel . --no-deps -w /wheels
 
@@ -55,6 +59,7 @@ WORKDIR /build
 
 COPY --from=riffq-builder /wheels /out/wheels
 COPY pyproject.toml README.md LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
+COPY licenses ./licenses
 COPY packages ./packages
 COPY src ./src
 
@@ -87,7 +92,8 @@ COPY --from=riffq-builder /wheels /wheels
 
 # Install the package and its dependencies first: this layer is cached while
 # tests/docs change. riffq is installed from the wheel built above.
-COPY pyproject.toml README.md ./
+COPY pyproject.toml README.md LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
+COPY licenses ./licenses
 COPY packages ./packages
 COPY src ./src
 RUN pip install --upgrade pip \
@@ -100,7 +106,6 @@ COPY config ./config
 COPY tests ./tests
 COPY tools ./tools
 COPY doc ./doc
-COPY LICENSE NOTICE THIRD_PARTY_NOTICES.md ./
 
 # Run the server and tests as an unprivileged user.
 RUN groupadd --gid 10001 mdtpdb \

@@ -1,3 +1,6 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
 """Parent-death watchdog for spawned worker processes."""
 
 from __future__ import annotations

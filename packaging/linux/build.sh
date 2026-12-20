@@ -59,6 +59,9 @@ for file in LICENSE NOTICE THIRD_PARTY_NOTICES.md; do
         install -m 0644 "$ROOT/$file" "$STAGE/$file"
     fi
 done
+if [ -d "$ROOT/licenses" ]; then
+    cp -a "$ROOT/licenses" "$STAGE/licenses"
+fi
 
 tar -czf "$ARTIFACT" -C "$STAGE_PARENT" "mdtpdb-$VERSION"
 (cd "$OUT_DIR" && sha256sum "$(basename "$ARTIFACT")" > "$(basename "$ARTIFACT").sha256")
