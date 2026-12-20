@@ -822,6 +822,7 @@ def _rewrite_tables(expression: exp.Expression, resolver: TableResolver) -> None
 
     if scopes:
         seen: set[int] = set()
+        replaced_schema_tables: set[tuple[str, str]] = set()
         for scope in scopes:
             cte_names = _cte_names(scope)
             for table in list(scope.tables):
@@ -837,7 +838,24 @@ def _rewrite_tables(expression: exp.Expression, resolver: TableResolver) -> None
 
                 replacement = resolver.resolve(table)
                 if replacement is not None:
+                    if (
+                        resolver.implicit_alias
+                        and table.args.get("alias") is None
+                        and table.db
+                    ):
+                        replaced_schema_tables.add(
+                            (table.db.lower(), table.name.lower())
+                        )
                     table.replace(replacement)
+        if replaced_schema_tables:
+            for column in expression.find_all(exp.Column):
+                db = column.args.get("db")
+                table = column.args.get("table")
+                if db is not None and table is not None:
+                    key = (db.name.lower(), table.name.lower())
+                    if key in replaced_schema_tables:
+                        column.set("db", None)
+                        column.set("catalog", None)
         return
 
     # Fallback for statements that sqlglot's scope builder does not cover.

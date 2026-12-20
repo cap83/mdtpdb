@@ -927,6 +927,7 @@ class SQLSessionWorker:
                         metadata,
                         context,
                         temp_tables=self._temp_tables(conn),
+                        implicit_alias=True,
                     )
                     target = temp_path.replace("\\", "/").replace("'", "''")
 
@@ -1023,6 +1024,7 @@ class SQLSessionWorker:
                     context,
                     temp_tables=self._temp_tables(conn),
                     partition_log=partition_log,
+                    implicit_alias=True,
                 )
                 self.query_running.value = 1
                 try:

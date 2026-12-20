@@ -457,7 +457,15 @@ def _transaction_tag(sql: str) -> str:
         return "BEGIN"
     if statement == "commit" or statement == "end":
         return "COMMIT"
-    if statement == "rollback" or statement == "abort":
+    if statement == "savepoint" or statement.startswith("savepoint "):
+        return "SAVEPOINT"
+    if statement.startswith("release"):
+        return "RELEASE"
+    if (
+        statement == "rollback"
+        or statement == "abort"
+        or statement.startswith("rollback to")
+    ):
         return "ROLLBACK"
     return "BEGIN"
 
@@ -471,6 +479,14 @@ def _discard_tag(sql: str) -> str | None:
     if target not in {"all", "plans", "sequences", "temp", "temporary"}:
         return None
     return f"DISCARD {target.upper()}"
+
+
+def _deallocate_tag(sql: str) -> str | None:
+    """Return the PostgreSQL command tag for DEALLOCATE, or None."""
+    statement = strip_sql_comments(sql).strip().lower().rstrip(";")
+    if statement != "deallocate" and not statement.startswith("deallocate "):
+        return None
+    return "DEALLOCATE"
 
 
 _DML_WAL_RESET_CALL = re.compile(
