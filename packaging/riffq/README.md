@@ -33,6 +33,9 @@ the Arrow-to-PG cases that are unambiguously wrong:
 - `pgJDBC` `TypeInfoCache` — OID parameters are decoded and the
   `pg_type/current_schemas` lookup is routed to the host, so DBeaver can
   inspect `INTERVAL` columns.
+- Power BI / Npgsql — queries using unqualified `pg_*` catalog relations
+  (`pg_type`, `pg_namespace`, `pg_proc`, ...) stay on DataFusion and resolve
+  through `pg_catalog` instead of `public`.
 - `UUID` — `mdtpdb.uuid` marker -> PostgreSQL UUID OID `2950`;
 - `BIT` — `mdtpdb.bit` marker -> PostgreSQL `varbit` OID `1562`;
 - `LIST` — NULL elements are now encoded as PostgreSQL array NULLs;

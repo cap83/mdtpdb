@@ -9,6 +9,12 @@
   умолчанию, скрипты, документация и примеры запросов теперь используют
   `examples/roastduckstore` и `roastduckstore`.
 
+- Обнаружение типов Power BI / Npgsql: неквалифицированные catalog-отношения
+  `pg_*` (`pg_type`, `pg_namespace`, `pg_proc`, `pg_class`, `pg_range`, ...)
+  теперь направляются в `pg_catalog`-контекст DataFusion, а не разрешаются в
+  `public`. Это исправляет ошибку подключения вида
+  `relation "public.pg_type" does not exist`.
+
 ## [0.5.1] — 2026-12-20
 
 - Добавлены операции над партициями через буфер: `ALTER TABLE ... ATTACH
