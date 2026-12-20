@@ -57,7 +57,9 @@ The following cases reached MDTPDB and failed there:
 
 `ABS`, `ROUNDUP` — server error: `table 'bigdata.public.products_dim' not found`
 (DataFusion planning). These are MDTPDB-side failures and need a separate
-investigation.
+investigation. Both generated SQL statements contain a `"$Table"` alias;
+replaying the same SQL directly through psycopg also fails, so this is not a DAX
+folding issue.
 
 ## Coverage by category
 
