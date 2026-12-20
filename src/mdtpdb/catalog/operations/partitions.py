@@ -20,6 +20,7 @@ from sqlglot import exp
 
 from mdtpdb.catalog.api.errors import CatalogError
 from mdtpdb.catalog.metadata.model import Metadata, PartitionMetadata, TableMetadata
+from mdtpdb.catalog.operations.partition_sources import CatalogPartitionSource
 from mdtpdb.runtime.logger import log
 from mdtpdb.storage.parquet import duckdb_compression
 from mdtpdb.catalog.partitioning import (
@@ -48,6 +49,7 @@ class CatalogPartitionService:
 
     def __init__(self, catalog: CatalogService) -> None:
         self.catalog = catalog
+        self.sources = CatalogPartitionSource(catalog)
         self._partition_leases: dict[tuple, dict] = {}
 
     def _partition_table(
@@ -254,6 +256,79 @@ class CatalogPartitionService:
             )
         return column.data_type
 
+    def _new_partition(
+        self, table, command, data_type: str
+    ) -> PartitionMetadata:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", command.name):
+            raise CatalogError("partition name must be a simple SQL identifier")
+        partition = PartitionMetadata(
+            table_id=table.id,
+            name=command.name,
+            directory=f"partitions/{command.name}",
+            state="active",
+        )
+        strategy = table.partition_strategy
+        try:
+            if strategy == "range":
+                if command.lower is None or command.upper is None:
+                    raise CatalogError(
+                        "RANGE partition requires FOR VALUES FROM ... TO ..."
+                    )
+                low = normalize_value(command.lower, data_type)
+                high = normalize_value(command.upper, data_type)
+                if low is None or high is None or low >= high:
+                    raise CatalogError("RANGE partition requires lower < upper")
+                for other in table.partitions:
+                    if other.state != "active":
+                        continue
+                    other_low = normalize_value(other.lower, data_type)
+                    other_high = normalize_value(other.upper, data_type)
+                    if other_low is None or other_high is None:
+                        continue
+                    if not (high <= other_low or other_high <= low):
+                        raise CatalogError(
+                            f"RANGE partition overlaps partition '{other.name}'"
+                        )
+                partition.lower = canonical_value(command.lower, data_type)
+                partition.upper = canonical_value(command.upper, data_type)
+            elif strategy == "list":
+                if not command.values:
+                    raise CatalogError(
+                        "LIST partition requires non-empty FOR VALUES IN (...)"
+                    )
+                values = []
+                for raw in command.values:
+                    value = normalize_value(raw, data_type)
+                    if value is None:
+                        raise CatalogError("partition key cannot be NULL")
+                    values.append(canonical_value(raw, data_type))
+                if len(set(values)) != len(values):
+                    raise CatalogError("duplicate value in LIST partition")
+                existing_values = {
+                    value
+                    for other in table.partitions
+                    if other.state == "active"
+                    for value in (other.values or [])
+                }
+                duplicate = existing_values.intersection(values)
+                if duplicate:
+                    raise CatalogError(
+                        "LIST partition value already assigned: "
+                        + ", ".join(sorted(duplicate))
+                    )
+                partition.values = values
+            else:
+                raise CatalogError(
+                    "partitioning supports RANGE and LIST"
+                )
+        except CatalogError:
+            raise
+        except (TypeError, ValueError) as exc:
+            raise CatalogError(
+                f"invalid partition value for type {data_type}: {exc}"
+            ) from exc
+        return partition
+
     def _partition_folder(self, database, schema, table, partition) -> Path:
         base = Path(
             table.location
@@ -383,76 +458,8 @@ class CatalogPartitionService:
                 raise CatalogError(
                     f"partition '{command.name}' already exists"
                 )
-            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_$]*", command.name):
-                raise CatalogError(
-                    "partition name must be a simple SQL identifier"
-                )
             data_type = self._partition_column_type(table, table.partition_strategy)
-            partition = PartitionMetadata(
-                table_id=table.id,
-                name=command.name,
-                directory=f"partitions/{command.name}",
-                state="active",
-            )
-            strategy = table.partition_strategy
-            try:
-                if strategy == "range":
-                    if command.lower is None or command.upper is None:
-                        raise CatalogError(
-                            "RANGE partition requires FOR VALUES FROM ... TO ..."
-                        )
-                    low = normalize_value(command.lower, data_type)
-                    high = normalize_value(command.upper, data_type)
-                    if low is None or high is None or low >= high:
-                        raise CatalogError(
-                            "RANGE partition requires lower < upper"
-                        )
-                    for other in table.partitions:
-                        if other.state != "active":
-                            continue
-                        other_low = normalize_value(other.lower, data_type)
-                        other_high = normalize_value(other.upper, data_type)
-                        if other_low is None or other_high is None:
-                            continue
-                        if not (high <= other_low or other_high <= low):
-                            raise CatalogError(
-                                f"RANGE partition overlaps partition '{other.name}'"
-                            )
-                    partition.lower = canonical_value(command.lower, data_type)
-                    partition.upper = canonical_value(command.upper, data_type)
-                elif strategy == "list":
-                    if not command.values:
-                        raise CatalogError(
-                            "LIST partition requires non-empty FOR VALUES IN (...)"
-                        )
-                    values = []
-                    for raw in command.values:
-                        value = normalize_value(raw, data_type)
-                        if value is None:
-                            raise CatalogError("partition key cannot be NULL")
-                        values.append(canonical_value(raw, data_type))
-                    if len(set(values)) != len(values):
-                        raise CatalogError("duplicate value in LIST partition")
-                    existing_values = {
-                        value
-                        for other in table.partitions
-                        if other.state == "active"
-                        for value in (other.values or [])
-                    }
-                    duplicate = existing_values.intersection(values)
-                    if duplicate:
-                        raise CatalogError(
-                            "LIST partition value already assigned: "
-                            + ", ".join(sorted(duplicate))
-                        )
-                    partition.values = values
-            except CatalogError:
-                raise
-            except (TypeError, ValueError) as exc:
-                raise CatalogError(
-                    f"invalid partition value for type {data_type}: {exc}"
-                ) from exc
-
+            partition = self._new_partition(table, command, data_type)
             folder = self._partition_folder(database, schema, table, partition)
             try:
                 folder.mkdir(parents=True, exist_ok=True)
@@ -465,12 +472,42 @@ class CatalogPartitionService:
             self.catalog._persist()
             return None
 
+        if command.action == "attach":
+            if current is not None:
+                raise CatalogError(
+                    f"partition '{command.name}' already exists"
+                )
+            data_type = self._partition_column_type(table, table.partition_strategy)
+            partition = self._new_partition(table, command, data_type)
+            source_paths = self.sources.resolve(
+                database, table, command, user
+            )
+            rows = self.sources.validate_rows(table, source_paths, partition)
+            folder = self._partition_folder(database, schema, table, partition)
+            names, total = self.sources.copy_files(source_paths, folder)
+            partition.files = names
+            partition.rows = rows
+            partition.file_bytes = total
+            table.add_partition(partition)
+            self.catalog._touch(table)
+            try:
+                self.catalog._persist()
+            except Exception:
+                table.partitions.remove(partition)
+                for name in names:
+                    try:
+                        (folder / name).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                raise
+            return None
+
         if current is None:
             raise CatalogError(
                 f"partition '{command.name}' does not exist in "
                 f"'{schema.name}.{table_name}'"
             )
-        if command.action in ("drop", "detach", "truncate") and self._partition_leased(
+        if command.action in ("drop", "detach", "truncate", "replace") and self._partition_leased(
             database.name, schema.name, table.name, current.name
         ):
             raise CatalogError(
@@ -478,6 +515,49 @@ class CatalogPartitionService:
                 "is leased by an in-flight operation"
             )
         folder = self._partition_folder(database, schema, table, current)
+
+        if command.action == "replace":
+            source_paths = self.sources.resolve(
+                database, table, command, user
+            )
+            rows = self.sources.validate_rows(table, source_paths, current)
+            names, total = self.sources.copy_files(source_paths, folder)
+            old_files = list(current.files)
+            old_rows = current.rows
+            old_bytes = current.file_bytes
+            current.files = names
+            current.rows = rows
+            current.file_bytes = total
+            self.catalog._touch(current)
+            self.catalog._touch(table)
+            try:
+                self.catalog._persist()
+            except Exception:
+                current.files = old_files
+                current.rows = old_rows
+                current.file_bytes = old_bytes
+                for name in names:
+                    try:
+                        (folder / name).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                raise
+            old_paths = [folder / name for name in old_files]
+            if self.catalog.can_delete_data():
+                for path in old_paths:
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError as exc:
+                        log.warning(
+                            "catalog: cannot remove replaced partition file %s: %s",
+                            path,
+                            exc,
+                        )
+            else:
+                log.info(
+                    "catalog: active readers retain replaced partition files"
+                )
+            return None
 
         if command.action == "truncate":
             old_files: list[Path] = []

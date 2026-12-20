@@ -47,10 +47,27 @@ ALTER TABLE events DETACH PARTITION p2026_01 TO '<absolute path>';
 ALTER TABLE events TRUNCATE PARTITION p2026_01;
 TRUNCATE TABLE events;
 
+-- Buffer-backed load: attach a new month or replace an existing one.
+ALTER TABLE events ATTACH PARTITION p2026_03
+    FOR VALUES FROM ('2026-03-01') TO ('2026-04-01')
+    FROM TABLE staging.events_buf;
+ALTER TABLE events REPLACE PARTITION p2026_01 FROM TABLE staging.events_buf;
+
 -- Declarative lifecycle (RANGE, DATE/TIMESTAMP keys):
 ALTER TABLE events SET PARTITION INTERVAL '1 month';
 ALTER TABLE events SET PARTITION RETENTION '12 months';
 ```
+
+`ATTACH PARTITION` and `REPLACE PARTITION` read files from an unpartitioned
+managed source table in the same database. The source must have exactly the
+same column names and types as the target. All source rows are checked against
+the target bounds or LIST values before anything is published. `ATTACH`
+requires a new partition and explicit `FOR VALUES ...` bounds; `REPLACE`
+requires an existing partition. The operation copies the source files into the
+partition folder and publishes the new partition manifest in one catalog
+commit, so readers never see a partially loaded partition. The source buffer is
+not consumed: truncate or overwrite it after a successful swap. Old files of a
+replaced partition are retained while active readers may still need them.
 
 Partition names are simple SQL identifiers. Range is half-open: `[lower, upper)`.
 List values are unique across the table. Only the table owner (or a superuser)
@@ -130,8 +147,9 @@ fails with SQLSTATE `0A000` because moving a row between partitions is a
 separate operation. Updates of non-key columns and all supported `DELETE`
 predicates are allowed.
 
-External Hive partitioning and partition overwrite are not implemented yet.
-`mode=overwrite` ingest is rejected. Background and manual compaction merge
+External Hive partitioning and Flight `mode=overwrite` for partitioned tables
+are not implemented; use a staging table with `ATTACH`/`REPLACE` for a
+manifest-level partition swap. Background and manual compaction merge
 small files independently inside each active partition through a per-partition
 manifest CAS; old files are removed after the configured grace period.
 UPDATE/DELETE also remove obsolete files best-effort after the manifest swap.

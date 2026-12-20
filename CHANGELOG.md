@@ -5,6 +5,12 @@ Notable changes in each released version. The same notes are published on the
 
 ## Unreleased
 
+- Added buffer-backed partition operations: `ALTER TABLE ... ATTACH PARTITION
+  ... FROM TABLE <source>` creates a new partition from an unpartitioned
+  managed staging table, and `REPLACE PARTITION ... FROM TABLE <source>`
+  atomically swaps an existing partition manifest after validating source
+  schema and partition bounds. Source buffers remain available for
+  inspection/retry and can be truncated or overwritten after the swap.
 - Added the RustDuckStore synthetic online-store demo database under
   `examples/rustduckstore/`: sales tables, optional web page events and sample
   analytical queries.

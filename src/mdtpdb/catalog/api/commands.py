@@ -137,7 +137,7 @@ class AlterPartitionPolicy:
 
 @dataclass
 class AlterPartition:
-    """Catalog-level ADD/DROP/DETACH/TRUNCATE of a range/list partition."""
+    """Catalog-level ADD/DROP/DETACH/TRUNCATE/ATTACH/REPLACE partition."""
 
     parts: list[str] = field(default_factory=list)
     action: str = "add"
@@ -146,6 +146,8 @@ class AlterPartition:
     upper: Optional[str] = None
     values: list[str] = field(default_factory=list)
     target: Optional[str] = None
+    # ATTACH/REPLACE: unpartitioned managed buffer table to copy data from.
+    source_parts: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -516,7 +518,7 @@ _ALTER_PARTITION_POLICY = re.compile(
 )
 _ALTER_PARTITION = re.compile(
     rf"^\s*alter\s+table\s+(?P<name>{_OBJECT_NAME})\s+"
-    rf"(?P<action>add|drop|detach|truncate)\s+partition\s+"
+    rf"(?P<action>add|drop|detach|truncate|attach|replace)\s+partition\s+"
     rf"(?P<partition>{_PARTITION_NAME})\b(?P<rest>.*)$",
     re.IGNORECASE | re.DOTALL,
 )
@@ -537,6 +539,20 @@ _PARTITION_IN = re.compile(
 )
 _PARTITION_TO = re.compile(
     r"^\s*to\s+'(?P<path>(?:[^']|'')*)'\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_PARTITION_REPLACE_SOURCE = re.compile(
+    rf"^\s*from\s+table\s+(?P<source>{_OBJECT_NAME})\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_PARTITION_ATTACH_RANGE = re.compile(
+    rf"^\s*for\s+values\s+from\s*\((?P<low>.*?)\)\s+to\s*"
+    rf"\((?P<high>.*?)\)\s+from\s+table\s+(?P<source>{_OBJECT_NAME})\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_PARTITION_ATTACH_LIST = re.compile(
+    rf"^\s*for\s+values\s+in\s*\((?P<values>.*)\)\s+"
+    rf"from\s+table\s+(?P<source>{_OBJECT_NAME})\s*;?\s*$",
     re.IGNORECASE | re.DOTALL,
 )
 _LITERAL = re.compile(r"'(?:[^']|'')*'|[^,]+")
@@ -592,6 +608,41 @@ def _parse_alter_partition(text: str) -> Optional[AlterPartition]:
             )
         command.target = target.group("path").replace("''", "'")
         return command
+    if action == "replace":
+        source = _PARTITION_REPLACE_SOURCE.match(rest)
+        if source is None:
+            raise CommandError(
+                "ALTER TABLE ... REPLACE PARTITION syntax: "
+                "... FROM TABLE <source>"
+            )
+        command.source_parts = [
+            _unquote_identifier(part)
+            for part in source.group("source").split(".")
+        ]
+        return command
+    if action == "attach":
+        bounds = _PARTITION_ATTACH_RANGE.match(rest)
+        if bounds is not None:
+            command.lower = _literal_text(bounds.group("low"))
+            command.upper = _literal_text(bounds.group("high"))
+            command.source_parts = [
+                _unquote_identifier(part)
+                for part in bounds.group("source").split(".")
+            ]
+            return command
+        items = _PARTITION_ATTACH_LIST.match(rest)
+        if items is not None:
+            command.values = _partition_values(items.group("values"))
+            command.source_parts = [
+                _unquote_identifier(part)
+                for part in items.group("source").split(".")
+            ]
+            return command
+        raise CommandError(
+            "ALTER TABLE ... ATTACH PARTITION syntax: "
+            "FOR VALUES FROM ('x') TO ('y') FROM TABLE <source> "
+            "or FOR VALUES IN ('a', 'b') FROM TABLE <source>"
+        )
     if rest:
         raise CommandError(
             f"ALTER TABLE ... {action.upper()} PARTITION does not accept extra arguments"

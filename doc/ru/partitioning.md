@@ -45,10 +45,27 @@ ALTER TABLE events DETACH PARTITION p2026_01 TO '<abs path>';
 ALTER TABLE events TRUNCATE PARTITION p2026_01;
 TRUNCATE TABLE events;
 
+-- Загрузка через буфер: новая или замена существующей партиции.
+ALTER TABLE events ATTACH PARTITION p2026_03
+    FOR VALUES FROM ('2026-03-01') TO ('2026-04-01')
+    FROM TABLE staging.events_buf;
+ALTER TABLE events REPLACE PARTITION p2026_01 FROM TABLE staging.events_buf;
+
 -- Декларативный lifecycle (RANGE, DATE/TIMESTAMP-ключ):
 ALTER TABLE events SET PARTITION INTERVAL '1 month';
 ALTER TABLE events SET PARTITION RETENTION '12 months';
 ```
+
+`ATTACH PARTITION` и `REPLACE PARTITION` берут файлы из непартиционированной
+managed-таблицы в той же базе. Имена и типы колонок источника должны точно
+совпадать с target. Все строки источника проверяются на попадание в границы
+или LIST-значения до публикации. `ATTACH` требует новую партицию и явные
+границы `FOR VALUES ...`; `REPLACE` — существующую. Операция копирует файлы
+источника в каталог партиции и публикует её manifest одним коммитом каталога,
+поэтому читатель не видит частично загруженную партицию. Буфер-источник не
+очищается: после успешной подмены его нужно `TRUNCATE` или перезаписать.
+Старые файлы заменённой партиции сохраняются, пока их могут читать активные
+reader'ы.
 
 Имена партиций — простые SQL-идентификаторы. RANGE полуоткрытый:
 `[lower, upper)`. Значения LIST не повторяются. Менять партиции может владелец
@@ -124,8 +141,9 @@ rows/file counts.
 с SQLSTATE `0A000`, потому что перенос строки в другую партицию — отдельная
 операция. Обновление неключевых колонок и поддерживаемые `DELETE` разрешены.
 
-Hive-таблицы и partition overwrite пока не реализованы. `mode=overwrite`
-отклоняется. Background и manual compaction независимо объединяют мелкие файлы
+Hive-таблицы и Flight `mode=overwrite` для партиционированных таблиц пока не
+реализованы; для manifest-level подмены используйте staging-таблицу с
+`ATTACH`/`REPLACE`. Background и manual compaction независимо объединяют мелкие файлы
 внутри каждой активной партиции через per-partition manifest CAS; устаревшие
 файлы удаляются после настроенного grace-периода. UPDATE/DELETE также удаляют
 устаревшие файлы best-effort после переключения manifest. Автоматический
