@@ -3,7 +3,7 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## [0.5.2] — 2026-12-20
+## Unreleased
 
 - Added the initial `mdtpdb-sqlalchemy` package: a SQLAlchemy Core dialect
   built on the PostgreSQL `psycopg` dialect, with MDTPDB reflection for
@@ -12,6 +12,9 @@ Notable changes in each released version. The same notes are published on the
   Server-side prerequisites: SELECT parameter binding in the Describe path,
   savepoint and `DEALLOCATE` command tags, and table aliases for
   schema-qualified columns.
+
+## [0.5.2] — 2026-12-20
+
 - Renamed the online-store demo to RoastDuckStore: directory, module, database
   defaults, scripts, documentation and sample queries now use
   `examples/roastduckstore` and `roastduckstore`.
