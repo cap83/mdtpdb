@@ -35,19 +35,6 @@ patch = partially implemented functionality or bug fixes
 > findings, benchmarks, use cases and documentation fixes are all valuable.
 > Open an issue at <https://github.com/cap83/mdtpdb/issues>.
 
-> [!NOTE]
-> **Tested clients.** `psql` and JDBC/pgJDBC are mandatory parts of the
-> project's test matrix; `psycopg` is also used for protocol tests. DBeaver is
-> the only tested GUI/SQL UI. Other GUI tools (DataGrip, Navicat, HeidiSQL,
-> TablePlus, BI SQL consoles, etc.) are not tested; they may work, but
-> compatibility is not guaranteed.
->
-> **Power BI DirectQuery (basic compatibility).** The built-in PostgreSQL
-> connector has been smoke-tested in DirectQuery mode: connection setup and
-> Npgsql type discovery, loading tables, basic aggregations and filters, and
-> date extraction (`YEAR` → PostgreSQL `extract`). This is a basic
-> compatibility check, not a full DirectQuery conformance claim.
-
 ## Keywords
 
 OLAP database · analytical SQL engine · Parquet query engine ·
@@ -297,23 +284,15 @@ Compatibility checks are collected in
 - SQL clients: `psql`, JDBC/pgJDBC and `psycopg`;
 - SQLAlchemy Core through the optional `mdtpdb-sqlalchemy` dialect;
 - DBeaver as the tested GUI/SQL UI;
-- the Power BI Desktop built-in PostgreSQL connector in DirectQuery mode;
-- a manual Power BI DAX function set run against Power BI Desktop's local
-  Analysis Services instance.
+- the Power BI Desktop built-in PostgreSQL connector in DirectQuery mode.
 
 The current Power BI Desktop checks were run with Power BI Desktop 2.161.851.0
 (26.12).
-
-The Power BI section includes the checked DAX function list and links to the
-current report:
-[Power BI DAX coverage](doc/powerbi-dax-coverage.md) /
-[Проверенные DAX-функции](doc/ru/powerbi-dax-coverage.md).
 
 ## Documentation
 
 - [Quick start](doc/quickstart.md)
 - [Tool compatibility](doc/tool-compatibility.md)
-- [Power BI DAX coverage](doc/powerbi-dax-coverage.md)
 - [Use cases](doc/use-cases.md)
 - [Data loading](doc/data-loading.md)
 - [User guide](doc/user-guide.md)
