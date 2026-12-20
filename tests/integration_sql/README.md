@@ -103,9 +103,8 @@ python -m pytest tests/integration_sql -m integration -q
 The suite creates unique `sqltest_<random>` databases, users and roles; it is
 intended for a disposable test instance. It never reuses names between runs.
 
-`test_catalog_persistence.py`, `test_live_topics.py`,
-`test_dbeaver_jdbc.py` and `test_powerbi.py` start their own short-lived server
-so they can test
+`test_catalog_persistence.py`, `test_live_topics.py` and
+`test_dbeaver_jdbc.py` start their own short-lived server so they can test
 restart persistence, Flight loading, catalog commands, system functions,
 joins, metadata backup and the DBeaver/JDBC handshake. Set
 `MDTPDB_TEST_SERVER_EXE` to run the topic suite against a built server (for
