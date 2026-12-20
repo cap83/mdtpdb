@@ -20,20 +20,22 @@ standard SQL and Arrow Flight interfaces.
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Version: **0.5.1** — stable release series. Versioning is
+Version: **0.5.2** — beta until 1.0. Versioning is
 `MAJOR.MINOR.PATCH`: major = large/breaking changes, minor = new functionality,
 patch = partially implemented functionality or bug fixes
 ([details](doc/versioning.md)).
 
-> [!WARNING]
-> **Early-stage project.** MDTPDB is under active development and is **not
-> recommended for production use**. APIs, the catalog schema, SQL behavior and
-> on-disk formats may change without notice, and no stability or security
-> guarantees are provided yet.
+> [!NOTE]
+> **MDTPDB is in beta, but the core analytical functionality is already
+> implemented. Feel free to try it!**
 >
-> Feedback from enthusiasts is welcome: ideas, bug reports, compatibility
-> findings, benchmarks, use cases and documentation fixes are all valuable.
-> Open an issue at <https://github.com/cap83/mdtpdb/issues>.
+> PostgreSQL wire access, Arrow Flight ingestion, parquet storage, catalog and
+> permissions, and SQL execution are usable. MDTPDB is not a drop-in PostgreSQL
+> replacement, and some features remain limited; APIs, the catalog schema, SQL
+> behavior and on-disk formats may still change before 1.0.
+>
+> Feedback, bug reports and compatibility findings are welcome:
+> <https://github.com/cap83/mdtpdb/issues>.
 
 ## Keywords
 
@@ -197,21 +199,21 @@ A complete INSERT/SELECT example is in the
 
 ### Windows — GitHub Release
 
-> **0.5.1 Windows installers are signed with a self-signed code-signing
+> **0.5.2 Windows installers are signed with a self-signed code-signing
 > certificate.** Windows shows an "Unknown publisher" warning until the public
 > certificate is trusted. Verify the published SHA-256 checksums before running.
 > The certificate is published as `MDTPDB-SelfSigned-CodeSigning.cer`.
 
 Download the installers from
-[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.5.1):
+[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.5.2):
 
-- [MDTPDB-Setup-0.5.1.exe](https://github.com/cap83/mdtpdb/releases/download/v0.5.1/MDTPDB-Setup-0.5.1.exe)
+- [MDTPDB-Setup-0.5.2.exe](https://github.com/cap83/mdtpdb/releases/download/v0.5.2/MDTPDB-Setup-0.5.2.exe)
   — per-user installation, no administrator rights;
-- [MDTPDB-AllUsers-Setup-0.5.1.exe](https://github.com/cap83/mdtpdb/releases/download/v0.5.1/MDTPDB-AllUsers-Setup-0.5.1.exe)
+- [MDTPDB-AllUsers-Setup-0.5.2.exe](https://github.com/cap83/mdtpdb/releases/download/v0.5.2/MDTPDB-AllUsers-Setup-0.5.2.exe)
   — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
 
 The self-signed signing certificate is
-[MDTPDB-SelfSigned-CodeSigning.cer](https://github.com/cap83/mdtpdb/releases/download/v0.5.1/MDTPDB-SelfSigned-CodeSigning.cer). To trust it on a target
+[MDTPDB-SelfSigned-CodeSigning.cer](https://github.com/cap83/mdtpdb/releases/download/v0.5.2/MDTPDB-SelfSigned-CodeSigning.cer). To trust it on a target
 machine, import it into `Trusted Root Certification Authorities` and
 `Trusted Publishers` for the current user, then verify the installer signature.
 A self-signed certificate proves the file was signed by the holder of that

@@ -1,7 +1,7 @@
-﻿# Project Roadmap
+# Project Roadmap
 
 **Project name:** TBD — to be chosen  
-**Status:** active, updated 2026-12-20 after `0.5.1`
+**Status:** active beta, updated 2026-12-20 after `0.5.2`
 **Goal:** a production-usable, single-node analytical database with a PostgreSQL
 frontend, parquet storage and DuckDB execution.
 
@@ -25,7 +25,7 @@ multi-node warehouse in the 1.0 scope.
 
 - Before `1.0`, compatibility and stability are **not guaranteed**.
 - Breaking changes to SQL, the catalog schema, on-disk layout, packaging and
-  configuration are allowed between pre-1.0 releases.
+  configuration are allowed between beta releases.
 - `1.0` is the point where the supported SQL surface, catalog schema, metadata,
   backup, ansodp and profiling contracts are frozen and a deprecation policy
   starts.
@@ -323,7 +323,7 @@ are moved here intentionally; none is a current release commitment.
 8. **riffq strategy:** keep the fork and pin releases, or upstream the
    type/viewdef fixes?
 
-## Immediate next steps after 0.5.1
+## Immediate next steps after 0.5.2
 
 1. Pick the first 0.6.x tooling slices and define their contract tests.
 2. Draft the 0.7 ansodp API surface and capability/versioning model.

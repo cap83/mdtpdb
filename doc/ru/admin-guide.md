@@ -622,4 +622,4 @@ psql "postgresql://admin:secret@127.0.0.1:55432/demo?sslmode=disable" \
 - S3 — только read-only external tables;
 - на Windows нет disk/network метрик;
 - нет statement timeout;
-- проект ранней стадии: тестируйте обновления и делайте backup.
+- проект в статусе beta до 1.0: тестируйте обновления и делайте backup.

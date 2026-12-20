@@ -3,7 +3,7 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## Unreleased
+## [0.5.2] — 2026-12-20
 
 - Added the initial `mdtpdb-sqlalchemy` package: a SQLAlchemy Core dialect
   built on the PostgreSQL `psycopg` dialect, with MDTPDB reflection for
@@ -42,6 +42,7 @@ Notable changes in each released version. The same notes are published on the
 - Expanded the Power BI DAX manual manifest to 69 cases and added a checked
   function report in `doc/powerbi-dax-coverage.md` (with a Russian version).
   Client-side Power BI folding errors are separated from MDTPDB-side failures.
+- `mdtpdb-client` remains at 0.5.0; this patch has no client API changes.
 
 ## [0.5.1] — 2026-12-20
 
