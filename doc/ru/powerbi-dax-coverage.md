@@ -40,23 +40,19 @@ MDTPDB; его описание находится в [`tools/powerbi/README.md`
 - `SERVER-FAIL` — запрос дошёл до MDTPDB и сервер вернул ошибку
   (`DataSource.Error` / PostgreSQL error);
 - `KNOWN` — кейс заранее помечен как ожидаемая ошибка Power BI. В этом прогоне
-  все такие ошибки оказались client-fold.
+  все такие ошибки стали `CLIENT-FOLD`.
 
-В текущем прогоне выполнено 69 кейсов: 59 PASS,
-8 CLIENT-FOLD и
-2 SERVER-FAIL.
+В текущем прогоне выполнено 69 кейсов: 61 PASS, 8 CLIENT-FOLD и 0 SERVER-FAIL.
 
-Power BI не свернул следующие функции в этих формах запросов:
+Client-fold в этом прогоне:
 
-`DATEDIFF`, `CONTAINSSTRING`, `ROUNDDOWN`, `HOUR`, `MINUTE`, `SECOND`, `WEEKNUM`,
-`DATEVALUE`.
+`DATEDIFF`, `CONTAINSSTRING`, `ROUNDDOWN`, `HOUR`, `MINUTE`, `SECOND`, `WEEKNUM`, `DATEVALUE`.
 
-Дошли до MDTPDB и упали там:
-
-`ABS`, `ROUNDUP` — ошибка `table 'bigdata.public.products_dim' not found`
-(планирование DataFusion). Это серверные ошибки, их нужно разбирать отдельно.
-Оба сгенерированных SQL содержат алиас `"$Table"`; повтор того же SQL через
-psycopg тоже падает, то есть это не проблема DAX folding.
+Серверных ошибок в этом прогоне нет. Две найденные ранее — `ABS` и `ROUNDUP` —
+доходили до MDTPDB и падали с `table 'bigdata.public.products_dim' not found`
+из-за того, что алиас Power BI `"$Table"` принимался за bind-параметр.
+Детектор плейсхолдеров теперь игнорирует `$` внутри quoted identifiers; после
+обновления сервера обе функции проходят.
 
 ## Покрытие по категориям
 
@@ -66,7 +62,7 @@ psycopg тоже падает, то есть это не проблема DAX fo
 | Date and time | 6 | 6 | 0 | 0 |
 | Filter | 9 | 0 | 0 | 0 |
 | Logical | 6 | 0 | 0 | 0 |
-| Math and trigonometry | 8 | 1 | 2 | 0 |
+| Math and trigonometry | 10 | 1 | 0 | 0 |
 | Statistical | 2 | 0 | 0 | 0 |
 | Table manipulation | 5 | 0 | 0 | 0 |
 | Text | 9 | 1 | 0 | 0 |
@@ -121,8 +117,8 @@ psycopg тоже падает, то есть это не проблема DAX fo
 | Math and trigonometry | TRUNC | TRUNC | PASS |
 | Math and trigonometry | SIGN | SIGN | PASS |
 | Math and trigonometry | ROUNDDOWN | ROUNDDOWN_known_unfoldable | CLIENT-FOLD |
-| Math and trigonometry | ROUNDUP | ROUNDUP_server_failure | SERVER-FAIL |
-| Math and trigonometry | ABS | ABS_server_failure | SERVER-FAIL |
+| Math and trigonometry | ROUNDUP | ROUNDUP_server_failure | PASS |
+| Math and trigonometry | ABS | ABS_server_failure | PASS |
 | Text | EXACT | EXACT | PASS |
 | Text | LOWER | LOWER | PASS |
 | Text | MID | MID | PASS |

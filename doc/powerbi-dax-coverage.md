@@ -41,26 +41,20 @@ The harness sends `EVALUATE` queries to the local SSAS instance and records:
 - `SERVER-FAIL` — the query reached MDTPDB and MDTPDB returned an error
   (`DataSource.Error` / PostgreSQL error);
 - `KNOWN` — a case deliberately marked as an expected Power BI error. In this
-  run all expected errors were client-side folding failures.
+  run all expected errors became `CLIENT-FOLD`.
 
-In the current run 69 cases were executed: 59 PASS,
-8 CLIENT-FOLD and
-2 SERVER-FAIL.
+In the current run 69 cases were executed: 61 PASS, 8 CLIENT-FOLD and 0 SERVER-FAIL.
 
-The following client-fold failures are interesting because some are listed in
-the legacy optimized function lists, but Power BI's PostgreSQL connector still
-did not fold them in these query shapes:
+The client-fold cases in this run are:
 
-`DATEDIFF`, `CONTAINSSTRING`, `ROUNDDOWN`, `HOUR`, `MINUTE`, `SECOND`, `WEEKNUM`,
-`DATEVALUE`.
+`DATEDIFF`, `CONTAINSSTRING`, `ROUNDDOWN`, `HOUR`, `MINUTE`, `SECOND`, `WEEKNUM`, `DATEVALUE`.
 
-The following cases reached MDTPDB and failed there:
-
-`ABS`, `ROUNDUP` — server error: `table 'bigdata.public.products_dim' not found`
-(DataFusion planning). These are MDTPDB-side failures and need a separate
-investigation. Both generated SQL statements contain a `"$Table"` alias;
-replaying the same SQL directly through psycopg also fails, so this is not a DAX
-folding issue.
+There are no MDTPDB-side failures in this run. The two that were found earlier,
+`ABS` and `ROUNDUP`, reached MDTPDB and failed with
+`table 'bigdata.public.products_dim' not found` because the quoted Power BI
+`"$Table"` alias was mistaken for a bind parameter. The riffq placeholder
+detector now ignores dollar signs inside quoted identifiers; both functions
+pass after the server update.
 
 ## Coverage by category
 
@@ -70,7 +64,7 @@ folding issue.
 | Date and time | 6 | 6 | 0 | 0 |
 | Filter | 9 | 0 | 0 | 0 |
 | Logical | 6 | 0 | 0 | 0 |
-| Math and trigonometry | 8 | 1 | 2 | 0 |
+| Math and trigonometry | 10 | 1 | 0 | 0 |
 | Statistical | 2 | 0 | 0 | 0 |
 | Table manipulation | 5 | 0 | 0 | 0 |
 | Text | 9 | 1 | 0 | 0 |
@@ -125,8 +119,8 @@ folding issue.
 | Math and trigonometry | TRUNC | TRUNC | PASS |
 | Math and trigonometry | SIGN | SIGN | PASS |
 | Math and trigonometry | ROUNDDOWN | ROUNDDOWN_known_unfoldable | CLIENT-FOLD |
-| Math and trigonometry | ROUNDUP | ROUNDUP_server_failure | SERVER-FAIL |
-| Math and trigonometry | ABS | ABS_server_failure | SERVER-FAIL |
+| Math and trigonometry | ROUNDUP | ROUNDUP_server_failure | PASS |
+| Math and trigonometry | ABS | ABS_server_failure | PASS |
 | Text | EXACT | EXACT | PASS |
 | Text | LOWER | LOWER | PASS |
 | Text | MID | MID | PASS |

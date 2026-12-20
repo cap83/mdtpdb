@@ -75,5 +75,7 @@ Case-level statuses in the report distinguish three categories:
 - `SERVER-FAIL` — the SQL reached MDTPDB and failed there.
 
 The current client-fold cases are `DATEDIFF`, `CONTAINSSTRING`, `ROUNDDOWN`,
-`HOUR`, `MINUTE`, `SECOND`, `WEEKNUM` and `DATEVALUE`. The current MDTPDB-side
-failures are `ABS` and `ROUNDUP`.
+`HOUR`, `MINUTE`, `SECOND`, `WEEKNUM` and `DATEVALUE`. The earlier
+MDTPDB-side failures for `ABS` and `ROUNDUP` were fixed by recognizing that
+Power BI's quoted `"$Table"` alias is not a bind placeholder; both functions now
+pass.

@@ -74,4 +74,6 @@ Power BI Desktop подключается через встроенный Postgr
 - `SERVER-FAIL` — SQL дошёл до MDTPDB и упал уже на сервере.
 
 Сейчас client-fold: `DATEDIFF`, `CONTAINSSTRING`, `ROUNDDOWN`, `HOUR`, `MINUTE`,
-`SECOND`, `WEEKNUM`, `DATEVALUE`. Серверные ошибки: `ABS` и `ROUNDUP`.
+`SECOND`, `WEEKNUM`, `DATEVALUE`. Прежние серверные ошибки `ABS` и `ROUNDUP`
+исправлены: quoted-алиас Power BI `"$Table"` больше не считается
+bind-плейсхолдером; обе функции теперь проходят.
