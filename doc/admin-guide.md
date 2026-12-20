@@ -1,8 +1,8 @@
 # Administrator guide
 
 This guide is for the person who runs the MDTPDB process, its storage and its
-network exposure. It describes the current **0.5.1** behaviour; the project is
-still early-stage, so keep the deployment small and keep backups.
+network exposure. It describes the current **0.5.2** behaviour; the project is
+beta until 1.0, so keep the deployment small and keep backups.
 
 Related documents:
 
@@ -71,12 +71,12 @@ Checklist:
 
 ### Windows
 
-> 0.5.1 Windows installers are signed with a self-signed certificate. Windows
+> 0.5.2 Windows installers are signed with a self-signed certificate. Windows
 > shows an "Unknown publisher" warning until the public certificate is trusted.
 > Verify the published SHA-256 checksums before running.
 
-Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.5.1.exe` for a
-service, `MDTPDB-Setup-0.5.1.exe` for the current user). The server data and
+Use the GitHub release installer (`MDTPDB-AllUsers-Setup-0.5.2.exe` for a
+service, `MDTPDB-Setup-0.5.2.exe` for the current user). The server data and
 config live under the installation's data/config directories; the all-users
 installer creates the `MDTPDB` Windows service. Keep the data directory out of
 temporary folders and back it up as a directory.
@@ -886,6 +886,6 @@ psql "postgresql://admin:secret@127.0.0.1:55432/demo?sslmode=disable" \
 - managed S3 ingest is not implemented; S3 is read-only external tables;
 - Windows host metrics do not include disk/network rates;
 - no per-query statement timeout;
-- the project is early-stage; test upgrades and keep backups.
+- the project is beta until 1.0; test upgrades and keep backups.
 
 For the full architecture and roadmap, see [Architecture](arch.md).

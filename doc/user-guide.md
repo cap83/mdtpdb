@@ -7,10 +7,9 @@ data lives and who may access it; SQL is rewritten from the catalog before
 execution. Users connect over the PostgreSQL wire protocol and write plain SQL
 (DuckDB dialect); data is loaded over Arrow Flight.
 
-> **Early-stage project.** MDTPDB is under active development and is **not
-> recommended for production use**: APIs, the catalog schema, SQL behavior and
-> on-disk formats may change without notice, and no stability or security
-> guarantees are provided yet.
+> **Beta until 1.0.** MDTPDB is under active development: APIs, the catalog
+> schema, SQL behavior and on-disk formats may change without notice, and no
+> stability or security guarantees are provided yet.
 
 Two ports:
 

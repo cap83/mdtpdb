@@ -121,8 +121,8 @@ powershell -ExecutionPolicy Bypass -File packaging\windows\build_installer.ps1
 
 ```text
 dist\mdtpdb\mdtpdb.exe
-dist\installer\MDTPDB-Setup-0.5.1.exe
-dist\installer\MDTPDB-AllUsers-Setup-0.5.1.exe
+dist\installer\MDTPDB-Setup-0.5.2.exe
+dist\installer\MDTPDB-AllUsers-Setup-0.5.2.exe
 ```
 
 Portable bundle — каталог `dist\mdtpdb`. Структура установщика, работа службы
@@ -172,8 +172,8 @@ sh packaging/linux/build.sh
 Скрипт создаёт:
 
 ```text
-dist/linux/mdtpdb-0.5.1-linux-x86_64.tar.gz
-dist/linux/mdtpdb-0.5.1-linux-x86_64.tar.gz.sha256
+dist/linux/mdtpdb-0.5.2-linux-x86_64.tar.gz
+dist/linux/mdtpdb-0.5.2-linux-x86_64.tar.gz.sha256
 ```
 
 В tar входят `install.sh`, `README-INSTALL.md`, `config/server.yaml`,
@@ -181,8 +181,8 @@ dist/linux/mdtpdb-0.5.1-linux-x86_64.tar.gz.sha256
 tools и офлайн-каталог `wheels/`. Установка на целевом Linux-хосте:
 
 ```bash
-tar -xzf mdtpdb-0.5.1-linux-x86_64.tar.gz
-cd mdtpdb-0.5.1
+tar -xzf mdtpdb-0.5.2-linux-x86_64.tar.gz
+cd mdtpdb-0.5.2
 sudo ./install.sh
 ```
 
