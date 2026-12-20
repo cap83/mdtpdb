@@ -34,7 +34,9 @@ It is useful for testing SQLAlchemy/dbt/BI examples and for showing MDTPDB.
 ```
 
 See [RustDuckStore README](rustduckstore/README.md) for details and
-[README.ru.md](rustduckstore/README.ru.md) for the Russian guide.
+[README.ru.md](rustduckstore/README.ru.md) for the Russian guide. The
+`rustduckstore/scenarios/` scripts load a closed month from CSV, print an
+analytics report and retire old months.
 
 ## Flight loading
 

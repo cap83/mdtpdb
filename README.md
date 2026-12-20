@@ -249,7 +249,8 @@ optional web-analytics schema, and loads with one command:
 ```
 
 See [the demo guide](examples/rustduckstore/README.md) for connection options,
-the schema and sample analytical queries. A Russian guide is available at
+the schema, CSV month-loading/analytics/retention scenarios and sample queries.
+A Russian guide is available at
 [README.ru.md](examples/rustduckstore/README.ru.md).
 
 ## Python client

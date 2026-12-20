@@ -8,6 +8,9 @@ Notable changes in each released version. The same notes are published on the
 - Added the RustDuckStore synthetic online-store demo database under
   `examples/rustduckstore/`: sales tables, optional web page events and sample
   analytical queries.
+- Added RustDuckStore scenario scripts for loading a closed month from CSV,
+  printing an analytics report, and retiring old months (DML for sales,
+  partition drop for web events), plus a 2026-01 CSV source fixture.
 - Added complete third-party license texts under `licenses/`, including
   bundled Python, Rust and packaging-tool licenses.
 - Added Apache-2.0 copyright/SPDX headers to first-party implementation source

@@ -123,6 +123,73 @@ SELECT * FROM mdp.table_partitions WHERE table_name = 'page_events';
 `queries.sql` also contains category revenue, customer value, return-rate,
 channel, top-page and session-path examples.
 
+## Scenarios
+
+The scenario scripts are in `scenarios/` and use the current MDTPDB tools:
+psycopg for SQL/DDL and Arrow Flight for bulk data. Connection flags are the
+same as for `load_demo.py`; examples below use local defaults.
+
+### 1. Load a new closed month
+
+`source/2026-01/` is a synthetic closed-month CSV export with orders, order
+items, returns and optional page events.
+
+```powershell
+.\.venv\Scripts\python.exe examples\rustduckstore\scenarios\load_month.py `
+    --month 2026-01
+```
+
+The loader validates CSV headers and dates, rejects rows outside the requested
+month, and appends the month over Flight. Each table gets a deterministic
+`request_id` such as `rustduckstore:2026-01:sales.orders`, so retries of the same
+closed month are idempotent. Use `--dry-run` to validate without loading.
+`orders.csv` and `order_items.csv` are required; `returns.csv` and
+`page_events.csv` are optional. Source files must use the column names from the
+demo DDL.
+
+### 2. Analytics
+
+```powershell
+.\.venv\Scripts\python.exe examples\rustduckstore\scenarios\analytics_report.py `
+    --month 2026-01 --top 5
+```
+
+The report prints the last 12 months of revenue, selected-month category and
+channel revenue, top products, return rates and the web funnel when the web
+dataset exists. Without `--month` it uses the latest month in `sales.orders`.
+
+### 3. Retire old data
+
+```powershell
+.\.venv\Scripts\python.exe examples\rustduckstore\scenarios\retire_old_data.py `
+    --before-month 2025-02 --dry-run
+```
+
+`--before-month 2025-02` removes data from 2025-01. Sales tables are regular
+managed tables in this demo, so old rows are removed through permanent DML with
+`WAIT`; `web.page_events` is monthly RANGE-partitioned, so its old month is
+removed with `ALTER TABLE ... DROP PARTITION`. The script deletes returns, then
+order items, then orders, and prints remaining old counts.
+
+Remove `--dry-run` to apply the deletion. The 2026-01 fixture plus this
+retirement leaves a 12-month rolling demo (2025-02 through 2026-01).
+
+### Convenience gaps found while building these scenarios
+
+- There is no server-side CSV ingestion/`COPY` or CSV external table: CSV must
+  be parsed client-side and sent as Arrow, as these scripts do.
+- Parameterized `SELECT` through psycopg currently fails for user tables with
+  the server error about missing prepared-statement parameters; the scenario
+  scripts use validated date literals. This must be fixed before SQLAlchemy
+  Core/dbt can be certified.
+- Sales fact tables are not partitioned, so retention uses DML deletes. For a
+  production warehouse, monthly partitioning of `orders`, `order_items` and
+  `returns` would make retention a partition drop.
+- Flight `request_id` gives per-load idempotency, but there is no load-history
+  view/CLI showing month, source checksum, job status and rows loaded.
+- `load_month.py` materializes one CSV per table in memory; a large month
+  should be loaded in batches.
+
 ## Notes
 
 - All data is synthetic and deterministic for a given seed.
