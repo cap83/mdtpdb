@@ -1,7 +1,7 @@
 # Copyright 2026 Anton Kocherin
 # SPDX-License-Identifier: Apache-2.0
 
-"""Server-side clean-stage SQL for the RustDuckStore monthly ETL."""
+"""Server-side clean-stage SQL for the RoastDuckStore monthly ETL."""
 
 from __future__ import annotations
 

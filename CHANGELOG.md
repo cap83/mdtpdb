@@ -3,6 +3,12 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## Unreleased
+
+- Renamed the online-store demo to RoastDuckStore: directory, module, database
+  defaults, scripts, documentation and sample queries now use
+  `examples/roastduckstore` and `roastduckstore`.
+
 ## [0.5.1] — 2026-12-20
 
 - Added buffer-backed partition operations: `ALTER TABLE ... ATTACH PARTITION
@@ -16,11 +22,11 @@ Notable changes in each released version. The same notes are published on the
   links instead of copying parquet bytes. Source and target must share a
   filesystem; the source table receives the old partition data and can then be
   truncated or dropped.
-- RustDuckStore now uses a Kimball star schema (`dwh.dim_*`, monthly partitioned
+- RoastDuckStore now uses a Kimball star schema (`dwh.dim_*`, monthly partitioned
   `dwh.fact_*`) over raw `staging` tables, with `analytics` views and an
   `etl.load_runs` ledger; `load_demo.py --reset` rebuilds the demo from
   scratch.
-- Added the RustDuckStore monthly ETL scenario: CSV → staging → server-side
+- Added the RoastDuckStore monthly ETL scenario: CSV → staging → server-side
   dedup/transform → clean buffers → validation → `EXCHANGE`/`ATTACH` partition
   swap, with merge/replace modes and `--reset-month`. The 2026-01 source fixture
   includes intentional duplicate order-item rows, and successful runs are

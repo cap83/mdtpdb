@@ -37,7 +37,7 @@ from kimball_sql import (
     fact_returns_sql,
     fact_sales_sql,
 )
-from rustduckstore_data import add_load_metadata
+from roastduckstore_data import add_load_metadata
 
 MONTH_RE = re.compile(r"^(\d{4})-(\d{2})$")
 TYPE_MAP = {
@@ -134,7 +134,7 @@ def parse_args(argv=None):
     parser.add_argument("--flight-uri", default="grpc://127.0.0.1:8815")
     parser.add_argument("--user", default="admin")
     parser.add_argument("--password", default="secret")
-    parser.add_argument("--database", default="rustduckstore")
+    parser.add_argument("--database", default="roastduckstore")
     parser.add_argument("--tls-ca", type=Path)
     parser.add_argument(
         "--mode",
@@ -285,20 +285,22 @@ def _truncate_stage(conn, source_tables: list[str]) -> None:
             conn.execute(f"TRUNCATE TABLE staging.{table}")
 
 
-def _partitions(conn, table: str) -> set[str]:
+def _partitions(conn, table: str, database: str) -> set[str]:
+    escaped_database = database.replace("'", "''")
     rows = conn.execute(
         "SELECT partition_name FROM mdp.table_partitions "
-        f"WHERE table_name = '{table}' AND state = 'active'"
+        f"WHERE database_name = '{escaped_database}' "
+        f"AND table_name = '{table}' AND state = 'active'"
     ).fetchall()
     return {row[0] for row in rows}
 
 
-def _reset_month(conn, start: date, end: date) -> None:
+def _reset_month(conn, start: date, end: date, database: str) -> None:
     partition = f"p{start.year:04d}_{start.month:02d}"
     for table in ("fact_sales", "fact_returns", "fact_page_events"):
         if not _table_exists(conn, "dwh", table):
             continue
-        if partition in _partitions(conn, table):
+        if partition in _partitions(conn, table, database):
             conn.execute(
                 f"ALTER TABLE dwh.{table} DROP PARTITION {partition}"
             )
@@ -441,12 +443,14 @@ def _transform(
     return facts, counts
 
 
-def _swap(conn, facts: list[str], start: date, end: date) -> None:
+def _swap(
+    conn, facts: list[str], start: date, end: date, database: str
+) -> None:
     partition = f"p{start.year:04d}_{start.month:02d}"
     start_sql = start.isoformat()
     end_sql = end.isoformat()
     for fact in facts:
-        if partition in _partitions(conn, fact):
+        if partition in _partitions(conn, fact, database):
             conn.execute(
                 f"ALTER TABLE dwh.{fact} EXCHANGE PARTITION {partition} "
                 f"WITH TABLE {CLEAN_TABLES[fact]}"
@@ -540,14 +544,14 @@ def main(argv=None) -> int:
     _preflight(args, tables)
     if args.reset_month:
         with _connect(args) as conn:
-            _reset_month(conn, start, end)
+            _reset_month(conn, start, end, args.database)
     _load_stage(args, tables, load_id=load_id)
     started_at = datetime.now()
     source_rows = sum(data.num_rows for data in tables.values())
 
     with _connect(args) as conn:
         facts, clean_counts = _transform(conn, args, start, end, set(tables))
-        _swap(conn, facts, start, end)
+        _swap(conn, facts, start, end, args.database)
         finished_at = datetime.now()
         _record_run(
             conn,

@@ -1,6 +1,6 @@
-# RustDuckStore CSV source fixture
+# RoastDuckStore CSV source fixture
 
-`2026-01/` is a synthetic closed-month export used by the RustDuckStore
+`2026-01/` is a synthetic closed-month export used by the RoastDuckStore
 scenario scripts. It is not real customer or traffic data.
 
 | File | Rows | Contents |

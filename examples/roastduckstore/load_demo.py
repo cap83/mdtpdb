@@ -1,7 +1,7 @@
 # Copyright 2026 Anton Kocherin
 # SPDX-License-Identifier: Apache-2.0
 
-"""Create or rebuild the RustDuckStore Kimball demo database.
+"""Create or rebuild the RoastDuckStore Kimball demo database.
 
 The demo has a raw ``staging`` layer, Kimball dimensions/facts in ``dwh`` and
 analytical views in ``analytics``.  Running the script without ``--reset``
@@ -26,14 +26,14 @@ from demo_schema import (
     LOAD_RUNS_DDL,
     STAGING_TABLES,
 )
-from rustduckstore_data import (
+from roastduckstore_data import (
     add_load_metadata,
     build_kimball_tables,
     build_tables,
 )
 
 IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-DEMO_DATABASE = "rustduckstore"
+DEMO_DATABASE = "roastduckstore"
 DEMO_SCHEMAS = ("staging", "dwh", "analytics", "etl")
 LEGACY_SCHEMAS = ("sales", "web")
 WEB_DIMENSIONS = {
@@ -209,7 +209,8 @@ def _verify(args, staging_tables, kimball_tables) -> None:
                 continue
             count = conn.execute(
                 "SELECT count(*) FROM mdp.table_partitions "
-                f"WHERE table_name = '{table}'"
+                f"WHERE database_name = '{args.database}' "
+                f"AND table_name = '{table}'"
             ).fetchone()[0]
             print(f"verified dwh.{table} partitions: {count}")
 
@@ -222,7 +223,7 @@ def main(argv=None) -> int:
         raise SystemExit("--scale must be positive")
 
     staging_tables, kimball_tables = _build_payload(args)
-    print("RustDuckStore demo rows:")
+    print("RoastDuckStore demo rows:")
     for (schema, table), data in [
         *staging_tables.items(),
         *kimball_tables.items(),

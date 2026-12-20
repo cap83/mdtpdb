@@ -1,7 +1,7 @@
 # Copyright 2026 Anton Kocherin
 # SPDX-License-Identifier: Apache-2.0
 
-"""Retire RustDuckStore fact partitions older than a given month.
+"""Retire RoastDuckStore fact partitions older than a given month.
 
 All facts are month-partitioned in the Kimball demo. Retention therefore drops
 old partitions and never touches the dimensions.
@@ -35,7 +35,7 @@ def parse_args(argv=None):
     parser.add_argument("--pg-sslmode", default="disable")
     parser.add_argument("--user", default="admin")
     parser.add_argument("--password", default="secret")
-    parser.add_argument("--database", default="rustduckstore")
+    parser.add_argument("--database", default="roastduckstore")
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args(argv)
 
@@ -64,11 +64,13 @@ def _table_exists(conn, table: str) -> bool:
 
 
 def _old_partitions(
-    conn, table: str, cutoff: date
+    conn, table: str, cutoff: date, database: str
 ) -> list[tuple[str, str]]:
+    escaped_database = database.replace("'", "''")
     rows = conn.execute(
         "SELECT partition_name, upper_bound FROM mdp.table_partitions "
-        f"WHERE table_name = '{table}' AND state = 'active' "
+        f"WHERE database_name = '{escaped_database}' "
+        f"AND table_name = '{table}' AND state = 'active' "
         "ORDER BY upper_bound"
     ).fetchall()
     result = []
@@ -97,7 +99,7 @@ def main(argv=None) -> int:
             table: _table_exists(conn, table) for table in FACTS
         }
         partitions = {
-            table: _old_partitions(conn, table, start)
+            table: _old_partitions(conn, table, start, args.database)
             for table, present in existing.items()
             if present
         }

@@ -1,7 +1,7 @@
 # Copyright 2026 Anton Kocherin
 # SPDX-License-Identifier: Apache-2.0
 
-"""Deterministic synthetic data for the RustDuckStore sales demo.
+"""Deterministic synthetic data for the RoastDuckStore sales demo.
 
 The dataset is deliberately small enough to load in a few seconds, but it has
 realistic dimensions, dates, categories and a sales-to-returns relationship. It

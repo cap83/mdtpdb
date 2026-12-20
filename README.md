@@ -241,19 +241,19 @@ Windows project virtual environment:
 ## Demo database
 
 For demos, tutorials and tooling experiments, the repository includes the
-RustDuckStore synthetic online-store database. It has a staging layer, a
+RoastDuckStore synthetic online-store database. It has a staging layer, a
 Kimball star schema in `dwh`, analytical views and an optional web dataset,
 and loads with one command:
 
 ```powershell
-.\.venv\Scripts\python.exe examples\rustduckstore\load_demo.py --reset --with-web-events
+.\.venv\Scripts\python.exe examples\roastduckstore\load_demo.py --reset --with-web-events
 ```
 
-See [the demo guide](examples/rustduckstore/README.md) for connection options,
+See [the demo guide](examples/roastduckstore/README.md) for connection options,
 the Kimball schema, CSV stage→transform→dedup→partition-swap scenario,
 analytics/retention scripts and sample queries.
 A Russian guide is available at
-[README.ru.md](examples/rustduckstore/README.ru.md).
+[README.ru.md](examples/roastduckstore/README.ru.md).
 
 ## Python client
 

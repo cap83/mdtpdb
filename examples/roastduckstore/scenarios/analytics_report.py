@@ -1,7 +1,7 @@
 # Copyright 2026 Anton Kocherin
 # SPDX-License-Identifier: Apache-2.0
 
-"""Print the main RustDuckStore Kimball sales and web-funnel analytics.
+"""Print the main RoastDuckStore Kimball sales and web-funnel analytics.
 
 By default the monthly sections use the latest month present in
 ``dwh.fact_sales``. Use ``--month YYYY-MM`` to analyze a specific closed month,
@@ -27,7 +27,7 @@ def parse_args(argv=None):
     parser.add_argument("--pg-sslmode", default="disable")
     parser.add_argument("--user", default="admin")
     parser.add_argument("--password", default="secret")
-    parser.add_argument("--database", default="rustduckstore")
+    parser.add_argument("--database", default="roastduckstore")
     return parser.parse_args(argv)
 
 
@@ -78,7 +78,7 @@ def main(argv=None) -> int:
         start, end, month_label = month_range(conn, args.month)
         start_sql = start.isoformat()
         end_sql = end.isoformat()
-        print(f"RustDuckStore analytics: month={month_label}, date range "
+        print(f"RoastDuckStore analytics: month={month_label}, date range "
               f"{start_sql}..{end_sql}")
 
         print_table(

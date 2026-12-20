@@ -22,22 +22,22 @@ run `pip install -e ".[examples]"`; for an external project install
 The default credentials below match the development Docker Compose setup. Do
 not use `admin` / `secret` on a public host.
 
-## RustDuckStore demo database
+## RoastDuckStore demo database
 
-The self-contained RustDuckStore demo is a Kimball star schema built from
+The self-contained RoastDuckStore demo is a Kimball star schema built from
 staging tables: dimensions, monthly partitioned sales/returns/web facts and
 analytical views. A monthly ETL script demonstrates stage loading,
 deduplication, validation and partition swaps. It is useful for testing
 SQLAlchemy/dbt/BI examples and for showing MDTPDB.
 
 ```powershell
-.\.venv\Scripts\python.exe examples\rustduckstore\load_demo.py `
+.\.venv\Scripts\python.exe examples\roastduckstore\load_demo.py `
     --reset --with-web-events
 ```
 
-See [RustDuckStore README](rustduckstore/README.md) for details and
-[README.ru.md](rustduckstore/README.ru.md) for the Russian guide. The
-`rustduckstore/scenarios/` scripts load a closed month through the
+See [RoastDuckStore README](roastduckstore/README.md) for details and
+[README.ru.md](roastduckstore/README.ru.md) for the Russian guide. The
+`roastduckstore/scenarios/` scripts load a closed month through the
 stage→transform→partition-swap pipeline, print an analytics report and retire
 old fact partitions.
 

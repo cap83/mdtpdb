@@ -1,8 +1,9 @@
-# Демо-база RustDuckStore
+# Демо-база RoastDuckStore
 
-RustDuckStore — вымышленный интернет-магазин для демонстрации MDTPDB,
-примеров инструментов и локальных экспериментов. Данные генерируются
-детерминированно по seed; реальных клиентов, заказов и веб-трафика здесь нет.
+RoastDuckStore (магазин жареной утки) — вымышленный интернет-магазин для
+демонстрации MDTPDB, примеров инструментов и локальных экспериментов. Данные
+генерируются детерминированно по seed; реальных клиентов, заказов и веб-трафика
+здесь нет.
 
 Демо использует небольшую **Kimball-звезду**:
 
@@ -23,7 +24,7 @@ RustDuckStore — вымышленный интернет-магазин для 
 Из репозитория используйте `.venv`:
 
 ```powershell
-.\.venv\Scripts\python.exe examples\rustduckstore\load_demo.py --help
+.\.venv\Scripts\python.exe examples\roastduckstore\load_demo.py --help
 ```
 
 ## Загрузка и сброс
@@ -32,7 +33,7 @@ RustDuckStore — вымышленный интернет-магазин для 
 `docker-compose.yml` используйте порты `55432` и `58815`.
 
 ```powershell
-.\.venv\Scripts\python.exe examples\rustduckstore\load_demo.py `
+.\.venv\Scripts\python.exe examples\roastduckstore\load_demo.py `
     --reset --with-web-events
 ```
 
@@ -44,7 +45,7 @@ RustDuckStore — вымышленный интернет-магазин для 
 Для удалённого сервера:
 
 ```powershell
-.\.venv\Scripts\python.exe examples\rustduckstore\load_demo.py `
+.\.venv\Scripts\python.exe examples\roastduckstore\load_demo.py `
     --pg-host 192.168.0.147 --pg-port 55450 `
     --flight-uri grpc://192.168.0.147:58850 `
     --user admin --password '***' `
@@ -57,7 +58,7 @@ RustDuckStore — вымышленный интернет-магазин для 
   ссылается на все 3 000 клиентов и 400 товаров;
 - `--with-web-events` — добавить веб-измерения и `fact_page_events`;
 - `--seed 2025` — изменить синтетические данные;
-- `--database rustduckstore` — другое имя базы;
+- `--database roastduckstore` — другое имя базы;
 - `--admin-database main` — база для `CREATE/DROP DATABASE`.
 
 При `--scale 1` начальные данные 2025 года: около 3 000 клиентов, 400 товаров,
@@ -125,7 +126,7 @@ tie-breaker'ы дедупликации. `page_events` создаётся тол
 ## Сценарий 1: месяц — stage → transform → замена партиции
 
 ```powershell
-.\.venv\Scripts\python.exe examples\rustduckstore\scenarios\load_month.py `
+.\.venv\Scripts\python.exe examples\roastduckstore\scenarios\load_month.py `
     --month 2026-01
 ```
 
@@ -167,7 +168,7 @@ replace` считает источник полным снимком месяц�
 ## Сценарий 2: аналитика
 
 ```powershell
-.\.venv\Scripts\python.exe examples\rustduckstore\scenarios\analytics_report.py `
+.\.venv\Scripts\python.exe examples\roastduckstore\scenarios\analytics_report.py `
     --month 2026-01 --top 5
 ```
 
@@ -178,7 +179,7 @@ replace` считает источник полным снимком месяц�
 ## Сценарий 3: удаление старых данных
 
 ```powershell
-.\.venv\Scripts\python.exe examples\rustduckstore\scenarios\retire_old_data.py `
+.\.venv\Scripts\python.exe examples\roastduckstore\scenarios\retire_old_data.py `
     --before-month 2025-02 --dry-run
 ```
 
@@ -192,14 +193,14 @@ replace` считает источник полным снимком месяц�
 Подключение через psql:
 
 ```bash
-psql "postgresql://admin:secret@127.0.0.1:55432/rustduckstore?sslmode=disable"
+psql "postgresql://admin:secret@127.0.0.1:55432/roastduckstore?sslmode=disable"
 ```
 
 Или запустите пример:
 
 ```bash
-psql "postgresql://admin:secret@127.0.0.1:55432/rustduckstore?sslmode=disable" \
-     -f examples/rustduckstore/queries.sql
+psql "postgresql://admin:secret@127.0.0.1:55432/roastduckstore?sslmode=disable" \
+     -f examples/roastduckstore/queries.sql
 ```
 
 Примеры вопросов:
@@ -217,7 +218,8 @@ SELECT * FROM analytics.web_funnel ORDER BY events DESC;
 -- месячные партиции фактов
 SELECT table_name, partition_name, rows, file_bytes
 FROM mdp.table_partitions
-WHERE table_name IN ('fact_sales', 'fact_returns', 'fact_page_events')
+WHERE database_name = 'roastduckstore'
+  AND table_name IN ('fact_sales', 'fact_returns', 'fact_page_events')
 ORDER BY table_name, partition_name;
 ```
 

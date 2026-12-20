@@ -1,8 +1,9 @@
-# RustDuckStore demo database
+# RoastDuckStore demo database
 
-RustDuckStore is a fictional online store used for MDTPDB demos, tooling
-examples and local experiments. The data is generated deterministically from a
-seed; it contains no real customers, orders or web traffic.
+RoastDuckStore (literally a roast-duck shop) is a fictional online store used
+for MDTPDB demos, tooling examples and local experiments. The data is generated
+deterministically from a seed; it contains no real customers, orders or web
+traffic.
 
 The demo now uses a small **Kimball star schema**:
 
@@ -22,7 +23,7 @@ The demo now uses a small **Kimball star schema**:
 From this repository use `.venv`:
 
 ```powershell
-.\.venv\Scripts\python.exe examples\rustduckstore\load_demo.py --help
+.\.venv\Scripts\python.exe examples\roastduckstore\load_demo.py --help
 ```
 
 ## Load and reset
@@ -32,7 +33,7 @@ Flight `8815`. For the repository `docker-compose.yml`, use ports `55432` and
 `58815`.
 
 ```powershell
-.\.venv\Scripts\python.exe examples\rustduckstore\load_demo.py `
+.\.venv\Scripts\python.exe examples\roastduckstore\load_demo.py `
     --reset --with-web-events
 ```
 
@@ -44,7 +45,7 @@ demo versions. Either form gives a clean starting state.
 For a remote server:
 
 ```powershell
-.\.venv\Scripts\python.exe examples\rustduckstore\load_demo.py `
+.\.venv\Scripts\python.exe examples\roastduckstore\load_demo.py `
     --pg-host 192.168.0.147 --pg-port 55450 `
     --flight-uri grpc://192.168.0.147:58850 `
     --user admin --password '***' `
@@ -57,7 +58,7 @@ Useful options:
   it references all 3,000 customers and 400 products;
 - `--with-web-events` — add web dimensions and `fact_page_events`;
 - `--seed 2025` — change the synthetic data;
-- `--database rustduckstore` — override the database name;
+- `--database roastduckstore` — override the database name;
 - `--admin-database main` — database used for `CREATE/DROP DATABASE`.
 
 At `--scale 1` the initial 2025 data has about 3,000 customers, 400 products,
@@ -123,7 +124,7 @@ diagnostics.
 ## Scenario 1: monthly stage → transform → partition swap
 
 ```powershell
-.\.venv\Scripts\python.exe examples\rustduckstore\scenarios\load_month.py `
+.\.venv\Scripts\python.exe examples\roastduckstore\scenarios\load_month.py `
     --month 2026-01
 ```
 
@@ -165,7 +166,7 @@ month, use `load_month.py --reset-month`.
 ## Scenario 2: analytics
 
 ```powershell
-.\.venv\Scripts\python.exe examples\rustduckstore\scenarios\analytics_report.py `
+.\.venv\Scripts\python.exe examples\roastduckstore\scenarios\analytics_report.py `
     --month 2026-01 --top 5
 ```
 
@@ -177,7 +178,7 @@ web dataset exists. Without `--month` it uses the latest month in
 ## Scenario 3: retire old data
 
 ```powershell
-.\.venv\Scripts\python.exe examples\rustduckstore\scenarios\retire_old_data.py `
+.\.venv\Scripts\python.exe examples\roastduckstore\scenarios\retire_old_data.py `
     --before-month 2025-02 --dry-run
 ```
 
@@ -190,14 +191,14 @@ and the staging layer are not changed. Remove `--dry-run` to apply the drop.
 Connect with psql:
 
 ```bash
-psql "postgresql://admin:secret@127.0.0.1:55432/rustduckstore?sslmode=disable"
+psql "postgresql://admin:secret@127.0.0.1:55432/roastduckstore?sslmode=disable"
 ```
 
 Or run the sample file:
 
 ```bash
-psql "postgresql://admin:secret@127.0.0.1:55432/rustduckstore?sslmode=disable" \
-     -f examples/rustduckstore/queries.sql
+psql "postgresql://admin:secret@127.0.0.1:55432/roastduckstore?sslmode=disable" \
+     -f examples/roastduckstore/queries.sql
 ```
 
 Some example questions:
@@ -215,7 +216,8 @@ SELECT * FROM analytics.web_funnel ORDER BY events DESC;
 -- monthly fact partition visibility
 SELECT table_name, partition_name, rows, file_bytes
 FROM mdp.table_partitions
-WHERE table_name IN ('fact_sales', 'fact_returns', 'fact_page_events')
+WHERE database_name = 'roastduckstore'
+  AND table_name IN ('fact_sales', 'fact_returns', 'fact_page_events')
 ORDER BY table_name, partition_name;
 ```
 

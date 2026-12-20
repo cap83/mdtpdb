@@ -1,11 +1,11 @@
 -- Copyright 2026 Anton Kocherin
 -- SPDX-License-Identifier: Apache-2.0
 --
--- Sample analytical queries for the RustDuckStore Kimball demo database.
--- Connect to the rustduckstore database first.
+-- Sample analytical queries for the RoastDuckStore Kimball demo database.
+-- Connect to the roastduckstore database first.
 --
---   psql "postgresql://admin:secret@127.0.0.1:55432/rustduckstore?sslmode=disable" \
---        -f examples/rustduckstore/queries.sql
+--   psql "postgresql://admin:secret@127.0.0.1:55432/roastduckstore?sslmode=disable" \
+--        -f examples/roastduckstore/queries.sql
 
 -- 1. Monthly completed revenue and order count.
 SELECT *
@@ -108,5 +108,6 @@ ORDER BY f.event_time;
 -- 10. Monthly partition visibility for fact tables.
 SELECT table_name, partition_name, rows, file_count, file_bytes
 FROM mdp.table_partitions
-WHERE table_name IN ('fact_sales', 'fact_returns', 'fact_page_events')
+WHERE database_name = 'roastduckstore'
+  AND table_name IN ('fact_sales', 'fact_returns', 'fact_page_events')
 ORDER BY table_name, partition_name;
