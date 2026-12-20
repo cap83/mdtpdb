@@ -48,8 +48,8 @@ SQLAlchemy Core подключается через опциональный д�
 Команды `BEGIN`, `COMMIT`, `ROLLBACK` и savepoint принимаются, но не дают
 ACID-изоляцию и откат постоянного DML MDTPDB. `RETURNING` не поддерживается.
 Диалект рассчитан на SQLAlchemy Core; полное поведение ORM не заявляется.
-Установка и использование описаны в
-[`README пакета mdtpdb-sqlalchemy`](../../packages/mdtpdb-sqlalchemy/README.md).
+См. [поддержку SQLAlchemy](sqlalchemy.md) — там описаны мотивация, проверенный
+набор типов, границы транзакций и осознанные не-цели.
 
 ## DBeaver
 

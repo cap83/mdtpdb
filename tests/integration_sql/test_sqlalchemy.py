@@ -5,9 +5,11 @@
 
 from __future__ import annotations
 
+import datetime
 import os
 import sys
 import uuid
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -160,5 +162,109 @@ def test_sqlalchemy_core_reflection_and_dml(live_server):
                 autoload_with=engine,
             ).columns
         ] == ["id", "name"]
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.skipif(
+    os.environ.get("MDTPDB_TEST_RIFFQ_TYPE_PATCH") != "1",
+    reason="requires the patched riffq wheel for extended type values",
+)
+def test_sqlalchemy_extended_type_reflection(live_server):
+    database = _database(live_server)
+    url = (
+        f"mdtpdb+psycopg://admin:{ADMIN_PASSWORD}"
+        f"@127.0.0.1:{live_server.pg_port}/{database}"
+    )
+    engine = create_engine(url, future=True)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE public.sa_types AS SELECT
+                      true::BOOLEAN AS b,
+                      1::SMALLINT AS s,
+                      1::INTEGER AS i,
+                      1::BIGINT AS big,
+                      1.5::REAL AS r,
+                      1.5::DOUBLE AS d,
+                      123.45::DECIMAL(18,4) AS dec,
+                      'text'::VARCHAR AS v,
+                      DATE '2026-01-02' AS dt,
+                      TIME '12:34:56.123456' AS tm,
+                      TIMESTAMP '2026-01-02 12:34:56.123456' AS ts,
+                      TIMESTAMPTZ '2026-01-02 12:34:56+03' AS tstz,
+                      CAST('1 day 02:03:04.123456' AS INTERVAL) AS iv,
+                      UUID '00000000-0000-0000-0000-000000000001' AS u,
+                      '{"a": 1}'::JSON AS j,
+                      [1, 2, 3]::INTEGER[] AS arr,
+                      '1010'::BIT AS bit,
+                      'x'::BLOB AS bl
+                    """
+                )
+            )
+
+        columns = {
+            column["name"]: column
+            for column in inspect(engine).get_columns(
+                "sa_types", schema="public"
+            )
+        }
+        assert {name: str(column["type"]) for name, column in columns.items()} == {
+            "b": "BOOLEAN",
+            "s": "SMALLINT",
+            "i": "INTEGER",
+            "big": "BIGINT",
+            "r": "DOUBLE PRECISION",
+            "d": "DOUBLE PRECISION",
+            "dec": "NUMERIC",
+            "v": "VARCHAR",
+            "dt": "DATE",
+            "tm": "TIME",
+            "ts": "TIMESTAMP",
+            "tstz": "TIMESTAMP",
+            "iv": "INTERVAL",
+            "u": "UUID",
+            "j": "JSON",
+            "arr": "TEXT",
+            "bit": "BIT",
+            "bl": "BYTEA",
+        }
+
+        table = Table(
+            "sa_types", MetaData(), schema="public", autoload_with=engine
+        )
+        with engine.connect() as conn:
+            row = conn.execute(select(table)).mappings().one()
+            assert row["b"] is True
+            assert row["s"] == 1
+            assert row["i"] == 1
+            assert row["big"] == 1
+            assert row["r"] == 1.5
+            assert row["d"] == 1.5
+            assert row["dec"] == Decimal("123.4500")
+            assert row["v"] == "text"
+            assert row["dt"] == datetime.date(2026, 1, 2)
+            assert row["tm"] == datetime.time(12, 34, 56, 123456)
+            assert row["ts"] == datetime.datetime(
+                2026, 1, 2, 12, 34, 56, 123456
+            )
+            assert row["tstz"].isoformat() == "2026-01-02T09:34:56+00:00"
+            assert row["iv"] == datetime.timedelta(
+                days=1, seconds=7384, microseconds=123456
+            )
+            assert row["u"] == uuid.UUID(
+                "00000000-0000-0000-0000-000000000001"
+            )
+            assert row["j"] == {"a": 1}
+            assert row["arr"] == ["1", "2", "3"]
+            assert str(row["bit"]) == "1010"
+            assert row["bl"] == b"x"
+
+            array_value = conn.execute(
+                text("SELECT [1, NULL, 3]::INTEGER[] AS arr")
+            ).scalar_one()
+            assert array_value == ["1", None, "3"]
     finally:
         engine.dispose()

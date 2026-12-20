@@ -48,8 +48,8 @@ SQLAlchemy 2.1.10 and psycopg 3:
 `BEGIN`, `COMMIT`, `ROLLBACK` and savepoint commands are accepted, but they do
 not provide ACID isolation or rollback for permanent MDTPDB DML. `RETURNING` is
 not supported. The dialect is scoped to SQLAlchemy Core; full ORM behavior is
-not claimed. Installation and usage are documented in the
-[`mdtpdb-sqlalchemy` README](../packages/mdtpdb-sqlalchemy/README.md).
+not claimed. See [SQLAlchemy support](sqlalchemy.md) for the rationale,
+checked type coverage, transaction boundaries and intentional non-goals.
 
 ## DBeaver
 
