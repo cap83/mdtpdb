@@ -12,6 +12,8 @@ Notable changes in each released version. The same notes are published on the
   Server-side prerequisites: SELECT parameter binding in the Describe path,
   savepoint and `DEALLOCATE` command tags, and table aliases for
   schema-qualified columns.
+- Published `mdtpdb-client` 0.5.2 separately: complete license and notice
+  metadata plus Apache copyright/SPDX headers; no client API changes.
 - Added SQLAlchemy extended type coverage for JSON, UUID, arrays,
   numeric/decimal, temporal, interval, bit and binary values, plus a dedicated
   support-scope document linked from tool compatibility.
