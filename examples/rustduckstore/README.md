@@ -38,7 +38,8 @@ Flight `8815`. For the repository `docker-compose.yml`, use ports `55432` and
 
 `--reset` drops and recreates the entire demo database. Without `--reset`, the
 script recreates the `staging`, `dwh`, `analytics` and `etl` schemas in the
-existing database. Either form gives a clean starting state.
+existing database and removes the legacy `sales`/`web` schemas from earlier
+demo versions. Either form gives a clean starting state.
 
 For a remote server:
 

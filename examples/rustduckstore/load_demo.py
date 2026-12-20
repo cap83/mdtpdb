@@ -35,6 +35,7 @@ from rustduckstore_data import (
 IDENTIFIER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 DEMO_DATABASE = "rustduckstore"
 DEMO_SCHEMAS = ("staging", "dwh", "analytics", "etl")
+LEGACY_SCHEMAS = ("sales", "web")
 WEB_DIMENSIONS = {
     "dim_event_type",
     "dim_device",
@@ -106,8 +107,9 @@ def _create_database(args) -> None:
 
 def _create_objects(args, with_web_events: bool) -> None:
     with _connect(args, args.database) as conn:
-        for schema in DEMO_SCHEMAS:
+        for schema in (*LEGACY_SCHEMAS, *DEMO_SCHEMAS):
             conn.execute(f"DROP SCHEMA IF EXISTS {schema} CASCADE")
+        for schema in DEMO_SCHEMAS:
             conn.execute(f"CREATE SCHEMA {schema}")
 
         for name, ddl in STAGING_TABLES.items():
