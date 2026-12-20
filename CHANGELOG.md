@@ -22,6 +22,10 @@ Notable changes in each released version. The same notes are published on the
   `public`. This fixes connection failures such as
   `relation "public.pg_type" does not exist`.
 
+- Power BI queries using a quoted `"$Table"` alias are no longer mistaken for
+  parameterized statements; only real `$n` placeholders outside quoted strings
+  and identifiers stay on the DataFusion path. This fixes server-side planning
+  failures for functions such as `ABS` and `ROUNDUP` in nested Power BI SQL.
 - Added a central [Tool compatibility](doc/tool-compatibility.md) documentation
   page (and Russian version) with the tested client/BI matrix and the checked
   Power BI DAX function list.

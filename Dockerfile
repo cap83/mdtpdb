@@ -25,6 +25,7 @@ COPY packaging/riffq/riffq-user-catalog.patch /tmp/riffq-user-catalog.patch
 COPY packaging/riffq/riffq-streaming.patch /tmp/riffq-streaming.patch
 COPY packaging/riffq/riffq-comment-passthrough.patch /tmp/riffq-comment-passthrough.patch
 COPY packaging/riffq/riffq-param-wait.patch /tmp/riffq-param-wait.patch
+COPY packaging/riffq/riffq-bind-placeholder.patch /tmp/riffq-bind-placeholder.patch
 COPY packaging/riffq/pgwire-portal.patch /tmp/pgwire-portal.patch
 COPY packaging/riffq/riffq-mdtpdb-notice.patch /tmp/riffq-mdtpdb-notice.patch
 COPY packaging/riffq/pgwire-mdtpdb-notice.patch /tmp/pgwire-mdtpdb-notice.patch
@@ -37,6 +38,7 @@ RUN pip download riffq==0.4.1 --no-deps --no-binary=riffq -d /src \
  && patch -p1 < /tmp/riffq-streaming.patch \
  && patch -p1 < /tmp/riffq-comment-passthrough.patch \
  && patch -p1 < /tmp/riffq-param-wait.patch \
+ && patch -p1 < /tmp/riffq-bind-placeholder.patch \
  && patch -p1 < /tmp/riffq-mdtpdb-notice.patch \
  && curl -fsSL https://static.crates.io/crates/pgwire/pgwire-0.42.1.crate -o /tmp/pgwire.crate \
  && tar -xzf /tmp/pgwire.crate -C /src \

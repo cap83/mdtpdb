@@ -1,0 +1,75 @@
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -2267,6 +2267,47 @@
+         .any(|token| token.trim_end_matches(';') == "wait")
+ }
+ 
++/// True when `query` contains a real `$n` bind placeholder outside quoted
++/// strings and quoted identifiers.
++///
++/// Power BI uses `"$Table"` as a table alias. Treating that dollar sign as a
++/// parameter kept such queries on DataFusion and broke nested queries that
++/// DataFusion could not resolve. These identifiers are not bind parameters.
++fn has_bind_placeholder(query: &str) -> bool {
++    let bytes = query.as_bytes();
++    let mut i = 0;
++    let mut single = false;
++    let mut double = false;
++    while i < bytes.len() {
++        let b = bytes[i];
++        if single {
++            if b == b'\'' {
++                if i + 1 < bytes.len() && bytes[i + 1] == b'\'' {
++                    i += 2;
++                    continue;
++                }
++                single = false;
++            }
++        } else if double {
++            if b == b'"' {
++                if i + 1 < bytes.len() && bytes[i + 1] == b'"' {
++                    i += 2;
++                    continue;
++                }
++                double = false;
++            }
++        } else if b == b'\'' {
++            single = true;
++        } else if b == b'"' {
++            double = true;
++        } else if b == b'$' && i + 1 < bytes.len() && bytes[i + 1].is_ascii_digit() {
++            return true;
++        }
++        i += 1;
++    }
++    false
++}
++
+ #[async_trait]
+ impl QueryRunner for RouterQueryRunner {
+     /// Route one statement through the catalog, sending whatever the catalog
+@@ -2289,8 +2330,9 @@
+         // limitations (ASOF, CTE joins, trailing comments, ...).
+         // DBeaver's extended protocol may attach a non-empty parameter list
+         // even when the statement has no placeholders. If the SQL contains no
+-        // `$` at all, the values cannot be referenced, so routing it to the
+-        // host is safe and avoids DataFusion's multi-statement parser.
++        // real `$n` placeholder, the values cannot be referenced, so routing it
++        // to the host is safe and avoids DataFusion's multi-statement parser.
++        // Quoted identifiers such as Power BI's `"$Table"` are not placeholders.
+         let pg_type_info = query.contains("pg_catalog.pg_type")
+             && query.contains("current_schemas")
+             && query.contains("t.oid");
+@@ -2300,9 +2342,10 @@
+         let param_wait = query.contains('$')
+             && params.as_ref().is_some_and(|items| !items.is_empty())
+             && parameterized_dml_with_wait(&query);
++        let has_placeholder = has_bind_placeholder(&query);
+         if self.passthrough
+             && should_passthrough(&query)
+-            && (!query.contains('$') || pg_type_info || param_wait)
++            && (!has_placeholder || pg_type_info || param_wait)
+         {
+             return Ok(
+                 self.py_worker

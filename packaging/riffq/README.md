@@ -36,6 +36,9 @@ the Arrow-to-PG cases that are unambiguously wrong:
 - Power BI / Npgsql — queries using unqualified `pg_*` catalog relations
   (`pg_type`, `pg_namespace`, `pg_proc`, ...) stay on DataFusion and resolve
   through `pg_catalog` instead of `public`.
+- Power BI table aliases `"$Table"` — only real `$n` placeholders outside
+  quoted strings/identifiers keep a query on DataFusion; a quoted dollar sign
+  is not mistaken for a bind parameter.
 - `UUID` — `mdtpdb.uuid` marker -> PostgreSQL UUID OID `2950`;
 - `BIT` — `mdtpdb.bit` marker -> PostgreSQL `varbit` OID `1562`;
 - `LIST` — NULL elements are now encoded as PostgreSQL array NULLs;
@@ -72,6 +75,7 @@ git apply /path/to/riffq-user-catalog.patch
 git apply /path/to/riffq-streaming.patch
 git apply /path/to/riffq-comment-passthrough.patch
 git apply /path/to/riffq-param-wait.patch
+git apply /path/to/riffq-bind-placeholder.patch
 git apply /path/to/riffq-mdtpdb-notice.patch
 
 # pgwire is vendored and patched by the Docker build as well:

@@ -81,6 +81,23 @@ def test_npgsql_unqualified_type_discovery_query(live_server):
     assert any(row[0] == "pg_catalog" for row in rows)
 
 
+def test_powerbi_dollar_table_alias_is_not_a_bind_placeholder(live_server):
+    """A quoted "$Table" alias must not route the query to DataFusion."""
+    database = _database(live_server)
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        conn.execute(
+            "CREATE TABLE public.dollar_alias_test AS "
+            "SELECT 1.5::DOUBLE AS price"
+        )
+        rows = conn.execute(
+            'SELECT sum("rows"."a0") AS "a0" '
+            'FROM (SELECT "_"."price" AS "price", abs("_"."price") AS "a0" '
+            'FROM (SELECT "price" FROM "public"."dollar_alias_test" "$Table") "_") "rows"'
+        ).fetchall()
+    assert rows == [(1.5,)]
+
+
 def test_powerbi_discard_all_session_setup(live_server):
     """Power BI/Npgsql issues DISCARD ALL during connection setup."""
     database = _database(live_server)
