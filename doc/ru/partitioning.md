@@ -50,6 +50,7 @@ ALTER TABLE events ATTACH PARTITION p2026_03
     FOR VALUES FROM ('2026-03-01') TO ('2026-04-01')
     FROM TABLE staging.events_buf;
 ALTER TABLE events REPLACE PARTITION p2026_01 FROM TABLE staging.events_buf;
+ALTER TABLE events EXCHANGE PARTITION p2026_01 WITH TABLE staging.events_buf;
 
 -- Декларативный lifecycle (RANGE, DATE/TIMESTAMP-ключ):
 ALTER TABLE events SET PARTITION INTERVAL '1 month';
@@ -66,6 +67,16 @@ managed-таблицы в той же базе. Имена и типы коло�
 очищается: после успешной подмены его нужно `TRUNCATE` или перезаписать.
 Старые файлы заменённой партиции сохраняются, пока их могут читать активные
 reader'ы.
+
+`EXCHANGE PARTITION p WITH TABLE source` меняет данные местами между
+существующей непустой партицией и непартиционированной managed-таблицей
+источника без копирования parquet-байтов. Используются hard links с обеих
+сторон: target получает hard links на файлы источника, а источник — hard links
+на старые файлы партиции. Источник и target должны быть на одной файловой
+системе; иначе операция завершается ошибкой, а не молча переходит к
+копированию. Таблица-источник сохраняет имя, но теперь содержит старые данные
+партиции, поэтому после exchange её можно очистить `TRUNCATE` или удалить.
+Исходные файлы сохраняются, пока их могут читать активные reader'ы.
 
 Имена партиций — простые SQL-идентификаторы. RANGE полуоткрытый:
 `[lower, upper)`. Значения LIST не повторяются. Менять партиции может владелец

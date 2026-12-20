@@ -52,6 +52,7 @@ ALTER TABLE events ATTACH PARTITION p2026_03
     FOR VALUES FROM ('2026-03-01') TO ('2026-04-01')
     FROM TABLE staging.events_buf;
 ALTER TABLE events REPLACE PARTITION p2026_01 FROM TABLE staging.events_buf;
+ALTER TABLE events EXCHANGE PARTITION p2026_01 WITH TABLE staging.events_buf;
 
 -- Declarative lifecycle (RANGE, DATE/TIMESTAMP keys):
 ALTER TABLE events SET PARTITION INTERVAL '1 month';
@@ -68,6 +69,16 @@ partition folder and publishes the new partition manifest in one catalog
 commit, so readers never see a partially loaded partition. The source buffer is
 not consumed: truncate or overwrite it after a successful swap. Old files of a
 replaced partition are retained while active readers may still need them.
+
+`EXCHANGE PARTITION p WITH TABLE source` swaps the data between an existing,
+non-empty target partition and an unpartitioned managed source table without
+copying parquet bytes. It uses hard links on both sides: the target receives
+hard links to the source files, while the source receives hard links to the old
+target files. Source and target must be on the same filesystem; otherwise the
+command fails instead of silently falling back to a copy. The source table
+keeps its identity but now contains the old target partition data, so it can be
+truncated or dropped after the exchange. Original files are retained while
+active readers may still need their snapshot.
 
 Partition names are simple SQL identifiers. Range is half-open: `[lower, upper)`.
 List values are unique across the table. Only the table owner (or a superuser)

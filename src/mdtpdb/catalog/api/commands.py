@@ -137,7 +137,7 @@ class AlterPartitionPolicy:
 
 @dataclass
 class AlterPartition:
-    """Catalog-level ADD/DROP/DETACH/TRUNCATE/ATTACH/REPLACE partition."""
+    """Catalog-level ADD/DROP/DETACH/TRUNCATE/ATTACH/REPLACE/EXCHANGE partition."""
 
     parts: list[str] = field(default_factory=list)
     action: str = "add"
@@ -518,7 +518,7 @@ _ALTER_PARTITION_POLICY = re.compile(
 )
 _ALTER_PARTITION = re.compile(
     rf"^\s*alter\s+table\s+(?P<name>{_OBJECT_NAME})\s+"
-    rf"(?P<action>add|drop|detach|truncate|attach|replace)\s+partition\s+"
+    rf"(?P<action>add|drop|detach|truncate|attach|replace|exchange)\s+partition\s+"
     rf"(?P<partition>{_PARTITION_NAME})\b(?P<rest>.*)$",
     re.IGNORECASE | re.DOTALL,
 )
@@ -543,6 +543,10 @@ _PARTITION_TO = re.compile(
 )
 _PARTITION_REPLACE_SOURCE = re.compile(
     rf"^\s*from\s+table\s+(?P<source>{_OBJECT_NAME})\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_PARTITION_EXCHANGE_SOURCE = re.compile(
+    rf"^\s*with\s+table\s+(?P<source>{_OBJECT_NAME})\s*;?\s*$",
     re.IGNORECASE | re.DOTALL,
 )
 _PARTITION_ATTACH_RANGE = re.compile(
@@ -614,6 +618,18 @@ def _parse_alter_partition(text: str) -> Optional[AlterPartition]:
             raise CommandError(
                 "ALTER TABLE ... REPLACE PARTITION syntax: "
                 "... FROM TABLE <source>"
+            )
+        command.source_parts = [
+            _unquote_identifier(part)
+            for part in source.group("source").split(".")
+        ]
+        return command
+    if action == "exchange":
+        source = _PARTITION_EXCHANGE_SOURCE.match(rest)
+        if source is None:
+            raise CommandError(
+                "ALTER TABLE ... EXCHANGE PARTITION syntax: "
+                "... WITH TABLE <source>"
             )
         command.source_parts = [
             _unquote_identifier(part)

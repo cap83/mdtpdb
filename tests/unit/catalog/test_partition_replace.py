@@ -107,6 +107,10 @@ def test_replace_attach_parse_and_protocol_roundtrip():
         "FOR VALUES FROM ('2026-03-01') TO ('2026-04-01') "
         "FROM TABLE staging.events_buf"
     )
+    exchange = parse_command(
+        "ALTER TABLE events EXCHANGE PARTITION p2026_01 "
+        "WITH TABLE staging.events_buf"
+    )
     assert isinstance(replace, AlterPartition)
     assert replace.action == "replace"
     assert replace.source_parts == ["staging", "events_buf"]
@@ -115,8 +119,11 @@ def test_replace_attach_parse_and_protocol_roundtrip():
     assert attach.lower == "2026-03-01"
     assert attach.upper == "2026-04-01"
     assert attach.source_parts == ["staging", "events_buf"]
+    assert isinstance(exchange, AlterPartition)
+    assert exchange.action == "exchange"
+    assert exchange.source_parts == ["staging", "events_buf"]
 
-    for command in (replace, attach):
+    for command in (replace, attach, exchange):
         assert decode_command(encode_command(command)) == command
 
 
@@ -244,3 +251,67 @@ def test_attach_list_partition_from_buffer(catalog):
         con,
         "SELECT region, id FROM regions ORDER BY id",
     ) == [("eu", 1), ("uk", 2)]
+
+
+def test_exchange_partition_with_buffer(catalog):
+    service, con = catalog
+    _create_range(service)
+    _ingest(
+        service,
+        "events",
+        [
+            (datetime.date(2026, 1, 10), 1),
+            (datetime.date(2026, 2, 10), 2),
+        ],
+        "target",
+    )
+    _create_buffer(
+        service,
+        "events_buf",
+        [
+            (datetime.date(2026, 1, 5), 10),
+            (datetime.date(2026, 1, 6), 11),
+        ],
+        "buffer",
+    )
+    service.execute(
+        parse_command(
+            "ALTER TABLE events EXCHANGE PARTITION p2026_01 "
+            "WITH TABLE events_buf"
+        ),
+        database_hint="main",
+    )
+    assert _ids(
+        con,
+        "SELECT id FROM events WHERE event_date < DATE '2026-02-01' "
+        "ORDER BY id",
+    ) == [(10,), (11,)]
+    assert _ids(
+        con,
+        "SELECT id FROM events_buf ORDER BY id",
+    ) == [(1,)]
+    event_partitions = Metadata.get().get_table(
+        "main", "public", "events"
+    ).partitions
+    jan = next(part for part in event_partitions if part.name == "p2026_01")
+    assert jan.rows == 2
+    assert jan.files
+    buffer = Metadata.get().get_table("main", "public", "events_buf")
+    assert buffer.files
+    # The exchange is reversible: exchanging again restores the original data.
+    service.execute(
+        parse_command(
+            "ALTER TABLE events EXCHANGE PARTITION p2026_01 "
+            "WITH TABLE events_buf"
+        ),
+        database_hint="main",
+    )
+    assert _ids(
+        con,
+        "SELECT id FROM events WHERE event_date < DATE '2026-02-01' "
+        "ORDER BY id",
+    ) == [(1,)]
+    assert _ids(
+        con,
+        "SELECT id FROM events_buf ORDER BY id",
+    ) == [(10,), (11,)]

@@ -11,6 +11,11 @@ Notable changes in each released version. The same notes are published on the
   atomically swaps an existing partition manifest after validating source
   schema and partition bounds. Source buffers remain available for
   inspection/retry and can be truncated or overwritten after the swap.
+- Added `ALTER TABLE ... EXCHANGE PARTITION <p> WITH TABLE <source>`: swaps an
+  existing partition with an unpartitioned managed staging table using hard
+  links instead of copying parquet bytes. Source and target must share a
+  filesystem; the source table receives the old partition data and can then be
+  truncated or dropped.
 - Added the RustDuckStore synthetic online-store demo database under
   `examples/rustduckstore/`: sales tables, optional web page events and sample
   analytical queries.

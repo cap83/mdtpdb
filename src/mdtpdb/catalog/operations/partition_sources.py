@@ -34,7 +34,7 @@ class CatalogPartitionSource:
         target_table: TableMetadata,
         command,
         user: str | None,
-    ) -> list[Path]:
+    ) -> tuple[TableMetadata, Path, list[Path]]:
         if not command.source_parts:
             raise CatalogError(
                 f"{command.action.upper()} PARTITION requires FROM TABLE <source>"
@@ -84,7 +84,7 @@ class CatalogPartitionSource:
             raise CatalogError(
                 "source files are missing: " + ", ".join(missing[:3])
             )
-        return paths
+        return source, source_folder, paths
 
     def validate_rows(
         self,
@@ -193,5 +193,43 @@ class CatalogPartitionSource:
                     pass
             raise CatalogError(
                 f"cannot copy source files into partition '{partition_folder}': {exc}"
+            ) from exc
+        return names, total
+
+    def link_files(
+        self,
+        source_paths: list[Path],
+        partition_folder: Path,
+        *,
+        prefix: str = "exchange",
+    ) -> tuple[list[str], int]:
+        """Create hard links without copying parquet bytes.
+
+        Hard links are directory entries pointing at the same inode.  They are
+        therefore only possible when source and target live on one filesystem;
+        an ``EXDEV``/unsupported error is reported instead of falling back to
+        a slow byte copy.
+        """
+        token = uuid4().hex[:12]
+        names: list[str] = []
+        total = 0
+        try:
+            partition_folder.mkdir(parents=True, exist_ok=True)
+            for index, source_path in enumerate(source_paths):
+                name = f"{prefix}-{token}-{index:03d}.parquet"
+                destination = partition_folder / name
+                os.link(source_path, destination)
+                names.append(name)
+                total += destination.stat().st_size
+            fsync_directory(partition_folder)
+        except OSError as exc:
+            for name in names:
+                try:
+                    (partition_folder / name).unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise CatalogError(
+                "cannot hard-link partition files; source and target must be "
+                f"on the same filesystem: {exc}"
             ) from exc
         return names, total

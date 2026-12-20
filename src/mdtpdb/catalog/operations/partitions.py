@@ -479,7 +479,7 @@ class CatalogPartitionService:
                 )
             data_type = self._partition_column_type(table, table.partition_strategy)
             partition = self._new_partition(table, command, data_type)
-            source_paths = self.sources.resolve(
+            _source, _source_folder, source_paths = self.sources.resolve(
                 database, table, command, user
             )
             rows = self.sources.validate_rows(table, source_paths, partition)
@@ -507,7 +507,13 @@ class CatalogPartitionService:
                 f"partition '{command.name}' does not exist in "
                 f"'{schema.name}.{table_name}'"
             )
-        if command.action in ("drop", "detach", "truncate", "replace") and self._partition_leased(
+        if command.action in (
+            "drop",
+            "detach",
+            "truncate",
+            "replace",
+            "exchange",
+        ) and self._partition_leased(
             database.name, schema.name, table.name, current.name
         ):
             raise CatalogError(
@@ -517,7 +523,7 @@ class CatalogPartitionService:
         folder = self._partition_folder(database, schema, table, current)
 
         if command.action == "replace":
-            source_paths = self.sources.resolve(
+            _source, _source_folder, source_paths = self.sources.resolve(
                 database, table, command, user
             )
             rows = self.sources.validate_rows(table, source_paths, current)
@@ -556,6 +562,84 @@ class CatalogPartitionService:
             else:
                 log.info(
                     "catalog: active readers retain replaced partition files"
+                )
+            return None
+
+        if command.action == "exchange":
+            source, source_folder, source_paths = self.sources.resolve(
+                database, table, command, user
+            )
+            rows = self.sources.validate_rows(table, source_paths, current)
+            old_files = list(current.files)
+            if not old_files:
+                raise CatalogError(
+                    "EXCHANGE PARTITION requires a non-empty target partition"
+                )
+            old_paths = [folder / name for name in old_files]
+            missing = [str(path) for path in old_paths if not path.is_file()]
+            if missing:
+                raise CatalogError(
+                    "target partition files are missing: "
+                    + ", ".join(missing[:3])
+                )
+            # Both sides get hard links, so no parquet bytes are copied.  The
+            # original files stay in place until the catalog commit; active
+            # readers can therefore keep reading their old snapshot.
+            target_links, target_bytes = self.sources.link_files(
+                source_paths, folder, prefix="exchange-target"
+            )
+            try:
+                source_links, _source_bytes = self.sources.link_files(
+                    old_paths, source_folder, prefix="exchange-buffer"
+                )
+            except Exception:
+                for name in target_links:
+                    try:
+                        (folder / name).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                raise
+            old_source_files = list(source.files)
+            old_rows = current.rows
+            old_bytes = current.file_bytes
+            current.files = target_links
+            current.rows = rows
+            current.file_bytes = target_bytes
+            source.files = source_links
+            self.catalog._touch(current)
+            self.catalog._touch(table)
+            self.catalog._touch(source)
+            try:
+                self.catalog._persist()
+            except Exception:
+                current.files = old_files
+                current.rows = old_rows
+                current.file_bytes = old_bytes
+                source.files = old_source_files
+                for name in target_links:
+                    try:
+                        (folder / name).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                for name in source_links:
+                    try:
+                        (source_folder / name).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                raise
+            if self.catalog.can_delete_data():
+                for path in [*source_paths, *old_paths]:
+                    try:
+                        path.unlink(missing_ok=True)
+                    except OSError as exc:
+                        log.warning(
+                            "catalog: cannot remove exchanged original file %s: %s",
+                            path,
+                            exc,
+                        )
+            else:
+                log.info(
+                    "catalog: active readers retain exchanged original files"
                 )
             return None
 

@@ -87,3 +87,47 @@ def test_replace_and_attach_partition_from_buffer(live_server):
             "SELECT partition_name, rows FROM mdp.table_partitions "
             "WHERE table_name = 'events' ORDER BY partition_name"
         ).fetchall() == [("p2026_01", 2), ("p2026_03", 1)]
+
+
+def test_exchange_partition_with_buffer(live_server):
+    database = _database(live_server)
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        conn.execute(
+            "CREATE TABLE events (event_date DATE, id BIGINT) "
+            "PARTITION BY RANGE (event_date)"
+        )
+        conn.execute(
+            "ALTER TABLE events ADD PARTITION p2026_01 "
+            "FOR VALUES FROM ('2026-01-01') TO ('2026-02-01')"
+        )
+        conn.execute(
+            "INSERT INTO events VALUES (DATE '2026-01-10', 1) WAIT 5"
+        )
+        conn.execute(
+            "CREATE TABLE events_buf (event_date DATE, id BIGINT)"
+        )
+        conn.execute(
+            "INSERT INTO events_buf VALUES "
+            "(DATE '2026-01-05', 10), (DATE '2026-01-06', 11) WAIT 5"
+        )
+        conn.execute(
+            "ALTER TABLE events EXCHANGE PARTITION p2026_01 "
+            "WITH TABLE events_buf"
+        )
+        assert conn.execute(
+            "SELECT id FROM events ORDER BY id"
+        ).fetchall() == [(10,), (11,)]
+        assert conn.execute(
+            "SELECT id FROM events_buf ORDER BY id"
+        ).fetchall() == [(1,)]
+        conn.execute(
+            "ALTER TABLE events EXCHANGE PARTITION p2026_01 "
+            "WITH TABLE events_buf"
+        )
+        assert conn.execute(
+            "SELECT id FROM events ORDER BY id"
+        ).fetchall() == [(1,)]
+        assert conn.execute(
+            "SELECT id FROM events_buf ORDER BY id"
+        ).fetchall() == [(10,), (11,)]
