@@ -3,6 +3,7 @@
 This is a manual coverage report for DAX queries executed by Power BI Desktop's
 local Analysis Services instance. The harness connects to that local instance,
 not to MDTPDB. It is described in [`tools/powerbi/README.md`](../tools/powerbi/README.md).
+The overall tool matrix is in [Tool compatibility](tool-compatibility.md).
 
 Run on 2026-12-20 with Power BI Desktop 2.161.851.0, model `bigdata`, table
 `public products_dim`, and MDTPDB 0.5.1.

@@ -1,6 +1,8 @@
 # Документация MDTPDB
 
 - [Быстрый старт](quickstart.md)
+- [Совместимость инструментов](tool-compatibility.md)
+- [Проверенные DAX-функции Power BI](powerbi-dax-coverage.md)
 - [Сценарии использования](use-cases.md)
 - [Загрузка данных](data-loading.md)
 - [Python-клиент](../../packages/mdtpdb-client/README.md)

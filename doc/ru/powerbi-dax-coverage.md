@@ -3,6 +3,7 @@
 Это ручной отчёт о проверке DAX-запросов в локальном Analysis Services, который
 запускает Power BI Desktop. Харнесс подключается к локальному инстансу, а не к
 MDTPDB; его описание находится в [`tools/powerbi/README.md`](../../tools/powerbi/README.md).
+Общая матрица инструментов: [Совместимость инструментов](tool-compatibility.md).
 
 Проверка выполнена 2026-12-20 в Power BI Desktop 2.161.851.0 на модели
 `bigdata`, таблица `public products_dim`, MDTPDB 0.5.1.

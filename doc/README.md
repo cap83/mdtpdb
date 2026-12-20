@@ -1,6 +1,8 @@
 # MDTPDB documentation
 
 - [Quick start](quickstart.md)
+- [Tool compatibility](tool-compatibility.md)
+- [Power BI DAX coverage](powerbi-dax-coverage.md)
 - [Use cases](use-cases.md)
 - [Data loading](data-loading.md)
 - [User guide](user-guide.md)

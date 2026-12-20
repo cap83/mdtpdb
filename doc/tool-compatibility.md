@@ -1,0 +1,79 @@
+# Tool compatibility
+
+This page is the entry point for client and BI tool compatibility work. It
+links the tools that are part of the test matrix to their checked scenarios and
+to the current Power BI DAX coverage report.
+
+## Contents
+
+- [What we test](#what-we-test)
+- [SQL clients](#sql-clients)
+- [DBeaver](#dbeaver)
+- [Power BI DirectQuery](#power-bi-directquery)
+  - [Checked DAX functions](#checked-dax-functions)
+
+## What we test
+
+| Area | Tools | What is checked |
+| --- | --- | --- |
+| PostgreSQL wire clients | `psql`, JDBC/pgJDBC, `psycopg` | Authentication, simple and extended protocol, catalog queries, transactions, cancellation, DML and prepared statements |
+| Catalog and SQL surface | `psql`, JDBC/pgJDBC, DBeaver | `pg_catalog`/`information_schema`, DDL, catalog commands, type metadata and SQL compatibility |
+| GUI/SQL UI | DBeaver | Manual connection, metadata browsing, DDL/SQL editor and data-editing checks |
+| BI connector | Power BI Desktop built-in PostgreSQL connector | DirectQuery connection, Npgsql type discovery, session reset and basic report queries |
+| BI semantic layer | Power BI Desktop local SSAS | Manual DAX coverage through the local Analysis Services instance |
+
+## SQL clients
+
+`psql` and JDBC/pgJDBC are mandatory test clients; `psycopg` is covered by the
+protocol and integration tests. See the
+[integration SQL test guide](../tests/integration_sql/README.md), the
+[user guide](user-guide.md) and the [SQL reference](sql-reference.md).
+
+## DBeaver
+
+DBeaver is the tested GUI/SQL UI. Manual checks cover connection and catalog
+metadata, DDL, the SQL editor, transactions and single-row data editing. See the
+[user guide](user-guide.md#large-tables-in-dbeaver) for the tested behavior and
+large-table guidance.
+
+## Power BI DirectQuery
+
+Power BI Desktop connects through its built-in PostgreSQL connector. The basic
+DirectQuery scenarios that have been checked are connection setup and Npgsql
+type discovery, session setup (`DISCARD ...`), table loads, simple aggregations
+and filters, and date extraction (`YEAR()` is sent as PostgreSQL `extract`).
+See the [user guide](user-guide.md#power-bi-directquery-basic-compatibility)
+for the basic compatibility note.
+
+### Checked DAX functions
+
+The manual Power BI DAX harness connects to the local Analysis Services
+instance started by Power BI Desktop and runs a JSON manifest of `EVALUATE`
+queries. The current report is
+[`powerbi-dax-coverage.md`](powerbi-dax-coverage.md) (Russian:
+[`ru/powerbi-dax-coverage.md`](ru/powerbi-dax-coverage.md)).
+
+The current checked set is:
+
+| Category | Checked functions |
+| --- | --- |
+| Aggregation | `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNTROWS`, `DISTINCTCOUNT`, `COUNT`, `COUNTA`, `SUMX`, `MAXX` |
+| Math and trigonometry | `DIVIDE`, `ROUND`, `POWER`, `SQRT`, `INT`, `MOD`, `TRUNC`, `SIGN`, `ROUNDDOWN`, `ROUNDUP`, `ABS` |
+| Date and time | `YEAR`, `MONTH`, `QUARTER`, `WEEKDAY`, `DAY`, `DATE`, `DATEDIFF`, `HOUR`, `MINUTE`, `SECOND`, `WEEKNUM`, `DATEVALUE` |
+| Time intelligence | `DATEADD`, `TOTALYTD`, `SAMEPERIODLASTYEAR`, `PARALLELPERIOD` |
+| Filter | `CALCULATE`, `FILTER`, `ALL`, `ALLEXCEPT`, `KEEPFILTERS`, `VALUES`, `DISTINCT`, `ALLSELECTED` |
+| Table manipulation | `SUMMARIZE`, `SUMMARIZECOLUMNS`, `SELECTCOLUMNS`, `ADDCOLUMNS`, `TOPN` |
+| Text | `UPPER`, `LEFT`, `LEN`, `CONCATENATE`, `CONTAINSSTRING`, `EXACT`, `LOWER`, `MID`, `RIGHT`, `TRIM` |
+| Logical | `IF`, `AND`, `OR`, `NOT`, `SWITCH`, `ISBLANK` |
+| Statistical | `STDEV.P`, `VAR.P` |
+
+Case-level statuses in the report distinguish three categories:
+
+- `PASS` — Power BI returned a result;
+- `CLIENT-FOLD` — Power BI could not fold the expression and did not send SQL
+  to MDTPDB (not an MDTPDB failure);
+- `SERVER-FAIL` — the SQL reached MDTPDB and failed there.
+
+The current client-fold cases are `DATEDIFF`, `CONTAINSSTRING`, `ROUNDDOWN`,
+`HOUR`, `MINUTE`, `SECOND`, `WEEKNUM` and `DATEVALUE`. The current MDTPDB-side
+failures are `ABS` and `ROUNDUP`.

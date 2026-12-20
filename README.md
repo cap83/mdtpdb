@@ -288,9 +288,28 @@ the server.
 See the [client package README](packages/mdtpdb-client/README.md). The legacy
 import `mdtpdb.protocols.flight_client` remains as a compatibility shim.
 
+## Tool compatibility (Совместимость инструментов)
+
+Compatibility checks are collected in
+[Tool compatibility](doc/tool-compatibility.md)
+([Russian](doc/ru/tool-compatibility.md)). The current matrix covers:
+
+- SQL clients: `psql`, JDBC/pgJDBC and `psycopg`;
+- DBeaver as the tested GUI/SQL UI;
+- the Power BI Desktop built-in PostgreSQL connector in DirectQuery mode;
+- a manual Power BI DAX function set run against Power BI Desktop's local
+  Analysis Services instance.
+
+The Power BI section includes the checked DAX function list and links to the
+current report:
+[Power BI DAX coverage](doc/powerbi-dax-coverage.md) /
+[Проверенные DAX-функции](doc/ru/powerbi-dax-coverage.md).
+
 ## Documentation
 
 - [Quick start](doc/quickstart.md)
+- [Tool compatibility](doc/tool-compatibility.md)
+- [Power BI DAX coverage](doc/powerbi-dax-coverage.md)
 - [Use cases](doc/use-cases.md)
 - [Data loading](doc/data-loading.md)
 - [User guide](doc/user-guide.md)

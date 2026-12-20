@@ -1,0 +1,77 @@
+# Совместимость инструментов
+
+Эта страница — точка входа по совместимости клиентов и BI-инструментов. Она
+связывает инструменты из тестовой матрицы с проверенными сценариями и текущим
+отчётом по проверенным DAX-функциям Power BI.
+
+## Оглавление
+
+- [Что мы тестируем](#что-мы-тестируем)
+- [SQL-клиенты](#sql-клиенты)
+- [DBeaver](#dbeaver)
+- [Power BI DirectQuery](#power-bi-directquery)
+  - [Проверенные DAX-функции](#проверенные-dax-функции)
+
+## Что мы тестируем
+
+| Область | Инструменты | Что проверяется |
+| --- | --- | --- |
+| PostgreSQL wire-клиенты | `psql`, JDBC/pgJDBC, `psycopg` | Аутентификация, simple и extended protocol, catalog-запросы, транзакции, отмена, DML и prepared statements |
+| Каталог и SQL-поверхность | `psql`, JDBC/pgJDBC, DBeaver | `pg_catalog`/`information_schema`, DDL, команды каталога, метаданные типов и SQL-совместимость |
+| GUI/SQL UI | DBeaver | Ручные проверки подключения, просмотра метаданных, DDL/SQL editor и редактирования данных |
+| BI-коннектор | Встроенный PostgreSQL-коннектор Power BI Desktop | DirectQuery-подключение, обнаружение типов Npgsql, сброс сессии и базовые запросы отчётов |
+| BI semantic layer | Локальный SSAS Power BI Desktop | Ручное покрытие DAX через локальный Analysis Services |
+
+## SQL-клиенты
+
+`psql` и JDBC/pgJDBC — обязательные тестовые клиенты; `psycopg` покрыт
+протокольными и интеграционными тестами. См.
+[руководство по integration SQL-тестам](../../tests/integration_sql/README.md),
+[руководство пользователя](user-guide.md) и [SQL reference](sql-reference.md).
+
+## DBeaver
+
+DBeaver — тестируемый GUI/SQL-интерфейс. Ручные проверки включают подключение и
+метаданные каталога, DDL, SQL editor, транзакции и построчное редактирование
+данных. См. [руководство пользователя](user-guide.md) и раздел
+[«Большие таблицы в DBeaver»](user-guide.md#большие-таблицы-в-dbeaver).
+
+## Power BI DirectQuery
+
+Power BI Desktop подключается через встроенный PostgreSQL-коннектор. Проверены
+базовые сценарии DirectQuery: настройка подключения и обнаружение типов Npgsql,
+настройка сессии (`DISCARD ...`), загрузка таблиц, простые агрегаты и фильтры,
+извлечение дат (`YEAR()` отправляется как PostgreSQL `extract`). См.
+[руководство пользователя](user-guide.md#power-bi-directquery-базовая-совместимость).
+
+### Проверенные DAX-функции
+
+Ручной DAX-харнесс подключается к локальному Analysis Services, который
+запускает Power BI Desktop, и выполняет JSON-манифест `EVALUATE`-запросов.
+Текущий отчёт:
+[`powerbi-dax-coverage.md`](powerbi-dax-coverage.md) (английская версия:
+[`../powerbi-dax-coverage.md`](../powerbi-dax-coverage.md)).
+
+Проверенный набор сейчас:
+
+| Категория | Проверенные функции |
+| --- | --- |
+| Aggregation | `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNTROWS`, `DISTINCTCOUNT`, `COUNT`, `COUNTA`, `SUMX`, `MAXX` |
+| Math and trigonometry | `DIVIDE`, `ROUND`, `POWER`, `SQRT`, `INT`, `MOD`, `TRUNC`, `SIGN`, `ROUNDDOWN`, `ROUNDUP`, `ABS` |
+| Date and time | `YEAR`, `MONTH`, `QUARTER`, `WEEKDAY`, `DAY`, `DATE`, `DATEDIFF`, `HOUR`, `MINUTE`, `SECOND`, `WEEKNUM`, `DATEVALUE` |
+| Time intelligence | `DATEADD`, `TOTALYTD`, `SAMEPERIODLASTYEAR`, `PARALLELPERIOD` |
+| Filter | `CALCULATE`, `FILTER`, `ALL`, `ALLEXCEPT`, `KEEPFILTERS`, `VALUES`, `DISTINCT`, `ALLSELECTED` |
+| Table manipulation | `SUMMARIZE`, `SUMMARIZECOLUMNS`, `SELECTCOLUMNS`, `ADDCOLUMNS`, `TOPN` |
+| Text | `UPPER`, `LEFT`, `LEN`, `CONCATENATE`, `CONTAINSSTRING`, `EXACT`, `LOWER`, `MID`, `RIGHT`, `TRIM` |
+| Logical | `IF`, `AND`, `OR`, `NOT`, `SWITCH`, `ISBLANK` |
+| Statistical | `STDEV.P`, `VAR.P` |
+
+Статусы кейсов в отчёте разделены на три категории:
+
+- `PASS` — Power BI вернул результат;
+- `CLIENT-FOLD` — Power BI не свёл выражение и не отправил SQL в MDTPDB (это не
+  ошибка MDTPDB);
+- `SERVER-FAIL` — SQL дошёл до MDTPDB и упал уже на сервере.
+
+Сейчас client-fold: `DATEDIFF`, `CONTAINSSTRING`, `ROUNDDOWN`, `HOUR`, `MINUTE`,
+`SECOND`, `WEEKNUM`, `DATEVALUE`. Серверные ошибки: `ABS` и `ROUNDUP`.
