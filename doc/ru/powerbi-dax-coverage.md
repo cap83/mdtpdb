@@ -5,7 +5,7 @@
 MDTPDB; его описание находится в [`tools/powerbi/README.md`](../../tools/powerbi/README.md).
 Общая матрица инструментов: [Совместимость инструментов](tool-compatibility.md).
 
-Проверка выполнена 2026-12-20 в Power BI Desktop 2.161.851.0 на модели
+Проверка выполнена 2026-12-20 в Power BI Desktop 2.161.851.0 (26.12) на модели
 `bigdata`, таблица `public products_dim`, MDTPDB 0.5.1.
 
 ## Что говорит документация Microsoft
@@ -48,11 +48,7 @@ Client-fold в этом прогоне:
 
 `DATEDIFF`, `CONTAINSSTRING`, `ROUNDDOWN`, `HOUR`, `MINUTE`, `SECOND`, `WEEKNUM`, `DATEVALUE`.
 
-Серверных ошибок в этом прогоне нет. Две найденные ранее — `ABS` и `ROUNDUP` —
-доходили до MDTPDB и падали с `table 'bigdata.public.products_dim' not found`
-из-за того, что алиас Power BI `"$Table"` принимался за bind-параметр.
-Детектор плейсхолдеров теперь игнорирует `$` внутри quoted identifiers; после
-обновления сервера обе функции проходят.
+Серверных ошибок в этом прогоне нет.
 
 ## Покрытие по категориям
 

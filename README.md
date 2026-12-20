@@ -300,6 +300,9 @@ Compatibility checks are collected in
 - a manual Power BI DAX function set run against Power BI Desktop's local
   Analysis Services instance.
 
+The current Power BI Desktop checks were run with Power BI Desktop 2.161.851.0
+(26.12).
+
 The Power BI section includes the checked DAX function list and links to the
 current report:
 [Power BI DAX coverage](doc/powerbi-dax-coverage.md) /

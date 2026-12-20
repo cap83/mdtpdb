@@ -42,6 +42,7 @@ Power BI Desktop connects through its built-in PostgreSQL connector. The basic
 DirectQuery scenarios that have been checked are connection setup and Npgsql
 type discovery, session setup (`DISCARD ...`), table loads, simple aggregations
 and filters, and date extraction (`YEAR()` is sent as PostgreSQL `extract`).
+The current manual checks were run with Power BI Desktop 2.161.851.0 (26.12).
 See the [user guide](user-guide.md#power-bi-directquery-basic-compatibility)
 for the basic compatibility note.
 
@@ -75,7 +76,4 @@ Case-level statuses in the report distinguish three categories:
 - `SERVER-FAIL` — the SQL reached MDTPDB and failed there.
 
 The current client-fold cases are `DATEDIFF`, `CONTAINSSTRING`, `ROUNDDOWN`,
-`HOUR`, `MINUTE`, `SECOND`, `WEEKNUM` and `DATEVALUE`. The earlier
-MDTPDB-side failures for `ABS` and `ROUNDUP` were fixed by recognizing that
-Power BI's quoted `"$Table"` alias is not a bind placeholder; both functions now
-pass.
+`HOUR`, `MINUTE`, `SECOND`, `WEEKNUM` and `DATEVALUE`.

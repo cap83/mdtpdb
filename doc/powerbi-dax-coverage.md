@@ -5,8 +5,8 @@ local Analysis Services instance. The harness connects to that local instance,
 not to MDTPDB. It is described in [`tools/powerbi/README.md`](../tools/powerbi/README.md).
 The overall tool matrix is in [Tool compatibility](tool-compatibility.md).
 
-Run on 2026-12-20 with Power BI Desktop 2.161.851.0, model `bigdata`, table
-`public products_dim`, and MDTPDB 0.5.1.
+Run on 2026-12-20 with Power BI Desktop 2.161.851.0 (26.12), model `bigdata`,
+table `public products_dim`, and MDTPDB 0.5.1.
 
 ## What Microsoft documentation says
 
@@ -49,12 +49,7 @@ The client-fold cases in this run are:
 
 `DATEDIFF`, `CONTAINSSTRING`, `ROUNDDOWN`, `HOUR`, `MINUTE`, `SECOND`, `WEEKNUM`, `DATEVALUE`.
 
-There are no MDTPDB-side failures in this run. The two that were found earlier,
-`ABS` and `ROUNDUP`, reached MDTPDB and failed with
-`table 'bigdata.public.products_dim' not found` because the quoted Power BI
-`"$Table"` alias was mistaken for a bind parameter. The riffq placeholder
-detector now ignores dollar signs inside quoted identifiers; both functions
-pass after the server update.
+There are no MDTPDB-side failures in this run.
 
 ## Coverage by category
 

@@ -115,7 +115,8 @@ harness. DAX that Power BI evaluates locally will not produce a server query; a
 `PASS` means only that the DAX query succeeded, not that every function reached
 MDTPDB.
 
-The current manual run and the list of checked functions are recorded in
+The current manual run (Power BI Desktop 2.161.851.0, build 26.12) and the list
+of checked functions are recorded in
 [`doc/powerbi-dax-coverage.md`](../../doc/powerbi-dax-coverage.md) and
 [`doc/ru/powerbi-dax-coverage.md`](../../doc/ru/powerbi-dax-coverage.md).
 

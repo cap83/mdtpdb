@@ -41,7 +41,8 @@ DBeaver — тестируемый GUI/SQL-интерфейс. Ручные пр
 Power BI Desktop подключается через встроенный PostgreSQL-коннектор. Проверены
 базовые сценарии DirectQuery: настройка подключения и обнаружение типов Npgsql,
 настройка сессии (`DISCARD ...`), загрузка таблиц, простые агрегаты и фильтры,
-извлечение дат (`YEAR()` отправляется как PostgreSQL `extract`). См.
+извлечение дат (`YEAR()` отправляется как PostgreSQL `extract`). Текущие ручные
+проверки выполнены в Power BI Desktop 2.161.851.0 (26.12). См.
 [руководство пользователя](user-guide.md#power-bi-directquery-базовая-совместимость).
 
 ### Проверенные DAX-функции
@@ -74,6 +75,4 @@ Power BI Desktop подключается через встроенный Postgr
 - `SERVER-FAIL` — SQL дошёл до MDTPDB и упал уже на сервере.
 
 Сейчас client-fold: `DATEDIFF`, `CONTAINSSTRING`, `ROUNDDOWN`, `HOUR`, `MINUTE`,
-`SECOND`, `WEEKNUM`, `DATEVALUE`. Прежние серверные ошибки `ABS` и `ROUNDUP`
-исправлены: quoted-алиас Power BI `"$Table"` больше не считается
-bind-плейсхолдером; обе функции теперь проходят.
+`SECOND`, `WEEKNUM`, `DATEVALUE`.
