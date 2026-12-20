@@ -404,7 +404,7 @@ diff --git a/src/lib.rs b/src/lib.rs
  fn encode_date_or_timestamp_field(
      encoder: &mut DataRowEncoder,
      array: &dyn Array,
-@@ -1887,6 +2035,33 @@
+@@ -1887,6 +2035,31 @@
      if q.is_empty() {
          return false;
      }
@@ -426,19 +426,17 @@ diff --git a/src/lib.rs b/src/lib.rs
 +    // relations (pg_type, pg_namespace, pg_proc, ...). DataFusion resolves
 +    // those names in pg_catalog; the host rewrite would resolve them in public.
 +    let normalized = q.split_whitespace().collect::<Vec<_>>().join(" ");
-+    let host_catalog = q.contains("pg_settings") || q.contains("pg_database");
-+    if !host_catalog
-+        && (normalized.contains("from pg_")
++    if normalized.contains("from pg_")
 +        || normalized.contains("join pg_")
 +        || normalized.contains("from \"pg_")
-+        || normalized.contains("join \"pg_"))
++        || normalized.contains("join \"pg_")
 +    {
 +        return false;
 +    }
      if q.contains("pg_catalog") || q.contains("information_schema") {
          return false;
      }
-@@ -1959,9 +2134,12 @@
+@@ -1959,9 +2132,12 @@
          // even when the statement has no placeholders. If the SQL contains no
          // `$` at all, the values cannot be referenced, so routing it to the
          // host is safe and avoids DataFusion's multi-statement parser.
@@ -452,7 +450,7 @@ diff --git a/src/lib.rs b/src/lib.rs
          {
              return Ok(
                  self.py_worker
-@@ -3117,7 +3295,7 @@
+@@ -3117,7 +3293,7 @@
                      f.name().clone(),
                      None,
                      None,
@@ -461,7 +459,7 @@ diff --git a/src/lib.rs b/src/lib.rs
                      FieldFormat::Text,
                  )
              })
-@@ -3174,7 +3352,7 @@
+@@ -3174,7 +3350,7 @@
                      f.name().clone(),
                      None,
                      None,
