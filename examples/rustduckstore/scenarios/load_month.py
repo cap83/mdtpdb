@@ -1,19 +1,14 @@
 # Copyright 2026 Anton Kocherin
 # SPDX-License-Identifier: Apache-2.0
 
-"""Load one closed month of RustDuckStore CSV source files.
+"""Load one closed month with stage -> transform/dedup -> swap.
 
-The source directory contains CSV exports from the upstream store system:
-
-    orders.csv
-    order_items.csv
-    returns.csv          (optional)
-    page_events.csv      (optional web analytics)
-
-CSV is converted to Arrow on the client and appended over Arrow Flight. The
-loader does not create tables; load the RustDuckStore demo first. Each table
-gets a deterministic Flight request_id so a retry of the same closed month is
-idempotent.
+The CSV source is loaded into the ``staging`` raw tables with load metadata.
+SQL then deduplicates the raw rows, joins the Kimball dimensions and writes
+unpartitioned clean fact buffers.  After validation, each clean buffer replaces
+its monthly partition with ``EXCHANGE`` (existing non-empty partition) or
+``ATTACH`` (new partition).  The staging/clean buffers are normally truncated
+after a successful swap.
 """
 
 from __future__ import annotations
@@ -21,13 +16,28 @@ from __future__ import annotations
 import argparse
 import csv
 import re
+import sys
 from datetime import date, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import psycopg
 import pyarrow as pa
 
 from mdtpdb_client import MdtpFlightClient
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from kimball_sql import (
+    CLEAN_TABLES,
+    FACT_KEYS,
+    fact_events_sql,
+    fact_returns_sql,
+    fact_sales_sql,
+)
+from rustduckstore_data import add_load_metadata
 
 MONTH_RE = re.compile(r"^(\d{4})-(\d{2})$")
 TYPE_MAP = {
@@ -39,9 +49,9 @@ TYPE_MAP = {
     "timestamp": pa.timestamp("us"),
 }
 
-# (schema, table) -> file and ordered column definitions.
+# table name -> (CSV file, ordered columns)
 SOURCE_TABLES = {
-    ("sales", "orders"): (
+    "orders": (
         "orders.csv",
         [
             ("order_id", "int64"),
@@ -54,7 +64,7 @@ SOURCE_TABLES = {
             ("currency", "str"),
         ],
     ),
-    ("sales", "order_items"): (
+    "order_items": (
         "order_items.csv",
         [
             ("order_id", "int64"),
@@ -66,7 +76,7 @@ SOURCE_TABLES = {
             ("line_total", "float64"),
         ],
     ),
-    ("sales", "returns"): (
+    "returns": (
         "returns.csv",
         [
             ("return_id", "int64"),
@@ -79,7 +89,7 @@ SOURCE_TABLES = {
             ("refund_amount", "float64"),
         ],
     ),
-    ("web", "page_events"): (
+    "page_events": (
         "page_events.csv",
         [
             ("event_id", "int64"),
@@ -96,8 +106,18 @@ SOURCE_TABLES = {
         ],
     ),
 }
-
 REQUIRED_FILES = {"orders.csv", "order_items.csv"}
+SOURCE_KEYS = {
+    "orders": ("order_id",),
+    "order_items": ("order_id", "line_no"),
+    "returns": ("return_id",),
+    "page_events": ("event_id",),
+}
+FACT_PARTITION_COLUMNS = {
+    "fact_sales": "order_date",
+    "fact_returns": "return_date",
+    "fact_page_events": "event_date",
+}
 
 
 def parse_args(argv=None):
@@ -116,6 +136,26 @@ def parse_args(argv=None):
     parser.add_argument("--password", default="secret")
     parser.add_argument("--database", default="rustduckstore")
     parser.add_argument("--tls-ca", type=Path)
+    parser.add_argument(
+        "--mode",
+        choices=("merge", "replace"),
+        default="merge",
+        help=(
+            "merge: combine an existing target month with the new source "
+            "(default, preserves late-arriving rows); replace: source must be "
+            "a complete monthly snapshot"
+        ),
+    )
+    parser.add_argument(
+        "--reset-month",
+        action="store_true",
+        help="drop the target month partitions and stage/clean tables first",
+    )
+    parser.add_argument(
+        "--keep-stage",
+        action="store_true",
+        help="do not truncate staging/clean tables after a successful swap",
+    )
     parser.add_argument("--dry-run", action="store_true")
     return parser.parse_args(argv)
 
@@ -128,7 +168,11 @@ def month_bounds(month: str) -> tuple[date, date]:
     if not 1 <= month_number <= 12:
         raise SystemExit("--month has an invalid month number")
     start = date(year, month_number, 1)
-    end = date(year + (month_number == 12), 1 if month_number == 12 else month_number + 1, 1)
+    end = date(
+        year + (month_number == 12),
+        1 if month_number == 12 else month_number + 1,
+        1,
+    )
     return start, end
 
 
@@ -165,47 +209,129 @@ def read_csv_table(path: Path, columns) -> pa.Table:
     )
 
 
-def load_source(source_dir: Path, month: str) -> dict[tuple[str, str], pa.Table]:
+def load_source(source_dir: Path, month: str) -> dict[str, pa.Table]:
     start, end = month_bounds(month)
-    tables: dict[tuple[str, str], pa.Table] = {}
     missing = [
-        name for name in REQUIRED_FILES
-        if not (source_dir / name).is_file()
+        name for name in REQUIRED_FILES if not (source_dir / name).is_file()
     ]
     if missing:
         raise SystemExit(
             f"missing required source files in {source_dir}: {', '.join(sorted(missing))}"
         )
-
-    for (schema, table), (filename, columns) in SOURCE_TABLES.items():
+    tables: dict[str, pa.Table] = {}
+    for table, (filename, columns) in SOURCE_TABLES.items():
         path = source_dir / filename
         if not path.is_file():
             continue
         data = read_csv_table(path, columns)
-        if schema == "sales":
-            if table == "orders":
-                date_col = data["order_date"].to_pylist()
-                bad = [v for v in date_col if not (start <= v < end)]
-                if bad:
-                    raise SystemExit(f"{filename}: order_date outside {month}: {bad[0]}")
-                order_ids = data["order_id"].to_pylist()
-                if len(order_ids) != len(set(order_ids)):
-                    raise SystemExit(f"{filename}: duplicate order_id values")
-            elif table == "returns":
-                date_col = data["return_date"].to_pylist()
-                bad = [v for v in date_col if not (start <= v < end)]
-                if bad:
-                    raise SystemExit(f"{filename}: return_date outside {month}: {bad[0]}")
-        if schema == "web":
-            date_col = data["event_date"].to_pylist()
-            bad = [v for v in date_col if not (start <= v < end)]
+        if table in ("orders", "returns", "page_events"):
+            date_column = {
+                "orders": "order_date",
+                "returns": "return_date",
+                "page_events": "event_date",
+            }[table]
+            bad = [
+                value for value in data[date_column].to_pylist()
+                if not (start <= value < end)
+            ]
             if bad:
-                raise SystemExit(f"{filename}: event_date outside {month}: {bad[0]}")
-        tables[(schema, table)] = data
+                raise SystemExit(
+                    f"{filename}: {date_column} outside {month}: {bad[0]}"
+                )
+        tables[table] = data
     return tables
 
 
-def load_tables(args, tables) -> None:
+def _connect(args):
+    return psycopg.connect(
+        host=args.pg_host,
+        port=args.pg_port,
+        user=args.user,
+        password=args.password,
+        dbname=args.database,
+        sslmode=args.pg_sslmode,
+        autocommit=True,
+        connect_timeout=10,
+    )
+
+
+def _table_exists(conn, schema: str, table: str) -> bool:
+    return bool(
+        conn.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            f"WHERE table_schema = '{schema}' AND table_name = '{table}'"
+        ).fetchone()[0]
+    )
+
+
+def _preflight(args, tables: dict[str, pa.Table]) -> None:
+    with _connect(args) as conn:
+        for table in tables:
+            if not _table_exists(conn, "staging", table):
+                raise SystemExit(
+                    f"staging.{table} does not exist; run load_demo.py first"
+                )
+        if "page_events" in tables:
+            if not _table_exists(conn, "dwh", "fact_page_events"):
+                raise SystemExit(
+                    "web source supplied but dwh web dimensions/fact are "
+                    "missing; bootstrap with --with-web-events"
+                )
+
+
+def _truncate_stage(conn, source_tables: list[str]) -> None:
+    for table in source_tables:
+        if _table_exists(conn, "staging", table):
+            conn.execute(f"TRUNCATE TABLE staging.{table}")
+
+
+def _partitions(conn, table: str) -> set[str]:
+    rows = conn.execute(
+        "SELECT partition_name FROM mdp.table_partitions "
+        f"WHERE table_name = '{table}' AND state = 'active'"
+    ).fetchall()
+    return {row[0] for row in rows}
+
+
+def _reset_month(conn, start: date, end: date) -> None:
+    partition = f"p{start.year:04d}_{start.month:02d}"
+    for table in ("fact_sales", "fact_returns", "fact_page_events"):
+        if not _table_exists(conn, "dwh", table):
+            continue
+        if partition in _partitions(conn, table):
+            conn.execute(
+                f"ALTER TABLE dwh.{table} DROP PARTITION {partition}"
+            )
+            print(f"reset: dropped dwh.{table}.{partition}")
+    for table in ("fact_sales", "fact_returns", "fact_page_events"):
+        conn.execute(f"DROP TABLE IF EXISTS staging.{table}_clean")
+
+
+def _duplicate_counts(tables: dict[str, pa.Table]) -> dict[str, int]:
+    result = {}
+    for table, data in tables.items():
+        keys = SOURCE_KEYS[table]
+        seen = set()
+        duplicates = 0
+        columns = [data[key].to_pylist() for key in keys]
+        for row in zip(*columns):
+            if row in seen:
+                duplicates += 1
+            else:
+                seen.add(row)
+        result[table] = duplicates
+    return result
+
+
+def _load_stage(
+    args,
+    tables: dict[str, pa.Table],
+    *,
+    load_id: str,
+) -> None:
+    loaded_at = datetime.now()
+    with _connect(args) as conn:
+        _truncate_stage(conn, list(SOURCE_TABLES))
     tls_root = args.tls_ca.read_bytes() if args.tls_ca else None
     with MdtpFlightClient(args.flight_uri, tls_root_certs=tls_root) as client:
         health = client.health()
@@ -215,71 +341,180 @@ def load_tables(args, tables) -> None:
             password=args.password,
             database=args.database,
         )
-        for (schema, table), data in tables.items():
-            request_id = f"rustduckstore:{args.month}:{schema}.{table}"
-            result = client.put(
+        for table, data in tables.items():
+            staged = add_load_metadata(
                 data,
+                load_id=load_id,
+                load_seq=1,
+                loaded_at=loaded_at,
+            )
+            result = client.put(
+                staged,
                 table,
                 database=args.database,
-                schema=schema,
-                mode="append",
-                request_id=request_id,
+                schema="staging",
+                mode="overwrite",
             )
             print(
-                f"loaded {schema}.{table}: "
-                f"{result.get('rows', data.num_rows)} rows "
-                f"request_id={request_id}"
+                f"staged staging.{table}: "
+                f"{result.get('rows', staged.num_rows)} rows "
+                f"(duplicates in batch: {_duplicate_counts({table: data})[table]})"
             )
 
 
-def verify(args, start: date, end: date) -> None:
+def _validate_fact(conn, fact: str, start: date, end: date) -> None:
+    clean = CLEAN_TABLES[fact]
+    keys = ", ".join(FACT_KEYS[fact])
+    date_column = FACT_PARTITION_COLUMNS[fact]
     start_sql = start.isoformat()
     end_sql = end.isoformat()
-    with psycopg.connect(
-        host=args.pg_host,
-        port=args.pg_port,
-        user=args.user,
-        password=args.password,
-        dbname=args.database,
-        sslmode=args.pg_sslmode,
-        autocommit=True,
-        connect_timeout=10,
-    ) as conn:
-        for label, sql in [
-            (
-                "sales.orders",
-                "SELECT count(*) FROM sales.orders "
-                f"WHERE order_date >= DATE '{start_sql}' "
-                f"AND order_date < DATE '{end_sql}'",
-            ),
-            (
-                "sales.order_items",
-                "SELECT count(*) FROM sales.order_items oi "
-                "JOIN sales.orders o ON o.order_id = oi.order_id "
-                f"WHERE o.order_date >= DATE '{start_sql}' "
-                f"AND o.order_date < DATE '{end_sql}'",
-            ),
-            (
-                "sales.returns",
-                "SELECT count(*) FROM sales.returns "
-                f"WHERE return_date >= DATE '{start_sql}' "
-                f"AND return_date < DATE '{end_sql}'",
-            ),
-            (
-                "web.page_events",
-                "SELECT count(*) FROM web.page_events "
-                f"WHERE event_date >= DATE '{start_sql}' "
-                f"AND event_date < DATE '{end_sql}'",
-            ),
-        ]:
-            try:
-                count = conn.execute(sql).fetchone()[0]
-            except Exception as exc:
-                if label == "web.page_events":
-                    print(f"skip verification {label}: {exc}")
-                    continue
-                raise
-            print(f"verified {label} in {args.month}: {count} rows")
+    checks = {
+        "duplicate grain": (
+            f"SELECT count(*) FROM (SELECT {keys} FROM {clean} "
+            f"GROUP BY {keys} HAVING count(*) > 1)"
+        ),
+        "null partition date": (
+            f"SELECT count(*) FROM {clean} WHERE {date_column} IS NULL"
+        ),
+        "rows outside month": (
+            f"SELECT count(*) FROM {clean} "
+            f"WHERE {date_column} < DATE '{start_sql}' "
+            f"OR {date_column} >= DATE '{end_sql}'"
+        ),
+    }
+    if fact == "fact_sales":
+        checks["unknown dimensions"] = (
+            f"SELECT count(*) FROM {clean} "
+            "WHERE customer_sk = 0 OR product_sk = 0 OR channel_sk = 0"
+        )
+        checks["invalid measures"] = (
+            f"SELECT count(*) FROM {clean} "
+            "WHERE quantity <= 0 OR net_revenue < 0"
+        )
+    elif fact == "fact_returns":
+        checks["unknown dimensions"] = (
+            f"SELECT count(*) FROM {clean} "
+            "WHERE customer_sk = 0 OR product_sk = 0 OR reason_sk = 0"
+        )
+        checks["invalid measures"] = (
+            f"SELECT count(*) FROM {clean} "
+            "WHERE quantity <= 0 OR refund_amount < 0"
+        )
+    else:
+        checks["unknown dimensions"] = (
+            f"SELECT count(*) FROM {clean} "
+            "WHERE event_type_sk = 0 OR device_sk = 0 OR page_sk = 0 "
+            "OR referrer_sk = 0 OR country_sk = 0"
+        )
+
+    failed = []
+    for label, sql in checks.items():
+        count = conn.execute(sql).fetchone()[0]
+        if count:
+            failed.append(f"{fact}: {label} = {count}")
+    if failed:
+        raise SystemExit("validation failed:\n  " + "\n  ".join(failed))
+
+
+def _fact_counts(conn, fact: str) -> int:
+    return conn.execute(f"SELECT count(*) FROM {CLEAN_TABLES[fact]}").fetchone()[0]
+
+
+def _transform(
+    conn, args, start: date, end: date, available: set[str]
+) -> tuple[list[str], dict[str, int]]:
+    facts = []
+    counts = {}
+    builders = [("fact_sales", fact_sales_sql)]
+    if "returns" in available:
+        builders.append(("fact_returns", fact_returns_sql))
+    if "page_events" in available:
+        builders.append(("fact_page_events", fact_events_sql))
+    for fact, builder in builders:
+        sql = builder(start, end, args.mode)
+        conn.execute(sql)
+        count = _fact_counts(conn, fact)
+        print(f"clean {CLEAN_TABLES[fact]}: {count} rows (mode={args.mode})")
+        _validate_fact(conn, fact, start, end)
+        facts.append(fact)
+        counts[fact] = count
+    return facts, counts
+
+
+def _swap(conn, facts: list[str], start: date, end: date) -> None:
+    partition = f"p{start.year:04d}_{start.month:02d}"
+    start_sql = start.isoformat()
+    end_sql = end.isoformat()
+    for fact in facts:
+        if partition in _partitions(conn, fact):
+            conn.execute(
+                f"ALTER TABLE dwh.{fact} EXCHANGE PARTITION {partition} "
+                f"WITH TABLE {CLEAN_TABLES[fact]}"
+            )
+            action = "EXCHANGE"
+        else:
+            conn.execute(
+                f"ALTER TABLE dwh.{fact} ATTACH PARTITION {partition} "
+                f"FOR VALUES FROM ('{start_sql}') TO ('{end_sql}') "
+                f"FROM TABLE {CLEAN_TABLES[fact]}"
+            )
+            action = "ATTACH"
+        print(f"swapped dwh.{fact}.{partition} via {action}")
+        count = conn.execute(
+            f"SELECT count(*) FROM dwh.{fact} "
+            f"WHERE {FACT_PARTITION_COLUMNS[fact]} >= DATE '{start_sql}' "
+            f"AND {FACT_PARTITION_COLUMNS[fact]} < DATE '{end_sql}'"
+        ).fetchone()[0]
+        print(f"target dwh.{fact} in {start:%Y-%m}: {count} rows")
+
+
+def _sql_text(value: str | None) -> str:
+    if value is None:
+        return "NULL"
+    return "'" + value.replace("'", "''") + "'"
+
+
+def _record_run(
+    conn,
+    *,
+    month: str,
+    mode: str,
+    load_id: str,
+    started_at: datetime,
+    finished_at: datetime,
+    source_rows: int,
+    clean_rows: int,
+    duplicates_removed: int,
+) -> None:
+    if not _table_exists(conn, "etl", "load_runs"):
+        print("etl.load_runs not present; run was not recorded")
+        return
+    sql = (
+        "INSERT INTO etl.load_runs VALUES ("
+        f"{_sql_text('run-' + uuid4().hex[:12])}, "
+        f"{_sql_text(month)}, {_sql_text(mode)}, {_sql_text(load_id)}, "
+        f"{_sql_text('succeeded')}, "
+        f"TIMESTAMP '{started_at.isoformat(sep=' ', timespec='microseconds')}', "
+        f"TIMESTAMP '{finished_at.isoformat(sep=' ', timespec='microseconds')}', "
+        f"{int(source_rows)}, {int(clean_rows)}, "
+        f"{int(duplicates_removed)}, NULL) WAIT 30"
+    )
+    try:
+        result = conn.execute(sql).fetchone()
+    except psycopg.Error as exc:
+        print(f"warning: could not record etl.load_runs: {exc}")
+        return
+    print(f"ledger etl.load_runs: {result[0] if result else 'recorded'}")
+
+
+def _cleanup(conn, facts: list[str], *, keep_stage: bool) -> None:
+    if keep_stage:
+        print("keeping staging/clean tables (--keep-stage)")
+        return
+    for fact in facts:
+        conn.execute(f"TRUNCATE TABLE {CLEAN_TABLES[fact]}")
+    _truncate_stage(conn, list(SOURCE_TABLES))
+    print("truncated staging/clean buffers")
 
 
 def main(argv=None) -> int:
@@ -290,13 +525,42 @@ def main(argv=None) -> int:
     )
     tables = load_source(source_dir, args.month)
     print(f"{args.month}: source={source_dir}")
-    for (schema, table), data in tables.items():
-        print(f"  {schema}.{table}: {data.num_rows} rows")
+    duplicate_map = _duplicate_counts(tables)
+    for table, data in tables.items():
+        print(
+            f"  {table}: {data.num_rows} rows, "
+            f"duplicate-key rows {duplicate_map[table]}"
+        )
     if args.dry_run:
         print("dry run: validation complete, nothing loaded")
         return 0
-    load_tables(args, tables)
-    verify(args, start, end)
+
+    load_id = f"etl-{args.month}-{uuid4().hex[:8]}"
+    print(f"load_id={load_id} mode={args.mode}")
+    _preflight(args, tables)
+    if args.reset_month:
+        with _connect(args) as conn:
+            _reset_month(conn, start, end)
+    _load_stage(args, tables, load_id=load_id)
+    started_at = datetime.now()
+    source_rows = sum(data.num_rows for data in tables.values())
+
+    with _connect(args) as conn:
+        facts, clean_counts = _transform(conn, args, start, end, set(tables))
+        _swap(conn, facts, start, end)
+        finished_at = datetime.now()
+        _record_run(
+            conn,
+            month=args.month,
+            mode=args.mode,
+            load_id=load_id,
+            started_at=started_at,
+            finished_at=finished_at,
+            source_rows=source_rows,
+            clean_rows=sum(clean_counts.values()),
+            duplicates_removed=sum(duplicate_map.values()),
+        )
+        _cleanup(conn, facts, keep_stage=args.keep_stage)
     return 0
 
 

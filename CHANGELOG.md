@@ -16,12 +16,15 @@ Notable changes in each released version. The same notes are published on the
   links instead of copying parquet bytes. Source and target must share a
   filesystem; the source table receives the old partition data and can then be
   truncated or dropped.
-- Added the RustDuckStore synthetic online-store demo database under
-  `examples/rustduckstore/`: sales tables, optional web page events and sample
-  analytical queries.
-- Added RustDuckStore scenario scripts for loading a closed month from CSV,
-  printing an analytics report, and retiring old months (DML for sales,
-  partition drop for web events), plus a 2026-01 CSV source fixture.
+- RustDuckStore now uses a Kimball star schema (`dwh.dim_*`, monthly partitioned
+  `dwh.fact_*`) over raw `staging` tables, with `analytics` views and an
+  `etl.load_runs` ledger; `load_demo.py --reset` rebuilds the demo from
+  scratch.
+- Added the RustDuckStore monthly ETL scenario: CSV → staging → server-side
+  dedup/transform → clean buffers → validation → `EXCHANGE`/`ATTACH` partition
+  swap, with merge/replace modes and `--reset-month`. The 2026-01 source fixture
+  includes intentional duplicate order-item rows, and successful runs are
+  recorded in `etl.load_runs`.
 - Added complete third-party license texts under `licenses/`, including
   bundled Python, Rust and packaging-tool licenses.
 - Added Apache-2.0 copyright/SPDX headers to first-party implementation source

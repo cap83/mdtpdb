@@ -1,4 +1,7 @@
-﻿-- Copyright 2026 Anton Kocherin`n-- SPDX-License-Identifier: Apache-2.0`n`n-- Sample analytical queries for the RustDuckStore demo database.
+-- Copyright 2026 Anton Kocherin
+-- SPDX-License-Identifier: Apache-2.0
+--
+-- Sample analytical queries for the RustDuckStore Kimball demo database.
 -- Connect to the rustduckstore database first.
 --
 --   psql "postgresql://admin:secret@127.0.0.1:55432/rustduckstore?sslmode=disable" \
@@ -9,15 +12,13 @@ SELECT *
 FROM analytics.monthly_revenue
 ORDER BY month;
 
--- 2. Revenue by product category for completed orders.
+-- 2. Revenue by product category.
 SELECT
     p.category,
-    ROUND(SUM(oi.line_total), 2) AS revenue,
-    SUM(oi.quantity) AS units
-FROM sales.order_items AS oi
-JOIN sales.orders AS o ON o.order_id = oi.order_id
-JOIN sales.products AS p ON p.product_id = oi.product_id
-WHERE o.status = 'completed'
+    ROUND(SUM(f.net_revenue), 2) AS revenue,
+    SUM(f.quantity) AS units
+FROM dwh.fact_sales AS f
+JOIN dwh.dim_product AS p ON p.product_sk = f.product_sk
 GROUP BY p.category
 ORDER BY revenue DESC;
 
@@ -34,31 +35,35 @@ ORDER BY revenue DESC NULLS LAST
 LIMIT 10;
 
 -- 5. Return rate by category.
+WITH ordered AS (
+    SELECT
+        p.category,
+        COUNT(DISTINCT f.order_id) AS ordered_orders
+    FROM dwh.fact_sales AS f
+    JOIN dwh.dim_product AS p ON p.product_sk = f.product_sk
+    GROUP BY p.category
+),
+returned AS (
+    SELECT
+        p.category,
+        COUNT(DISTINCT r.return_id) AS returns
+    FROM dwh.fact_returns AS r
+    JOIN dwh.dim_product AS p ON p.product_sk = r.product_sk
+    GROUP BY p.category
+)
 SELECT
-    p.category,
-    COUNT(DISTINCT r.return_id) AS returns,
-    COUNT(DISTINCT oi.order_id) AS ordered_orders,
-    ROUND(
-        100.0 * COUNT(DISTINCT r.return_id)
-        / NULLIF(COUNT(DISTINCT oi.order_id), 0),
-        2
-    ) AS return_per_100_orders
-FROM sales.order_items AS oi
-JOIN sales.products AS p ON p.product_id = oi.product_id
-LEFT JOIN sales.returns AS r
-    ON r.order_id = oi.order_id AND r.line_no = oi.line_no
-GROUP BY p.category
+    o.category,
+    COALESCE(r.returns, 0) AS returns,
+    o.ordered_orders,
+    ROUND(100.0 * COALESCE(r.returns, 0) / NULLIF(o.ordered_orders, 0), 2)
+        AS return_per_100_orders
+FROM ordered AS o
+LEFT JOIN returned AS r ON r.category = o.category
 ORDER BY return_per_100_orders DESC;
 
 -- 6. Order count and revenue by acquisition channel.
-SELECT
-    o.channel,
-    COUNT(DISTINCT o.order_id) AS orders,
-    ROUND(SUM(oi.line_total), 2) AS revenue
-FROM sales.orders AS o
-JOIN sales.order_items AS oi ON oi.order_id = o.order_id
-WHERE o.status = 'completed'
-GROUP BY o.channel
+SELECT *
+FROM analytics.channel_performance
 ORDER BY revenue DESC;
 
 -- 7. Web funnel (only when loaded with --with-web-events).
@@ -68,29 +73,40 @@ ORDER BY events DESC;
 
 -- 8. Top viewed pages (only when web events are loaded).
 SELECT
-    page_path,
+    p.page_path,
     COUNT(*) AS page_views,
-    COUNT(DISTINCT session_id) AS sessions
-FROM web.page_events
-WHERE event_type = 'page_view'
-GROUP BY page_path
+    COUNT(DISTINCT f.session_id) AS sessions
+FROM dwh.fact_page_events AS f
+JOIN dwh.dim_page AS p ON p.page_sk = f.page_sk
+JOIN dwh.dim_event_type AS et ON et.event_type_sk = f.event_type_sk
+WHERE et.event_type = 'page_view'
+GROUP BY p.page_path
 ORDER BY page_views DESC
 LIMIT 10;
 
 -- 9. Example session path: the most active session in the demo.
 WITH busiest AS (
     SELECT session_id
-    FROM web.page_events
+    FROM dwh.fact_page_events
     GROUP BY session_id
     ORDER BY COUNT(*) DESC
     LIMIT 1
 )
 SELECT
-    e.event_time,
-    e.event_type,
-    e.page_path,
-    e.product_id,
-    e.device
-FROM web.page_events AS e
-JOIN busiest AS b ON b.session_id = e.session_id
-ORDER BY e.event_time;
+    f.event_time,
+    et.event_type,
+    p.page_path,
+    f.product_sk,
+    d.device
+FROM dwh.fact_page_events AS f
+JOIN busiest AS b ON b.session_id = f.session_id
+JOIN dwh.dim_event_type AS et ON et.event_type_sk = f.event_type_sk
+JOIN dwh.dim_page AS p ON p.page_sk = f.page_sk
+JOIN dwh.dim_device AS d ON d.device_sk = f.device_sk
+ORDER BY f.event_time;
+
+-- 10. Monthly partition visibility for fact tables.
+SELECT table_name, partition_name, rows, file_count, file_bytes
+FROM mdp.table_partitions
+WHERE table_name IN ('fact_sales', 'fact_returns', 'fact_page_events')
+ORDER BY table_name, partition_name;

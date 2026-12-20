@@ -24,9 +24,11 @@ not use `admin` / `secret` on a public host.
 
 ## RustDuckStore demo database
 
-The self-contained RustDuckStore demo models an online store: customers,
-products, orders, order items and returns, with an optional web-events schema.
-It is useful for testing SQLAlchemy/dbt/BI examples and for showing MDTPDB.
+The self-contained RustDuckStore demo is a Kimball star schema built from
+staging tables: dimensions, monthly partitioned sales/returns/web facts and
+analytical views. A monthly ETL script demonstrates stage loading,
+deduplication, validation and partition swaps. It is useful for testing
+SQLAlchemy/dbt/BI examples and for showing MDTPDB.
 
 ```powershell
 .\.venv\Scripts\python.exe examples\rustduckstore\load_demo.py `
@@ -35,8 +37,9 @@ It is useful for testing SQLAlchemy/dbt/BI examples and for showing MDTPDB.
 
 See [RustDuckStore README](rustduckstore/README.md) for details and
 [README.ru.md](rustduckstore/README.ru.md) for the Russian guide. The
-`rustduckstore/scenarios/` scripts load a closed month from CSV, print an
-analytics report and retire old months.
+`rustduckstore/scenarios/` scripts load a closed month through the
+stage→transform→partition-swap pipeline, print an analytics report and retire
+old fact partitions.
 
 ## Flight loading
 

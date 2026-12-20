@@ -1,12 +1,10 @@
 # Copyright 2026 Anton Kocherin
 # SPDX-License-Identifier: Apache-2.0
 
-"""Retire RustDuckStore data older than a given month.
+"""Retire RustDuckStore fact partitions older than a given month.
 
-Sales tables are regular managed tables in this demo, so their old rows are
-removed through permanent DML with WAIT. The optional web.event table is
-RANGE-partitioned by month, so its old months are removed by dropping the
-matching partitions.
+All facts are month-partitioned in the Kimball demo. Retention therefore drops
+old partitions and never touches the dimensions.
 """
 
 from __future__ import annotations
@@ -17,6 +15,12 @@ from datetime import date
 import psycopg
 
 from load_month import month_bounds
+
+FACTS = {
+    "fact_sales": "order_date",
+    "fact_returns": "return_date",
+    "fact_page_events": "event_date",
+}
 
 
 def parse_args(argv=None):
@@ -36,7 +40,7 @@ def parse_args(argv=None):
     return parser.parse_args(argv)
 
 
-def _conn(args):
+def _connect(args):
     return psycopg.connect(
         host=args.pg_host,
         port=args.pg_port,
@@ -49,15 +53,24 @@ def _conn(args):
     )
 
 
-def _old_partitions(conn, cutoff: date) -> list[tuple[str, str]]:
-    try:
-        rows = conn.execute(
-            "SELECT partition_name, upper_bound FROM mdp.table_partitions "
-            "WHERE table_name = 'page_events' AND state = 'active' "
-            "ORDER BY upper_bound"
-        ).fetchall()
-    except psycopg.Error:
-        return []
+def _table_exists(conn, table: str) -> bool:
+    return bool(
+        conn.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema = 'dwh' "
+            f"AND table_name = '{table}'"
+        ).fetchone()[0]
+    )
+
+
+def _old_partitions(
+    conn, table: str, cutoff: date
+) -> list[tuple[str, str]]:
+    rows = conn.execute(
+        "SELECT partition_name, upper_bound FROM mdp.table_partitions "
+        f"WHERE table_name = '{table}' AND state = 'active' "
+        "ORDER BY upper_bound"
+    ).fetchall()
     result = []
     for name, upper in rows:
         if upper is not None and str(upper) <= cutoff.isoformat():
@@ -65,76 +78,55 @@ def _old_partitions(conn, cutoff: date) -> list[tuple[str, str]]:
     return result
 
 
-def _counts(conn, cutoff_sql: str) -> dict[str, int]:
-    counts = {}
-    for label, sql in [
-        (
-            "orders",
-            "SELECT count(*) FROM sales.orders "
-            f"WHERE order_date < DATE '{cutoff_sql}'",
-        ),
-        (
-            "order_items",
-            "SELECT count(*) FROM sales.order_items oi "
-            "JOIN sales.orders o ON o.order_id = oi.order_id "
-            f"WHERE o.order_date < DATE '{cutoff_sql}'",
-        ),
-        (
-            "returns",
-            "SELECT count(*) FROM sales.returns r "
-            "JOIN sales.orders o ON o.order_id = r.order_id "
-            f"WHERE o.order_date < DATE '{cutoff_sql}'",
-        ),
-    ]:
-        counts[label] = conn.execute(sql).fetchone()[0]
-    return counts
+def _old_rows(conn, table: str, cutoff_sql: str) -> int:
+    date_column = FACTS[table]
+    return conn.execute(
+        f"SELECT count(*) FROM dwh.{table} "
+        f"WHERE {date_column} < DATE '{cutoff_sql}'"
+    ).fetchone()[0]
 
 
 def main(argv=None) -> int:
     args = parse_args(argv)
     start, _ = month_bounds(args.before_month)
     cutoff_sql = start.isoformat()
-    print(f"retire data before {cutoff_sql}")
+    print(f"retire dwh facts before {cutoff_sql}")
 
-    with _conn(args) as conn:
-        counts = _counts(conn, cutoff_sql)
-        partitions = _old_partitions(conn, start)
-        print("old sales rows:", counts)
-        print(
-            "old web partitions:",
-            [name for name, _ in partitions] or "(none)",
-        )
+    with _connect(args) as conn:
+        existing = {
+            table: _table_exists(conn, table) for table in FACTS
+        }
+        partitions = {
+            table: _old_partitions(conn, table, start)
+            for table, present in existing.items()
+            if present
+        }
+        for table in FACTS:
+            if not existing[table]:
+                print(f"{table}: table not present, skipped")
+                continue
+            print(
+                f"{table}: old rows={_old_rows(conn, table, cutoff_sql)}, "
+                f"old partitions="
+                f"{[name for name, _ in partitions.get(table, [])] or '(none)'}"
+            )
         if args.dry_run:
-            print("dry run: nothing deleted")
+            print("dry run: nothing dropped")
             return 0
 
-        if counts["returns"]:
-            result = conn.execute(
-                "DELETE FROM sales.returns "
-                "WHERE order_id IN (SELECT order_id FROM sales.orders "
-                f"WHERE order_date < DATE '{cutoff_sql}') WAIT 300"
-            ).fetchone()
-            print("deleted returns:", result)
-        if counts["order_items"]:
-            result = conn.execute(
-                "DELETE FROM sales.order_items "
-                "WHERE order_id IN (SELECT order_id FROM sales.orders "
-                f"WHERE order_date < DATE '{cutoff_sql}') WAIT 300"
-            ).fetchone()
-            print("deleted order_items:", result)
-        if counts["orders"]:
-            result = conn.execute(
-                "DELETE FROM sales.orders "
-                f"WHERE order_date < DATE '{cutoff_sql}' WAIT 300"
-            ).fetchone()
-            print("deleted orders:", result)
+        for table in FACTS:
+            for name, _upper in partitions.get(table, []):
+                conn.execute(
+                    f"ALTER TABLE dwh.{table} DROP PARTITION {name}"
+                )
+                print(f"dropped dwh.{table}.{name}")
 
-        for name, _upper in partitions:
-            conn.execute(f"ALTER TABLE web.page_events DROP PARTITION {name}")
-            print(f"dropped partition web.page_events.{name}")
-
-        remaining = _counts(conn, cutoff_sql)
-        print("remaining old sales rows:", remaining)
+        for table in FACTS:
+            if existing[table]:
+                print(
+                    f"{table}: remaining old rows="
+                    f"{_old_rows(conn, table, cutoff_sql)}"
+                )
     return 0
 
 

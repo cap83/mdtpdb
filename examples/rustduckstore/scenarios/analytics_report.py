@@ -1,10 +1,10 @@
 # Copyright 2026 Anton Kocherin
 # SPDX-License-Identifier: Apache-2.0
 
-"""Print the main RustDuckStore sales and web-funnel analytics.
+"""Print the main RustDuckStore Kimball sales and web-funnel analytics.
 
 By default the monthly sections use the latest month present in
-``sales.orders``. Use ``--month YYYY-MM`` to analyze a specific closed month,
+``dwh.fact_sales``. Use ``--month YYYY-MM`` to analyze a specific closed month,
 for example after loading a new month from CSV.
 """
 
@@ -51,9 +51,9 @@ def month_range(conn, month: str | None) -> tuple[date, date, str]:
     if month:
         start, end = month_bounds(month)
         return start, end, month
-    row = conn.execute("SELECT max(order_date) FROM sales.orders").fetchone()
+    row = conn.execute("SELECT max(order_date) FROM dwh.fact_sales").fetchone()
     if not row or row[0] is None:
-        raise SystemExit("sales.orders is empty; load a month first")
+        raise SystemExit("dwh.fact_sales is empty; load a month first")
     latest = row[0]
     if isinstance(latest, str):
         latest = date.fromisoformat(latest)
@@ -78,7 +78,7 @@ def main(argv=None) -> int:
         start, end, month_label = month_range(conn, args.month)
         start_sql = start.isoformat()
         end_sql = end.isoformat()
-        print(f"RustDuckStore analytics: month={month_label}, orders range "
+        print(f"RustDuckStore analytics: month={month_label}, date range "
               f"{start_sql}..{end_sql}")
 
         print_table(
@@ -92,14 +92,12 @@ def main(argv=None) -> int:
             f"revenue by category ({month_label})",
             conn.execute(
                 "SELECT p.category, "
-                "ROUND(SUM(oi.line_total), 2) AS revenue, "
-                "SUM(oi.quantity) AS units "
-                "FROM sales.order_items AS oi "
-                "JOIN sales.orders AS o ON o.order_id = oi.order_id "
-                "JOIN sales.products AS p ON p.product_id = oi.product_id "
-                "WHERE o.status = 'completed' "
-                f"AND o.order_date >= DATE '{start_sql}' "
-                f"AND o.order_date < DATE '{end_sql}' "
+                "ROUND(SUM(f.net_revenue), 2) AS revenue, "
+                "SUM(f.quantity) AS units "
+                "FROM dwh.fact_sales AS f "
+                "JOIN dwh.dim_product AS p ON p.product_sk = f.product_sk "
+                f"WHERE f.order_date >= DATE '{start_sql}' "
+                f"AND f.order_date < DATE '{end_sql}' "
                 "GROUP BY p.category ORDER BY revenue DESC"
             ),
         )
@@ -107,14 +105,12 @@ def main(argv=None) -> int:
             f"top {args.top} products ({month_label})",
             conn.execute(
                 "SELECT p.name, p.category, "
-                "ROUND(SUM(oi.line_total), 2) AS revenue, "
-                "SUM(oi.quantity) AS units "
-                "FROM sales.order_items AS oi "
-                "JOIN sales.orders AS o ON o.order_id = oi.order_id "
-                "JOIN sales.products AS p ON p.product_id = oi.product_id "
-                "WHERE o.status = 'completed' "
-                f"AND o.order_date >= DATE '{start_sql}' "
-                f"AND o.order_date < DATE '{end_sql}' "
+                "ROUND(SUM(f.net_revenue), 2) AS revenue, "
+                "SUM(f.quantity) AS units "
+                "FROM dwh.fact_sales AS f "
+                "JOIN dwh.dim_product AS p ON p.product_sk = f.product_sk "
+                f"WHERE f.order_date >= DATE '{start_sql}' "
+                f"AND f.order_date < DATE '{end_sql}' "
                 "GROUP BY p.name, p.category "
                 f"ORDER BY revenue DESC LIMIT {args.top}"
             ),
@@ -122,46 +118,41 @@ def main(argv=None) -> int:
         print_table(
             f"revenue by channel ({month_label})",
             conn.execute(
-                "SELECT o.channel, COUNT(DISTINCT o.order_id) AS orders, "
-                "ROUND(SUM(oi.line_total), 2) AS revenue "
-                "FROM sales.orders AS o "
-                "JOIN sales.order_items AS oi ON oi.order_id = o.order_id "
-                "WHERE o.status = 'completed' "
-                f"AND o.order_date >= DATE '{start_sql}' "
-                f"AND o.order_date < DATE '{end_sql}' "
-                "GROUP BY o.channel ORDER BY revenue DESC"
+                "SELECT ch.channel, COUNT(DISTINCT f.order_id) AS orders, "
+                "ROUND(SUM(f.net_revenue), 2) AS revenue "
+                "FROM dwh.fact_sales AS f "
+                "JOIN dwh.dim_channel AS ch ON ch.channel_sk = f.channel_sk "
+                f"WHERE f.order_date >= DATE '{start_sql}' "
+                f"AND f.order_date < DATE '{end_sql}' "
+                "GROUP BY ch.channel ORDER BY revenue DESC"
             ),
         )
         print_table(
-            f"return rate by category ({month_label})",
+            f"returns by category ({month_label})",
             conn.execute(
                 "SELECT p.category, "
                 "COUNT(DISTINCT r.return_id) AS returns, "
-                "COUNT(DISTINCT oi.order_id) AS ordered_orders, "
-                "ROUND(100.0 * COUNT(DISTINCT r.return_id) "
-                "/ NULLIF(COUNT(DISTINCT oi.order_id), 0), 2) "
-                "AS return_per_100_orders "
-                "FROM sales.order_items AS oi "
-                "JOIN sales.products AS p ON p.product_id = oi.product_id "
-                "LEFT JOIN sales.returns AS r "
-                "ON r.order_id = oi.order_id AND r.line_no = oi.line_no "
-                f"WHERE oi.order_id IN (SELECT order_id FROM sales.orders "
-                f"WHERE order_date >= DATE '{start_sql}' "
-                f"AND order_date < DATE '{end_sql}') "
-                "GROUP BY p.category ORDER BY return_per_100_orders DESC"
+                "ROUND(SUM(r.refund_amount), 2) AS refund_amount "
+                "FROM dwh.fact_returns AS r "
+                "JOIN dwh.dim_product AS p ON p.product_sk = r.product_sk "
+                f"WHERE r.return_date >= DATE '{start_sql}' "
+                f"AND r.return_date < DATE '{end_sql}' "
+                "GROUP BY p.category ORDER BY refund_amount DESC"
             ),
         )
         try:
             print_table(
                 f"web funnel ({month_label})",
                 conn.execute(
-                    "SELECT event_type, COUNT(*) AS events, "
-                    "COUNT(DISTINCT session_id) AS sessions, "
-                    "COUNT(DISTINCT customer_id) AS customers "
-                    "FROM web.page_events "
-                    f"WHERE event_date >= DATE '{start_sql}' "
-                    f"AND event_date < DATE '{end_sql}' "
-                    "GROUP BY event_type ORDER BY events DESC"
+                    "SELECT et.event_type, COUNT(*) AS events, "
+                    "COUNT(DISTINCT f.session_id) AS sessions, "
+                    "COUNT(DISTINCT NULLIF(f.customer_sk, 0)) AS customers "
+                    "FROM dwh.fact_page_events AS f "
+                    "JOIN dwh.dim_event_type AS et "
+                    "ON et.event_type_sk = f.event_type_sk "
+                    f"WHERE f.event_date >= DATE '{start_sql}' "
+                    f"AND f.event_date < DATE '{end_sql}' "
+                    "GROUP BY et.event_type ORDER BY events DESC"
                 ),
             )
         except psycopg.Error as exc:
