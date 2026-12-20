@@ -11,6 +11,14 @@
   документированными границами транзакций/ORM. Серверные предпосылки:
   привязка параметров SELECT в Describe, command tags для savepoint и
   `DEALLOCATE`, алиасы таблиц для колонок с квалификацией схемой.
+- Добавлена поддержка dbt Core через стандартный адаптер `dbt-postgres`:
+  проверены view/table-модели и generic tests, incremental-модели с макросами
+  совместимости, query comments dbt и parenthesized CTAS/INSERT-запросы, а
+  также `ALTER TABLE|VIEW ... RENAME TO` с переносом папки managed-таблицы.
+  Добавлены пример проекта и интеграционный тест.
+- Диапазон OID ниже `FirstNormalObjectId` (16384) зарезервирован за системными
+  объектами. В свежем каталоге пользовательские OID могли совпадать с
+  `pg_catalog`/`information_schema` и давать дубли строк метаданных.
 - Отдельно опубликован `mdtpdb-client` 0.5.2: полный набор лицензий и
   уведомлений, а также Apache copyright/SPDX-заголовки; API клиента не менялся.
 - Добавлено покрытие расширенных типов SQLAlchemy: JSON, UUID, массивы,

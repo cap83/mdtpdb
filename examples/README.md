@@ -41,6 +41,13 @@ See [RoastDuckStore README](roastduckstore/README.md) for details and
 stage→transform→partition-swap pipeline, print an analytics report and retire
 old fact partitions.
 
+## dbt example
+
+[`dbt/`](dbt/README.md) is a minimal dbt project with a view, a table, generic
+tests, an incremental model and the MDTPDB compatibility macros. It shows how
+to use the standard `dbt-postgres` adapter against MDTPDB. See the
+[dbt support document](../doc/dbt.md) for the checked surface and boundaries.
+
 ## Flight loading
 
 | File | What it shows |

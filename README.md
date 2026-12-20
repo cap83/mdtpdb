@@ -284,6 +284,7 @@ Compatibility checks are collected in
 ([Russian](doc/ru/tool-compatibility.md)). The current matrix covers:
 
 - SQL clients: `psql`, JDBC/pgJDBC and `psycopg`;
+- dbt Core through the standard `dbt-postgres` adapter;
 - SQLAlchemy Core through the optional `mdtpdb-sqlalchemy` dialect;
 - DBeaver as the tested GUI/SQL UI;
 - the Power BI Desktop built-in PostgreSQL connector in DirectQuery mode.

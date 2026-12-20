@@ -1,0 +1,12 @@
+mdtpdb:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('MDTPDB_DBT_HOST', '127.0.0.1') }}"
+      port: "{{ env_var('MDTPDB_DBT_PORT', '5432') | int }}"
+      user: "{{ env_var('MDTPDB_DBT_USER', 'admin') }}"
+      password: "{{ env_var('MDTPDB_DBT_PASSWORD') }}"
+      dbname: "{{ env_var('MDTPDB_DBT_DBNAME', 'main') }}"
+      schema: "{{ env_var('MDTPDB_DBT_SCHEMA', 'dbt_dev') }}"
+      threads: 1
