@@ -23,7 +23,7 @@ MDTPDB использует версии вида `X.Y.Z`:
 
 - `0.5.0` — минорная: process isolation, усиление crash recovery, сжатие и shared-memory ingestion, полный DROP.
 - `0.5.1` — патч: буферные операции ATTACH/REPLACE/EXCHANGE над партициями, staged Kimball-демо и релизные артефакты с полным набором лицензий.
-- `0.5.2` — патч: совместимость Power BI DirectQuery/Npgsql, документация совместимости инструментов и DAX-харнесс.
+- `0.5.2` — патч: переименование в RoastDuckStore, совместимость Power BI DirectQuery/Npgsql, документация совместимости инструментов и DAX-харнесс.
 Темы релизов см. в [ROADMAP.md](ROADMAP.md).
 
 ## Схема каталога и миграции
