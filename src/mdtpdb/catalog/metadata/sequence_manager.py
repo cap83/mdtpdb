@@ -11,13 +11,18 @@ class SequenceManager:
 
     _lock = Lock()
 
-    _oid = 1
+    # PostgreSQL reserves OIDs below FirstNormalObjectId (16384) for system
+    # catalog objects. Starting user objects lower collides with pg_catalog /
+    # information_schema OIDs in a fresh catalog and can duplicate metadata
+    # rows in riffq's catalog emulation.
+    FIRST_NORMAL_OID = 16384
+    _oid = FIRST_NORMAL_OID
     _ids: dict[type, int] = {}
 
     @classmethod
     def reset(cls) -> int:
         with cls._lock:
-            cls._oid = 1
+            cls._oid = cls.FIRST_NORMAL_OID
             cls._ids: dict[type, int] = {}
 
     @classmethod
