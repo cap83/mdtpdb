@@ -84,9 +84,12 @@ and other model queries as needed.
 Result statuses:
 
 - `PASS` — DAX query ran in Power BI; check the MDTPDB log for the generated SQL;
-- `KNOWN` — the query failed as expected (for example, a known unfoldable DAX
-  expression in this model);
-- `FAIL` — unexpected DAX/folding/translation failure;
+- `CLIENT-FOLD` — Power BI refused to fold/send the query to MDTPDB
+  (`Expression.Error` / "couldn't fold"); this is not an MDTPDB failure;
+- `SERVER-FAIL` — the query reached MDTPDB and the server returned an error
+  (`DataSource.Error` / PostgreSQL error);
+- `KNOWN` — an expected error that is neither a client fold nor a server error;
+- `FAIL` — another unexpected failure;
 - `SKIP` — no query in the case;
 - `UNEXPECTED-PASS` — an expected failure unexpectedly ran.
 
@@ -111,5 +114,9 @@ For the test server at `192.168.0.147`, inspect its journal after running the
 harness. DAX that Power BI evaluates locally will not produce a server query; a
 `PASS` means only that the DAX query succeeded, not that every function reached
 MDTPDB.
+
+The current manual run and the list of checked functions are recorded in
+[`doc/powerbi-dax-coverage.md`](../../doc/powerbi-dax-coverage.md) and
+[`doc/ru/powerbi-dax-coverage.md`](../../doc/ru/powerbi-dax-coverage.md).
 
 This is a manual, Windows-only test harness and is not part of CI.

@@ -155,7 +155,8 @@ parts (`YEAR`, `MONTH`, `QUARTER`) or native SQL with `date_trunc`/`EXTRACT`.
 Deeper DirectQuery, relationship and time-intelligence coverage is not part of
 the basic compatibility check yet. For a manual DAX coverage harness against the
 local SSAS instance started by Power BI Desktop, see
-[`tools/powerbi/README.md`](../tools/powerbi/README.md).
+[`tools/powerbi/README.md`](../tools/powerbi/README.md) and the checked-function
+report [`doc/powerbi-dax-coverage.md`](powerbi-dax-coverage.md).
 
 ### Large tables in DBeaver
 

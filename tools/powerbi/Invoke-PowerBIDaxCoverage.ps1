@@ -377,9 +377,19 @@ try {
         catch {
             $sw.Stop()
             $message = Get-ErrorMessage -Exception $_.Exception
-            $status = "FAIL"
+            $clientFold = $message -match "Expression\.Error|couldn.t fold"
+            $serverFailure = $message -match "DataSource\.Error|PostgreSQL:"
             if ($expect -eq "error") {
-                $status = "KNOWN"
+                $status = if ($clientFold) { "CLIENT-FOLD" } else { "KNOWN" }
+            }
+            elseif ($clientFold) {
+                $status = "CLIENT-FOLD"
+            }
+            elseif ($serverFailure) {
+                $status = "SERVER-FAIL"
+            }
+            else {
+                $status = "FAIL"
             }
             $results += New-CoverageResult -Case $case -Dax $dax -Status $status -DurationMs ([int]$sw.ElapsedMilliseconds) -ErrorMessage $message
         }

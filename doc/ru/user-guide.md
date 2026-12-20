@@ -157,7 +157,8 @@ Power BI не разрешает часть DAX-выражений, наприм
 Углублённые сценарии DirectQuery, связи и time intelligence пока не входят в
 базовую проверку совместимости. Для ручного DAX-харнесса к локальному SSAS,
 который запускает Power BI Desktop, см.
-[`tools/powerbi/README.md`](../tools/powerbi/README.md).
+[`tools/powerbi/README.md`](../tools/powerbi/README.md) и отчёт
+[`doc/ru/powerbi-dax-coverage.md`](powerbi-dax-coverage.md).
 
 ### Большие таблицы в DBeaver
 

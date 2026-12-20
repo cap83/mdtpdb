@@ -238,6 +238,198 @@
       "category": "Text",
       "expect": "error",
       "dax": "EVALUATE ROW(\"v\", COUNTROWS(FILTER({fact}, CONTAINSSTRING({category}, \"clothing\"))))"
+    },
+    {
+      "name": "POWER",
+      "function": "POWER",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, POWER({amount}, 2)))"
+    },
+    {
+      "name": "SQRT",
+      "function": "SQRT",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, SQRT({amount})))"
+    },
+    {
+      "name": "INT",
+      "function": "INT",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, INT({amount})))"
+    },
+    {
+      "name": "MOD",
+      "function": "MOD",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, MOD({stock}, 2)))"
+    },
+    {
+      "name": "TRUNC",
+      "function": "TRUNC",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, TRUNC({amount})))"
+    },
+    {
+      "name": "SIGN",
+      "function": "SIGN",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, SIGN({amount})))"
+    },
+    {
+      "name": "ROUNDDOWN_known_unfoldable",
+      "function": "ROUNDDOWN",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, ROUNDDOWN({amount}, 0)))",
+      "expect": "error"
+    },
+    {
+      "name": "ROUNDUP_server_failure",
+      "function": "ROUNDUP",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, ROUNDUP({amount}, 0)))"
+    },
+    {
+      "name": "ABS_server_failure",
+      "function": "ABS",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, ABS({amount})))"
+    },
+    {
+      "name": "EXACT",
+      "function": "EXACT",
+      "category": "Text",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), EXACT({category}, \"clothing\")))"
+    },
+    {
+      "name": "LOWER",
+      "function": "LOWER",
+      "category": "Text",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), LOWER({category}) = \"clothing\"))"
+    },
+    {
+      "name": "MID",
+      "function": "MID",
+      "category": "Text",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), MID({category}, 1, 2) = \"cl\"))"
+    },
+    {
+      "name": "RIGHT",
+      "function": "RIGHT",
+      "category": "Text",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), RIGHT({category}, 2) = \"ng\"))"
+    },
+    {
+      "name": "TRIM",
+      "function": "TRIM",
+      "category": "Text",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), TRIM({category}) = \"clothing\"))"
+    },
+    {
+      "name": "HOUR_known_unfoldable",
+      "function": "HOUR",
+      "category": "Date and time",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), HOUR({date}) = 0))",
+      "expect": "error"
+    },
+    {
+      "name": "MINUTE_known_unfoldable",
+      "function": "MINUTE",
+      "category": "Date and time",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), MINUTE({date}) = 0))",
+      "expect": "error"
+    },
+    {
+      "name": "SECOND_known_unfoldable",
+      "function": "SECOND",
+      "category": "Date and time",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), SECOND({date}) = 0))",
+      "expect": "error"
+    },
+    {
+      "name": "WEEKNUM_known_unfoldable",
+      "function": "WEEKNUM",
+      "category": "Date and time",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), WEEKNUM({date}) = 1))",
+      "expect": "error"
+    },
+    {
+      "name": "DATEVALUE_known_unfoldable",
+      "function": "DATEVALUE",
+      "category": "Date and time",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), DATEVALUE({date}) >= DATE(2022,1,1)))",
+      "expect": "error"
+    },
+    {
+      "name": "AND",
+      "function": "AND",
+      "category": "Logical",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, IF(AND({amount} > 0, {stock} > 0), 1, 0)))"
+    },
+    {
+      "name": "OR",
+      "function": "OR",
+      "category": "Logical",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, IF(OR({amount} > 100, {stock} > 10), 1, 0)))"
+    },
+    {
+      "name": "NOT",
+      "function": "NOT",
+      "category": "Logical",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, IF(NOT({amount} > 100), 1, 0)))"
+    },
+    {
+      "name": "SWITCH",
+      "function": "SWITCH",
+      "category": "Logical",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, SWITCH(TRUE(), {amount} > 100, 1, 0)))"
+    },
+    {
+      "name": "ISBLANK",
+      "function": "ISBLANK",
+      "category": "Logical",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), ISBLANK({category})))"
+    },
+    {
+      "name": "ALLEXCEPT",
+      "function": "ALLEXCEPT",
+      "category": "Filter",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), ALLEXCEPT({fact}, {category})))"
+    },
+    {
+      "name": "KEEPFILTERS",
+      "function": "KEEPFILTERS",
+      "category": "Filter",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), KEEPFILTERS({category} = \"clothing\")))"
+    },
+    {
+      "name": "VALUES",
+      "function": "VALUES",
+      "category": "Filter",
+      "dax": "EVALUATE ROW(\"v\", COUNTROWS(VALUES({category})))"
+    },
+    {
+      "name": "DISTINCT",
+      "function": "DISTINCT",
+      "category": "Filter",
+      "dax": "EVALUATE ROW(\"v\", COUNTROWS(DISTINCT({category})))"
+    },
+    {
+      "name": "ALLSELECTED",
+      "function": "ALLSELECTED",
+      "category": "Filter",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), ALLSELECTED({category})))"
+    },
+    {
+      "name": "STDEV.P",
+      "function": "STDEV.P",
+      "category": "Statistical",
+      "dax": "EVALUATE ROW(\"v\", STDEV.P({amount}))"
+    },
+    {
+      "name": "VAR.P",
+      "function": "VAR.P",
+      "category": "Statistical",
+      "dax": "EVALUATE ROW(\"v\", VAR.P({amount}))"
     }
   ]
 }
