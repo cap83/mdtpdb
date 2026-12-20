@@ -20,6 +20,7 @@ Examples:
   package-level refactor.
 
 - `0.5.0` — minor: process isolation, crash-recovery hardening, compression and shared-memory ingestion, complete DROP coverage.
+- `0.5.1` — patch: buffer-backed partition attach/replace/exchange, staged Kimball demo ETL and license-complete release artifacts.
 See [ROADMAP.md](../ROADMAP.md) for release themes.
 
 ## Catalog schema and migrations

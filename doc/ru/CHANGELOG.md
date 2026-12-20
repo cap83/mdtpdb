@@ -3,7 +3,7 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
-## Unreleased
+## [0.5.1] — 2026-12-20
 
 - Добавлены операции над партициями через буфер: `ALTER TABLE ... ATTACH
   PARTITION ... FROM TABLE <source>` создаёт новую партицию из
@@ -31,6 +31,7 @@
   а для изменённых исходников `riffq` и `pgwire` — явные уведомления о правках.
 - Упаковка теперь включает `NOTICE`, `THIRD_PARTY_NOTICES.md` и `licenses/` в
   Windows portable/установщики, Linux tar и Docker-образ.
+- `mdtpdb-client` остаётся на 0.5.0; в этом патче нет изменений клиентского API.
 
 ## [0.5.0] — 2026-12-20
 

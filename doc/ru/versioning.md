@@ -22,6 +22,7 @@ MDTPDB использует версии вида `X.Y.Z`:
   каталога и пакетный рефакторинг.
 
 - `0.5.0` — минорная: process isolation, усиление crash recovery, сжатие и shared-memory ingestion, полный DROP.
+- `0.5.1` — патч: буферные операции ATTACH/REPLACE/EXCHANGE над партициями, staged Kimball-демо и релизные артефакты с полным набором лицензий.
 Темы релизов см. в [ROADMAP.md](ROADMAP.md).
 
 ## Схема каталога и миграции

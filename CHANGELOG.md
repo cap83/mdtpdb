@@ -3,7 +3,7 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## Unreleased
+## [0.5.1] — 2026-12-20
 
 - Added buffer-backed partition operations: `ALTER TABLE ... ATTACH PARTITION
   ... FROM TABLE <source>` creates a new partition from an unpartitioned
@@ -32,6 +32,7 @@ Notable changes in each released version. The same notes are published on the
   sources.
 - Packaging now ships `NOTICE`, `THIRD_PARTY_NOTICES.md` and `licenses/` in the
   Windows portable bundle/installers, Linux tarball and Docker image.
+- `mdtpdb-client` remains at 0.5.0; this patch has no client API changes.
 
 ## [0.5.0] — 2026-12-20
 
