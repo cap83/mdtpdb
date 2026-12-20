@@ -54,6 +54,9 @@ The bootstrap user is always a superuser. Create regular users with `CREATE USER
 
 > `psql` and JDBC/pgJDBC are mandatory test clients. DBeaver is the only
 > tested GUI/SQL UI; other GUI tools are not part of the test matrix.
+> Power BI's built-in PostgreSQL connector has also been smoke-tested in
+> DirectQuery mode for connection setup, table loads, basic aggregations,
+> filters and date extraction (`YEAR()` → `extract`).
 
 In DBeaver use the PostgreSQL driver with the same host, port, database `main`,
 user `admin`, password `secret`, SSL disabled. Any database used in a connection

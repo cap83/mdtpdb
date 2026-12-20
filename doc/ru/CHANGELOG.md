@@ -9,6 +9,20 @@
   умолчанию, скрипты, документация и примеры запросов теперь используют
   `examples/roastduckstore` и `roastduckstore`.
 
+- Совместимость Power BI DirectQuery теперь отражена в документации и
+  регрессионном тесте: базовые подключение, обнаружение типов, загрузка таблиц,
+  агрегаты/фильтры и извлечение дат (`YEAR` → `extract`) проверены с встроенным
+  PostgreSQL-коннектором Power BI Desktop.
+- Настройка подключения Power BI / Npgsql: `DISCARD ALL`, `DISCARD PLANS`,
+  `DISCARD SEQUENCES`, `DISCARD TEMP` и `DISCARD TEMPORARY` принимаются как
+  no-op сброс сессии с правильным PostgreSQL command tag, не ломая sqlglot
+  rewrite.
+- Обнаружение типов Power BI / Npgsql: неквалифицированные catalog-отношения
+  `pg_*` (`pg_type`, `pg_namespace`, `pg_proc`, `pg_class`, `pg_range`, ...)
+  теперь направляются в `pg_catalog`-контекст DataFusion, а не разрешаются в
+  `public`. Это исправляет ошибку подключения вида
+  `relation "public.pg_type" does not exist`.
+
 ## [0.5.1] — 2026-12-20
 
 - Добавлены операции над партициями через буфер: `ALTER TABLE ... ATTACH

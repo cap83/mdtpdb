@@ -41,6 +41,12 @@ patch = partially implemented functionality or bug fixes
 > the only tested GUI/SQL UI. Other GUI tools (DataGrip, Navicat, HeidiSQL,
 > TablePlus, BI SQL consoles, etc.) are not tested; they may work, but
 > compatibility is not guaranteed.
+>
+> **Power BI DirectQuery (basic compatibility).** The built-in PostgreSQL
+> connector has been smoke-tested in DirectQuery mode: connection setup and
+> Npgsql type discovery, loading tables, basic aggregations and filters, and
+> date extraction (`YEAR` → PostgreSQL `extract`). This is a basic
+> compatibility check, not a full DirectQuery conformance claim.
 
 ## Keywords
 

@@ -141,6 +141,20 @@ example `main` or a previously created database). riffq 0.4.1 rejects an
 unknown database at connect time, so connect to `main` first, run
 `CREATE DATABASE`, then reconnect to the new database.
 
+### Power BI DirectQuery (basic compatibility)
+
+Power BI Desktop can connect through its built-in PostgreSQL connector in
+DirectQuery mode. Basic scenarios have been smoke-tested: connection setup and
+Npgsql type discovery, loading tables, simple aggregations and filters, and
+date extraction (`YEAR()` is sent as PostgreSQL `extract`). Use the PostgreSQL
+connector with the database administrator credentials and select DirectQuery.
+
+Power BI does not allow some DAX expressions, such as `FORMAT`, in DirectQuery
+calculated columns; that restriction is imposed by Power BI itself. Use date
+parts (`YEAR`, `MONTH`, `QUARTER`) or native SQL with `date_trunc`/`EXTRACT`.
+Deeper DirectQuery, relationship and time-intelligence coverage is not part of
+the basic compatibility check yet.
+
 ### Large tables in DBeaver
 
 When you open a table in the DBeaver data editor, it runs a plain

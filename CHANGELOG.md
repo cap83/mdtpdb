@@ -9,6 +9,19 @@ Notable changes in each released version. The same notes are published on the
   defaults, scripts, documentation and sample queries now use
   `examples/roastduckstore` and `roastduckstore`.
 
+- Power BI DirectQuery compatibility is now covered by documentation and a
+  regression test: basic connection setup, type discovery, table loads,
+  aggregations/filters and date extraction (`YEAR` → `extract`) have been
+  smoke-tested with Power BI Desktop's built-in PostgreSQL connector.
+- Power BI / Npgsql connection setup: accept `DISCARD ALL`, `DISCARD PLANS`,
+  `DISCARD SEQUENCES`, `DISCARD TEMP` and `DISCARD TEMPORARY` as no-op session
+  resets with the PostgreSQL command tag instead of failing the sqlglot rewrite.
+- Power BI / Npgsql type discovery: unqualified `pg_*` catalog relations
+  (`pg_type`, `pg_namespace`, `pg_proc`, `pg_class`, `pg_range`, ...) are now
+  routed to DataFusion's `pg_catalog` context instead of being resolved against
+  `public`. This fixes connection failures such as
+  `relation "public.pg_type" does not exist`.
+
 ## [0.5.1] — 2026-12-20
 
 - Added buffer-backed partition operations: `ALTER TABLE ... ATTACH PARTITION
