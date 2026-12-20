@@ -9,6 +9,10 @@
   умолчанию, скрипты, документация и примеры запросов теперь используют
   `examples/roastduckstore` и `roastduckstore`.
 
+- Настройка подключения Power BI / Npgsql: `DISCARD ALL`, `DISCARD PLANS`,
+  `DISCARD SEQUENCES`, `DISCARD TEMP` и `DISCARD TEMPORARY` принимаются как
+  no-op сброс сессии с правильным PostgreSQL command tag, не ломая sqlglot
+  rewrite.
 - Обнаружение типов Power BI / Npgsql: неквалифицированные catalog-отношения
   `pg_*` (`pg_type`, `pg_namespace`, `pg_proc`, `pg_class`, `pg_range`, ...)
   теперь направляются в `pg_catalog`-контекст DataFusion, а не разрешаются в

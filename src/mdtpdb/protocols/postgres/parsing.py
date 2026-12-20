@@ -462,6 +462,17 @@ def _transaction_tag(sql: str) -> str:
     return "BEGIN"
 
 
+def _discard_tag(sql: str) -> str | None:
+    """Return the PostgreSQL command tag for DISCARD, or None."""
+    statement = strip_sql_comments(sql).strip().lower().rstrip(";")
+    if not statement.startswith("discard "):
+        return None
+    target = statement[len("discard ") :].strip()
+    if target not in {"all", "plans", "sequences", "temp", "temporary"}:
+        return None
+    return f"DISCARD {target.upper()}"
+
+
 _DML_WAL_RESET_CALL = re.compile(
     r"^\s*select\s+(?:\*\s+from\s+)?mdp_dml_wal_reset\s*"
     r"\(\s*'([^']*)'\s*\)\s*;?\s*$",

@@ -79,3 +79,20 @@ def test_npgsql_unqualified_type_discovery_query(live_server):
         rows = conn.execute(query).fetchall()
     assert len(rows) > 100
     assert any(row[0] == "pg_catalog" for row in rows)
+
+
+def test_powerbi_discard_all_session_setup(live_server):
+    """Power BI/Npgsql issues DISCARD ALL during connection setup."""
+    database = _database(live_server)
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        for statement in (
+            "DISCARD ALL",
+            "DISCARD PLANS",
+            "DISCARD TEMP",
+            "DISCARD TEMPORARY",
+            "DISCARD SEQUENCES",
+        ):
+            result = conn.execute(statement)
+            assert result.statusmessage == statement
+            result.close()

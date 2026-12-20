@@ -36,6 +36,7 @@ from mdtpdb.protocols.postgres.parsing import (
     _query_call,
     _show_setting,
     _temp_table_ddl,
+    _discard_tag,
     _transaction_tag,
     catalog_fallback_table,
     unknown_catalog_relation,
@@ -366,6 +367,14 @@ class QueryCommandMixin:
             # Transactions are no-ops, but pgJDBC/DBeaver require the
             # PostgreSQL command status (BEGIN/COMMIT/ROLLBACK), not SELECT 0.
             callback(_transaction_tag(sql), is_tag=True)
+            return
+
+        discard_tag = _discard_tag(sql)
+        if discard_tag is not None:
+            # Power BI/Npgsql sends DISCARD ALL during connection setup.
+            # sqlglot parses the statement as an Alias, so handle it before
+            # the host SQL rewrite.
+            callback(discard_tag, is_tag=True)
             return
 
         try:
