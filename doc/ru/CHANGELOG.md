@@ -23,6 +23,11 @@
   `public`. Это исправляет ошибку подключения вида
   `relation "public.pg_type" does not exist`.
 
+- Добавлен ручной DAX-харнесс покрытия Power BI в `tools/powerbi/`: он
+  подключается к локальному Analysis Services, который запускает Power BI
+  Desktop, выполняет JSON-манифест DAX-запросов и показывает покрытие и ошибки
+  folding.
+
 ## [0.5.1] — 2026-12-20
 
 - Добавлены операции над партициями через буфер: `ALTER TABLE ... ATTACH

@@ -153,7 +153,9 @@ Power BI does not allow some DAX expressions, such as `FORMAT`, in DirectQuery
 calculated columns; that restriction is imposed by Power BI itself. Use date
 parts (`YEAR`, `MONTH`, `QUARTER`) or native SQL with `date_trunc`/`EXTRACT`.
 Deeper DirectQuery, relationship and time-intelligence coverage is not part of
-the basic compatibility check yet.
+the basic compatibility check yet. For a manual DAX coverage harness against the
+local SSAS instance started by Power BI Desktop, see
+[`tools/powerbi/README.md`](../tools/powerbi/README.md).
 
 ### Large tables in DBeaver
 
