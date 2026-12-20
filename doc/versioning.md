@@ -21,7 +21,7 @@ Examples:
 
 - `0.5.0` — minor: process isolation, crash-recovery hardening, compression and shared-memory ingestion, complete DROP coverage.
 - `0.5.1` — patch: buffer-backed partition attach/replace/exchange, staged Kimball demo ETL and license-complete release artifacts.
-- `0.5.2` — patch: Power BI DirectQuery/Npgsql compatibility, tool compatibility documentation and DAX coverage harness.
+- `0.5.2` — patch: RoastDuckStore rename, Power BI DirectQuery/Npgsql compatibility, tool compatibility documentation and DAX coverage harness.
 See [ROADMAP.md](../ROADMAP.md) for release themes.
 
 ## Catalog schema and migrations
