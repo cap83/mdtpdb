@@ -31,6 +31,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install ./packages/mdtpdb-client
+          python -m pip install ./packages/mdtpdb-sqlalchemy
           python -m pip install ".[test]"
 
       - name: Pytest
@@ -52,6 +53,23 @@ jobs:
           python -m twine check packages/mdtpdb-client/dist/*
           python -m pip install "packages/mdtpdb-client[test,pandas]"
           python -m pytest packages/mdtpdb-client/tests -q
+
+  sqlalchemy:
+    name: mdtpdb-sqlalchemy package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Build and test SQLAlchemy package
+        run: |
+          python -m pip install --upgrade pip build twine
+          python -m build packages/mdtpdb-sqlalchemy
+          python -m twine check packages/mdtpdb-sqlalchemy/dist/*
+          python -m pip install "packages/mdtpdb-sqlalchemy[test]"
+          python -m pytest packages/mdtpdb-sqlalchemy/tests -q
 
   docker:
     name: Docker image, tests and smoke
@@ -136,7 +154,7 @@ jobs:
             -e MDTPDB_TEST_RUN=1 \
             -e MDTPDB_TEST_RIFFQ_TYPE_PATCH=1 \
             mdtpdb:ci \
-            python -m pytest tests/integration_sql/test_catalog_persistence.py tests/integration_sql/test_live_topics.py tests/integration_sql/test_dbeaver_jdbc.py tests/integration_sql/test_type_matrix.py tests/integration_sql/test_ownership.py tests/integration_sql/test_bootstrap.py tests/integration_sql/test_grants_ctas.py tests/integration_sql/test_async_dml.py tests/integration_sql/test_powerbi.py -q
+            python -m pytest tests/integration_sql/test_catalog_persistence.py tests/integration_sql/test_live_topics.py tests/integration_sql/test_dbeaver_jdbc.py tests/integration_sql/test_type_matrix.py tests/integration_sql/test_sqlalchemy_prereqs.py tests/integration_sql/test_sqlalchemy.py tests/integration_sql/test_ownership.py tests/integration_sql/test_bootstrap.py tests/integration_sql/test_grants_ctas.py tests/integration_sql/test_async_dml.py tests/integration_sql/test_powerbi.py -q
 
       - name: Fault-injection and policy tests inside image
         run: |

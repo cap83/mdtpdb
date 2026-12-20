@@ -15,6 +15,7 @@ from mdtpdb.runtime.logger import log
 from mdtpdb.system_views.sessions import is_system_query
 from mdtpdb.protocols.postgres.handlers.info import _info_call
 from mdtpdb.protocols.postgres.parsing import (
+    _bind_sql_params,
     _cancel_target,
     _dml_wal_reset_call,
     _empty_dml_result,
@@ -36,6 +37,7 @@ class DescribeCommandMixin:
         sql: str,
         callback: Callable[..., None],
         depth: int = 0,
+        query_args=None,
     ) -> None:
         """Return only result metadata for a prepared statement."""
         # DBeaver re-parses the same SQL on scroll while the previous portal
@@ -146,9 +148,12 @@ class DescribeCommandMixin:
                     self._replace_flight_session()
                 # Execute the query with LIMIT 0: schema is preserved, but no
                 # rows are materialized and no side effects happen.
+                describe_sql = text
+                if query_args:
+                    describe_sql = _bind_sql_params(text, query_args)
                 table = self._execute(
                     "select * from (\n"
-                    f"{text}\n"
+                    f"{describe_sql}\n"
                     ") as _mdp_describe limit 0"
                 )
             elif first in ("show", "describe", "explain", "summarize"):

@@ -8,6 +8,7 @@ to the current Power BI DAX coverage report.
 
 - [What we test](#what-we-test)
 - [SQL clients](#sql-clients)
+- [SQLAlchemy](#sqlalchemy)
 - [DBeaver](#dbeaver)
 - [Power BI DirectQuery](#power-bi-directquery)
   - [Checked DAX functions](#checked-dax-functions)
@@ -18,6 +19,7 @@ to the current Power BI DAX coverage report.
 | --- | --- | --- |
 | PostgreSQL wire clients | `psql`, JDBC/pgJDBC, `psycopg` | Authentication, simple and extended protocol, catalog queries, transactions, cancellation, DML and prepared statements |
 | Catalog and SQL surface | `psql`, JDBC/pgJDBC, DBeaver | `pg_catalog`/`information_schema`, DDL, catalog commands, type metadata and SQL compatibility |
+| Python SQL toolkit | SQLAlchemy Core (`mdtpdb-sqlalchemy`) | Connection through psycopg, schema/table/view/column reflection, parameterized SELECT, DML with `WAIT` and documented transaction boundaries |
 | GUI/SQL UI | DBeaver | Manual connection, metadata browsing, DDL/SQL editor and data-editing checks |
 | BI connector | Power BI Desktop built-in PostgreSQL connector | DirectQuery connection, Npgsql type discovery, session reset and basic report queries |
 | BI semantic layer | Power BI Desktop local SSAS | Manual DAX coverage through the local Analysis Services instance |
@@ -28,6 +30,26 @@ to the current Power BI DAX coverage report.
 protocol and integration tests. See the
 [integration SQL test guide](../tests/integration_sql/README.md), the
 [user guide](user-guide.md) and the [SQL reference](sql-reference.md).
+
+## SQLAlchemy
+
+SQLAlchemy Core connects through the optional `mdtpdb-sqlalchemy` dialect,
+which wraps SQLAlchemy's PostgreSQL `psycopg` dialect. The checked path uses
+SQLAlchemy 2.1.10 and psycopg 3:
+
+- schemas, tables, views and columns are reflected from MDTPDB metadata;
+- parameterized `SELECT` statements use the PostgreSQL extended protocol;
+- permanent `INSERT`, `UPDATE` and `DELETE` are compiled with `WAIT`, so a
+  statement returns only after the queued mutation finishes; multi-row inserts
+  are sent with `executemany`;
+- primary-key, foreign-key, index, unique, check and comment metadata is empty
+  because MDTPDB does not model those objects.
+
+`BEGIN`, `COMMIT`, `ROLLBACK` and savepoint commands are accepted, but they do
+not provide ACID isolation or rollback for permanent MDTPDB DML. `RETURNING` is
+not supported. The dialect is scoped to SQLAlchemy Core; full ORM behavior is
+not claimed. See [SQLAlchemy support](sqlalchemy.md) for the rationale,
+checked type coverage, transaction boundaries and intentional non-goals.
 
 ## DBeaver
 

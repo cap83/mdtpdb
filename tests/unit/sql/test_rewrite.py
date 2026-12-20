@@ -86,6 +86,17 @@ def test_alias_is_preserved():
     assert "read_parquet('c:/data/orders') as o" in sql.lower()
 
 
+def test_schema_qualified_column_uses_implicit_alias():
+    sql = rewritten(
+        "select public.orders.id from public.orders",
+        implicit_alias=True,
+    ).lower()
+
+    assert "select orders.id" in sql
+    assert "public.orders.id" not in sql
+    assert "read_parquet('c:/data/orders') as orders" in sql
+
+
 @pytest.mark.parametrize(
     "sql",
     [

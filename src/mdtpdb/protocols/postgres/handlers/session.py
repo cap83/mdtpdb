@@ -29,6 +29,8 @@ _TRANSACTION_CONTROL = (
     "rollback",
     "end",
     "abort",
+    "savepoint",
+    "release",
 )
 
 _PLAIN_DML = re.compile(

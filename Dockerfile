@@ -101,6 +101,7 @@ COPY src ./src
 RUN pip install --upgrade pip \
  && pip install /wheels/riffq-0.4.1-*.whl \
  && pip install ./packages/mdtpdb-client \
+ && pip install ./packages/mdtpdb-sqlalchemy \
  && pip install ".[test]" \
  && rm -rf /wheels
 

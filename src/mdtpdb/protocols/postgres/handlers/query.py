@@ -26,6 +26,7 @@ from mdtpdb.protocols.postgres.parsing import (
     _backup_metadata_call,
     _bind_sql_params,
     _cancel_target,
+    _deallocate_tag,
     _dml_result_table,
     _dml_wal_reset_call,
     _default_privileges_call,
@@ -192,7 +193,9 @@ class QueryCommandMixin:
             return
 
         if kwargs.get("do_describe"):
-            self._handle_describe(sql, callback)
+            self._handle_describe(
+                sql, callback, query_args=kwargs.get("query_args")
+            )
             return
 
         reset_confirm = _dml_wal_reset_call(sql)
@@ -377,7 +380,17 @@ class QueryCommandMixin:
             callback(discard_tag, is_tag=True)
             return
 
+        deallocate_tag = _deallocate_tag(sql)
+        if deallocate_tag is not None:
+            # psycopg sends DEALLOCATE ALL while maintaining prepared
+            # statements during rollback/reset.
+            callback(deallocate_tag, is_tag=True)
+            return
+
         try:
+            query_args = kwargs.get("query_args")
+            if query_args:
+                sql = _bind_sql_params(sql, query_args)
             reader = self._reader(sql)
         except Exception as exc:
             fallback = catalog_fallback_table(sql)
