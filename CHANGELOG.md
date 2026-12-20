@@ -22,6 +22,13 @@ Notable changes in each released version. The same notes are published on the
   `public`. This fixes connection failures such as
   `relation "public.pg_type" does not exist`.
 
+- Added a manual Power BI DAX coverage harness in `tools/powerbi/`: it connects
+  to the local Analysis Services instance started by Power BI Desktop, runs a
+  JSON manifest of DAX queries and reports coverage and folding failures.
+- Expanded the Power BI DAX manual manifest to 69 cases and added a checked
+  function report in `doc/powerbi-dax-coverage.md` (with a Russian version).
+  Client-side Power BI folding errors are separated from MDTPDB-side failures.
+
 ## [0.5.1] — 2026-12-20
 
 - Added buffer-backed partition operations: `ALTER TABLE ... ATTACH PARTITION

@@ -155,7 +155,10 @@ Power BI не разрешает часть DAX-выражений, наприм
 столбцах DirectQuery; это ограничение самого Power BI. Используйте части даты
 (`YEAR`, `MONTH`, `QUARTER`) или native SQL с `date_trunc`/`EXTRACT`.
 Углублённые сценарии DirectQuery, связи и time intelligence пока не входят в
-базовую проверку совместимости.
+базовую проверку совместимости. Для ручного DAX-харнесса к локальному SSAS,
+который запускает Power BI Desktop, см.
+[`tools/powerbi/README.md`](../tools/powerbi/README.md) и отчёт
+[`doc/ru/powerbi-dax-coverage.md`](powerbi-dax-coverage.md).
 
 ### Большие таблицы в DBeaver
 

@@ -1,0 +1,435 @@
+{
+  "format": 1,
+  "description": "Initial manual Power BI DAX coverage cases. Run against the local Analysis Services instance hosted by Power BI Desktop; inspect MDTPDB logs for the generated PostgreSQL SQL.",
+  "model": {
+    "fact_table": "public products_dim",
+    "date_column": "created_date",
+    "amount_column": "price",
+    "category_column": "category",
+    "stock_column": "stock"
+  },
+  "cases": [
+    {
+      "name": "SUM",
+      "function": "SUM",
+      "category": "Aggregation",
+      "dax": "EVALUATE ROW(\"v\", SUM({amount}))"
+    },
+    {
+      "name": "AVERAGE",
+      "function": "AVERAGE",
+      "category": "Aggregation",
+      "dax": "EVALUATE ROW(\"v\", AVERAGE({amount}))"
+    },
+    {
+      "name": "MIN",
+      "function": "MIN",
+      "category": "Aggregation",
+      "dax": "EVALUATE ROW(\"v\", MIN({amount}))"
+    },
+    {
+      "name": "MAX",
+      "function": "MAX",
+      "category": "Aggregation",
+      "dax": "EVALUATE ROW(\"v\", MAX({amount}))"
+    },
+    {
+      "name": "COUNTROWS",
+      "function": "COUNTROWS",
+      "category": "Aggregation",
+      "dax": "EVALUATE ROW(\"v\", COUNTROWS({fact}))"
+    },
+    {
+      "name": "DISTINCTCOUNT",
+      "function": "DISTINCTCOUNT",
+      "category": "Aggregation",
+      "dax": "EVALUATE ROW(\"v\", DISTINCTCOUNT({category}))"
+    },
+    {
+      "name": "COUNT",
+      "function": "COUNT",
+      "category": "Aggregation",
+      "dax": "EVALUATE ROW(\"v\", COUNT({amount}))"
+    },
+    {
+      "name": "COUNTA",
+      "function": "COUNTA",
+      "category": "Aggregation",
+      "dax": "EVALUATE ROW(\"v\", COUNTA({category}))"
+    },
+    {
+      "name": "SUMX",
+      "function": "SUMX",
+      "category": "Aggregation",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, {amount} * {stock}))"
+    },
+    {
+      "name": "MAXX",
+      "function": "MAXX",
+      "category": "Aggregation",
+      "dax": "EVALUATE ROW(\"v\", MAXX({fact}, {amount}))"
+    },
+    {
+      "name": "DIVIDE",
+      "function": "DIVIDE",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", DIVIDE(SUM({amount}), COUNTROWS({fact})))"
+    },
+    {
+      "name": "ROUND",
+      "function": "ROUND",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), ROUND({amount}, 0) > 100))"
+    },
+    {
+      "name": "YEAR",
+      "function": "YEAR",
+      "category": "Date and time",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), YEAR({date}) = 2022))"
+    },
+    {
+      "name": "MONTH",
+      "function": "MONTH",
+      "category": "Date and time",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), MONTH({date}) = 1))"
+    },
+    {
+      "name": "QUARTER",
+      "function": "QUARTER",
+      "category": "Date and time",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), QUARTER({date}) = 1))"
+    },
+    {
+      "name": "WEEKDAY",
+      "function": "WEEKDAY",
+      "category": "Date and time",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), WEEKDAY({date}) = 1))"
+    },
+    {
+      "name": "DAY",
+      "function": "DAY",
+      "category": "Date and time",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), DAY({date}) = 1))"
+    },
+    {
+      "name": "DATE",
+      "function": "DATE",
+      "category": "Date and time",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), {date} >= DATE(2022, 1, 1)))"
+    },
+    {
+      "name": "DATEADD",
+      "function": "DATEADD",
+      "category": "Time intelligence",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), DATEADD({date}, -1, YEAR)))"
+    },
+    {
+      "name": "TOTALYTD",
+      "function": "TOTALYTD",
+      "category": "Time intelligence",
+      "dax": "EVALUATE ROW(\"v\", TOTALYTD(SUM({amount}), {date}))"
+    },
+    {
+      "name": "SAMEPERIODLASTYEAR",
+      "function": "SAMEPERIODLASTYEAR",
+      "category": "Time intelligence",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), SAMEPERIODLASTYEAR({date})))"
+    },
+    {
+      "name": "PARALLELPERIOD",
+      "function": "PARALLELPERIOD",
+      "category": "Time intelligence",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), PARALLELPERIOD({date}, -1, YEAR)))"
+    },
+    {
+      "name": "CALCULATE_EQUALS",
+      "function": "CALCULATE",
+      "category": "Filter",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), {category} = \"clothing\"))"
+    },
+    {
+      "name": "CALCULATE_IN",
+      "function": "CALCULATE",
+      "category": "Filter",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), {category} IN {\"clothing\", \"toys\"}))"
+    },
+    {
+      "name": "FILTER",
+      "function": "FILTER",
+      "category": "Filter",
+      "dax": "EVALUATE ROW(\"v\", COUNTROWS(FILTER({fact}, {category} = \"clothing\")))"
+    },
+    {
+      "name": "ALL",
+      "function": "ALL",
+      "category": "Filter",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), ALL({category})))"
+    },
+    {
+      "name": "SUMMARIZE",
+      "function": "SUMMARIZE",
+      "category": "Table manipulation",
+      "dax": "EVALUATE SUMMARIZE({fact}, {category}, \"Count\", COUNTROWS({fact}))"
+    },
+    {
+      "name": "SUMMARIZECOLUMNS",
+      "function": "SUMMARIZECOLUMNS",
+      "category": "Table manipulation",
+      "dax": "EVALUATE SUMMARIZECOLUMNS({category}, \"Count\", COUNTROWS({fact}))"
+    },
+    {
+      "name": "SELECTCOLUMNS",
+      "function": "SELECTCOLUMNS",
+      "category": "Table manipulation",
+      "dax": "EVALUATE SELECTCOLUMNS({fact}, \"category\", {category})"
+    },
+    {
+      "name": "ADDCOLUMNS",
+      "function": "ADDCOLUMNS",
+      "category": "Table manipulation",
+      "dax": "EVALUATE TOPN(3, ADDCOLUMNS({fact}, \"year\", YEAR({date})))"
+    },
+    {
+      "name": "TOPN",
+      "function": "TOPN",
+      "category": "Table manipulation",
+      "dax": "EVALUATE TOPN(3, SELECTCOLUMNS({fact}, \"price\", {amount}))"
+    },
+    {
+      "name": "UPPER",
+      "function": "UPPER",
+      "category": "Text",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), UPPER({category}) = \"CLOTHING\"))"
+    },
+    {
+      "name": "LEFT",
+      "function": "LEFT",
+      "category": "Text",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), LEFT({category}, 2) = \"cl\"))"
+    },
+    {
+      "name": "LEN",
+      "function": "LEN",
+      "category": "Text",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), LEN({category}) > 3))"
+    },
+    {
+      "name": "CONCATENATE",
+      "function": "CONCATENATE",
+      "category": "Text",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), CONCATENATE({category}, \"x\") = \"clothingx\"))"
+    },
+    {
+      "name": "IF",
+      "function": "IF",
+      "category": "Logical",
+      "dax": "EVALUATE ROW(\"v\", IF(SUM({amount}) > 0, 1, 0))"
+    },
+    {
+      "name": "DATEDIFF_known_unfoldable",
+      "function": "DATEDIFF",
+      "category": "Date and time",
+      "expect": "error",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), DATEDIFF({date}, DATE(2022, 1, 1), DAY) > 0))"
+    },
+    {
+      "name": "CONTAINSSTRING_known_unfoldable",
+      "function": "CONTAINSSTRING",
+      "category": "Text",
+      "expect": "error",
+      "dax": "EVALUATE ROW(\"v\", COUNTROWS(FILTER({fact}, CONTAINSSTRING({category}, \"clothing\"))))"
+    },
+    {
+      "name": "POWER",
+      "function": "POWER",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, POWER({amount}, 2)))"
+    },
+    {
+      "name": "SQRT",
+      "function": "SQRT",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, SQRT({amount})))"
+    },
+    {
+      "name": "INT",
+      "function": "INT",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, INT({amount})))"
+    },
+    {
+      "name": "MOD",
+      "function": "MOD",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, MOD({stock}, 2)))"
+    },
+    {
+      "name": "TRUNC",
+      "function": "TRUNC",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, TRUNC({amount})))"
+    },
+    {
+      "name": "SIGN",
+      "function": "SIGN",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, SIGN({amount})))"
+    },
+    {
+      "name": "ROUNDDOWN_known_unfoldable",
+      "function": "ROUNDDOWN",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, ROUNDDOWN({amount}, 0)))",
+      "expect": "error"
+    },
+    {
+      "name": "ROUNDUP_server_failure",
+      "function": "ROUNDUP",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, ROUNDUP({amount}, 0)))"
+    },
+    {
+      "name": "ABS_server_failure",
+      "function": "ABS",
+      "category": "Math and trigonometry",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, ABS({amount})))"
+    },
+    {
+      "name": "EXACT",
+      "function": "EXACT",
+      "category": "Text",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), EXACT({category}, \"clothing\")))"
+    },
+    {
+      "name": "LOWER",
+      "function": "LOWER",
+      "category": "Text",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), LOWER({category}) = \"clothing\"))"
+    },
+    {
+      "name": "MID",
+      "function": "MID",
+      "category": "Text",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), MID({category}, 1, 2) = \"cl\"))"
+    },
+    {
+      "name": "RIGHT",
+      "function": "RIGHT",
+      "category": "Text",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), RIGHT({category}, 2) = \"ng\"))"
+    },
+    {
+      "name": "TRIM",
+      "function": "TRIM",
+      "category": "Text",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), TRIM({category}) = \"clothing\"))"
+    },
+    {
+      "name": "HOUR_known_unfoldable",
+      "function": "HOUR",
+      "category": "Date and time",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), HOUR({date}) = 0))",
+      "expect": "error"
+    },
+    {
+      "name": "MINUTE_known_unfoldable",
+      "function": "MINUTE",
+      "category": "Date and time",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), MINUTE({date}) = 0))",
+      "expect": "error"
+    },
+    {
+      "name": "SECOND_known_unfoldable",
+      "function": "SECOND",
+      "category": "Date and time",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), SECOND({date}) = 0))",
+      "expect": "error"
+    },
+    {
+      "name": "WEEKNUM_known_unfoldable",
+      "function": "WEEKNUM",
+      "category": "Date and time",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), WEEKNUM({date}) = 1))",
+      "expect": "error"
+    },
+    {
+      "name": "DATEVALUE_known_unfoldable",
+      "function": "DATEVALUE",
+      "category": "Date and time",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(SUM({amount}), DATEVALUE({date}) >= DATE(2022,1,1)))",
+      "expect": "error"
+    },
+    {
+      "name": "AND",
+      "function": "AND",
+      "category": "Logical",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, IF(AND({amount} > 0, {stock} > 0), 1, 0)))"
+    },
+    {
+      "name": "OR",
+      "function": "OR",
+      "category": "Logical",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, IF(OR({amount} > 100, {stock} > 10), 1, 0)))"
+    },
+    {
+      "name": "NOT",
+      "function": "NOT",
+      "category": "Logical",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, IF(NOT({amount} > 100), 1, 0)))"
+    },
+    {
+      "name": "SWITCH",
+      "function": "SWITCH",
+      "category": "Logical",
+      "dax": "EVALUATE ROW(\"v\", SUMX({fact}, SWITCH(TRUE(), {amount} > 100, 1, 0)))"
+    },
+    {
+      "name": "ISBLANK",
+      "function": "ISBLANK",
+      "category": "Logical",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), ISBLANK({category})))"
+    },
+    {
+      "name": "ALLEXCEPT",
+      "function": "ALLEXCEPT",
+      "category": "Filter",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), ALLEXCEPT({fact}, {category})))"
+    },
+    {
+      "name": "KEEPFILTERS",
+      "function": "KEEPFILTERS",
+      "category": "Filter",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), KEEPFILTERS({category} = \"clothing\")))"
+    },
+    {
+      "name": "VALUES",
+      "function": "VALUES",
+      "category": "Filter",
+      "dax": "EVALUATE ROW(\"v\", COUNTROWS(VALUES({category})))"
+    },
+    {
+      "name": "DISTINCT",
+      "function": "DISTINCT",
+      "category": "Filter",
+      "dax": "EVALUATE ROW(\"v\", COUNTROWS(DISTINCT({category})))"
+    },
+    {
+      "name": "ALLSELECTED",
+      "function": "ALLSELECTED",
+      "category": "Filter",
+      "dax": "EVALUATE ROW(\"v\", CALCULATE(COUNTROWS({fact}), ALLSELECTED({category})))"
+    },
+    {
+      "name": "STDEV.P",
+      "function": "STDEV.P",
+      "category": "Statistical",
+      "dax": "EVALUATE ROW(\"v\", STDEV.P({amount}))"
+    },
+    {
+      "name": "VAR.P",
+      "function": "VAR.P",
+      "category": "Statistical",
+      "dax": "EVALUATE ROW(\"v\", VAR.P({amount}))"
+    }
+  ]
+}
