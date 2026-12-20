@@ -89,6 +89,13 @@ class SupervisedGatewayProcess:
         if process is not None and process.is_alive():
             process.terminate()
             process.join(timeout=5)
+            if process.is_alive():
+                log.warning(
+                    "%s did not stop after SIGTERM; killing process",
+                    getattr(self, "_log_label", "gateway"),
+                )
+                process.kill()
+                process.join(timeout=5)
         elif process is not None:
             process.join(timeout=1)
         if job is not None:

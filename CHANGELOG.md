@@ -56,6 +56,8 @@ and shared-memory ingestion, and complete catalog DROP coverage.
 
 ### Fixed
 
+- Gateway child processes that ignore SIGTERM are now force-killed during
+  shutdown instead of leaving the coordinator stop thread blocked.
 - Linux systemd installations reusing Docker data can set
   `MDTPDB_WORKING_DIR=/app`; relative catalog paths (`data/...`) now resolve
   correctly instead of failing with `No files found`.
