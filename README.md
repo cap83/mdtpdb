@@ -238,6 +238,20 @@ Windows project virtual environment:
 .\.venv\Scripts\python.exe -m mdtpdb.server
 ```
 
+## Demo database
+
+For demos, tutorials and tooling experiments, the repository includes the
+RustDuckStore synthetic online-store database. It has a sales schema and an
+optional web-analytics schema, and loads with one command:
+
+```powershell
+.\.venv\Scripts\python.exe examples\rustduckstore\load_demo.py --reset --with-web-events
+```
+
+See [the demo guide](examples/rustduckstore/README.md) for connection options,
+the schema and sample analytical queries. A Russian guide is available at
+[README.ru.md](examples/rustduckstore/README.ru.md).
+
 ## Python client
 
 The lightweight Arrow Flight client is distributed separately as

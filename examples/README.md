@@ -22,6 +22,20 @@ run `pip install -e ".[examples]"`; for an external project install
 The default credentials below match the development Docker Compose setup. Do
 not use `admin` / `secret` on a public host.
 
+## RustDuckStore demo database
+
+The self-contained RustDuckStore demo models an online store: customers,
+products, orders, order items and returns, with an optional web-events schema.
+It is useful for testing SQLAlchemy/dbt/BI examples and for showing MDTPDB.
+
+```powershell
+.\.venv\Scripts\python.exe examples\rustduckstore\load_demo.py `
+    --reset --with-web-events
+```
+
+See [RustDuckStore README](rustduckstore/README.md) for details and
+[README.ru.md](rustduckstore/README.ru.md) for the Russian guide.
+
 ## Flight loading
 
 | File | What it shows |

@@ -5,6 +5,9 @@ Notable changes in each released version. The same notes are published on the
 
 ## Unreleased
 
+- Added the RustDuckStore synthetic online-store demo database under
+  `examples/rustduckstore/`: sales tables, optional web page events and sample
+  analytical queries.
 - Added complete third-party license texts under `licenses/`, including
   bundled Python, Rust and packaging-tool licenses.
 - Added Apache-2.0 copyright/SPDX headers to first-party implementation source
