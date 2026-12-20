@@ -13,6 +13,7 @@ import sqlglot
 from sqlglot import exp
 
 from mdtpdb.catalog.api.commands import (
+    AlterObjectRename,
     AlterObjectSchema,
     CreateDatabase,
     CreateSchema,
@@ -636,5 +637,156 @@ class CatalogDDLService:
             source_schema.name,
             name,
             target_schema.name,
+        )
+        return None
+
+    def _alter_object_rename(
+        self,
+        command: AlterObjectRename,
+        database_hint: str | None,
+        user: str | None = None,
+    ) -> None:
+        """Rename a table or view within its current schema."""
+        database, schema, name = self.catalog._table_scope(
+            command.parts, database_hint
+        )
+        new_name = command.new_name
+
+        table = lookup_name(schema.tables, name)
+        view = lookup_name(schema.views, name)
+        if command.kind == "view":
+            obj = view
+            actual_kind = "view"
+        else:
+            # dbt-postgres emits ALTER TABLE for both tables and views.
+            obj = table if table is not None else view
+            actual_kind = "table" if table is not None else "view"
+
+        if obj is None:
+            raise CatalogError(
+                f"{command.kind} '{schema.name}.{name}' does not exist"
+            )
+        if new_name.lower() == name.lower():
+            return None
+        if (
+            lookup_name(schema.tables, new_name) is not None
+            or lookup_name(schema.views, new_name) is not None
+        ):
+            raise CatalogError(
+                f"relation '{schema.name}.{new_name}' already exists"
+            )
+
+        self.catalog._require_object_owner(
+            user, obj, f"rename {actual_kind}"
+        )
+
+        old_location = getattr(obj, "location", None)
+        source_folder = None
+        target_folder = None
+        moved = False
+        move_intent = None
+
+        if (
+            actual_kind == "table"
+            and (obj.files or obj.partition_strategy)
+            and not is_s3_uri(str(old_location or ""))
+        ):
+            source_folder = Path(
+                old_location
+                or (Path(database.location) / schema.name / name)
+            ).resolve()
+            target_folder = (
+                Path(database.location) / schema.name / new_name
+            ).resolve()
+
+            if source_folder != target_folder:
+                self.catalog.assert_no_active_readers(
+                    "ALTER TABLE ... RENAME"
+                )
+                if not source_folder.is_dir():
+                    raise CatalogError(
+                        f"table folder does not exist: {source_folder}"
+                    )
+                if target_folder.exists():
+                    raise CatalogError(
+                        f"target table folder already exists: {target_folder}"
+                    )
+                try:
+                    target_folder.parent.mkdir(
+                        parents=True, exist_ok=True
+                    )
+                except OSError as exc:
+                    raise CatalogError(
+                        f"cannot create target schema folder: {exc}"
+                    ) from exc
+                move_intent = self.catalog.moves.new_intent(
+                    kind="rename_table",
+                    table_id=obj.id,
+                    target_schema_id=schema.id,
+                    source_path=source_folder,
+                    target_path=target_folder,
+                )
+                self.catalog.moves.begin(move_intent)
+                try:
+                    self.catalog.moves.rename(move_intent)
+                except Exception:
+                    try:
+                        self.catalog.moves.abort(move_intent.operation_id)
+                    except Exception:
+                        log.exception(
+                            "catalog: cannot clear failed rename intent"
+                        )
+                    raise
+                moved = True
+
+        try:
+            if actual_kind == "view":
+                schema.views.pop(name, None)
+                obj.name = new_name
+                schema.add_view(obj)
+            else:
+                schema.tables.pop(name, None)
+                obj.name = new_name
+                if moved:
+                    obj.location = str(target_folder)
+                schema.add_table(obj)
+
+            if move_intent is not None:
+                self.catalog._commit_move_changes(move_intent.operation_id)
+            else:
+                self.catalog._persist()
+        except Exception as exc:
+            try:
+                if actual_kind == "view":
+                    schema.views.pop(new_name, None)
+                    obj.name = name
+                    schema.views[name] = obj
+                else:
+                    schema.tables.pop(new_name, None)
+                    obj.name = name
+                    obj.location = old_location
+                    schema.tables[name] = obj
+                    if moved and move_intent is not None:
+                        self.catalog.moves.rollback(move_intent)
+                        self.catalog.moves.abort(move_intent.operation_id)
+            except Exception:
+                log.exception(
+                    "catalog: failed to roll back rename for %s.%s",
+                    schema.name,
+                    name,
+                )
+            raise CatalogError(
+                f"cannot rename {actual_kind} '{schema.name}.{name}': {exc}"
+            ) from exc
+
+        if move_intent is not None:
+            self.catalog.publish()
+
+        log.info(
+            "catalog: renamed %s %s.%s to %s",
+            actual_kind,
+            schema.name,
+            name,
+            new_name,
         )
         return None

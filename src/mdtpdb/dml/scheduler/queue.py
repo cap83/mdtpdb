@@ -35,7 +35,7 @@ from sqlglot import exp
 
 from mdtpdb.catalog.metadata.model import Metadata, TableMetadata
 from mdtpdb.runtime.logger import log
-from mdtpdb.sql.text import lookup_name
+from mdtpdb.sql.text import lookup_name, strip_leading_comments
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
 
@@ -204,6 +204,8 @@ def _finalize_dml(
         if isinstance(target, exp.Schema):
             target_columns = [column.name for column in target.expressions]
         source = expression.expression
+        while isinstance(source, (exp.Subquery, exp.Paren)):
+            source = source.this
         if source is None:
             raise RewriteError("INSERT requires VALUES or SELECT", "42601")
 
@@ -243,7 +245,7 @@ def parse_dml(
     target validation runs under the lock. This keeps bulk multi-row INSERTs
     from starving authentication and other catalog readers.
     """
-    text = sql.strip()
+    text = strip_leading_comments(sql.strip())
     if not text:
         return None
 

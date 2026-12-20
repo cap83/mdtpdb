@@ -2,6 +2,7 @@ import pytest
 
 from mdtpdb.catalog.api.commands import (
     AlterDefaultPrivileges,
+    AlterObjectRename,
     AlterObjectSchema,
     AlterOwner,
     AlterPartition,
@@ -47,6 +48,11 @@ def test_catalog_commands_roundtrip():
             kind="table",
             parts=["main", "public", "orders"],
             new_schema="sales",
+        ),
+        AlterObjectRename(
+            kind="table",
+            parts=["main", "public", "orders"],
+            new_name="orders_renamed",
         ),
         AlterOwner(
             kind="view",

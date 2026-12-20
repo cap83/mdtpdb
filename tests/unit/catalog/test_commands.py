@@ -3,6 +3,7 @@ import sqlglot
 
 from mdtpdb.catalog.api.commands import (
     AlterDefaultPrivileges,
+    AlterObjectRename,
     AlterObjectSchema,
     CreateTable,
     DetachTable,
@@ -168,6 +169,17 @@ def test_create_table_as_parsing():
     assert command.if_not_exists is False
 
 
+def test_create_table_as_unwraps_parenthesized_query():
+    command = parse_create_table_as(
+        'CREATE TABLE "dbt_smoke"."dbt_test"."orders__dbt_tmp" '
+        'AS (SELECT id FROM public.orders)'
+    )
+
+    assert isinstance(command, CreateTableAs)
+    assert command.parts == ["dbt_smoke", "dbt_test", "orders__dbt_tmp"]
+    assert command.select_sql == "SELECT id FROM public.orders"
+
+
 def test_create_or_replace_table_as_parsing():
     command = parse_create_table_as(
         "CREATE OR REPLACE TABLE persisted AS SELECT 1 AS id"
@@ -197,6 +209,60 @@ def test_create_view():
     assert isinstance(command, CreateView)
     assert command.parts == ["v"]
     assert command.sql == "SELECT id FROM orders"
+
+
+def test_create_view_unwraps_parenthesized_query():
+    command = parse_command(
+        'CREATE VIEW "dbt_smoke"."dbt_test"."orders__dbt_tmp" '
+        "AS (SELECT id FROM public.orders)"
+    )
+
+    assert isinstance(command, CreateView)
+    assert command.parts == ["dbt_smoke", "dbt_test", "orders__dbt_tmp"]
+    assert command.sql == "SELECT id FROM public.orders"
+
+
+@pytest.mark.parametrize(
+    "sql,kind,parts,new_name",
+    [
+        (
+            'ALTER TABLE "dbt_smoke"."dbt_test"."orders__dbt_tmp" '
+            'RENAME TO "orders"',
+            "table",
+            ["dbt_smoke", "dbt_test", "orders__dbt_tmp"],
+            "orders",
+        ),
+        (
+            'ALTER VIEW "dbt_smoke"."dbt_test"."orders__dbt_tmp" '
+            'RENAME TO "orders"',
+            "view",
+            ["dbt_smoke", "dbt_test", "orders__dbt_tmp"],
+            "orders",
+        ),
+    ],
+)
+def test_alter_object_rename_parsing(sql, kind, parts, new_name):
+    command = parse_command(sql)
+
+    assert command == AlterObjectRename(
+        kind=kind,
+        parts=parts,
+        new_name=new_name,
+    )
+
+
+def test_alter_rename_ignores_leading_query_comment():
+    command = parse_command(
+        '/* {"app": "dbt", "node_id": "model.x"} */\n'
+        'ALTER TABLE "dbt_smoke"."dbt_test"."orders__dbt_tmp" '
+        'RENAME TO "orders"'
+    )
+
+    assert command == AlterObjectRename(
+        kind="table",
+        parts=["dbt_smoke", "dbt_test", "orders__dbt_tmp"],
+        new_name="orders",
+    )
 
 
 @pytest.mark.parametrize(

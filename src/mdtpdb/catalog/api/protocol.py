@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from .commands import (
     AlterDefaultPrivileges,
+    AlterObjectRename,
     AlterObjectSchema,
     AlterOwner,
     AlterPartition,
@@ -105,6 +106,7 @@ _COMMAND_TYPES = {
     cls.__name__: cls
     for cls in (
         AlterDefaultPrivileges,
+        AlterObjectRename,
         AlterObjectSchema,
         AlterOwner,
         AlterPartition,
