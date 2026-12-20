@@ -9,6 +9,10 @@
   умолчанию, скрипты, документация и примеры запросов теперь используют
   `examples/roastduckstore` и `roastduckstore`.
 
+- Совместимость Power BI DirectQuery теперь отражена в документации и
+  регрессионном тесте: базовые подключение, обнаружение типов, загрузка таблиц,
+  агрегаты/фильтры и извлечение дат (`YEAR` → `extract`) проверены с встроенным
+  PostgreSQL-коннектором Power BI Desktop.
 - Настройка подключения Power BI / Npgsql: `DISCARD ALL`, `DISCARD PLANS`,
   `DISCARD SEQUENCES`, `DISCARD TEMP` и `DISCARD TEMPORARY` принимаются как
   no-op сброс сессии с правильным PostgreSQL command tag, не ломая sqlglot

@@ -9,6 +9,10 @@ Notable changes in each released version. The same notes are published on the
   defaults, scripts, documentation and sample queries now use
   `examples/roastduckstore` and `roastduckstore`.
 
+- Power BI DirectQuery compatibility is now covered by documentation and a
+  regression test: basic connection setup, type discovery, table loads,
+  aggregations/filters and date extraction (`YEAR` → `extract`) have been
+  smoke-tested with Power BI Desktop's built-in PostgreSQL connector.
 - Power BI / Npgsql connection setup: accept `DISCARD ALL`, `DISCARD PLANS`,
   `DISCARD SEQUENCES`, `DISCARD TEMP` and `DISCARD TEMPORARY` as no-op session
   resets with the PostgreSQL command tag instead of failing the sqlglot rewrite.
