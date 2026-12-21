@@ -23,6 +23,33 @@ A type accepted only in an expression, or stored by one path but not another,
 is not supported. Unsupported or incomplete types must fail explicitly rather
 than silently changing value or type.
 
+## Typing gates
+
+A type outside v1 must be rejected on every boundary where it could become
+visible to a user or persisted:
+
+- column types in `CREATE TABLE`, `ALTER TABLE`, `CREATE VIEW` and temporary
+  tables;
+- targets of `CAST` and `TRY_CAST`;
+- resolved result types of expressions, functions, operators, aggregates and
+  table functions;
+- output schemas of CTAS, `INSERT ... SELECT` and views;
+- DML values and results;
+- Arrow Flight `do_put` input schemas.
+
+The check must use the resolved SQL type, not a hand-maintained name list:
+function overloads and polymorphic functions can return different types for
+different arguments. A function, operator, aggregate or table function whose
+resolved return type is unsupported is rejected. An explicit cast to an
+unsupported target is rejected even if the value would be cast again to a
+supported type later.
+
+This applies to user-visible expression results. Internal implementation types
+used inside an already-supported MDTPDB operation are not part of the SQL
+surface and are not restricted by this rule. Data written before the v1
+contract with an unsupported type is outside the v1 guarantee and requires an
+explicit compatibility or migration policy.
+
 ## Supported types (v1)
 
 ### Scalar types
