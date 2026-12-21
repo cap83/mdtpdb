@@ -277,21 +277,6 @@ the server.
 See the [client package README](packages/mdtpdb-client/README.md). The legacy
 import `mdtpdb.protocols.flight_client` remains as a compatibility shim.
 
-## Tool compatibility (Совместимость инструментов)
-
-Compatibility checks are collected in
-[Tool compatibility](doc/tool-compatibility.md)
-([Russian](doc/ru/tool-compatibility.md)). The current matrix covers:
-
-- SQL clients: `psql`, JDBC/pgJDBC and `psycopg`;
-- dbt Core through the standard `dbt-postgres` adapter;
-- SQLAlchemy Core through the optional `mdtpdb-sqlalchemy` dialect;
-- DBeaver as the tested GUI/SQL UI;
-- the Power BI Desktop built-in PostgreSQL connector in DirectQuery mode.
-
-The current Power BI Desktop checks were run with Power BI Desktop 2.161.851.0
-(26.12).
-
 ## Documentation
 
 - [Quick start](doc/quickstart.md)
