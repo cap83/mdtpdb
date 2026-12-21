@@ -9,6 +9,7 @@ providers may return real rows or an empty stub, but no relation may surface a
 from __future__ import annotations
 
 import os
+import uuid
 
 import pytest
 
@@ -52,6 +53,32 @@ INFORMATION_SCHEMA_VIEWS = [
     "referential_constraints", "check_constraints", "triggers",
     "element_types", "domains", "udt_privileges",
 ]
+
+
+def test_fresh_catalog_oids_do_not_duplicate_metadata(live_server):
+    admin = live_server.connect()
+    database = "oid_" + uuid.uuid4().hex[:8]
+    try:
+        admin.execute(f"CREATE DATABASE {database}")
+    finally:
+        admin.close()
+
+    with live_server.connect(database=database) as conn:
+        conn.execute(
+            "CREATE TABLE public.raw_orders "
+            "(id INTEGER, name VARCHAR)"
+        )
+        conn.execute("CREATE SCHEMA dbt_test")
+        columns = conn.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'public' AND table_name = 'raw_orders' "
+            "ORDER BY ordinal_position"
+        ).fetchall()
+        assert columns == [("id",), ("name",)]
+        assert conn.execute(
+            "SELECT count(*) FROM information_schema.tables "
+            "WHERE table_schema = 'dbt_test'"
+        ).fetchone() == (0,)
 
 
 @pytest.mark.parametrize("view", PG_CATALOG_VIEWS)

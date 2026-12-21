@@ -8,6 +8,7 @@
 
 - [Что мы тестируем](#что-мы-тестируем)
 - [SQL-клиенты](#sql-клиенты)
+- [dbt](#dbt)
 - [SQLAlchemy](#sqlalchemy)
 - [DBeaver](#dbeaver)
 - [Power BI DirectQuery](#power-bi-directquery)
@@ -19,6 +20,7 @@
 | --- | --- | --- |
 | PostgreSQL wire-клиенты | `psql`, JDBC/pgJDBC, `psycopg` | Аутентификация, simple и extended protocol, catalog-запросы, транзакции, отмена, DML и prepared statements |
 | Каталог и SQL-поверхность | `psql`, JDBC/pgJDBC, DBeaver | `pg_catalog`/`information_schema`, DDL, команды каталога, метаданные типов и SQL-совместимость |
+| SQL-трансформации | dbt Core (`dbt-postgres`) | `debug`, view/table-модели, seed, snapshot, generic data tests и incremental-модели с макросами совместимости из репозитория |
 | Python SQL toolkit | SQLAlchemy Core (`mdtpdb-sqlalchemy`) | Подключение через psycopg, отражение схем/таблиц/вью/колонок, parameterized SELECT, DML с `WAIT` и документированные границы транзакций |
 | GUI/SQL UI | DBeaver | Ручные проверки подключения, просмотра метаданных, DDL/SQL editor и редактирования данных |
 | BI-коннектор | Встроенный PostgreSQL-коннектор Power BI Desktop | DirectQuery-подключение, обнаружение типов Npgsql, сброс сессии и базовые запросы отчётов |
@@ -30,6 +32,30 @@
 протокольными и интеграционными тестами. См.
 [руководство по integration SQL-тестам](../../tests/integration_sql/README.md),
 [руководство пользователя](user-guide.md) и [SQL reference](sql-reference.md).
+
+## dbt
+
+dbt Core подключается через стандартный адаптер `dbt-postgres`. Проверенный
+стек — `dbt-core 1.11.17` и `dbt-postgres 1.11.0`:
+
+- материализации `view`, `table` и generic data tests работают со штатным
+  адаптером;
+- seed, timestamp snapshots и incremental-модели `delete+insert`/`append`
+  используют макросы совместимости из
+  [`examples/dbt`](../../examples/dbt/README.md): постоянный DML завершается
+  `WAIT`, вставки seed ждут завершения, update/insert snapshot выполняются
+  отдельными запросами, а staging использует catalog-таблицу вместо session
+  `TEMP`;
+- `incremental_strategy: merge` перенаправляется на full-row delete+insert
+  (нативный `MERGE` не реализован); partial-update merge-конфиги отклоняются;
+- `microbatch` использует этот merge-alias на каждом event-time батче и
+  удаляет per-batch staging; snapshot `check`-стратегии пока не
+  сертифицированы.
+
+dbt открывает транзакции, но `BEGIN`/`COMMIT`/`ROLLBACK` в MDTPDB — это
+протокольные теги без ACID-отката. DDL и поставленный в очередь DML применяются
+сразу. См. [поддержку dbt](dbt.md) — там описаны проверенный объём, границы
+транзакций и серверная совместимость.
 
 ## SQLAlchemy
 

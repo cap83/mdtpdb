@@ -106,6 +106,7 @@ RUN pip install --upgrade pip \
  && rm -rf /wheels
 
 COPY config ./config
+COPY examples ./examples
 COPY tests ./tests
 COPY tools ./tools
 COPY doc ./doc

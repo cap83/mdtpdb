@@ -9,6 +9,9 @@ build
 dist
 riffq-*.whl
 data
+examples/dbt/target
+examples/dbt/logs
+examples/dbt/dbt_packages
 *.pyc
 __pycache__
 **/__pycache__

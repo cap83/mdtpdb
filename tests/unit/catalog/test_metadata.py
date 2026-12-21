@@ -2,6 +2,7 @@ import duckdb
 import pytest
 
 from mdtpdb.catalog.persistence.duckdb_repository import DuckDBMetadataRepository, SQLGenerator
+from mdtpdb.catalog.metadata.sequence_manager import SequenceManager
 from mdtpdb.catalog.metadata.model import (
     ColumnMetadata,
     DatabaseMetadata,
@@ -15,6 +16,11 @@ from mdtpdb.catalog.metadata.model import (
     TableMetadata,
     UserMetadata,
 )
+
+
+def test_sequence_manager_reserves_system_oid_range():
+    SequenceManager.reset()
+    assert SequenceManager.next_oid() >= SequenceManager.FIRST_NORMAL_OID
 
 
 @pytest.fixture

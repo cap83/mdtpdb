@@ -9,6 +9,7 @@ import pytest
 
 from mdtpdb.catalog.api.commands import (
     AlterDefaultPrivileges,
+    AlterObjectRename,
     AlterObjectSchema,
     AlterOwner,
     CreateDatabase,
@@ -1135,6 +1136,69 @@ def test_alter_table_set_schema_moves_managed_folder(catalog, workdir):
     assert not source.exists()
     assert target.is_dir()
     assert (target / moved.files[0]).is_file()
+
+
+def test_alter_table_rename_moves_managed_folder(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.ingest(["events"], pa.table({"id": [1, 2]}))
+
+    table = Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events")
+    source = Path(table.location)
+    target = workdir / "db1" / DEFAULT_SCHEMA / "events_renamed"
+
+    service.execute(
+        AlterObjectRename(
+            kind="table",
+            parts=["events"],
+            new_name="events_renamed",
+        )
+    )
+
+    assert Metadata.get().get_table("db1", DEFAULT_SCHEMA, "events") is None
+    moved = Metadata.get().get_table(
+        "db1", DEFAULT_SCHEMA, "events_renamed"
+    )
+    assert moved is not None
+    assert Path(moved.location) == target
+    assert not source.exists()
+    assert target.is_dir()
+    assert (target / moved.files[0]).is_file()
+
+
+def test_alter_table_rename_can_rename_a_view(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.execute(CreateView(parts=["v"], sql="select 1 as id"))
+
+    # dbt-postgres uses ALTER TABLE for views as well.
+    service.execute(
+        AlterObjectRename(
+            kind="table",
+            parts=["v"],
+            new_name="v_renamed",
+        )
+    )
+
+    views = Metadata.get().get_schema("db1", DEFAULT_SCHEMA).views
+    assert "v" not in views
+    assert "v_renamed" in views
+
+
+def test_alter_table_rename_rejects_existing_target(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.ingest(["first"], pa.table({"id": [1]}))
+    service.ingest(["second"], pa.table({"id": [2]}))
+
+    with pytest.raises(CatalogError, match="already exists"):
+        service.execute(
+            AlterObjectRename(
+                kind="table",
+                parts=["first"],
+                new_name="second",
+            )
+        )
 
 
 def test_alter_view_set_schema_preserves_old_schema_references(catalog, workdir):

@@ -1,4 +1,4 @@
-﻿"""File-level predicate prefilter for permanent UPDATE/DELETE."""
+"""File-level predicate prefilter for permanent UPDATE/DELETE."""
 
 from __future__ import annotations
 
@@ -67,6 +67,41 @@ def _metadata(root):
     schema.add_table(other)
     metadata.resolve_links()
     return metadata
+
+
+def test_parse_dml_unwraps_parenthesized_insert_source(workdir):
+    metadata = _metadata(workdir)
+
+    spec = parse_dml(
+        'INSERT INTO public.events ("id") '
+        "(SELECT id FROM public.other) WAIT 30",
+        metadata,
+        None,
+        "demo",
+    )
+
+    assert spec is not None
+    assert spec.kind == "insert"
+    assert spec.source is not None
+    assert spec.source.sql().lower().startswith("select")
+    assert spec.wait is True
+
+
+def test_parse_dml_ignores_leading_dbt_comment(workdir):
+    metadata = _metadata(workdir)
+
+    spec = parse_dml(
+        '/* {"app": "dbt", "node_id": "model.demo.events"} */\n'
+        "DELETE FROM public.events WHERE id = 1 WAIT 30",
+        metadata,
+        None,
+        "demo",
+    )
+
+    assert spec is not None
+    assert spec.kind == "delete"
+    assert spec.wait is True
+    assert spec.wait_timeout == 30.0
 
 
 def test_parse_dml_parses_before_metadata_lock(workdir, monkeypatch):

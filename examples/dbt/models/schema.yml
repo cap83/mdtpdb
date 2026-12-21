@@ -1,0 +1,41 @@
+version: 2
+
+models:
+  - name: stg_orders
+    columns:
+      - name: id
+        tests:
+          - unique
+          - not_null
+      - name: status
+        tests:
+          - not_null
+  - name: orders_summary
+    columns:
+      - name: status
+        tests:
+          - unique
+          - not_null
+  - name: orders_incremental
+    columns:
+      - name: id
+        tests:
+          - unique
+          - not_null
+  - name: orders_append
+    columns:
+      - name: id
+        tests:
+          - not_null
+  - name: orders_merge
+    columns:
+      - name: id
+        tests:
+          - unique
+          - not_null
+  - name: orders_microbatch
+    columns:
+      - name: id
+        tests:
+          - unique
+          - not_null

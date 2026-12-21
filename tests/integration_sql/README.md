@@ -22,6 +22,9 @@ branch pushes do not start CI.
 - SQLAlchemy Core through `mdtpdb-sqlalchemy`: connection through psycopg,
   schema/table/view/column reflection, parameterized SELECT, synchronous DML
   and schema-qualified queries;
+- dbt Core through `dbt-postgres`: `debug`, view/table models, seed, timestamp
+  snapshot, generic data tests and incremental delete+insert, merge-alias,
+  microbatch and append models with the example compatibility macros;
 - TEMP vs permanent table resolution: native TEMP DML capabilities, temporary
   shadowing of unqualified names, schema-qualified catalog access, and
   permanent DML with qualified targets, subqueries/`USING` and commented
@@ -80,11 +83,15 @@ Both scripts:
 3. run pytest with `MDTPDB_TEST_RUN=1`;
 4. remove the container afterwards (set `KEEP=1` to keep it for debugging).
 
-The test host needs psycopg:
+The test host needs psycopg and, for the dbt test, dbt Core with the
+PostgreSQL adapter:
 
 ```text
-python -m pip install "psycopg[binary]"
+python -m pip install "psycopg[binary]" "dbt-core==1.11.17" "dbt-postgres==1.11.0"
 ```
+
+Set `MDTPDB_DBT_EXE` to use a specific dbt executable; otherwise the test looks
+for `dbt` on `PATH` and skips when it is not installed.
 
 To run against an existing image:
 
@@ -107,10 +114,12 @@ The suite creates unique `sqltest_<random>` databases, users and roles; it is
 intended for a disposable test instance. It never reuses names between runs.
 
 `test_catalog_persistence.py`, `test_live_topics.py`,
-`test_dbeaver_jdbc.py`, `test_powerbi.py`, `test_sqlalchemy_prereqs.py` and
-`test_sqlalchemy.py` start their own short-lived server so they can test
-restart persistence, Flight loading, catalog commands, system functions,
-joins, metadata backup, the DBeaver/JDBC handshake and SQLAlchemy Core. Set
+`test_dbeaver_jdbc.py`, `test_pg_catalog_views.py`, `test_powerbi.py`,
+`test_dbt.py`, `test_sqlalchemy_prereqs.py` and `test_sqlalchemy.py` start
+their own short-lived server so they can test restart persistence, Flight
+loading, catalog commands, system functions, joins, metadata backup, the
+DBeaver/JDBC handshake, pg_catalog/information_schema answers, dbt models and
+SQLAlchemy Core. Set
 `MDTPDB_TEST_SERVER_EXE` to run the topic suite against a built server (for
 example `dist/mdtpdb/mdtpdb.exe`). Set
 `MDTPDB_TEST_RIFFQ_TYPE_PATCH=1` when the riffq wheel includes the

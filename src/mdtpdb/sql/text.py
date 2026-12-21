@@ -31,3 +31,22 @@ def quote_string_literal(value: object) -> str:
 def quote_identifier(value: object) -> str:
     """Render a DuckDB identifier using double quotes."""
     return '"' + str(value).replace('"', '""') + '"'
+
+
+def strip_leading_comments(text: str) -> str:
+    """Ignore leading SQL comments such as the query comment dbt injects."""
+    while True:
+        text = text.lstrip()
+        if text.startswith("/*"):
+            end = text.find("*/", 2)
+            if end < 0:
+                return text
+            text = text[end + 2 :]
+            continue
+        if text.startswith("--"):
+            end = text.find("\n")
+            if end < 0:
+                return ""
+            text = text[end + 1 :]
+            continue
+        return text

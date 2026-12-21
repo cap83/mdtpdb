@@ -35,6 +35,7 @@ from sqlglot.errors import SqlglotError
 from mdtpdb.runtime.idempotency import extract_request_id
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.dialect import RegisterTable as RegisterTableExpression
+from mdtpdb.sql.text import strip_leading_comments
 
 
 class CommandError(Exception):
@@ -102,6 +103,15 @@ class AlterObjectSchema:
     kind: str
     parts: list[str] = field(default_factory=list)
     new_schema: str = ""
+
+
+@dataclass
+class AlterObjectRename:
+    """Rename a table or view within its current schema."""
+
+    kind: str
+    parts: list[str] = field(default_factory=list)
+    new_name: str = ""
 
 
 @dataclass
@@ -206,6 +216,7 @@ CatalogCommand = Union[
     RegisterTable,
     Drop,
     AlterObjectSchema,
+    AlterObjectRename,
     TruncateTable,
     DetachTable,
     AlterPartition,
@@ -375,6 +386,13 @@ def _table_parts(table: exp.Table) -> list[str]:
     ]
 
 
+def _unwrap_query(expression: Optional[exp.Expression]) -> Optional[exp.Expression]:
+    """Strip redundant parentheses around a CREATE ... AS query."""
+    while isinstance(expression, (exp.Subquery, exp.Paren)):
+        expression = expression.this
+    return expression
+
+
 def _grant_command(expression) -> Grant:
     """GRANT/REVOKE <priv> ON [TABLE|SCHEMA|DATABASE] <object> ..."""
     revoke = isinstance(expression, exp.Revoke)
@@ -470,7 +488,7 @@ def parse_create_table_as(sql: str) -> Optional[CreateTableAs]:
     if temporary:
         return None
 
-    select = expression.expression
+    select = _unwrap_query(expression.expression)
     if select is None:
         return None
 
@@ -500,6 +518,12 @@ _ALTER_SET_SCHEMA = re.compile(
     rf"^\s*alter\s+(?P<kind>table|view)\s+"
     rf"(?P<name>{_OBJECT_NAME})\s+set\s+schema\s+"
     rf"(?P<schema>{_OWNER_NAME})\s*;?\s*$",
+    re.IGNORECASE,
+)
+_ALTER_RENAME = re.compile(
+    rf"^\s*alter\s+(?P<kind>table|view)\s+"
+    rf"(?P<name>{_OBJECT_NAME})\s+rename\s+to\s+"
+    rf"(?P<new_name>{_OWNER_NAME})\s*;?\s*$",
     re.IGNORECASE,
 )
 
@@ -673,7 +697,7 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
     CommandError is raised when the statement clearly looks like a catalog
     command but cannot be parsed (for example `register table x` without FROM).
     """
-    text = sql.strip().rstrip(";").strip()
+    text = strip_leading_comments(sql.strip().rstrip(";").strip())
     if not text:
         return None
 
@@ -686,6 +710,17 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
                 for part in move.group("name").split(".")
             ],
             new_schema=_unquote_identifier(move.group("schema")),
+        )
+
+    rename = _ALTER_RENAME.match(text)
+    if rename is not None:
+        return AlterObjectRename(
+            kind=rename.group("kind").lower(),
+            parts=[
+                _unquote_identifier(part)
+                for part in rename.group("name").split(".")
+            ],
+            new_name=_unquote_identifier(rename.group("new_name")),
         )
 
     convert = _ALTER_PARTITION_BY.match(text)
@@ -875,14 +910,15 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
 
         if kind == "VIEW":
             target = expression.this
-            if not isinstance(target, exp.Table) or expression.expression is None:
+            query = _unwrap_query(expression.expression)
+            if not isinstance(target, exp.Table) or query is None:
                 raise CommandError(
                     "CREATE VIEW syntax: CREATE VIEW <name> AS SELECT ..."
                 )
 
             return CreateView(
                 parts=_table_parts(target),
-                sql=expression.expression.sql(dialect=MdtpDuckDB),
+                sql=query.sql(dialect=MdtpDuckDB),
             )
 
     if isinstance(expression, exp.TruncateTable):

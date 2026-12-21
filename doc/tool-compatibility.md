@@ -8,6 +8,7 @@ to the current Power BI DAX coverage report.
 
 - [What we test](#what-we-test)
 - [SQL clients](#sql-clients)
+- [dbt](#dbt)
 - [SQLAlchemy](#sqlalchemy)
 - [DBeaver](#dbeaver)
 - [Power BI DirectQuery](#power-bi-directquery)
@@ -19,6 +20,7 @@ to the current Power BI DAX coverage report.
 | --- | --- | --- |
 | PostgreSQL wire clients | `psql`, JDBC/pgJDBC, `psycopg` | Authentication, simple and extended protocol, catalog queries, transactions, cancellation, DML and prepared statements |
 | Catalog and SQL surface | `psql`, JDBC/pgJDBC, DBeaver | `pg_catalog`/`information_schema`, DDL, catalog commands, type metadata and SQL compatibility |
+| SQL transformation | dbt Core (`dbt-postgres`) | `debug`, view/table models, seed, snapshot, generic data tests and incremental models with the repository compatibility macros |
 | Python SQL toolkit | SQLAlchemy Core (`mdtpdb-sqlalchemy`) | Connection through psycopg, schema/table/view/column reflection, parameterized SELECT, DML with `WAIT` and documented transaction boundaries |
 | GUI/SQL UI | DBeaver | Manual connection, metadata browsing, DDL/SQL editor and data-editing checks |
 | BI connector | Power BI Desktop built-in PostgreSQL connector | DirectQuery connection, Npgsql type discovery, session reset and basic report queries |
@@ -30,6 +32,28 @@ to the current Power BI DAX coverage report.
 protocol and integration tests. See the
 [integration SQL test guide](../tests/integration_sql/README.md), the
 [user guide](user-guide.md) and the [SQL reference](sql-reference.md).
+
+## dbt
+
+dbt Core connects through the standard `dbt-postgres` adapter. The checked
+stack is `dbt-core 1.11.17` with `dbt-postgres 1.11.0`:
+
+- `view`, `table` and generic data-test materializations run with the stock
+  adapter;
+- seeds, timestamp snapshots and incremental delete+insert/append models use
+  the compatibility macros in [`examples/dbt`](../examples/dbt/README.md):
+  permanent DML ends with `WAIT`, seed inserts wait for completion, snapshot
+  update/insert are separate statements, and staging uses a catalog table
+  instead of a session `TEMP` table;
+- `incremental_strategy: merge` is aliased to full-row delete+insert (native
+  `MERGE` is not implemented); partial-update merge configs are rejected;
+- `microbatch` uses that merge alias per event-time batch and drops per-batch
+  staging; check-strategy snapshots are not certified yet.
+
+dbt opens transactions, but MDTPDB `BEGIN`/`COMMIT`/`ROLLBACK` are protocol
+tags without ACID rollback. DDL and queued DML take effect immediately. See
+[dbt support](dbt.md) for the checked surface, transaction boundaries and
+server-side compatibility.
 
 ## SQLAlchemy
 

@@ -40,6 +40,7 @@ from mdtpdb.sql.text import lookup_name
 from mdtpdb.catalog.api.commands import (
     AlterDefaultPrivileges,
     AlterObjectSchema,
+    AlterObjectRename,
     AlterOwner,
     AlterPartition,
     AlterPartitionPolicy,
@@ -355,6 +356,10 @@ class CatalogService:
                 return self._create_view(command, database_hint, user)
             if isinstance(command, AlterObjectSchema):
                 return self._alter_object_schema(
+                    command, database_hint, user
+                )
+            if isinstance(command, AlterObjectRename):
+                return self._alter_object_rename(
                     command, database_hint, user
                 )
             if isinstance(command, TruncateTable):
@@ -753,6 +758,9 @@ class CatalogService:
 
     def _alter_object_schema(self, *args, **kwargs):
         return self.ddl._alter_object_schema(*args, **kwargs)
+
+    def _alter_object_rename(self, *args, **kwargs):
+        return self.ddl._alter_object_rename(*args, **kwargs)
 
     def _truncate_table(self, *args, **kwargs):
         return self.lifecycle._truncate_table(*args, **kwargs)
