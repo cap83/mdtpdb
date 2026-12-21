@@ -12,6 +12,7 @@ to the current Power BI DAX coverage report.
 - [SQLAlchemy](#sqlalchemy)
 - [Airflow](#airflow)
 - [Kafka](#kafka)
+- [Spark](#spark)
 - [DBeaver](#dbeaver)
 - [Power BI DirectQuery](#power-bi-directquery)
   - [Checked DAX functions](#checked-dax-functions)
@@ -26,6 +27,7 @@ to the current Power BI DAX coverage report.
 | Python SQL toolkit | SQLAlchemy Core (`mdtpdb-sqlalchemy`) | Connection through psycopg, schema/table/view/column reflection, parameterized SELECT, DML with `WAIT` and documented transaction boundaries |
 | Orchestration | Apache Airflow (`mdtpdb-airflow`) | Flight loading through `MdtpdbFlightLoadOperator`, connection type `mdtpdb`, idempotent request ids and an example DAG |
 | Streaming | Apache Kafka Connect (`mdtpdb-kafka-connect`) | Flight sink for schemaful records, topic-to-table mapping, batch acknowledgement and idempotent request ids |
+| Batch processing | Apache Spark 3.5 (`mdtpdb-spark`) | `DataFrameWriter` Flight sink, append/overwrite/ignore modes, primitive and logical column support |
 | GUI/SQL UI | DBeaver | Manual connection, metadata browsing, DDL/SQL editor and data-editing checks |
 | BI connector | Power BI Desktop built-in PostgreSQL connector | DirectQuery connection, Npgsql type discovery, session reset and basic report queries |
 | BI semantic layer | Power BI Desktop local SSAS | Manual DAX coverage through the local Analysis Services instance |
@@ -114,6 +116,23 @@ version. See [Kafka support](kafka.md), the
 [example project](../examples/kafka/README.md), the
 [10-million-record performance results](kafka-performance.md) and the
 [reproduction scripts](../examples/kafka/perf/README.md).
+
+## Spark
+
+Apache Spark 3.5.10 with Scala 2.12 is used with the optional
+`mdtpdb-spark` DataFrameWriter sink. The checked path is:
+
+- `df.write.format("mdtpdb")` with `mdtpdb.table` and Flight connection options;
+- append, overwrite, ErrorIfExists and Ignore modes;
+- flat primitive and logical columns (boolean, integers, floating point,
+  string, binary, date, timestamp, timestamp_ntz, decimal);
+- task-local Arrow conversion and Flight `do_put` batches;
+- stable request ids for retried Spark tasks.
+
+Loading does not use PostgreSQL DML. Reading and Structured Streaming are not
+supported in this version; use Spark JDBC for reads. See
+[Spark support](spark.md) and the
+[example project](../examples/spark/README.md).
 
 ## DBeaver
 

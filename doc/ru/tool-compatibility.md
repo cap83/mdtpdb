@@ -12,6 +12,7 @@
 - [SQLAlchemy](#sqlalchemy)
 - [Airflow](#airflow)
 - [Kafka](#kafka)
+- [Spark](#spark)
 - [DBeaver](#dbeaver)
 - [Power BI DirectQuery](#power-bi-directquery)
   - [Проверенные DAX-функции](#проверенные-dax-функции)
@@ -26,6 +27,7 @@
 | Python SQL toolkit | SQLAlchemy Core (`mdtpdb-sqlalchemy`) | Подключение через psycopg, отражение схем/таблиц/вью/колонок, parameterized SELECT, DML с `WAIT` и документированные границы транзакций |
 | Оркестрация | Apache Airflow (`mdtpdb-airflow`) | Flight-загрузка через `MdtpdbFlightLoadOperator`, connection type `mdtpdb`, идемпотентные request id и пример DAG |
 | Потоковая загрузка | Apache Kafka Connect (`mdtpdb-kafka-connect`) | Flight sink для schemaful-записей, маппинг topic→table, ожидание батча и идемпотентные request id |
+| Пакетная обработка | Apache Spark 3.5 (`mdtpdb-spark`) | `DataFrameWriter` Flight sink, режимы append/overwrite/ignore, примитивные и логические типы колонок |
 | GUI/SQL UI | DBeaver | Ручные проверки подключения, просмотра метаданных, DDL/SQL editor и редактирования данных |
 | BI-коннектор | Встроенный PostgreSQL-коннектор Power BI Desktop | DirectQuery-подключение, обнаружение типов Npgsql, сброс сессии и базовые запросы отчётов |
 | BI semantic layer | Локальный SSAS Power BI Desktop | Ручное покрытие DAX через локальный Analysis Services |
@@ -116,6 +118,22 @@ Apache Kafka 4.4.0 используется с Kafka Connect 4.4.0 и опцио
 [пример](../examples/kafka/README.md),
 [результаты теста на 10 млн записей](kafka-performance.md) и
 [скрипты воспроизведения](../../examples/kafka/perf/README.md).
+
+## Spark
+
+Apache Spark 3.5.10 со Scala 2.12 используется с опциональным sink
+`mdtpdb-spark` для `DataFrameWriter`. Проверенный путь:
+
+- `df.write.format("mdtpdb")` с `mdtpdb.table` и параметрами подключения Flight;
+- режимы append, overwrite, ErrorIfExists и Ignore;
+- плоские примитивные и логические колонки (boolean, целые, floating point,
+  string, binary, date, timestamp, timestamp_ntz, decimal);
+- task-локальная конвертация в Arrow и отправка батчей через Flight `do_put`;
+- стабильные request id для повторяемых Spark-задач.
+
+Загрузка не использует PostgreSQL DML. Чтение и Structured Streaming в этой
+версии не поддерживаются; для чтения используйте Spark JDBC. См.
+[поддержку Spark](spark.md) и [пример](../../examples/spark/README.md).
 
 ## DBeaver
 

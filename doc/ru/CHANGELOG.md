@@ -11,6 +11,9 @@
   Добавлены маппинг topic→table, стабильные request id, настройки TLS и
   пример. В пакет добавлены отчёт о тесте на 10 млн записей и скрипты
   воспроизведения в `examples/kafka/perf`.
+- Добавлен опциональный Spark 3.5 sink `mdtpdb-spark` для `DataFrameWriter`.
+  Он пишет Spark-батчи через Arrow Flight `do_put`, поддерживает режимы
+  append, overwrite, ErrorIfExists и Ignore; добавлен PySpark-пример.
 
 ## [0.5.3] — 2026-12-21
 

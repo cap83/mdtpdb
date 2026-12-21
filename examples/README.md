@@ -64,6 +64,12 @@ schemaful JSON messages for loading into MDTPDB through Arrow Flight. The sink
 is provided by [`mdtpdb-kafka-connect`](../packages/mdtpdb-kafka-connect/README.md)
 and does not load through PostgreSQL DML.
 
+## Spark example
+
+[`spark/`](spark/README.md) contains a PySpark `DataFrameWriter` example using
+the [`mdtpdb-spark`](../packages/mdtpdb-spark/README.md) batch sink. It loads
+through Arrow Flight, not PostgreSQL DML.
+
 ## Flight loading
 
 | File | What it shows |
