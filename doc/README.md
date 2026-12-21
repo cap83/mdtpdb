@@ -24,6 +24,7 @@
 - [Partitioning](partitioning.md)
 - [SQL reference](sql-reference.md)
 - [Type system contract](type-system.md)
+- [Type system gaps](type-system-gaps.md)
 - [Type compatibility](type-compatibility.md)
 - [Benchmark](benchmark.md)
 - [Deployment](deployment.md)

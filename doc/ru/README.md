@@ -24,6 +24,7 @@
 - [Секционирование](partitioning.md)
 - [Справочник по SQL](sql-reference.md)
 - [Контракт системы типов](type-system.md)
+- [Разрывы контракта типов](type-system-gaps.md)
 - [Совместимость типов](type-compatibility.md)
 - [Бенчмарк](benchmark.md)
 - [Развёртывание](deployment.md)

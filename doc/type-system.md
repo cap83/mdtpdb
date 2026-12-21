@@ -23,6 +23,8 @@ A type accepted only in an expression, or stored by one path but not another,
 is not supported. Unsupported or incomplete types must fail explicitly rather
 than silently changing value or type.
 
+Current implementation gaps are tracked separately in [type system gaps](type-system-gaps.md).
+
 ## Typing gates
 
 A type outside v1 must be rejected on every boundary where it could become
