@@ -42,7 +42,10 @@ Connect коммитит offsets после принятия батча серв
 ## Пример и ручная проверка
 
 В репозитории есть конфигурация коннектора и schemaful JSON-сообщения:
-[`examples/kafka`](../../examples/kafka/README.md).
+[`examples/kafka`](../../examples/kafka/README.md). Результаты теста на
+10 млн записей — в [нагрузочном тесте Kafka](kafka-performance.md), а
+скрипты и конфигурация — в
+[`examples/kafka/perf`](../../examples/kafka/perf/README.md).
 
 На тестовом 4070 Kafka и Connect запускаются из `/home/anton/kafka-dev`:
 

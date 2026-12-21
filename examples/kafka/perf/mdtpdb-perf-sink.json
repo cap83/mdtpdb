@@ -1,0 +1,21 @@
+{
+  "name": "mdtpdb-perf-sink",
+  "config": {
+    "connector.class": "io.mdtpdb.kafka.connect.MdtpdbFlightSinkConnector",
+    "tasks.max": "1",
+    "topics": "kafka_perf_orders",
+    "mdtpdb.host": "127.0.0.1",
+    "mdtpdb.port": "8815",
+    "mdtpdb.database": "kafka_perf",
+    "mdtpdb.schema": "public",
+    "mdtpdb.user": "admin",
+    "mdtpdb.password": "secret",
+    "mdtpdb.table": "perf_orders",
+    "mdtpdb.idempotent": "true",
+    "mdtpdb.request.id.prefix": "mdtpdb-perf",
+    "consumer.override.max.poll.records": "100000",
+    "consumer.override.max.poll.interval.ms": "1800000",
+    "consumer.override.fetch.max.bytes": "104857600",
+    "consumer.override.max.partition.fetch.bytes": "104857600"
+  }
+}

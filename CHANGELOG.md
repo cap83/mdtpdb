@@ -9,7 +9,8 @@ Notable changes in each released version. The same notes are published on the
   schemaful Kafka Connect values to Arrow and loads batches through MDTPDB
   Arrow Flight `do_put`; offset commit waits for Flight acknowledgement.
   Topic-to-table mapping, stable request ids, TLS settings and an example are
-  included.
+  included. The package includes a 10-million-record performance report and
+  reproduction scripts under `examples/kafka/perf`.
 
 ## [0.5.3] — 2026-12-21
 

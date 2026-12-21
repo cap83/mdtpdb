@@ -107,7 +107,12 @@ positions in the batch. Re-delivery of the same batch is therefore idempotent.
 The connector provides at-least-once delivery, not transactional exactly-once;
 a replay with a different batch composition can still duplicate rows.
 
-## Example
+## Example and performance
 
 See [`examples/kafka`](../../examples/kafka/README.md) for a runnable connector
 configuration and sample schemaful JSON messages.
+
+The 10-million-record test (timings, Parquet files and compaction) is
+documented in [Kafka performance results](../../doc/kafka-performance.md);
+reproduction scripts are in
+[`examples/kafka/perf`](../../examples/kafka/perf/README.md).

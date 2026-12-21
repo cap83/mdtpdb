@@ -6,6 +6,7 @@
 - [Поддержка SQLAlchemy](sqlalchemy.md)
 - [Поддержка Airflow](airflow.md)
 - [Поддержка Kafka](kafka.md)
+- [Результаты теста Kafka](kafka-performance.md)
 - [Проверенные DAX-функции Power BI](powerbi-dax-coverage.md)
 - [Сценарии использования](use-cases.md)
 - [Загрузка данных](data-loading.md)

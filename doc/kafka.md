@@ -43,7 +43,10 @@ exactly-once.
 ## Example and manual check
 
 The repository contains a connector configuration and schemaful JSON messages
-in [`examples/kafka`](../examples/kafka/README.md).
+in [`examples/kafka`](../examples/kafka/README.md). The 10-million-record
+benchmark is documented in [Kafka performance results](kafka-performance.md);
+the producer, polling scripts and connector configuration are in
+[`examples/kafka/perf`](../examples/kafka/perf/README.md).
 
 On the 4070 test host Kafka and Connect run from `/home/anton/kafka-dev`:
 

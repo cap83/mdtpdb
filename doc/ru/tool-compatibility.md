@@ -112,8 +112,10 @@ Apache Kafka 4.4.0 используется с Kafka Connect 4.4.0 и опцио
 - идемпотентный request id вычисляется из целевой таблицы и Kafka offsets.
 
 Загрузка не использует PostgreSQL DML. Вложенные схемы в этой версии не
-поддерживаются. См. [поддержку Kafka](kafka.md) и
-[пример](../examples/kafka/README.md).
+поддерживаются. См. [поддержку Kafka](kafka.md),
+[пример](../examples/kafka/README.md),
+[результаты теста на 10 млн записей](kafka-performance.md) и
+[скрипты воспроизведения](../../examples/kafka/perf/README.md).
 
 ## DBeaver
 

@@ -110,8 +110,10 @@ Apache Kafka 4.4.0 is used with Kafka Connect 4.4.0 and the optional
 - stable request ids derived from target table and Kafka offsets.
 
 Loading does not use PostgreSQL DML. Nested schemas are not supported in this
-version. See [Kafka support](kafka.md) and the
-[example project](../examples/kafka/README.md).
+version. See [Kafka support](kafka.md), the
+[example project](../examples/kafka/README.md), the
+[10-million-record performance results](kafka-performance.md) and the
+[reproduction scripts](../examples/kafka/perf/README.md).
 
 ## DBeaver
 

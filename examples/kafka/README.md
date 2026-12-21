@@ -82,3 +82,8 @@ The result should be `0`.
 
 The connector writes append-only Flight batches. To verify incremental
 ingestion, produce additional JSON lines and query the table again.
+
+A 10-million-record measurement, including stage timings and the resulting
+Parquet/compaction files, is in
+[Kafka performance results](../../doc/ru/kafka-performance.md). Scripts to
+reproduce it are in [`perf/`](perf/README.md).
