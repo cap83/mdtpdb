@@ -48,11 +48,13 @@ def _run_dbt(
     project: Path,
     env: dict[str, str],
     command: str,
+    *extra_args: str,
 ) -> subprocess.CompletedProcess[str]:
     completed = subprocess.run(
         [
             executable,
             command,
+            *extra_args,
             "--profiles-dir",
             ".",
             "--project-dir",
@@ -90,7 +92,7 @@ def test_dbt_example_project_view_table_tests_and_incremental(
         conn.execute(
             "INSERT INTO public.raw_orders VALUES "
             "(1, 'paid', 10.0, TIMESTAMP '2026-01-01 10:00:00'), "
-            "(2, 'new', 20.0, TIMESTAMP '2026-01-02 10:00:00') WAIT 30"
+            "(2, 'new', 20.0, TIMESTAMP '2026-02-02 10:00:00') WAIT 30"
         )
 
     project = tmp_path / "dbt_example"
@@ -116,8 +118,14 @@ def test_dbt_example_project_view_table_tests_and_incremental(
         }
     )
 
+    microbatch_args = (
+        "--event-time-start",
+        "2026-01-01",
+        "--event-time-end",
+        "2026-03-01",
+    )
     _run_dbt(dbt_exe, project, env, "seed")
-    _run_dbt(dbt_exe, project, env, "run")
+    _run_dbt(dbt_exe, project, env, "run", *microbatch_args)
     _run_dbt(dbt_exe, project, env, "snapshot")
     _run_dbt(dbt_exe, project, env, "test")
 
@@ -130,6 +138,9 @@ def test_dbt_example_project_view_table_tests_and_incremental(
         ).fetchone() == (2,)
         assert conn.execute(
             "SELECT count(*) FROM dbt_test.orders_merge"
+        ).fetchone() == (2,)
+        assert conn.execute(
+            "SELECT count(*) FROM dbt_test.orders_microbatch"
         ).fetchone() == (2,)
         assert conn.execute(
             "SELECT status, priority FROM dbt_test.orders_statuses "
@@ -161,7 +172,7 @@ def test_dbt_example_project_view_table_tests_and_incremental(
     # repeatable without duplicating its rows, and the snapshot must close the
     # old version and insert the updated one.
     _run_dbt(dbt_exe, project, env, "seed")
-    _run_dbt(dbt_exe, project, env, "run")
+    _run_dbt(dbt_exe, project, env, "run", *microbatch_args)
     _run_dbt(dbt_exe, project, env, "snapshot")
     _run_dbt(dbt_exe, project, env, "test")
 
@@ -177,6 +188,9 @@ def test_dbt_example_project_view_table_tests_and_incremental(
         ).fetchone() == (4,)
         assert conn.execute(
             "SELECT id, status FROM dbt_test.orders_merge ORDER BY id"
+        ).fetchall() == [(1, "refunded"), (2, "new")]
+        assert conn.execute(
+            "SELECT id, status FROM dbt_test.orders_microbatch ORDER BY id"
         ).fetchall() == [(1, "refunded"), (2, "new")]
         assert conn.execute(
             "SELECT count(*) FROM dbt_test.orders_statuses"
@@ -197,4 +211,9 @@ def test_dbt_example_project_view_table_tests_and_incremental(
             "SELECT table_name FROM information_schema.tables "
             "WHERE table_schema = 'dbt_test' "
             "AND table_name = 'orders_snapshot__dbt_tmp'"
+        ).fetchall() == []
+        assert conn.execute(
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema = 'dbt_test' "
+            "AND table_name LIKE 'orders_microbatch__dbt_tmp%'"
         ).fetchall() == []

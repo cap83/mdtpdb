@@ -40,16 +40,19 @@ export MDTPDB_DBT_PASSWORD=secret123
 
 dbt seed     --profiles-dir examples/dbt --project-dir examples/dbt
 dbt debug    --profiles-dir examples/dbt --project-dir examples/dbt
-dbt run      --profiles-dir examples/dbt --project-dir examples/dbt
+dbt run      --profiles-dir examples/dbt --project-dir examples/dbt \
+  --event-time-start 2026-01-01 --event-time-end 2026-03-01
 dbt snapshot --profiles-dir examples/dbt --project-dir examples/dbt
 dbt test     --profiles-dir examples/dbt --project-dir examples/dbt
 ```
 
 The profile type is `postgres`; no MDTPDB-specific adapter package is
 required. The example contains a view, a table, incremental delete+insert,
-merge-alias and append models, a seed, a timestamp snapshot, generic tests and
-the compatibility macros described below. `dbt debug` also checks that `git` is
-on `PATH`; the run/test/snapshot paths do not need it.
+merge-alias, microbatch and append models, a seed, a timestamp snapshot,
+generic tests and the compatibility macros described below. `dbt debug` also
+checks that `git` is on `PATH`; the run/test/snapshot paths do not need it.
+Without the event-time flags, microbatch runs every batch from `begin` through
+the current time.
 
 ## Checked surface
 
@@ -62,17 +65,19 @@ on `PATH`; the run/test/snapshot paths do not need it.
 | Incremental `delete+insert` | checked with example macros | Needs the compatibility macros in [`examples/dbt/macros/mdtpdb.sql`](../examples/dbt/macros/mdtpdb.sql). |
 | Incremental `append` | checked with example macros | The same macros append `WAIT 30` and use a catalog staging table. |
 | Incremental `merge` strategy | checked as alias | Routed to the same full-row delete+insert path; it is not native `MERGE`. `merge_update_columns` and `merge_exclude_columns` are rejected. |
+| `microbatch` strategy | checked with example macros | Requires `event_time`, `batch_size`, `begin` and `unique_key`; dbt injects event-time filters, and each batch reaches the merge alias. Per-batch staging is dropped. |
 | Timestamp `snapshot` | checked with example macros | Staging is a catalog table; `UPDATE ... FROM` and the history `INSERT` are separate statements with `WAIT`; staging is dropped after the run. |
-| Check-strategy snapshots, microbatch | not certified yet | Microbatch reaches the merge fallback in dbt-postgres, but its batching semantics are not checked. |
+| Check-strategy snapshots | not certified yet | Do not assume this works without a separate compatibility pass. |
 
 The project-level macros solve two MDTPDB-specific constraints:
 
 - Permanent `INSERT`/`UPDATE`/`DELETE` are queued. A statement ending in
-  `WAIT 30` waits for completion, so seed and incremental runs do not finish
-  before the rows are visible.
+  `WAIT 30` waits for completion, so seed, incremental and microbatch runs do
+  not finish before the rows are visible.
 - DML queue workers cannot read a session `TEMP` table. The example turns
-  dbt's incremental and snapshot staging relations into normal tables in the
-  target schema and drops them with the model hooks/post-snapshot macro.
+  dbt's incremental, microbatch and snapshot staging relations into normal
+  tables in the target schema and drops them with the model hooks, merge macro
+  and post-snapshot macro.
   Snapshot history is still not transactionally atomic: a failure between the
   `UPDATE` and `INSERT` steps can leave a partially updated history.
 

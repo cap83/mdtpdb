@@ -104,6 +104,7 @@
   )
   {% endset %}
   {% do run_query(insert_sql ~ " WAIT 30") %}
+  {% do run_query("drop table if exists " ~ source) %}
   {{ return('select 1') }}
 {% endmacro %}
 
@@ -152,5 +153,6 @@
   )
   {% endset %}
   {% do run_query(insert_sql ~ " WAIT 30") %}
+  {% do run_query("drop table if exists " ~ arg_dict["temp_relation"]) %}
   {{ return('select 1') }}
 {% endmacro %}

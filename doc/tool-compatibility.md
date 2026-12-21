@@ -47,7 +47,8 @@ stack is `dbt-core 1.11.17` with `dbt-postgres 1.11.0`:
   instead of a session `TEMP` table;
 - `incremental_strategy: merge` is aliased to full-row delete+insert (native
   `MERGE` is not implemented); partial-update merge configs are rejected;
-- check-strategy snapshots and microbatch are not certified yet.
+- `microbatch` uses that merge alias per event-time batch and drops per-batch
+  staging; check-strategy snapshots are not certified yet.
 
 dbt opens transactions, but MDTPDB `BEGIN`/`COMMIT`/`ROLLBACK` are protocol
 tags without ACID rollback. DDL and queued DML take effect immediately. See

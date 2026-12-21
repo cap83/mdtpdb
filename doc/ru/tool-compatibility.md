@@ -48,7 +48,9 @@ dbt Core подключается через стандартный адапте
   `TEMP`;
 - `incremental_strategy: merge` перенаправляется на full-row delete+insert
   (нативный `MERGE` не реализован); partial-update merge-конфиги отклоняются;
-- snapshot `check`-стратегии и microbatch пока не сертифицированы.
+- `microbatch` использует этот merge-alias на каждом event-time батче и
+  удаляет per-batch staging; snapshot `check`-стратегии пока не
+  сертифицированы.
 
 dbt открывает транзакции, но `BEGIN`/`COMMIT`/`ROLLBACK` в MDTPDB — это
 протокольные теги без ACID-отката. DDL и поставленный в очередь DML применяются

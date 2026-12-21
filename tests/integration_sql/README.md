@@ -23,8 +23,8 @@ branch pushes do not start CI.
   schema/table/view/column reflection, parameterized SELECT, synchronous DML
   and schema-qualified queries;
 - dbt Core through `dbt-postgres`: `debug`, view/table models, seed, timestamp
-  snapshot, generic data tests and incremental delete+insert, merge-alias and
-  append models with the example compatibility macros;
+  snapshot, generic data tests and incremental delete+insert, merge-alias,
+  microbatch and append models with the example compatibility macros;
 - TEMP vs permanent table resolution: native TEMP DML capabilities, temporary
   shadowing of unqualified names, schema-qualified catalog access, and
   permanent DML with qualified targets, subqueries/`USING` and commented

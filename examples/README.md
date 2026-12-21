@@ -44,9 +44,9 @@ old fact partitions.
 ## dbt example
 
 [`dbt/`](dbt/README.md) is a minimal dbt project with a view, a table, a seed,
-a snapshot, generic tests, incremental models, a `merge`-strategy alias and the
-MDTPDB compatibility macros. It shows how to use the standard `dbt-postgres`
-adapter against MDTPDB.
+a snapshot, generic tests, incremental models, a `merge`-strategy alias, a
+microbatch model and the MDTPDB compatibility macros. It shows how to use the
+standard `dbt-postgres` adapter against MDTPDB.
 See the [dbt support document](../doc/dbt.md) for the checked surface and
 boundaries.
 

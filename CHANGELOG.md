@@ -15,9 +15,9 @@ Notable changes in each released version. The same notes are published on the
 - Added dbt Core support through the standard `dbt-postgres` adapter: checked
   view/table models, seeds, timestamp snapshots and generic tests, incremental
   models with compatibility macros (including a `merge`-strategy alias to
-  delete+insert), dbt-style comments and parenthesized CTAS/INSERT queries, and
-  `ALTER TABLE|VIEW ... RENAME TO` with managed-folder moves. Added an example
-  project and an integration test.
+  delete+insert and microbatch batches), dbt-style comments and parenthesized
+  CTAS/INSERT queries, and `ALTER TABLE|VIEW ... RENAME TO` with managed-folder
+  moves. Added an example project and an integration test.
 - Reserved catalog OIDs below PostgreSQL's `FirstNormalObjectId` (16384) for
   system objects. Fresh catalogs could otherwise collide with `pg_catalog` /
   `information_schema` OIDs and produce duplicate metadata rows.

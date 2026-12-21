@@ -5,3 +5,5 @@ sources:
     schema: public
     tables:
       - name: raw_orders
+        config:
+          event_time: sold_at

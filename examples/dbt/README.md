@@ -6,6 +6,7 @@ A small dbt project that demonstrates the checked MDTPDB support:
 - `orders_summary` — table materialization;
 - `orders_incremental` — incremental delete+insert model;
 - `orders_merge` — `incremental_strategy: merge` alias to delete+insert;
+- `orders_microbatch` — monthly microbatch model over the event-time source;
 - `orders_append` — incremental append model;
 - `orders_snapshot` — timestamp snapshot;
 - `orders_statuses` — CSV seed;
@@ -41,7 +42,7 @@ The full support contract and limitations are in
   ```sql
   INSERT INTO public.raw_orders VALUES
       (1, 'paid', 10.0, TIMESTAMP '2026-01-01 10:00:00'),
-      (2, 'new', 20.0, TIMESTAMP '2026-01-02 10:00:00') WAIT 30;
+      (2, 'new', 20.0, TIMESTAMP '2026-02-02 10:00:00') WAIT 30;
   ```
 
 ## Run
@@ -57,15 +58,18 @@ export MDTPDB_DBT_PASSWORD=secret123
 
 dbt seed     --profiles-dir . --project-dir .
 dbt debug    --profiles-dir . --project-dir .
-dbt run      --profiles-dir . --project-dir .
+dbt run      --profiles-dir . --project-dir . \
+  --event-time-start 2026-01-01 --event-time-end 2026-03-01
 dbt snapshot --profiles-dir . --project-dir .
 dbt test     --profiles-dir . --project-dir .
 ```
 
 Run the commands from this directory. `dbt run` creates the target schema if it
-does not exist; run it before `dbt snapshot`. A second `dbt run` exercises the
-incremental delete+insert path; updating `raw_orders` and running `dbt snapshot`
-again exercises SCD2 history. `dbt debug` also checks that `git` is on `PATH`;
+does not exist; run it before `dbt snapshot`. The event-time flags limit
+microbatch to the January and February 2026 batches; without them dbt runs all
+batches from `begin` to the current time. A second `dbt run` exercises the
+incremental paths; updating `raw_orders` and running `dbt snapshot` again
+exercises SCD2 history. `dbt debug` also checks that `git` is on `PATH`;
 `dbt run`, `dbt test` and `dbt snapshot` do not need it.
 
 ## Why the macros are needed
@@ -75,15 +79,16 @@ cannot read session `TEMP` tables. [`macros/mdtpdb.sql`](macros/mdtpdb.sql)
 therefore:
 
 - appends `WAIT 30` to seed, incremental and snapshot DML;
-- stages incremental and snapshot input in a catalog table in the target
-  schema instead of a session temp table;
+- stages incremental, microbatch and snapshot input in catalog tables in the
+  target schema instead of session temp tables;
 - runs the snapshot `UPDATE` and `INSERT` separately and drops staging through
-  the incremental hooks / post-snapshot macro.
+  the incremental hooks, merge macro and post-snapshot macro.
 
 `incremental_strategy: merge` with `unique_key` is routed to the same full-row
 delete+insert path as a compatibility alias. Native `MERGE` is not implemented;
 `merge_update_columns` and `merge_exclude_columns` are rejected explicitly.
-Microbatch is not certified yet.
+Microbatch uses that merge alias per event-time batch; `orders_microbatch`
+therefore requires the `event_time` config on the source.
 
 Without these macros, stock `dbt-postgres` still handles `view`, `table` and
 data tests, but incremental models can report success before their queued DML
