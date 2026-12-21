@@ -1,0 +1,16 @@
+{
+  "name": "mdtpdb-orders-sink",
+  "config": {
+    "connector.class": "io.mdtpdb.kafka.connect.MdtpdbFlightSinkConnector",
+    "tasks.max": "1",
+    "topics": "orders_events",
+    "mdtpdb.host": "127.0.0.1",
+    "mdtpdb.port": "8815",
+    "mdtpdb.database": "kafka_demo",
+    "mdtpdb.schema": "public",
+    "mdtpdb.user": "admin",
+    "mdtpdb.password": "secret",
+    "mdtpdb.table": "orders",
+    "mdtpdb.idempotent": "true"
+  }
+}

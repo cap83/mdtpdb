@@ -3,6 +3,14 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## Unreleased
+
+- Added the optional `mdtpdb-kafka-connect` Kafka Connect sink. It converts
+  schemaful Kafka Connect values to Arrow and loads batches through MDTPDB
+  Arrow Flight `do_put`; offset commit waits for Flight acknowledgement.
+  Topic-to-table mapping, stable request ids, TLS settings and an example are
+  included.
+
 ## [0.5.3] — 2026-12-21
 
 - Added the initial `mdtpdb-sqlalchemy` package: a SQLAlchemy Core dialect

@@ -11,6 +11,7 @@ to the current Power BI DAX coverage report.
 - [dbt](#dbt)
 - [SQLAlchemy](#sqlalchemy)
 - [Airflow](#airflow)
+- [Kafka](#kafka)
 - [DBeaver](#dbeaver)
 - [Power BI DirectQuery](#power-bi-directquery)
   - [Checked DAX functions](#checked-dax-functions)
@@ -24,6 +25,7 @@ to the current Power BI DAX coverage report.
 | SQL transformation | dbt Core (`dbt-postgres`) | `debug`, view/table models, seed, snapshot, generic data tests and incremental models with the repository compatibility macros |
 | Python SQL toolkit | SQLAlchemy Core (`mdtpdb-sqlalchemy`) | Connection through psycopg, schema/table/view/column reflection, parameterized SELECT, DML with `WAIT` and documented transaction boundaries |
 | Orchestration | Apache Airflow (`mdtpdb-airflow`) | Flight loading through `MdtpdbFlightLoadOperator`, connection type `mdtpdb`, idempotent request ids and an example DAG |
+| Streaming | Apache Kafka Connect (`mdtpdb-kafka-connect`) | Flight sink for schemaful records, topic-to-table mapping, batch acknowledgement and idempotent request ids |
 | GUI/SQL UI | DBeaver | Manual connection, metadata browsing, DDL/SQL editor and data-editing checks |
 | BI connector | Power BI Desktop built-in PostgreSQL connector | DirectQuery connection, Npgsql type discovery, session reset and basic report queries |
 | BI semantic layer | Power BI Desktop local SSAS | Manual DAX coverage through the local Analysis Services instance |
@@ -93,6 +95,23 @@ Loading through Airflow does not use PostgreSQL DML. The target database must
 exist, and Flight creates the table on first load. Flight does not provide
 upsert/merge semantics. See [Airflow support](airflow.md) and the
 [example project](../examples/airflow/README.md).
+
+## Kafka
+
+Apache Kafka 4.4.0 is used with Kafka Connect 4.4.0 and the optional
+`mdtpdb-kafka-connect` sink. The checked path is:
+
+- schemaful Kafka Connect values (JSON with `schemas.enable=true`, or
+  Avro/Protobuf) converted to Arrow;
+- batches written through Arrow Flight `do_put` in append mode;
+- offset commit only after the Flight acknowledgement;
+- default table = topic name, with optional `mdtpdb.table` override and
+  `${topic}` substitution;
+- stable request ids derived from target table and Kafka offsets.
+
+Loading does not use PostgreSQL DML. Nested schemas are not supported in this
+version. See [Kafka support](kafka.md) and the
+[example project](../examples/kafka/README.md).
 
 ## DBeaver
 

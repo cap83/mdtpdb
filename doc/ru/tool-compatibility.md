@@ -11,6 +11,7 @@
 - [dbt](#dbt)
 - [SQLAlchemy](#sqlalchemy)
 - [Airflow](#airflow)
+- [Kafka](#kafka)
 - [DBeaver](#dbeaver)
 - [Power BI DirectQuery](#power-bi-directquery)
   - [Проверенные DAX-функции](#проверенные-dax-функции)
@@ -24,6 +25,7 @@
 | SQL-трансформации | dbt Core (`dbt-postgres`) | `debug`, view/table-модели, seed, snapshot, generic data tests и incremental-модели с макросами совместимости из репозитория |
 | Python SQL toolkit | SQLAlchemy Core (`mdtpdb-sqlalchemy`) | Подключение через psycopg, отражение схем/таблиц/вью/колонок, parameterized SELECT, DML с `WAIT` и документированные границы транзакций |
 | Оркестрация | Apache Airflow (`mdtpdb-airflow`) | Flight-загрузка через `MdtpdbFlightLoadOperator`, connection type `mdtpdb`, идемпотентные request id и пример DAG |
+| Потоковая загрузка | Apache Kafka Connect (`mdtpdb-kafka-connect`) | Flight sink для schemaful-записей, маппинг topic→table, ожидание батча и идемпотентные request id |
 | GUI/SQL UI | DBeaver | Ручные проверки подключения, просмотра метаданных, DDL/SQL editor и редактирования данных |
 | BI-коннектор | Встроенный PostgreSQL-коннектор Power BI Desktop | DirectQuery-подключение, обнаружение типов Npgsql, сброс сессии и базовые запросы отчётов |
 | BI semantic layer | Локальный SSAS Power BI Desktop | Ручное покрытие DAX через локальный Analysis Services |
@@ -95,6 +97,23 @@ Apache Airflow 3.4.1 использует опциональный пакет `m
 существовать; таблица создаётся Flight-загрузкой при первом `do_put`. Upsert/
 merge через Flight не поддерживается. См. [поддержку Airflow](airflow.md) и
 [пример](../examples/airflow/README.md).
+
+## Kafka
+
+Apache Kafka 4.4.0 используется с Kafka Connect 4.4.0 и опциональным sink
+`mdtpdb-kafka-connect`. Проверенный путь:
+
+- schemaful-значения Kafka Connect (JSON с `schemas.enable=true` или
+  Avro/Protobuf) преобразуются в Arrow;
+- батчи пишутся через Arrow Flight `do_put` в режиме append;
+- offset коммитится только после подтверждения Flight;
+- таблица по умолчанию = имя topic, с опциональным `mdtpdb.table` и
+  подстановкой `${topic}`;
+- идемпотентный request id вычисляется из целевой таблицы и Kafka offsets.
+
+Загрузка не использует PostgreSQL DML. Вложенные схемы в этой версии не
+поддерживаются. См. [поддержку Kafka](kafka.md) и
+[пример](../examples/kafka/README.md).
 
 ## DBeaver
 

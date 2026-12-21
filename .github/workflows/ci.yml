@@ -71,6 +71,22 @@ jobs:
           python -m pip install "packages/mdtpdb-sqlalchemy[test]"
           python -m pytest packages/mdtpdb-sqlalchemy/tests -q
 
+  kafka-connect:
+    name: mdtpdb-kafka-connect package
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: maven
+      - name: Build Kafka Connect plugin
+        run: |
+          mvn -f packages/mdtpdb-kafka-connect/pom.xml -DskipTests package
+          jar tf packages/mdtpdb-kafka-connect/target/mdtpdb-kafka-connect-0.1.0.jar \
+            | grep -q MdtpdbFlightSinkConnector
+
   docker:
     name: Docker image, tests and smoke
     runs-on: ubuntu-latest

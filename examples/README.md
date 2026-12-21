@@ -57,6 +57,13 @@ MDTPDB through Arrow Flight. The DAG uses `MdtpdbFlightLoadOperator` from the
 optional [`mdtpdb-airflow`](../packages/mdtpdb-airflow/README.md) package and
 does not use PostgreSQL DML for loading.
 
+## Kafka example
+
+[`kafka/`](kafka/README.md) contains a Kafka Connect sink configuration and
+schemaful JSON messages for loading into MDTPDB through Arrow Flight. The sink
+is provided by [`mdtpdb-kafka-connect`](../packages/mdtpdb-kafka-connect/README.md)
+and does not load through PostgreSQL DML.
+
 ## Flight loading
 
 | File | What it shows |

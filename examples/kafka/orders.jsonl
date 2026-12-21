@@ -1,0 +1,3 @@
+{"schema":{"type":"struct","fields":[{"field":"id","type":"int32"},{"field":"status","type":"string"},{"field":"amount","type":"double"}],"optional":false,"name":"order"},"payload":{"id":1,"status":"paid","amount":10.0}}
+{"schema":{"type":"struct","fields":[{"field":"id","type":"int32"},{"field":"status","type":"string"},{"field":"amount","type":"double"}],"optional":false,"name":"order"},"payload":{"id":2,"status":"new","amount":20.0}}
+{"schema":{"type":"struct","fields":[{"field":"id","type":"int32"},{"field":"status","type":"string"},{"field":"amount","type":"double"}],"optional":false,"name":"order"},"payload":{"id":3,"status":"paid","amount":7.5}}
