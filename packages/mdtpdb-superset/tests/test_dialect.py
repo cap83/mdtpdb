@@ -5,15 +5,32 @@
 
 from __future__ import annotations
 
+from importlib.metadata import entry_points
+
 from mdtpdb_superset.dialect import MDTPDBSupersetDialect
+
+
+def _entry_points(group: str):
+    points = entry_points()
+    if hasattr(points, "select"):
+        return list(points.select(group=group))
+    return list(points.get(group, []))
 
 
 def test_dialect_registration_shape():
     dialect = MDTPDBSupersetDialect()
 
-    assert dialect.name == "postgresql"
-    assert dialect.driver == "mdtpdb"
+    assert dialect.name == "mdtpdb"
+    assert dialect.driver == "psycopg2"
     assert dialect.supports_statement_cache is True
+
+
+def test_superset_engine_spec_entry_point_is_registered():
+    assert any(
+        point.name == "mdtpdb"
+        and point.value == "mdtpdb_superset.engine_spec:MdtpdbEngineSpec"
+        for point in _entry_points("superset.db_engine_specs")
+    )
 
 
 def test_reflection_uses_postgresql_96_path():

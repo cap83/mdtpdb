@@ -6,10 +6,11 @@
 ## [0.6.0] — 2026-12-21
 
 - Добавлен опциональный пакет совместимости `mdtpdb-superset` для SQLAlchemy
-  1.4 и Apache Superset 6.1. Он регистрирует диалект `postgresql+mdtpdb`,
-  отражает схемы, таблицы, вью и колонки MDTPDB и поддерживает подключение
-  Superset, SQL Lab, table dataset и выполнение запросов графиков. Штатный
-  PostgreSQL-диалект не позволяет создать dataset: его reflection
+  1.4 и Apache Superset 6.1. Он регистрирует SQLAlchemy-диалект `mdtpdb` и
+  Superset engine spec, отражает схемы, таблицы, вью и колонки MDTPDB и
+  поддерживает подключение Superset, SQL Lab, table dataset и выполнение
+  запросов графиков. Superset видит базу как MDTPDB, а не как PostgreSQL.
+  Штатный PostgreSQL-диалект не позволяет создать dataset: его reflection
   identity/ограничений использует функции и типы, которых нет в MDTPDB.
 - Добавлена функция `pg_backend_pid()` в слой совместимости PostgreSQL wire
   для метаданных отмены запросов Superset.

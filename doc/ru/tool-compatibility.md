@@ -90,8 +90,8 @@ ACID-изоляцию и откат постоянного DML MDTPDB. `RETURNIN
 Apache Superset 6.1 использует опциональный пакет совместимости
 `mdtpdb-superset` для SQLAlchemy 1.4. Проверенный путь:
 
-- подключение через диалект `postgresql+mdtpdb` и PostgreSQL engine spec
-  Superset;
+- подключение через SQLAlchemy-диалект `mdtpdb` и engine spec `mdtpdb`
+  Superset (отображается как MDTPDB);
 - список схем и таблиц, SQL Lab и `pg_backend_pid()`;
 - создание table dataset с отражёнными колонками и типами;
 - создание простого графика и выполнение его запроса.

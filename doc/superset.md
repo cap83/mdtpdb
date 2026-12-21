@@ -17,9 +17,12 @@ implement these functions and types.
 
 With the stock PostgreSQL dialect, Superset can connect and run SQL Lab
 queries, but creating a table dataset fails during column/constraint
-reflection. The optional package registers the `postgresql+mdtpdb` dialect:
-Superset keeps its PostgreSQL engine spec, while SQLAlchemy uses the
-PostgreSQL 9.6 reflection path and reports empty constraint/index metadata.
+reflection. The optional package registers the `mdtpdb` SQLAlchemy dialect
+(driver `psycopg2`) and a distinct `mdtpdb` Superset engine spec. Superset
+therefore identifies the database as **MDTPDB**, not PostgreSQL. The dialect
+uses the PostgreSQL 9.6 reflection path and reports empty constraint/index
+metadata; the engine spec reuses Superset's PostgreSQL SQL generation and
+time-grain helpers.
 
 ## Install
 
@@ -48,17 +51,18 @@ Superset uses for query cancellation metadata.
 Use the SQLAlchemy URI:
 
 ```text
-postgresql+mdtpdb://admin:secret@127.0.0.1:55450/main
+mdtpdb+psycopg2://admin:secret@127.0.0.1:55450/main
 ```
 
-The installed SQLAlchemy driver is `mdtpdb`; Superset's database backend
-remains `postgresql`.
+Superset's database backend and engine name are both `mdtpdb`; the installed
+SQLAlchemy driver is `psycopg2`.
 
 ## Checked scope
 
 The checked stack is MDTPDB 0.6.0, Apache Superset 6.1.0, SQLAlchemy 1.4.54,
 psycopg2 2.9.13 and Python 3.10. The verified path covers:
 
+- the MDTPDB engine spec (`engine=mdtpdb`, driver `psycopg2`);
 - database connection test;
 - schema and table listing;
 - SQL Lab queries;
@@ -71,5 +75,5 @@ foreign keys, indexes, unique constraints, check constraints and comments are
 reported as empty because MDTPDB does not model or enforce them. Dashboard
 layouts and Superset alerts/reports were not separately certified.
 
-Superset 7 moves to SQLAlchemy 2.0; use the
-[`mdtpdb-sqlalchemy`](../packages/mdtpdb-sqlalchemy/README.md) dialect there.
+Superset 7 moves to SQLAlchemy 2.0; this package targets Superset 6.1 and
+SQLAlchemy 1.4, so the engine spec needs a SQLAlchemy 2 port for 7.x.

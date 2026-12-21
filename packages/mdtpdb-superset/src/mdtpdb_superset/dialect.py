@@ -10,7 +10,9 @@ uses the ``regclass`` type, none of which MDTPDB implements.
 
 MDTPDB's PostgreSQL-compatible catalog exposes columns, tables, schemas and
 views. This dialect uses the PostgreSQL 9.6 reflection path and reports empty
-constraint/index metadata, matching the MDTPDB catalog's capabilities.
+constraint/index metadata, matching the MDTPDB catalog's capabilities. The
+dialect identifies itself as ``mdtpdb`` rather than pretending to be
+PostgreSQL; Superset pairs it with the MDTPDB engine spec.
 """
 
 from __future__ import annotations
@@ -19,15 +21,15 @@ from sqlalchemy.dialects.postgresql.psycopg2 import PGDialect_psycopg2
 
 
 class MDTPDBSupersetDialect(PGDialect_psycopg2):
-    """PostgreSQL wire dialect with MDTPDB-compatible reflection.
+    """PostgreSQL-wire dialect with MDTPDB-compatible reflection.
 
-    The dialect is registered as ``postgresql+mdtpdb`` so Superset keeps using
-    its PostgreSQL engine spec while SQLAlchemy uses the MDTPDB reflection
-    rules.
+    The dialect is registered under the ``mdtpdb`` backend and the
+    ``psycopg2`` driver, so the SQLAlchemy URI is ``mdtpdb+psycopg2://...``
+    and Superset selects its MDTPDB engine spec.
     """
 
-    name = "postgresql"
-    driver = "mdtpdb"
+    name = "mdtpdb"
+    driver = "psycopg2"
     supports_statement_cache = True
 
     def _get_server_version_info(self, connection):

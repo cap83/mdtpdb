@@ -15,9 +15,11 @@ reflection-запросы для PostgreSQL 10+ по версии сервера
 
 Со штатным PostgreSQL-диалектом Superset подключается и выполняет запросы в
 SQL Lab, но создание table dataset падает на reflection колонок и ограничений.
-Опциональный пакет регистрирует диалект `postgresql+mdtpdb`: Superset
-продолжает использовать PostgreSQL engine spec, а SQLAlchemy — путь reflection
-для PostgreSQL 9.6 и пустые метаданные ограничений/индексов.
+Опциональный пакет регистрирует SQLAlchemy-диалект `mdtpdb` (driver `psycopg2`)
+и отдельный Superset engine spec `mdtpdb`. Поэтому Superset видит базу как
+**MDTPDB**, а не как PostgreSQL. Диалект использует путь reflection для
+PostgreSQL 9.6 и пустые метаданные ограничений/индексов; engine spec
+переиспользует PostgreSQL-генерацию SQL и time grain из Superset.
 
 ## Установка
 
@@ -46,17 +48,17 @@ USER superset
 SQLAlchemy URI:
 
 ```text
-postgresql+mdtpdb://admin:secret@127.0.0.1:55450/main
+mdtpdb+psycopg2://admin:secret@127.0.0.1:55450/main
 ```
 
-Устанавливаемый SQLAlchemy driver — `mdtpdb`; backend Superset остаётся
-`postgresql`.
+Backend и engine Superset — `mdtpdb`; SQLAlchemy driver — `psycopg2`.
 
 ## Проверенный объём
 
 Проверенный стек: MDTPDB 0.6.0, Apache Superset 6.1.0, SQLAlchemy 1.4.54,
 psycopg2 2.9.13 и Python 3.10. Проверены:
 
+- engine spec MDTPDB (`engine=mdtpdb`, driver `psycopg2`);
 - тест подключения к базе;
 - список схем и таблиц;
 - запросы в SQL Lab;
@@ -69,5 +71,5 @@ psycopg2 2.9.13 и Python 3.10. Проверены:
 что MDTPDB не моделирует и не проверяет такие объекты. Layout дашбордов и
 алерты/отчёты Superset отдельно не сертифицировались.
 
-В Superset 7 используется SQLAlchemy 2.0 — там нужен диалект
-[`mdtpdb-sqlalchemy`](../../packages/mdtpdb-sqlalchemy/README.md).
+В Superset 7 используется SQLAlchemy 2.0; этот пакет рассчитан на Superset 6.1
+и SQLAlchemy 1.4, поэтому для 7.x потребуется порт engine spec на SQLAlchemy 2.

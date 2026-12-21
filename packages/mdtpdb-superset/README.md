@@ -1,17 +1,21 @@
 # mdtpdb-superset
 
-SQLAlchemy 1.4 compatibility dialect for connecting Apache Superset 6.1 to
-MDTPDB.
+SQLAlchemy 1.4 dialect and Apache Superset 6.1 engine spec for MDTPDB.
 
 Superset 6.1 pins SQLAlchemy 1.4. The stock PostgreSQL dialect sends
 PostgreSQL 10+ metadata reflection SQL that uses `pg_get_serial_sequence`,
 `json_build_object`, `generate_subscripts` and the `regclass` type. MDTPDB
-does not implement these functions and types. Without this dialect, Superset
+does not implement these functions and types. Without this package, Superset
 can run SQL Lab queries but cannot create a table dataset.
 
-The package registers the `postgresql+mdtpdb` SQLAlchemy dialect. Superset
-continues to use its PostgreSQL engine spec, while SQLAlchemy uses the
-PostgreSQL 9.6 reflection path and reports empty constraint/index metadata.
+The package registers two extension points:
+
+- SQLAlchemy dialect `mdtpdb` (backend) with the `psycopg2` driver;
+- Superset DB engine spec `mdtpdb`, named **MDTPDB** in the UI.
+
+The dialect uses the PostgreSQL 9.6 reflection path and reports empty
+constraint/index metadata, matching MDTPDB's catalog capabilities. The engine
+spec reuses Superset's PostgreSQL SQL generation and time-grain helpers.
 
 ## Install
 
@@ -27,10 +31,10 @@ pip install mdtpdb-superset
 Add a Superset database with this SQLAlchemy URI:
 
 ```text
-postgresql+mdtpdb://admin:secret@127.0.0.1:55450/main
+mdtpdb+psycopg2://admin:secret@127.0.0.1:55450/main
 ```
 
-The installed driver is `mdtpdb`; the Superset backend remains `postgresql`.
+Superset shows `MDTPDB` as the database engine and `psycopg2` as the driver.
 For the official Superset Docker image, make sure `psycopg2` is available in
 the image (for example, install `psycopg2-binary` in the same environment).
 
@@ -42,7 +46,7 @@ Checked with Apache Superset 6.1.0, SQLAlchemy 1.4.54 and psycopg2 2.9:
 - schema and table listing;
 - SQL Lab queries;
 - column reflection and table dataset creation;
-- basic chart creation.
+- basic chart creation and chart data execution.
 
 Reflection is intentionally limited to MDTPDB catalog capabilities:
 
@@ -51,4 +55,5 @@ Reflection is intentionally limited to MDTPDB catalog capabilities:
   and comments are reported as empty/absent.
 
 MDTPDB does not enforce these objects, so the dialect does not invent them.
-Superset 7.x moves to SQLAlchemy 2.0; use the `mdtpdb-sqlalchemy` package there.
+Superset 7.x moves to SQLAlchemy 2.0; this package targets Superset 6.1 and
+SQLAlchemy 1.4, so a SQLAlchemy 2 port of the engine spec is required for 7.x.

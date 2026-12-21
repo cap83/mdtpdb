@@ -6,11 +6,13 @@ Notable changes in each released version. The same notes are published on the
 ## [0.6.0] — 2026-12-21
 
 - Added the optional `mdtpdb-superset` SQLAlchemy 1.4 compatibility package
-  for Apache Superset 6.1. It registers the `postgresql+mdtpdb` dialect,
-  reflects MDTPDB schemas, tables, views and columns, and supports Superset
-  connection tests, SQL Lab, table datasets and chart data queries. The stock
-  PostgreSQL dialect cannot create datasets because its identity/constraint
-  reflection uses functions and types that MDTPDB does not implement.
+  for Apache Superset 6.1. It registers the `mdtpdb` SQLAlchemy dialect and
+  Superset engine spec, reflects MDTPDB schemas, tables, views and columns,
+  and supports Superset connection tests, SQL Lab, table datasets and chart
+  data queries. Superset identifies the database as MDTPDB, not PostgreSQL.
+  The stock PostgreSQL dialect cannot create datasets because its
+  identity/constraint reflection uses functions and types that MDTPDB does
+  not implement.
 - Added `pg_backend_pid()` to the PostgreSQL wire compatibility surface for
   Superset query cancellation metadata.
 - Added the optional `mdtpdb-kafka-connect` Kafka Connect sink. It converts

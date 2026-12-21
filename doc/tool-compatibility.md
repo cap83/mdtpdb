@@ -88,8 +88,8 @@ checked type coverage, transaction boundaries and intentional non-goals.
 Apache Superset 6.1 uses the optional `mdtpdb-superset` SQLAlchemy 1.4
 compatibility package. The checked path is:
 
-- connection through the `postgresql+mdtpdb` dialect and Superset's PostgreSQL
-  engine spec;
+- connection through the `mdtpdb` SQLAlchemy dialect and Superset's `mdtpdb`
+  engine spec (shown as MDTPDB);
 - schema and table listing, SQL Lab and `pg_backend_pid()`;
 - table dataset creation with reflected columns and types;
 - basic chart creation and chart data execution.
