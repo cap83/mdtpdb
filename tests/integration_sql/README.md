@@ -22,9 +22,9 @@ branch pushes do not start CI.
 - SQLAlchemy Core through `mdtpdb-sqlalchemy`: connection through psycopg,
   schema/table/view/column reflection, parameterized SELECT, synchronous DML
   and schema-qualified queries;
-- dbt Core through `dbt-postgres`: `debug`, view/table models, generic data
-  tests and incremental delete+insert/append with the example compatibility
-  macros;
+- dbt Core through `dbt-postgres`: `debug`, view/table models, seed, generic
+  data tests and incremental delete+insert/append with the example
+  compatibility macros;
 - TEMP vs permanent table resolution: native TEMP DML capabilities, temporary
   shadowing of unqualified names, schema-qualified catalog access, and
   permanent DML with qualified targets, subqueries/`USING` and commented

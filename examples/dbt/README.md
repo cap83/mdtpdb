@@ -6,8 +6,10 @@ A small dbt project that demonstrates the checked MDTPDB support:
 - `orders_summary` — table materialization;
 - `orders_incremental` — incremental delete+insert model;
 - `orders_append` — incremental append model;
+- `orders_statuses` — CSV seed;
 - generic `unique` and `not_null` data tests;
-- MDTPDB compatibility macros for synchronous DML and incremental staging.
+- MDTPDB compatibility macros for synchronous DML, seed loading and incremental
+  staging.
 
 The full support contract and limitations are in
 [`doc/dbt.md`](../../doc/dbt.md).
@@ -51,6 +53,7 @@ export MDTPDB_DBT_DBNAME=main
 export MDTPDB_DBT_SCHEMA=dbt_dev
 export MDTPDB_DBT_PASSWORD=secret123
 
+dbt seed  --profiles-dir . --project-dir .
 dbt debug --profiles-dir . --project-dir .
 dbt run   --profiles-dir . --project-dir .
 dbt test  --profiles-dir . --project-dir .
@@ -67,7 +70,7 @@ MDTPDB permanent DML is queued unless it ends with `WAIT`. Its DML workers also
 cannot read session `TEMP` tables. [`macros/mdtpdb.sql`](macros/mdtpdb.sql)
 therefore:
 
-- appends `WAIT 30` to incremental DML;
+- appends `WAIT 30` to seed and incremental DML;
 - stages incremental input in a catalog table in the target schema instead of
   a session temp table;
 - drops the staging table through the incremental model's pre/post hooks.

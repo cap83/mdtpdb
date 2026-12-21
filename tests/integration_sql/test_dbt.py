@@ -116,6 +116,7 @@ def test_dbt_example_project_view_table_tests_and_incremental(
         }
     )
 
+    _run_dbt(dbt_exe, project, env, "seed")
     _run_dbt(dbt_exe, project, env, "run")
     _run_dbt(dbt_exe, project, env, "test")
 
@@ -127,6 +128,10 @@ def test_dbt_example_project_view_table_tests_and_incremental(
             "SELECT count(*) FROM dbt_test.orders_append"
         ).fetchone() == (2,)
         assert conn.execute(
+            "SELECT status, priority FROM dbt_test.orders_statuses "
+            "ORDER BY id"
+        ).fetchall() == [("paid", "high"), ("new", "low")]
+        assert conn.execute(
             "SELECT status, order_count FROM dbt_test.orders_summary "
             "ORDER BY status"
         ).fetchall() == [("new", 1), ("paid", 1)]
@@ -137,7 +142,9 @@ def test_dbt_example_project_view_table_tests_and_incremental(
         ).fetchall() == []
 
     # A second incremental run must replace rows in place, not duplicate them,
-    # and must leave no permanent staging table behind.
+    # and must leave no permanent staging table behind. The seed must also be
+    # repeatable without duplicating its rows.
+    _run_dbt(dbt_exe, project, env, "seed")
     _run_dbt(dbt_exe, project, env, "run")
     _run_dbt(dbt_exe, project, env, "test")
 
@@ -151,3 +158,6 @@ def test_dbt_example_project_view_table_tests_and_incremental(
         assert conn.execute(
             "SELECT count(*) FROM dbt_test.orders_append"
         ).fetchone() == (4,)
+        assert conn.execute(
+            "SELECT count(*) FROM dbt_test.orders_statuses"
+        ).fetchone() == (2,)

@@ -20,7 +20,7 @@ to the current Power BI DAX coverage report.
 | --- | --- | --- |
 | PostgreSQL wire clients | `psql`, JDBC/pgJDBC, `psycopg` | Authentication, simple and extended protocol, catalog queries, transactions, cancellation, DML and prepared statements |
 | Catalog and SQL surface | `psql`, JDBC/pgJDBC, DBeaver | `pg_catalog`/`information_schema`, DDL, catalog commands, type metadata and SQL compatibility |
-| SQL transformation | dbt Core (`dbt-postgres`) | `debug`, view/table models, generic data tests and incremental models with the repository compatibility macros |
+| SQL transformation | dbt Core (`dbt-postgres`) | `debug`, view/table models, seed, generic data tests and incremental models with the repository compatibility macros |
 | Python SQL toolkit | SQLAlchemy Core (`mdtpdb-sqlalchemy`) | Connection through psycopg, schema/table/view/column reflection, parameterized SELECT, DML with `WAIT` and documented transaction boundaries |
 | GUI/SQL UI | DBeaver | Manual connection, metadata browsing, DDL/SQL editor and data-editing checks |
 | BI connector | Power BI Desktop built-in PostgreSQL connector | DirectQuery connection, Npgsql type discovery, session reset and basic report queries |
@@ -40,10 +40,11 @@ stack is `dbt-core 1.11.17` with `dbt-postgres 1.11.0`:
 
 - `view`, `table` and generic data-test materializations run with the stock
   adapter;
-- incremental delete+insert and append models use the compatibility macros in
-  [`examples/dbt`](../examples/dbt/README.md): permanent DML ends with `WAIT`
-  and staging uses a catalog table instead of a session `TEMP` table;
-- `seed`, snapshots, merge and microbatch are not certified yet.
+- seeds and incremental delete+insert/append models use the compatibility
+  macros in [`examples/dbt`](../examples/dbt/README.md): permanent DML ends
+  with `WAIT`, seed inserts wait for completion, and incremental staging uses
+  a catalog table instead of a session `TEMP` table;
+- snapshots, merge and microbatch are not certified yet.
 
 dbt opens transactions, but MDTPDB `BEGIN`/`COMMIT`/`ROLLBACK` are protocol
 tags without ACID rollback. DDL and queued DML take effect immediately. See

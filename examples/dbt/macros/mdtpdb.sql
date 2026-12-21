@@ -1,8 +1,9 @@
 {# MDTPDB compatibility macros for dbt-postgres.
 
    MDTPDB permanent DML is queued unless the statement ends with WAIT.
-   Its queue workers cannot read session TEMP tables, so incremental staging
-   uses a normal table in the target schema and drops it with the model hooks.
+   The seed loader and incremental strategies therefore append WAIT.
+   Queue workers cannot read session TEMP tables, so incremental staging uses
+   a normal table in the target schema and drops it with the model hooks.
 #}
 
 {% macro postgres__make_temp_relation(base_relation, suffix) %}
@@ -57,6 +58,40 @@
   {% endset %}
   {% do run_query(insert_sql ~ " WAIT 30") %}
   {{ return('select 1') }}
+{% endmacro %}
+
+
+{% macro postgres__load_csv_rows(model, agate_table) %}
+  {% set batch_size = get_batch_size() %}
+  {% set cols_sql = get_seed_column_quoted_csv(model, agate_table.column_names) %}
+  {% set statements = [] %}
+
+  {% for chunk in agate_table.rows | batch(batch_size) %}
+      {% set bindings = [] %}
+
+      {% for row in chunk %}
+          {% do bindings.extend(row) %}
+      {% endfor %}
+
+      {% set sql %}
+          insert into {{ this.render() }} ({{ cols_sql }}) values
+          {% for row in chunk -%}
+              ({%- for column in agate_table.column_names -%}
+                  {{ get_binding_char() }}
+                  {%- if not loop.last%},{%- endif %}
+              {%- endfor -%})
+              {%- if not loop.last%},{%- endif %}
+          {%- endfor %}
+      {% endset %}
+
+      {% do adapter.add_query(sql ~ " WAIT 30", bindings=bindings, abridge_sql_log=True) %}
+
+      {% if loop.index0 == 0 %}
+          {% do statements.append(sql ~ " WAIT 30") %}
+      {% endif %}
+  {% endfor %}
+
+  {{ return(statements[0]) }}
 {% endmacro %}
 
 

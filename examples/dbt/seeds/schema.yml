@@ -1,0 +1,12 @@
+version: 2
+
+seeds:
+  - name: orders_statuses
+    columns:
+      - name: id
+        tests:
+          - unique
+          - not_null
+      - name: status
+        tests:
+          - not_null
