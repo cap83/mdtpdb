@@ -1,0 +1,120 @@
+# MDTPDB type system
+
+This is the product type contract for MDTPDB. It defines the SQL types that
+MDTPDB supports, the operations included in that support, and the types that
+are outside the initial contract.
+
+Storage engines, Arrow schemas, Parquet encodings and PostgreSQL wire OIDs are
+implementation details. They are not the product type contract and may change
+without changing the supported types below.
+
+## Support rules
+
+A type is **supported** only when it works across the complete MDTPDB lifecycle:
+
+- declaration with `CREATE TABLE` and `CREATE TABLE AS SELECT`;
+- loading with Arrow Flight `do_put` (create, append and overwrite);
+- `INSERT`, `UPDATE` and `DELETE` through SQL DML;
+- `SELECT`, `NULL` handling and the type-specific operations listed below;
+- reading through SQL and Arrow Flight;
+- type identity preserved by catalog metadata and DDL round-trips.
+
+A type accepted only in an expression, or stored by one path but not another,
+is not supported. Unsupported or incomplete types must fail explicitly rather
+than silently changing value or type.
+
+## Supported types (v1)
+
+### Scalar types
+
+| Type | Semantics |
+|---|---|
+| `BOOLEAN` | Boolean value. |
+| `TINYINT` | 8-bit signed integer. |
+| `SMALLINT` | 16-bit signed integer. |
+| `INTEGER` | 32-bit signed integer. |
+| `BIGINT` | 64-bit signed integer. |
+| `FLOAT` | 32-bit IEEE floating point. |
+| `DOUBLE` | 64-bit IEEE floating point. |
+| `DECIMAL(p,s)` | Exact decimal, `1 <= p <= 38`, `0 <= s <= p`; precision and scale are part of the type. |
+| `VARCHAR` | Variable-length UTF-8 text. |
+| `BLOB` | Arbitrary byte sequence. |
+| `DATE` | Calendar date. |
+| `TIME` | Time of day without time zone, microsecond precision. |
+| `TIMESTAMP` | Timestamp without time zone, microsecond precision. |
+| `TIMESTAMPTZ` | Timestamp with time zone; values denote instants normalized to UTC. |
+| `UUID` | 128-bit UUID. |
+| `JSON` | Valid JSON value. |
+
+### Structured types
+
+Structured types may contain any supported scalar type and may be nested.
+
+| Type | Semantics |
+|---|---|
+| `ARRAY<T>` (`T[]` is accepted as SQL syntax) | Ordered, 1-based array of `T`. |
+| `STRUCT<field TYPE, ...>` | Named, typed fields. |
+| `MAP<K,V>` | Key-value mapping; `K` is a supported scalar type that supports equality. |
+
+## Guaranteed operations
+
+All supported types support:
+
+- DDL and CTAS creation;
+- Flight `do_put` creation, append and overwrite;
+- SQL DML (`INSERT`, `UPDATE`, `DELETE`);
+- `SELECT`, `NULL`, and assignment/storage of values;
+- the type-specific operations below.
+
+Numeric types (`TINYINT`, `SMALLINT`, `INTEGER`, `BIGINT`, `FLOAT`, `DOUBLE`,
+`DECIMAL`) support arithmetic, comparison, ordering, grouping, aggregates and
+numeric casts. Integer overflow and numeric invalid operations must raise an
+error; they must not silently wrap.
+
+`VARCHAR` supports comparison, ordering, grouping, length, substring,
+concatenation, trimming and text casts. `BLOB` supports byte equality,
+comparison, byte length, concatenation and conversion from `VARCHAR` bytes.
+
+Temporal types support comparison, ordering, grouping, extraction,
+truncation, text casts and conversions between compatible temporal types.
+`TIMESTAMPTZ` arithmetic is defined on instants.
+
+`UUID` supports comparison, ordering, grouping and text casts. `JSON` supports
+storage, JSON extraction/path operations and text casts; JSON ordering is not
+part of the contract.
+
+`ARRAY`, `STRUCT` and `MAP` support element/field/key access, equality where
+defined by the SQL semantics, storage, Flight loading and DML. Aggregate and
+ordering behavior for structured values is only guaranteed where explicitly
+documented in the SQL reference.
+
+## Types outside the v1 contract
+
+The following types are candidates for a later contract extension. They are not
+part of the v1 guarantee and endpoints may reject them or expose incomplete
+behavior:
+
+- unsigned integers: `UTINYINT`, `USMALLINT`, `UINTEGER`, `UBIGINT`, `UHUGEINT`;
+- `HUGEINT`;
+- `TIMETZ` and `TIME WITH TIME ZONE`;
+- `TIMESTAMP_S`, `TIMESTAMP_MS`, `TIMESTAMP_NS`;
+- `INTERVAL`;
+- `BIT` / `VARBIT`;
+- native named `ENUM` types.
+
+These are not supported by the v1 contract:
+
+- `UNION` types;
+- DuckDB extension types such as geometry or variant types;
+- `CREATE TYPE` and user-defined type DDL.
+
+## Wire representation
+
+PostgreSQL wire types, OIDs, `format_type` and Arrow schemas are client-facing
+representations, not the definition of a supported type. A client must not
+derive product support from a particular transport mapping. Type compatibility
+details are kept separately in [type compatibility](type-compatibility.md).
+
+A client that generates DDL from PostgreSQL catalog metadata must receive a
+representation that either reproduces the MDTPDB type or explicitly marks it
+as unsupported. Silent downgrade of a supported type is a conformance bug.

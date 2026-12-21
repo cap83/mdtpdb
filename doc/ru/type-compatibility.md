@@ -1,5 +1,9 @@
 # Совместимость типов DuckDB → PostgreSQL
 
+> Это документ о PostgreSQL wire-совместимости, а не продуктовый контракт
+> типов MDTPDB. Поддерживаемые типы и их гарантии определены в
+> [контракте системы типов](type-system.md).
+
 **Статус:** актуально для `0.4.1` (с пропатченным riffq)
 **Исполняемый источник истины:** [`tests/integration_sql/test_type_matrix.py`](../../tests/integration_sql/test_type_matrix.py)
 

@@ -3,6 +3,13 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## Unreleased
+
+- Documented the product-level MDTPDB type system contract: the supported
+  scalar, temporal and structured types, lifecycle guarantees across DDL/CTAS,
+  Flight and DML, and candidates outside the initial contract. PostgreSQL/Arrow
+  wire mappings remain implementation compatibility details.
+
 ## [0.6.0] — 2026-12-21
 
 - Added the optional `mdtpdb-superset` SQLAlchemy 1.4 compatibility package

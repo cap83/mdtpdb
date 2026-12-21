@@ -23,6 +23,7 @@
 - [Refactoring principles](refactoring.md)
 - [Partitioning](partitioning.md)
 - [SQL reference](sql-reference.md)
+- [Type system contract](type-system.md)
 - [Type compatibility](type-compatibility.md)
 - [Benchmark](benchmark.md)
 - [Deployment](deployment.md)

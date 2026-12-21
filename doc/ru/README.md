@@ -23,6 +23,7 @@
 - [Принципы рефакторинга](refactoring.md)
 - [Секционирование](partitioning.md)
 - [Справочник по SQL](sql-reference.md)
+- [Контракт системы типов](type-system.md)
 - [Совместимость типов](type-compatibility.md)
 - [Бенчмарк](benchmark.md)
 - [Развёртывание](deployment.md)
