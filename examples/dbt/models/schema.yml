@@ -27,3 +27,9 @@ models:
       - name: id
         tests:
           - not_null
+  - name: orders_merge
+    columns:
+      - name: id
+        tests:
+          - unique
+          - not_null

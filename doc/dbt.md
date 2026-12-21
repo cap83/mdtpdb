@@ -46,10 +46,10 @@ dbt test     --profiles-dir examples/dbt --project-dir examples/dbt
 ```
 
 The profile type is `postgres`; no MDTPDB-specific adapter package is
-required. The example contains a view, a table, incremental delete+insert and
-append models, a seed, a timestamp snapshot, generic tests and the
-compatibility macros described below. `dbt debug` also checks that `git` is on
-`PATH`; the run/test/snapshot paths do not need it.
+required. The example contains a view, a table, incremental delete+insert,
+merge-alias and append models, a seed, a timestamp snapshot, generic tests and
+the compatibility macros described below. `dbt debug` also checks that `git` is
+on `PATH`; the run/test/snapshot paths do not need it.
 
 ## Checked surface
 
@@ -61,8 +61,9 @@ compatibility macros described below. `dbt debug` also checks that `git` is on
 | `seed` | checked with example macros | The seed macro appends `WAIT 30` to each batched `INSERT`. |
 | Incremental `delete+insert` | checked with example macros | Needs the compatibility macros in [`examples/dbt/macros/mdtpdb.sql`](../examples/dbt/macros/mdtpdb.sql). |
 | Incremental `append` | checked with example macros | The same macros append `WAIT 30` and use a catalog staging table. |
+| Incremental `merge` strategy | checked as alias | Routed to the same full-row delete+insert path; it is not native `MERGE`. `merge_update_columns` and `merge_exclude_columns` are rejected. |
 | Timestamp `snapshot` | checked with example macros | Staging is a catalog table; `UPDATE ... FROM` and the history `INSERT` are separate statements with `WAIT`; staging is dropped after the run. |
-| Check-strategy snapshots, `merge`, microbatch | not certified yet | Do not assume these work without a separate compatibility pass. |
+| Check-strategy snapshots, microbatch | not certified yet | Microbatch reaches the merge fallback in dbt-postgres, but its batching semantics are not checked. |
 
 The project-level macros solve two MDTPDB-specific constraints:
 
@@ -78,6 +79,18 @@ The project-level macros solve two MDTPDB-specific constraints:
 `view`, `table` and data tests work with the stock adapter without these
 macros. Add the example macros to a project before using incremental models
 or snapshots.
+
+## Merge strategy
+
+MDTPDB does not implement PostgreSQL `MERGE INTO`. The example nevertheless
+accepts `incremental_strategy: merge` when it is configured with `unique_key`:
+the strategy macro routes it to the existing full-row `delete+insert` path.
+That is useful for projects that already set `merge`, but it is not a native
+merge: it replaces the whole row instead of updating only configured columns.
+Models that rely on partial updates must not use this alias;
+`merge_update_columns` and `merge_exclude_columns` raise a compiler error
+instead of being silently ignored. Native `MERGE` remains a separate future
+implementation.
 
 ## Transaction boundaries
 

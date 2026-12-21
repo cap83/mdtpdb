@@ -46,9 +46,9 @@ dbt test     --profiles-dir examples/dbt --project-dir examples/dbt
 ```
 
 Тип профиля — `postgres`; отдельный адаптер-пакет для MDTPDB не требуется.
-В примере есть view, table, incremental-модели delete+insert и append,
-seed, timestamp snapshot, generic tests и совместимостные макросы, описанные
-ниже. `dbt debug` также проверяет наличие `git` в `PATH`; для
+В примере есть view, table, incremental-модели delete+insert, merge-alias и
+append, seed, timestamp snapshot, generic tests и совместимостные макросы,
+описанные ниже. `dbt debug` также проверяет наличие `git` в `PATH`; для
 `run`/`test`/`snapshot` он не нужен.
 
 ## Проверенный объём
@@ -61,8 +61,9 @@ seed, timestamp snapshot, generic tests и совместимостные мак
 | `seed` | проверено с макросами примера | Макрос seed добавляет `WAIT 30` к каждому батчевому `INSERT`. |
 | Incremental `delete+insert` | проверено с макросами примера | Нужны макросы из [`examples/dbt/macros/mdtpdb.sql`](../../examples/dbt/macros/mdtpdb.sql). |
 | Incremental `append` | проверено с макросами примера | Те же макросы добавляют `WAIT 30` и используют catalog-таблицу для staging. |
+| Incremental стратегия `merge` | проверено как alias | Перенаправляется на тот же full-row delete+insert; это не нативный `MERGE`. `merge_update_columns` и `merge_exclude_columns` отклоняются. |
 | Timestamp `snapshot` | проверено с макросами примера | Staging — catalog-таблица; `UPDATE ... FROM` и `INSERT` истории выполняются отдельными запросами с `WAIT`; staging удаляется после запуска. |
-| Snapshot `check`-стратегии, `merge`, microbatch | пока не сертифицированы | Не ожидайте их работы без отдельного прохода совместимости. |
+| Snapshot `check`-стратегии, microbatch | пока не сертифицированы | Microbatch в dbt-postgres приходит в merge-fallback, но семантика батчей не проверялась. |
 
 Макросы проекта решают два ограничения MDTPDB:
 
@@ -78,6 +79,17 @@ seed, timestamp snapshot, generic tests и совместимостные мак
 `view`, `table` и data tests работают со стандартным адаптером и без этих
 макросов. Перед использованием incremental-моделей или snapshots добавьте
 макросы примера в свой dbt-проект.
+
+## Стратегия merge
+
+MDTPDB не реализует PostgreSQL `MERGE INTO`. Тем не менее пример принимает
+`incremental_strategy: merge` с `unique_key`: макрос стратегии перенаправляет
+его на существующий full-row путь `delete+insert`. Это удобно для проектов,
+где уже указан `merge`, но это не нативный merge с сохранением частичных
+обновлений. Модели, которым нужны частичные обновления, не должны
+использовать этот alias; `merge_update_columns` и `merge_exclude_columns`
+вызывают ошибку компиляции, а не игнорируются молча. Нативный `MERGE`
+остаётся отдельной будущей реализацией.
 
 ## Границы транзакций
 

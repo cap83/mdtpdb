@@ -60,6 +60,17 @@
 {% endmacro %}
 
 
+{% macro postgres__get_incremental_merge_sql(arg_dict) %}
+  {% if not arg_dict["unique_key"] %}
+    {{ exceptions.raise_compiler_error("MDTPDB merge alias requires unique_key") }}
+  {% endif %}
+  {% if config.get("merge_update_columns") or config.get("merge_exclude_columns") %}
+    {{ exceptions.raise_compiler_error("MDTPDB merge alias supports full-row delete+insert only; merge_update_columns and merge_exclude_columns require native merge support") }}
+  {% endif %}
+  {{ return(get_incremental_delete_insert_sql(arg_dict)) }}
+{% endmacro %}
+
+
 {% macro postgres__get_delete_insert_merge_sql(target, source, unique_key, dest_columns, incremental_predicates) %}
   {%- set dest_cols_csv = get_quoted_csv(dest_columns | map(attribute="name")) -%}
 

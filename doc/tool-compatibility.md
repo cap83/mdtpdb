@@ -45,7 +45,9 @@ stack is `dbt-core 1.11.17` with `dbt-postgres 1.11.0`:
   permanent DML ends with `WAIT`, seed inserts wait for completion, snapshot
   update/insert are separate statements, and staging uses a catalog table
   instead of a session `TEMP` table;
-- check-strategy snapshots, merge and microbatch are not certified yet.
+- `incremental_strategy: merge` is aliased to full-row delete+insert (native
+  `MERGE` is not implemented); partial-update merge configs are rejected;
+- check-strategy snapshots and microbatch are not certified yet.
 
 dbt opens transactions, but MDTPDB `BEGIN`/`COMMIT`/`ROLLBACK` are protocol
 tags without ACID rollback. DDL and queued DML take effect immediately. See

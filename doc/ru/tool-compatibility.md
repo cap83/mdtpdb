@@ -46,7 +46,9 @@ dbt Core подключается через стандартный адапте
   `WAIT`, вставки seed ждут завершения, update/insert snapshot выполняются
   отдельными запросами, а staging использует catalog-таблицу вместо session
   `TEMP`;
-- snapshot `check`-стратегии, merge и microbatch пока не сертифицированы.
+- `incremental_strategy: merge` перенаправляется на full-row delete+insert
+  (нативный `MERGE` не реализован); partial-update merge-конфиги отклоняются;
+- snapshot `check`-стратегии и microbatch пока не сертифицированы.
 
 dbt открывает транзакции, но `BEGIN`/`COMMIT`/`ROLLBACK` в MDTPDB — это
 протокольные теги без ACID-отката. DDL и поставленный в очередь DML применяются

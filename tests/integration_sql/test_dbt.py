@@ -129,6 +129,9 @@ def test_dbt_example_project_view_table_tests_and_incremental(
             "SELECT count(*) FROM dbt_test.orders_append"
         ).fetchone() == (2,)
         assert conn.execute(
+            "SELECT count(*) FROM dbt_test.orders_merge"
+        ).fetchone() == (2,)
+        assert conn.execute(
             "SELECT status, priority FROM dbt_test.orders_statuses "
             "ORDER BY id"
         ).fetchall() == [("paid", "high"), ("new", "low")]
@@ -172,6 +175,9 @@ def test_dbt_example_project_view_table_tests_and_incremental(
         assert conn.execute(
             "SELECT count(*) FROM dbt_test.orders_append"
         ).fetchone() == (4,)
+        assert conn.execute(
+            "SELECT id, status FROM dbt_test.orders_merge ORDER BY id"
+        ).fetchall() == [(1, "refunded"), (2, "new")]
         assert conn.execute(
             "SELECT count(*) FROM dbt_test.orders_statuses"
         ).fetchone() == (2,)

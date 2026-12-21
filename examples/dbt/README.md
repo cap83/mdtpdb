@@ -5,6 +5,7 @@ A small dbt project that demonstrates the checked MDTPDB support:
 - `stg_orders` — view materialization over `public.raw_orders`;
 - `orders_summary` — table materialization;
 - `orders_incremental` — incremental delete+insert model;
+- `orders_merge` — `incremental_strategy: merge` alias to delete+insert;
 - `orders_append` — incremental append model;
 - `orders_snapshot` — timestamp snapshot;
 - `orders_statuses` — CSV seed;
@@ -78,6 +79,11 @@ therefore:
   schema instead of a session temp table;
 - runs the snapshot `UPDATE` and `INSERT` separately and drops staging through
   the incremental hooks / post-snapshot macro.
+
+`incremental_strategy: merge` with `unique_key` is routed to the same full-row
+delete+insert path as a compatibility alias. Native `MERGE` is not implemented;
+`merge_update_columns` and `merge_exclude_columns` are rejected explicitly.
+Microbatch is not certified yet.
 
 Without these macros, stock `dbt-postgres` still handles `view`, `table` and
 data tests, but incremental models can report success before their queued DML
