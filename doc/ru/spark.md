@@ -60,9 +60,13 @@ df.write.format("mdtpdb") \
 ## Пример и ручная проверка
 
 В репозитории есть PySpark-пример и инструкция сборки shaded JAR:
-[`examples/spark`](../../examples/spark/README.md). На тестовом стенде 4070
-Spark 3.5.10 установлен в `/home/anton/tools/spark-3.5.10-bin-hadoop3`,
-окружение подключается через `/home/anton/spark-dev/env.sh`.
+[`examples/spark`](../../examples/spark/README.md). Бенчмарк чтения,
+трансформации и записи 1 млн строк описан в
+[результатах Spark ETL](spark-performance.md), скрипт — в
+[`examples/spark/perf`](../../examples/spark/perf/README.md). На тестовом
+стенде 4070 Spark 3.5.10 установлен в
+`/home/anton/tools/spark-3.5.10-bin-hadoop3`, окружение подключается через
+`/home/anton/spark-dev/env.sh`.
 
 Функциональная проверка включает:
 

@@ -119,7 +119,19 @@ This gives at-least-once task semantics, not transactional exactly-once;
 partial task failures can leave already-acknowledged batches in the table.
 Tombstones are not part of the Spark row API.
 
-## Example
+## Flight stream compression
+
+This release does not expose Arrow Flight stream compression. The Java Flight
+client in Arrow 12 has no `IpcWriteOptions` compression option on the
+`do_put` path. The server accepts compressed Flight streams from clients that
+support them (for example the Python/Airflow clients); Spark writes
+uncompressed Arrow batches. Parquet compression is controlled by the MDTPDB
+server.
+
+## Example and performance
 
 See [`examples/spark`](../../examples/spark/README.md) for a runnable PySpark
-example and manual checks.
+example and manual checks. A 1-million-row read/transform/write benchmark is
+documented in [Spark performance results](../../doc/spark-performance.md);
+the script is in
+[`examples/spark/perf`](../../examples/spark/perf/README.md).

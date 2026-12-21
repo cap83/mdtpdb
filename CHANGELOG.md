@@ -14,6 +14,8 @@ Notable changes in each released version. The same notes are published on the
 - Added the optional `mdtpdb-spark` Spark 3.5 DataFrameWriter sink. It writes
   Spark batches through MDTPDB Arrow Flight `do_put`, supports append,
   overwrite, ErrorIfExists and Ignore modes, and includes a PySpark example.
+  A 1-million-row read/transform/write ETL benchmark and reproduction script
+  are included under `examples/spark/perf`.
 
 ## [0.5.3] — 2026-12-21
 

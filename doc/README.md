@@ -8,6 +8,7 @@
 - [Kafka support](kafka.md)
 - [Kafka performance results](kafka-performance.md)
 - [Spark support](spark.md)
+- [Spark performance results](spark-performance.md)
 - [Power BI DAX coverage](powerbi-dax-coverage.md)
 - [Use cases](use-cases.md)
 - [Data loading](data-loading.md)

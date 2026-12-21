@@ -8,6 +8,7 @@
 - [Поддержка Kafka](kafka.md)
 - [Результаты теста Kafka](kafka-performance.md)
 - [Поддержка Spark](spark.md)
+- [Результаты теста Spark](spark-performance.md)
 - [Проверенные DAX-функции Power BI](powerbi-dax-coverage.md)
 - [Сценарии использования](use-cases.md)
 - [Загрузка данных](data-loading.md)

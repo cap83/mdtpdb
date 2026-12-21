@@ -133,7 +133,9 @@ Apache Spark 3.5.10 со Scala 2.12 используется с опционал
 
 Загрузка не использует PostgreSQL DML. Чтение и Structured Streaming в этой
 версии не поддерживаются; для чтения используйте Spark JDBC. См.
-[поддержку Spark](spark.md) и [пример](../../examples/spark/README.md).
+[поддержку Spark](spark.md), [пример](../../examples/spark/README.md),
+[результаты Spark ETL](spark-performance.md) и
+[скрипт воспроизведения](../../examples/spark/perf/README.md).
 
 ## DBeaver
 

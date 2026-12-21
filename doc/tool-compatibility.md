@@ -131,8 +131,10 @@ Apache Spark 3.5.10 with Scala 2.12 is used with the optional
 
 Loading does not use PostgreSQL DML. Reading and Structured Streaming are not
 supported in this version; use Spark JDBC for reads. See
-[Spark support](spark.md) and the
-[example project](../examples/spark/README.md).
+[Spark support](spark.md), the
+[example project](../examples/spark/README.md), the
+[Spark ETL performance results](spark-performance.md) and the
+[reproduction script](../examples/spark/perf/README.md).
 
 ## DBeaver
 

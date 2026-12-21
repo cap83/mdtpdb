@@ -14,6 +14,8 @@
 - Добавлен опциональный Spark 3.5 sink `mdtpdb-spark` для `DataFrameWriter`.
   Он пишет Spark-батчи через Arrow Flight `do_put`, поддерживает режимы
   append, overwrite, ErrorIfExists и Ignore; добавлен PySpark-пример.
+  Добавлен ETL-бенчмарк на 1 млн строк (чтение, трансформация, запись) и
+  скрипт воспроизведения в `examples/spark/perf`.
 
 ## [0.5.3] — 2026-12-21
 

@@ -79,3 +79,7 @@ The result should be `0`.
 
 Supported modes and options are documented in the
 [connector README](../../packages/mdtpdb-spark/README.md).
+
+A 1-million-row read/transform/write benchmark, including stage timings and
+Parquet details, is in [Spark performance results](../../doc/ru/spark-performance.md).
+The reproduction script is in [`perf/`](perf/README.md).
