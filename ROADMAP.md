@@ -1,7 +1,7 @@
 # Project Roadmap
 
 **Project name:** TBD — to be chosen  
-**Status:** active beta, updated 2026-12-21 after `0.5.3`
+**Status:** active beta, updated 2026-12-21 after `0.6.0`
 **Goal:** a production-usable, single-node analytical database with a PostgreSQL
 frontend, parquet storage and DuckDB execution.
 
@@ -323,9 +323,9 @@ are moved here intentionally; none is a current release commitment.
 8. **riffq strategy:** keep the fork and pin releases, or upstream the
    type/viewdef fixes?
 
-## Immediate next steps after 0.5.3
+## Immediate next steps after 0.6.0
 
-1. Pick the first 0.6.x tooling slices and define their contract tests.
+1. Pick the first 0.7.x tooling slices and define their contract tests.
 2. Draft the 0.7 ansodp API surface and capability/versioning model.
 3. Draft the 0.8 backup API and operations sufficiency matrix.
 4. Keep the cloud of thoughts triaged; do not promote pre-0.5 promises back into

@@ -23,6 +23,7 @@ Examples:
 - `0.5.1` — patch: buffer-backed partition attach/replace/exchange, staged Kimball demo ETL and license-complete release artifacts.
 - `0.5.2` — patch: RoastDuckStore rename, Power BI DirectQuery/Npgsql compatibility, tool compatibility documentation and DAX coverage harness.
 - `0.5.3` — patch: SQLAlchemy Core dialect, dbt compatibility (seed/snapshot/merge/microbatch), Airflow Flight loading integration and refreshed documentation navigation.
+- `0.6.0` — minor: Kafka Connect and Spark Flight sinks, Superset SQLAlchemy 1.4 compatibility package and `pg_backend_pid()` support.
 See [ROADMAP.md](../ROADMAP.md) for release themes.
 
 ## Catalog schema and migrations

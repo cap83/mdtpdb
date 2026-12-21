@@ -3,8 +3,16 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
-## Unreleased
+## [0.6.0] — 2026-12-21
 
+- Добавлен опциональный пакет совместимости `mdtpdb-superset` для SQLAlchemy
+  1.4 и Apache Superset 6.1. Он регистрирует диалект `postgresql+mdtpdb`,
+  отражает схемы, таблицы, вью и колонки MDTPDB и поддерживает подключение
+  Superset, SQL Lab, table dataset и выполнение запросов графиков. Штатный
+  PostgreSQL-диалект не позволяет создать dataset: его reflection
+  identity/ограничений использует функции и типы, которых нет в MDTPDB.
+- Добавлена функция `pg_backend_pid()` в слой совместимости PostgreSQL wire
+  для метаданных отмены запросов Superset.
 - Добавлен опциональный Kafka Connect sink `mdtpdb-kafka-connect`. Он
   преобразует schemaful-значения Kafka Connect в Arrow и загружает батчи
   через Arrow Flight `do_put`; коммит offsets ждёт подтверждения Flight.
