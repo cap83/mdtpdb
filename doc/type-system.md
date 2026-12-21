@@ -37,7 +37,9 @@ visible to a user or persisted:
   table functions;
 - output schemas of CTAS, `INSERT ... SELECT` and views;
 - DML values and results;
-- Arrow Flight `do_put` input schemas.
+- Arrow Flight `do_put` input schemas;
+- schemas of tables imported with `mdp_import_duckdb`;
+- schemas inferred for external parquet tables.
 
 The check must use the resolved SQL type, not a hand-maintained name list:
 function overloads and polymorphic functions can return different types for
@@ -51,6 +53,20 @@ used inside an already-supported MDTPDB operation are not part of the SQL
 surface and are not restricted by this rule. Data written before the v1
 contract with an unsupported type is outside the v1 guarantee and requires an
 explicit compatibility or migration policy.
+
+## Import and external schemas
+
+`mdp_import_duckdb` validates every imported table schema. By default it fails
+and imports nothing when an unsupported type is present. An explicit opt-in may
+auto-cast unsupported types to supported ones using a documented mapping; if
+any table cannot be converted, the whole import fails and leaves no database.
+The import is atomic.
+
+`CREATE EXTERNAL TABLE` and `REGISTER TABLE` validate the schema inferred from
+the parquet folder before registration. An unsupported type is an error and the
+table is not registered. Any read-time conversion for external folders must be
+explicitly enabled and documented; it must not silently change an unsupported
+type into a supported one.
 
 ## Supported types (v1)
 

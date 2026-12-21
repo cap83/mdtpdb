@@ -12,7 +12,8 @@ Notable changes in each released version. The same notes are published on the
   implementation compatibility details.
 - Added the initial type-system conformance gap list: enforcement, DDL type
   preservation, PostgreSQL metadata round-trips, structured types, Flight/DML
-  schema checks, legacy data and test coverage.
+  schema checks, DuckDB-import auto-cast policy, external parquet-folder schema
+  validation, legacy data and test coverage.
 
 ## [0.6.0] — 2026-12-21
 

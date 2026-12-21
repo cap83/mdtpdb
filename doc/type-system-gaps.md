@@ -20,26 +20,29 @@ been added yet.
 3. PostgreSQL metadata and DDL round-trips disagree with the product type for
    some supported types: `TINYINT`, `FLOAT`, `DECIMAL(p,s)`, `TIMESTAMPTZ`,
    `UUID`, `JSON`, `ARRAY`, `STRUCT`, `MAP`.
+4. DuckDB database import and parquet-folder registration do not check types
+   against the contract. Import needs an option: fail and do not import by
+   default, or explicitly auto-cast unsupported types when enabled.
 
 ### P1 — needed for full support
 
-4. The full operation set for `ARRAY`, `STRUCT` and `MAP` is neither defined nor
+5. The full operation set for `ARRAY`, `STRUCT` and `MAP` is neither defined nor
    verified (especially UPDATE/DELETE, aggregates, ordering, element access).
-5. There is no unified schema validation on Flight input and at DML/CTAS
+6. There is no unified schema validation on Flight input and at DML/CTAS
    boundaries.
-6. Public Arrow-schema requirements for `UUID` and `JSON` are not documented
+7. Public Arrow-schema requirements for `UUID` and `JSON` are not documented
    (`uuid` and `arrow.json` extensions).
-7. Behaviour for reading pre-contract tables with types outside v1 is not
+8. Behaviour for reading pre-contract tables with types outside v1 is not
    defined.
 
 ### P2 — candidates and documentation
 
-8. Decide which candidates (`HUGEINT`, unsigned types, `TIMETZ`,
+9. Decide which candidates (`HUGEINT`, unsigned types, `TIMETZ`,
    `TIMESTAMP_S/MS/NS`, `INTERVAL`, `BIT`, `ENUM`) will be promoted to v1.
-9. The old [`type-compatibility.md`](type-compatibility.md) document describes
-   result wire OIDs, not the type contract; it must be maintained separately or
-   rewritten.
-10. The existing `test_type_matrix.py` checks only result OIDs of expressions
+10. The old [`type-compatibility.md`](type-compatibility.md) document describes
+    result wire OIDs, not the type contract; it must be maintained separately or
+    rewritten.
+11. The existing `test_type_matrix.py` checks only result OIDs of expressions
     and currently expects success for types outside v1.
 
 ## P0-1. No supported-type enforcement
@@ -140,7 +143,53 @@ Observed on 0.6.0:
 tables: `product type -> PG metadata` and `product type -> result OID`.
 Metadata needs a DDL round-trip check for every supported type.
 
-## P1-4. Structured types
+## P0-4. DuckDB import and external parquet tables bypass type checks
+
+### DuckDB database import
+
+`mdp_import_duckdb(path[, name])` currently accepts only a path and a database
+name. It exports every user table with `COPY (SELECT * FROM ...) TO parquet`
+and registers it in the catalog. There is no check that all columns belong to
+the v1 contract: if parquet writing happens not to fail, an unsupported type can
+be imported; if it fails, the import rolls back, but that is not an explicit
+type policy.
+
+Needed:
+
+- **fail and do not import** by default: validate all source table schemas
+  before creating the target database and writing files; any unsupported type
+  returns an error and leaves no target database/folder;
+- add an explicit opt-in for auto-casting unsupported types, for example
+  `unsupported_types=cast` or `auto_cast_unsupported=true` (the exact syntax is
+  still to be chosen);
+- the auto-cast must use one documented mapping to supported types; if no safe
+  conversion exists, fail the whole import, never import a subset;
+- import must remain atomic with auto-cast: either all tables are imported or
+  none.
+
+**Where to look.** `src/mdtpdb/catalog/operations/transfer.py`,
+`src/mdtpdb/protocols/postgres/parsing.py`,
+`src/mdtpdb/protocols/postgres/handlers/admin.py`,
+`src/mdtpdb/catalog/api/commands.py`.
+
+### Parquet folder as an external table
+
+`CREATE EXTERNAL TABLE ... STORED AS PARQUET LOCATION` and `REGISTER TABLE ...
+FROM` infer the schema through `describe_parquet` and do not validate types
+against the contract. Validate the inferred schema before registration: an
+unsupported type must raise an explicit error and the table must not be
+registered.
+
+Separately decide whether external tables allow read-time auto-cast (the parquet
+source is read-only, so this would be a read conversion) or whether the external
+folder must already contain only supported types. Default: reject. This applies
+to local and S3 folders.
+
+**Where to look.** `src/mdtpdb/storage/files/folder_parquet.py`,
+`src/mdtpdb/catalog/api/commands.py`,
+`src/mdtpdb/catalog/operations/ddl.py`.
+
+## P1-5. Structured types
 
 `ARRAY`, `STRUCT` and `MAP` load through Flight, survive CTAS and support some
 DML. However:
@@ -156,7 +205,7 @@ DML. However:
 This is not necessarily one blocker: first decide which operations are part of
 v1 for structured types, then cover them with tests.
 
-## P1-5. Schema checks at Flight/DML/CTAS boundaries
+## P1-6. Schema checks at Flight/DML/CTAS boundaries
 
 There is currently no unified check that an input/output schema contains only
 supported types.
@@ -168,7 +217,7 @@ supported types.
 - Both result columns and inner expressions need checking where they become
   visible in SQL.
 
-## P1-6. Public Flight-schema requirements
+## P1-7. Public Flight-schema requirements
 
 For supported `UUID` and `JSON`, Flight currently requires Arrow extensions:
 
@@ -179,7 +228,7 @@ If a client sends an ordinary Arrow `string`, it gets `VARCHAR`, not `UUID` or
 `JSON`. The Flight loading contract must state which Arrow schema corresponds
 to which product type and what happens on a mismatch.
 
-## P1-7. Pre-contract tables and types outside v1
+## P1-8. Pre-contract tables and types outside v1
 
 Catalogs created before v1 may contain columns with `INTERVAL`, `TIMESTAMP_NS`,
 `BIT`, unsigned types, `ENUM`, etc. Once the type gates are enabled, decide:
@@ -191,7 +240,7 @@ Catalogs created before v1 may contain columns with `INTERVAL`, `TIMESTAMP_NS`,
 Without that decision, enabling the deny rules can make existing tables
 unreadable.
 
-## P2-8. Candidates for v1 extension
+## P2-9. Candidates for v1 extension
 
 Decide on each candidate: `UTINYINT`, `USMALLINT`, `UINTEGER`, `UBIGINT`,
 `UHUGEINT`, `HUGEINT`, `TIMETZ`, `TIMESTAMP_S`, `TIMESTAMP_MS`,
@@ -203,7 +252,7 @@ Decide on each candidate: `UTINYINT`, `USMALLINT`, `UINTEGER`, `UBIGINT`,
 
 `UNION` and DuckDB extension types remain explicitly outside the contract.
 
-## P2-9. Documentation and tests
+## P2-10. Documentation and tests
 
 - [`type-compatibility.md`](type-compatibility.md) is an internal wire document;
   it now says it is not the contract, but still claims status 0.4.1 and must be
@@ -226,7 +275,9 @@ Decide on each candidate: `UTINYINT`, `USMALLINT`, `UINTEGER`, `UBIGINT`,
 2. Fix `CREATE TABLE` so logical types are not lost at registration.
 3. Bring metadata/DDL round-trip for supported types into conformance.
 4. Enable type gates in SQL/the planner and in CTAS/VIEW/INSERT SELECT.
-5. Add schema validation for Flight and DML.
+5. Add schema validation for Flight and DML, validate DuckDB import and external
+   parquet-folder registration, and implement the import `error`/`cast` option
+   with rollback on any failure.
 6. Add conformance and negative tests.
 7. Separately define structured-type operations and the legacy-table policy.
 8. Decide on candidates and, if required, extend v1.
@@ -238,6 +289,10 @@ Decide on each candidate: `UTINYINT`, `USMALLINT`, `UINTEGER`, `UBIGINT`,
 - Are `ARRAY`/`STRUCT`/`MAP` fully in v1, or only storage/loading until a
   separate conformance stage?
 - Which candidate types should be promoted to v1 first?
+- What should the DuckDB import option be called (`unsupported_types=error|cast`
+  or a separate argument), and what is the documented auto-cast mapping?
+- Should external parquet folders allow read-time auto-cast or must they already
+  contain only supported types?
 - How should pre-contract tables with types outside v1 be handled?
 - What PostgreSQL catalog representation is acceptable for metadata round-trip
   of supported types?
