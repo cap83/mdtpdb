@@ -38,16 +38,18 @@ export MDTPDB_DBT_DBNAME=main
 export MDTPDB_DBT_SCHEMA=dbt_dev
 export MDTPDB_DBT_PASSWORD=secret123
 
-dbt seed  --profiles-dir examples/dbt --project-dir examples/dbt
-dbt debug --profiles-dir examples/dbt --project-dir examples/dbt
-dbt run   --profiles-dir examples/dbt --project-dir examples/dbt
-dbt test  --profiles-dir examples/dbt --project-dir examples/dbt
+dbt seed     --profiles-dir examples/dbt --project-dir examples/dbt
+dbt debug    --profiles-dir examples/dbt --project-dir examples/dbt
+dbt run      --profiles-dir examples/dbt --project-dir examples/dbt
+dbt snapshot --profiles-dir examples/dbt --project-dir examples/dbt
+dbt test     --profiles-dir examples/dbt --project-dir examples/dbt
 ```
 
 Тип профиля — `postgres`; отдельный адаптер-пакет для MDTPDB не требуется.
 В примере есть view, table, incremental-модели delete+insert и append,
-seed, generic tests и совместимостные макросы, описанные ниже. `dbt debug`
-также проверяет наличие `git` в `PATH`; для `run`/`test` он не нужен.
+seed, timestamp snapshot, generic tests и совместимостные макросы, описанные
+ниже. `dbt debug` также проверяет наличие `git` в `PATH`; для
+`run`/`test`/`snapshot` он не нужен.
 
 ## Проверенный объём
 
@@ -59,7 +61,8 @@ seed, generic tests и совместимостные макросы, описа
 | `seed` | проверено с макросами примера | Макрос seed добавляет `WAIT 30` к каждому батчевому `INSERT`. |
 | Incremental `delete+insert` | проверено с макросами примера | Нужны макросы из [`examples/dbt/macros/mdtpdb.sql`](../../examples/dbt/macros/mdtpdb.sql). |
 | Incremental `append` | проверено с макросами примера | Те же макросы добавляют `WAIT 30` и используют catalog-таблицу для staging. |
-| snapshots, `merge`, microbatch | пока не сертифицированы | Не ожидайте их работы без отдельного прохода совместимости. |
+| Timestamp `snapshot` | проверено с макросами примера | Staging — catalog-таблица; `UPDATE ... FROM` и `INSERT` истории выполняются отдельными запросами с `WAIT`; staging удаляется после запуска. |
+| Snapshot `check`-стратегии, `merge`, microbatch | пока не сертифицированы | Не ожидайте их работы без отдельного прохода совместимости. |
 
 Макросы проекта решают два ограничения MDTPDB:
 
@@ -67,12 +70,14 @@ seed, generic tests и совместимостные макросы, описа
   суффиксом `WAIT 30` ждёт завершения, поэтому seed и incremental-запуск не
   заканчиваются раньше, чем строки станут видимыми;
 - worker-процессы очереди DML не видят session `TEMP`-таблицы. Пример
-  превращает staging-отношение dbt в обычную таблицу целевой схемы и удаляет
-  её через pre/post-hooks модели.
+  превращает staging-отношения incremental и snapshot в обычные таблицы
+  целевой схемы и удаляет их через hooks модели/post-snapshot макрос.
+  История snapshot при этом не атомарна: сбой между `UPDATE` и `INSERT` может
+  оставить частично обновлённую историю.
 
 `view`, `table` и data tests работают со стандартным адаптером и без этих
-макросов. Перед использованием incremental-моделей добавьте макросы примера
-в свой dbt-проект.
+макросов. Перед использованием incremental-моделей или snapshots добавьте
+макросы примера в свой dbt-проект.
 
 ## Границы транзакций
 

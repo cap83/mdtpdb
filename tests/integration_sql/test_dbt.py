@@ -118,6 +118,7 @@ def test_dbt_example_project_view_table_tests_and_incremental(
 
     _run_dbt(dbt_exe, project, env, "seed")
     _run_dbt(dbt_exe, project, env, "run")
+    _run_dbt(dbt_exe, project, env, "snapshot")
     _run_dbt(dbt_exe, project, env, "test")
 
     with live_server.connect(database=database) as conn:
@@ -138,14 +139,27 @@ def test_dbt_example_project_view_table_tests_and_incremental(
         assert conn.execute(
             "SELECT table_name FROM information_schema.tables "
             "WHERE table_schema = 'dbt_test' "
-            "AND table_name = 'orders_incremental__dbt_tmp'"
+            "AND table_name IN ('orders_incremental__dbt_tmp', "
+            "'orders_snapshot__dbt_tmp')"
         ).fetchall() == []
+        assert conn.execute(
+            "SELECT id, status, dbt_valid_to FROM dbt_test.orders_snapshot "
+            "ORDER BY id"
+        ).fetchall() == [(1, "paid", None), (2, "new", None)]
+
+    with live_server.connect(database=database) as conn:
+        conn.execute(
+            "UPDATE public.raw_orders SET status = 'refunded', amount = 15.0, "
+            "sold_at = TIMESTAMP '2026-01-03 10:00:00' WHERE id = 1 WAIT 30"
+        )
 
     # A second incremental run must replace rows in place, not duplicate them,
     # and must leave no permanent staging table behind. The seed must also be
-    # repeatable without duplicating its rows.
+    # repeatable without duplicating its rows, and the snapshot must close the
+    # old version and insert the updated one.
     _run_dbt(dbt_exe, project, env, "seed")
     _run_dbt(dbt_exe, project, env, "run")
+    _run_dbt(dbt_exe, project, env, "snapshot")
     _run_dbt(dbt_exe, project, env, "test")
 
     with live_server.connect(database=database) as conn:
@@ -161,3 +175,20 @@ def test_dbt_example_project_view_table_tests_and_incremental(
         assert conn.execute(
             "SELECT count(*) FROM dbt_test.orders_statuses"
         ).fetchone() == (2,)
+        snapshot = conn.execute(
+            "SELECT id, status, dbt_valid_to FROM dbt_test.orders_snapshot "
+            "ORDER BY id, dbt_valid_from"
+        ).fetchall()
+        assert len(snapshot) == 3
+        assert [
+            (row[0], row[1], row[2] is None) for row in snapshot
+        ] == [
+            (1, "paid", False),
+            (1, "refunded", True),
+            (2, "new", True),
+        ]
+        assert conn.execute(
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema = 'dbt_test' "
+            "AND table_name = 'orders_snapshot__dbt_tmp'"
+        ).fetchall() == []

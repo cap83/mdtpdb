@@ -20,7 +20,7 @@
 | --- | --- | --- |
 | PostgreSQL wire-клиенты | `psql`, JDBC/pgJDBC, `psycopg` | Аутентификация, simple и extended protocol, catalog-запросы, транзакции, отмена, DML и prepared statements |
 | Каталог и SQL-поверхность | `psql`, JDBC/pgJDBC, DBeaver | `pg_catalog`/`information_schema`, DDL, команды каталога, метаданные типов и SQL-совместимость |
-| SQL-трансформации | dbt Core (`dbt-postgres`) | `debug`, view/table-модели, seed, generic data tests и incremental-модели с макросами совместимости из репозитория |
+| SQL-трансформации | dbt Core (`dbt-postgres`) | `debug`, view/table-модели, seed, snapshot, generic data tests и incremental-модели с макросами совместимости из репозитория |
 | Python SQL toolkit | SQLAlchemy Core (`mdtpdb-sqlalchemy`) | Подключение через psycopg, отражение схем/таблиц/вью/колонок, parameterized SELECT, DML с `WAIT` и документированные границы транзакций |
 | GUI/SQL UI | DBeaver | Ручные проверки подключения, просмотра метаданных, DDL/SQL editor и редактирования данных |
 | BI-коннектор | Встроенный PostgreSQL-коннектор Power BI Desktop | DirectQuery-подключение, обнаружение типов Npgsql, сброс сессии и базовые запросы отчётов |
@@ -40,11 +40,13 @@ dbt Core подключается через стандартный адапте
 
 - материализации `view`, `table` и generic data tests работают со штатным
   адаптером;
-- seed и incremental-модели `delete+insert`/`append` используют макросы
-  совместимости из [`examples/dbt`](../../examples/dbt/README.md): постоянный DML
-  завершается `WAIT`, вставки seed ждут завершения, а staging использует
-  catalog-таблицу вместо session `TEMP`;
-- snapshots, merge и microbatch пока не сертифицированы.
+- seed, timestamp snapshots и incremental-модели `delete+insert`/`append`
+  используют макросы совместимости из
+  [`examples/dbt`](../../examples/dbt/README.md): постоянный DML завершается
+  `WAIT`, вставки seed ждут завершения, update/insert snapshot выполняются
+  отдельными запросами, а staging использует catalog-таблицу вместо session
+  `TEMP`;
+- snapshot `check`-стратегии, merge и microbatch пока не сертифицированы.
 
 dbt открывает транзакции, но `BEGIN`/`COMMIT`/`ROLLBACK` в MDTPDB — это
 протокольные теги без ACID-отката. DDL и поставленный в очередь DML применяются

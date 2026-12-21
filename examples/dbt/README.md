@@ -6,6 +6,7 @@ A small dbt project that demonstrates the checked MDTPDB support:
 - `orders_summary` — table materialization;
 - `orders_incremental` — incremental delete+insert model;
 - `orders_append` — incremental append model;
+- `orders_snapshot` — timestamp snapshot;
 - `orders_statuses` — CSV seed;
 - generic `unique` and `not_null` data tests;
 - MDTPDB compatibility macros for synchronous DML, seed loading and incremental
@@ -53,16 +54,18 @@ export MDTPDB_DBT_DBNAME=main
 export MDTPDB_DBT_SCHEMA=dbt_dev
 export MDTPDB_DBT_PASSWORD=secret123
 
-dbt seed  --profiles-dir . --project-dir .
-dbt debug --profiles-dir . --project-dir .
-dbt run   --profiles-dir . --project-dir .
-dbt test  --profiles-dir . --project-dir .
+dbt seed     --profiles-dir . --project-dir .
+dbt debug    --profiles-dir . --project-dir .
+dbt run      --profiles-dir . --project-dir .
+dbt snapshot --profiles-dir . --project-dir .
+dbt test     --profiles-dir . --project-dir .
 ```
 
 Run the commands from this directory. `dbt run` creates the target schema if it
-does not exist. A second `dbt run` exercises the incremental delete+insert path.
-`dbt debug` also checks that `git` is on `PATH`; `dbt run` and `dbt test` do
-not need it.
+does not exist; run it before `dbt snapshot`. A second `dbt run` exercises the
+incremental delete+insert path; updating `raw_orders` and running `dbt snapshot`
+again exercises SCD2 history. `dbt debug` also checks that `git` is on `PATH`;
+`dbt run`, `dbt test` and `dbt snapshot` do not need it.
 
 ## Why the macros are needed
 
@@ -70,10 +73,11 @@ MDTPDB permanent DML is queued unless it ends with `WAIT`. Its DML workers also
 cannot read session `TEMP` tables. [`macros/mdtpdb.sql`](macros/mdtpdb.sql)
 therefore:
 
-- appends `WAIT 30` to seed and incremental DML;
-- stages incremental input in a catalog table in the target schema instead of
-  a session temp table;
-- drops the staging table through the incremental model's pre/post hooks.
+- appends `WAIT 30` to seed, incremental and snapshot DML;
+- stages incremental and snapshot input in a catalog table in the target
+  schema instead of a session temp table;
+- runs the snapshot `UPDATE` and `INSERT` separately and drops staging through
+  the incremental hooks / post-snapshot macro.
 
 Without these macros, stock `dbt-postgres` still handles `view`, `table` and
 data tests, but incremental models can report success before their queued DML
