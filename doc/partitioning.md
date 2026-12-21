@@ -1,4 +1,4 @@
-# Partitioning (0.5.2)
+# Partitioning (0.5.3)
 
 Partitioning is catalog-managed: the catalog stores the partition specification,
 bounds/list values, and a file manifest for every partition. Directory names are

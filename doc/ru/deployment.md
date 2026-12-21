@@ -1,6 +1,6 @@
 # Развёртывание
 
-MDTPDB 0.5.2. Здесь описаны запуск опубликованного контейнера, установка
+MDTPDB 0.5.3. Здесь описаны запуск опубликованного контейнера, установка
 Linux tar под systemd и установка Windows-сборки. Сборка из исходников — в
 [Сборка из источников](building-from-source.md).
 
@@ -158,7 +158,7 @@ Smoke-тест выполняет `health`, `login`, `select 42` и `logout`.
 
 ## 2. Linux tar (systemd)
 
-Релизный артефакт — `mdtpdb-0.5.2-linux-x86_64.tar.gz` вместе с `.sha256`.
+Релизный артефакт — `mdtpdb-0.5.3-linux-x86_64.tar.gz` вместе с `.sha256`.
 Внутри — офлайн wheelhouse с патченным `riffq`, скрипт `install.sh` и
 systemd-юнит с делегированием cgroup v2. На целевом хосте не нужны Rust и
 доступ в интернет.
@@ -200,9 +200,9 @@ MDTPDB. Не отключайте антивирус глобально: иск�
 полного делегирования cgroup нужен systemd 254+.
 
 ```bash
-sha256sum -c mdtpdb-0.5.2-linux-x86_64.tar.gz.sha256
-tar -xzf mdtpdb-0.5.2-linux-x86_64.tar.gz
-cd mdtpdb-0.5.2
+sha256sum -c mdtpdb-0.5.3-linux-x86_64.tar.gz.sha256
+tar -xzf mdtpdb-0.5.3-linux-x86_64.tar.gz
+cd mdtpdb-0.5.3
 sudo ./install.sh
 ```
 
@@ -297,19 +297,19 @@ wheelhouse, catalog template и unit-файл обновляются. Подро
 
 ## 3. Установщик Windows
 
-> **Установщики Windows 0.5.2 подписаны самоподписываемым сертификатом.**
+> **Установщики Windows 0.5.3 подписаны самоподписываемым сертификатом.**
 > Windows покажет «Неизвестный издатель», пока публичный сертификат не добавлен
 > в доверенные. Перед запуском проверьте опубликованные SHA-256 checksums.
 
 Установщики приложены к GitHub release:
 
-- [`MDTPDB-Setup-0.5.2.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.5.2/MDTPDB-Setup-0.5.2.exe)
+- [`MDTPDB-Setup-0.5.3.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.5.3/MDTPDB-Setup-0.5.3.exe)
   — установка для пользователя, без прав администратора;
-- [`MDTPDB-AllUsers-Setup-0.5.2.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.5.2/MDTPDB-AllUsers-Setup-0.5.2.exe)
+- [`MDTPDB-AllUsers-Setup-0.5.3.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.5.3/MDTPDB-AllUsers-Setup-0.5.3.exe)
   — Program Files, ProgramData и служба `MDTPDB`; требуются права UAC.
 
 Публичный сертификат подписи:
-[`MDTPDB-SelfSigned-CodeSigning.cer`](https://github.com/cap83/mdtpdb/releases/download/v0.5.2/MDTPDB-SelfSigned-CodeSigning.cer).
+[`MDTPDB-SelfSigned-CodeSigning.cer`](https://github.com/cap83/mdtpdb/releases/download/v0.5.3/MDTPDB-SelfSigned-CodeSigning.cer).
 
 Установщики подписаны самоподписываемым код-сертификатом; Windows покажет
 предупреждение «Неизвестный издатель», пока публичный сертификат
@@ -352,7 +352,7 @@ loopback, поэтому правило firewall для них не добавл
 Тихая установка:
 
 ```powershell
-MDTPDB-AllUsers-Setup-0.5.2.exe /VERYSILENT /SUPPRESSMSGBOXES `
+MDTPDB-AllUsers-Setup-0.5.3.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /PGPORT=55432 /FLIGHTPORT=58815 /METRICSPORT=9090
 ```
 

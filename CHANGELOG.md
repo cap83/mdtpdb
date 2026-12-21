@@ -3,7 +3,7 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## Unreleased
+## [0.5.3] — 2026-12-21
 
 - Added the initial `mdtpdb-sqlalchemy` package: a SQLAlchemy Core dialect
   built on the PostgreSQL `psycopg` dialect, with MDTPDB reflection for

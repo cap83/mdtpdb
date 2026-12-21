@@ -20,7 +20,7 @@ standard SQL and Arrow Flight interfaces.
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Version: **0.5.2** — beta until 1.0. Versioning is
+Version: **0.5.3** — beta until 1.0. Versioning is
 `MAJOR.MINOR.PATCH`: major = large/breaking changes, minor = new functionality,
 patch = partially implemented functionality or bug fixes
 ([details](doc/versioning.md)).
@@ -199,21 +199,21 @@ A complete INSERT/SELECT example is in the
 
 ### Windows — GitHub Release
 
-> **0.5.2 Windows installers are signed with a self-signed code-signing
+> **0.5.3 Windows installers are signed with a self-signed code-signing
 > certificate.** Windows shows an "Unknown publisher" warning until the public
 > certificate is trusted. Verify the published SHA-256 checksums before running.
 > The certificate is published as `MDTPDB-SelfSigned-CodeSigning.cer`.
 
 Download the installers from
-[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.5.2):
+[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.5.3):
 
-- [MDTPDB-Setup-0.5.2.exe](https://github.com/cap83/mdtpdb/releases/download/v0.5.2/MDTPDB-Setup-0.5.2.exe)
+- [MDTPDB-Setup-0.5.3.exe](https://github.com/cap83/mdtpdb/releases/download/v0.5.3/MDTPDB-Setup-0.5.3.exe)
   — per-user installation, no administrator rights;
-- [MDTPDB-AllUsers-Setup-0.5.2.exe](https://github.com/cap83/mdtpdb/releases/download/v0.5.2/MDTPDB-AllUsers-Setup-0.5.2.exe)
+- [MDTPDB-AllUsers-Setup-0.5.3.exe](https://github.com/cap83/mdtpdb/releases/download/v0.5.3/MDTPDB-AllUsers-Setup-0.5.3.exe)
   — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
 
 The self-signed signing certificate is
-[MDTPDB-SelfSigned-CodeSigning.cer](https://github.com/cap83/mdtpdb/releases/download/v0.5.2/MDTPDB-SelfSigned-CodeSigning.cer). To trust it on a target
+[MDTPDB-SelfSigned-CodeSigning.cer](https://github.com/cap83/mdtpdb/releases/download/v0.5.3/MDTPDB-SelfSigned-CodeSigning.cer). To trust it on a target
 machine, import it into `Trusted Root Certification Authorities` and
 `Trusted Publishers` for the current user, then verify the installer signature.
 A self-signed certificate proves the file was signed by the holder of that

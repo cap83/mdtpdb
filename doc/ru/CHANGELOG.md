@@ -3,7 +3,7 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
-## Unreleased
+## [0.5.3] — 2026-12-21
 
 - Добавлен первый пакет `mdtpdb-sqlalchemy`: диалект SQLAlchemy Core на базе
   PostgreSQL-диалекта `psycopg`, с отражением схем, таблиц, вью и колонок
