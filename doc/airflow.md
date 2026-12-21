@@ -56,7 +56,9 @@ The example uses `mode="overwrite"` and loads into `airflow_demo.public.orders`.
 
 On the 4070 test host, the Airflow virtualenv is
 `/home/anton/airflow-venv`, with `AIRFLOW_HOME=/home/anton/airflow` and DAGs in
-`/home/anton/airflow-dags`.
+`/home/anton/airflow-dags`. `psql` is not installed there; the
+[example README](../examples/airflow/README.md) has the tested Python/psycopg
+verification commands for that host.
 
 Create the database:
 

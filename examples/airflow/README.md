@@ -27,11 +27,19 @@ export AIRFLOW__CORE__LOAD_EXAMPLES=False
 ```
 
 The package is installed editable into the Airflow virtualenv. The database
-`airflow_demo` must exist before the DAG runs:
+`airflow_demo` must exist before the DAG runs. On the test host `psql` is not
+installed, so use the Airflow venv's `psycopg` (installed for verification):
 
 ```bash
-PGPASSWORD='AdminTest2026!' psql -h 127.0.0.1 -p 55450 -U admin -d main \
-  -c 'CREATE DATABASE airflow_demo'
+/home/anton/airflow-venv/bin/python - <<'PY'
+import psycopg
+
+with psycopg.connect(
+    "postgresql://admin:AdminTest2026!@127.0.0.1:55450/main?sslmode=disable",
+    autocommit=True,
+) as conn:
+    conn.execute("CREATE DATABASE airflow_demo")
+PY
 ```
 
 Connection registration:
@@ -63,32 +71,44 @@ cp data/orders.csv /home/anton/airflow-data/orders.csv
 "$AIRFLOW_BIN/airflow" dags test mdtpdb_flight_load 2026-01-01
 ```
 
-The DAG task must finish successfully. Check the result in MDTPDB:
+The DAG task must finish successfully. Check the result in MDTPDB and confirm
+that the load did not pass through the DML queue:
 
 ```bash
-PGPASSWORD='AdminTest2026!' psql -h 127.0.0.1 -p 55450 -U admin \
-  -d airflow_demo -c 'SELECT * FROM public.orders ORDER BY id'
+/home/anton/airflow-venv/bin/python - <<'PY'
+import psycopg
+
+with psycopg.connect(
+    "postgresql://admin:AdminTest2026!@127.0.0.1:55450/airflow_demo?sslmode=disable",
+    autocommit=True,
+) as conn:
+    print(
+        conn.execute(
+            "SELECT id, status, amount FROM public.orders ORDER BY id"
+        ).fetchall()
+    )
+
+with psycopg.connect(
+    "postgresql://admin:AdminTest2026!@127.0.0.1:55450/main?sslmode=disable",
+    autocommit=True,
+) as conn:
+    print(
+        conn.execute(
+            "SELECT count(*) FROM mdp.dml_queue WHERE table_name = 'orders'"
+        ).fetchone()
+    )
+PY
 ```
 
-Expected rows:
+Expected result:
 
 ```text
- id | status | amount
-----+--------+--------
-  1 | paid   |   10.0
-  2 | new    |   20.0
-  3 | paid   |    7.5
+[(1, 'paid', 10.0), (2, 'new', 20.0), (3, 'paid', 7.5)]
+(0,)
 ```
 
-Check that the load did not pass through the DML queue:
-
-```bash
-PGPASSWORD='AdminTest2026!' psql -h 127.0.0.1 -p 55450 -U admin -d main \
-  -c "SELECT count(*) FROM mdp.dml_queue WHERE table_name = 'orders'"
-```
-
-The result should be `0`. The table was created and populated by Flight
-ingestion, not by permanent DML.
+The table was created and populated by Flight ingestion, not by permanent
+DML.
 
 The example uses `mode="overwrite"`, so rerunning the DAG replaces the table
 contents. Change `mode` to `append` to test incremental ingestion.

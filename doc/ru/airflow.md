@@ -56,7 +56,9 @@ Hook использует стандартные поля Airflow connection:
 
 На тестовом 4070 Airflow установлен в venv `/home/anton/airflow-venv`,
 `AIRFLOW_HOME=/home/anton/airflow`, DAG-файлы — в
-`/home/anton/airflow-dags`.
+`/home/anton/airflow-dags`. `psql` там не установлен; проверенные команды
+проверки через Python/psycopg для этого стенда — в
+[README примера](../../examples/airflow/README.md).
 
 Создайте базу:
 
