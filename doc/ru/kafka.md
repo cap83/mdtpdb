@@ -12,6 +12,9 @@ Flight `do_put` MDTPDB. Загрузка не идёт через PostgreSQL DML
 - Arrow Flight Java 20.0.0;
 - MDTPDB с включённым Flight.
 
+Готовый JAR и checksum лежат в
+[релизе kafka-connect-v0.1.0](https://github.com/cap83/mdtpdb/releases/tag/kafka-connect-v0.1.0).
+
 JVM Kafka Connect должна разрешить direct buffer access:
 
 ```bash

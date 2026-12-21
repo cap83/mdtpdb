@@ -21,20 +21,35 @@ export KAFKA_OPTS="--add-opens=java.base/java.nio=ALL-UNNAMED"
 Add the option to the Kafka Connect service environment, not to the connector
 configuration.
 
-## Build and install
+## Download and install
+
+Prebuilt release: [kafka-connect-v0.1.0](https://github.com/cap83/mdtpdb/releases/tag/kafka-connect-v0.1.0).
+It provides `mdtpdb-kafka-connect-0.1.0.jar` and its `.sha256` checksum.
 
 ```bash
-mvn -DskipTests package
-mkdir -p /path/to/kafka/plugins/mdtpdb-kafka-connect
-cp target/mdtpdb-kafka-connect-0.1.0.jar \
-  /path/to/kafka/plugins/mdtpdb-kafka-connect/
+mkdir -p /opt/kafka/plugins/mdtpdb-kafka-connect
+cd /opt/kafka/plugins/mdtpdb-kafka-connect
+
+curl -fLO https://github.com/cap83/mdtpdb/releases/download/kafka-connect-v0.1.0/mdtpdb-kafka-connect-0.1.0.jar
+curl -fLO https://github.com/cap83/mdtpdb/releases/download/kafka-connect-v0.1.0/mdtpdb-kafka-connect-0.1.0.jar.sha256
+sha256sum -c mdtpdb-kafka-connect-0.1.0.jar.sha256
 ```
 
-Set `plugin.path=/path/to/kafka/plugins` in the Connect worker configuration,
+Set `plugin.path=/opt/kafka/plugins` in the Connect worker configuration,
 then restart the worker and verify the plugin:
 
 ```bash
 curl http://127.0.0.1:8083/connector-plugins
+```
+
+Build from source instead:
+
+```bash
+cd packages/mdtpdb-kafka-connect
+mvn -DskipTests package
+mkdir -p /path/to/kafka/plugins/mdtpdb-kafka-connect
+cp target/mdtpdb-kafka-connect-0.1.0.jar \
+  /path/to/kafka/plugins/mdtpdb-kafka-connect/
 ```
 
 ## Connector configuration

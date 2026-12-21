@@ -6,9 +6,11 @@ The connector uses Arrow Flight `do_put`, not PostgreSQL DML.
 
 ## Prerequisites
 
+- the prebuilt connector JAR from
+  [release kafka-connect-v0.1.0](https://github.com/cap83/mdtpdb/releases/tag/kafka-connect-v0.1.0),
+  installed in the Connect `plugin.path` (or built from source);
 - a running MDTPDB server with Flight (default `grpc://127.0.0.1:8815`);
 - Kafka 4.4.x and Kafka Connect 4.4.x;
-- the shaded connector JAR in the Connect `plugin.path`;
 - `KAFKA_OPTS=--add-opens=java.base/java.nio=ALL-UNNAMED` for the Connect JVM;
 - `value.converter` and `key.converter` configured as `JsonConverter` with
   `schemas.enable=true` (or Avro/Protobuf converter);

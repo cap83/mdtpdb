@@ -12,6 +12,9 @@ Arrow Flight `do_put` API. It does not load data through PostgreSQL DML.
 - Arrow Flight Java 20.0.0;
 - MDTPDB with Flight enabled.
 
+The prebuilt connector JAR and checksum are attached to
+[release kafka-connect-v0.1.0](https://github.com/cap83/mdtpdb/releases/tag/kafka-connect-v0.1.0).
+
 The Connect worker JVM must allow direct buffer access:
 
 ```bash
