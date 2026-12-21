@@ -25,6 +25,10 @@ def test_info_call_names():
         "mdp_version",
         None,
     )
+    assert _info_call("SELECT pg_backend_pid()") == (
+        "pg_backend_pid",
+        None,
+    )
 
 
 def test_comment_only_statement():

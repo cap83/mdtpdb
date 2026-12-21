@@ -10,6 +10,7 @@
 - [SQL-клиенты](#sql-клиенты)
 - [dbt](#dbt)
 - [SQLAlchemy](#sqlalchemy)
+- [Superset](#superset)
 - [Airflow](#airflow)
 - [Kafka](#kafka)
 - [Spark](#spark)
@@ -25,6 +26,7 @@
 | Каталог и SQL-поверхность | `psql`, JDBC/pgJDBC, DBeaver | `pg_catalog`/`information_schema`, DDL, команды каталога, метаданные типов и SQL-совместимость |
 | SQL-трансформации | dbt Core (`dbt-postgres`) | `debug`, view/table-модели, seed, snapshot, generic data tests и incremental-модели с макросами совместимости из репозитория |
 | Python SQL toolkit | SQLAlchemy Core (`mdtpdb-sqlalchemy`) | Подключение через psycopg, отражение схем/таблиц/вью/колонок, parameterized SELECT, DML с `WAIT` и документированные границы транзакций |
+| BI и SQL UI | Apache Superset 6.1 (`mdtpdb-superset`) | Подключение к базе, SQL Lab, reflection table dataset, создание графика и выполнение запроса графика |
 | Оркестрация | Apache Airflow (`mdtpdb-airflow`) | Flight-загрузка через `MdtpdbFlightLoadOperator`, connection type `mdtpdb`, идемпотентные request id и пример DAG |
 | Потоковая загрузка | Apache Kafka Connect (`mdtpdb-kafka-connect`) | Flight sink для schemaful-записей, маппинг topic→table, ожидание батча и идемпотентные request id |
 | Пакетная обработка | Apache Spark 3.5 (`mdtpdb-spark`) | `DataFrameWriter` Flight sink, режимы append/overwrite/ignore, примитивные и логические типы колонок |
@@ -82,6 +84,24 @@ ACID-изоляцию и откат постоянного DML MDTPDB. `RETURNIN
 Диалект рассчитан на SQLAlchemy Core; полное поведение ORM не заявляется.
 См. [поддержку SQLAlchemy](sqlalchemy.md) — там описаны мотивация, проверенный
 набор типов, границы транзакций и осознанные не-цели.
+
+## Superset
+
+Apache Superset 6.1 использует опциональный пакет совместимости
+`mdtpdb-superset` для SQLAlchemy 1.4. Проверенный путь:
+
+- подключение через диалект `postgresql+mdtpdb` и PostgreSQL engine spec
+  Superset;
+- список схем и таблиц, SQL Lab и `pg_backend_pid()`;
+- создание table dataset с отражёнными колонками и типами;
+- создание простого графика и выполнение его запроса.
+
+Superset 6.1 закрепляет SQLAlchemy 1.4. Пакет нужен потому, что штатный
+PostgreSQL-диалект в reflection использует функции и типы, которых нет в
+MDTPDB. Метаданные ограничений и индексов возвращаются пустыми. Superset — это
+read/query UI; загрузка остаётся операцией Arrow Flight. См.
+[поддержку Superset](superset.md) и
+[README пакета](../../packages/mdtpdb-superset/README.md).
 
 ## Airflow
 

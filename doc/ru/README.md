@@ -4,6 +4,7 @@
 - [Совместимость инструментов](tool-compatibility.md)
 - [Поддержка dbt](dbt.md)
 - [Поддержка SQLAlchemy](sqlalchemy.md)
+- [Поддержка Superset](superset.md)
 - [Поддержка Airflow](airflow.md)
 - [Поддержка Kafka](kafka.md)
 - [Результаты теста Kafka](kafka-performance.md)

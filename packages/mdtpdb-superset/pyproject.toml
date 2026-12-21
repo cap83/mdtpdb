@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mdtpdb-superset"
+version = "0.1.0"
+description = "SQLAlchemy 1.4 compatibility dialect for using MDTPDB in Apache Superset 6.1"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Operating System :: OS Independent",
+]
+dependencies = [
+    "SQLAlchemy>=1.4,<2",
+    "psycopg2-binary>=2.9",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8.0"]
+
+[project.urls]
+Homepage = "https://github.com/cap83/mdtpdb"
+Repository = "https://github.com/cap83/mdtpdb"
+Issues = "https://github.com/cap83/mdtpdb/issues"
+
+[project.entry-points."sqlalchemy.dialects"]
+"postgresql.mdtpdb" = "mdtpdb_superset.dialect:MDTPDBSupersetDialect"
+
+[tool.setuptools.packages.find]
+where = ["src"]

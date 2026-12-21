@@ -72,6 +72,18 @@ def test_deallocate_all_command_tag(live_server):
         assert conn.execute("DEALLOCATE ALL").statusmessage == "DEALLOCATE"
 
 
+def test_pg_backend_pid_is_a_stable_session_id(live_server):
+    database = _database(live_server)
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        first = conn.execute("SELECT pg_backend_pid()").fetchone()[0]
+        second = conn.execute("SELECT pg_backend_pid()").fetchone()[0]
+
+        assert isinstance(first, str)
+        assert first
+        assert second == first
+
+
 def test_schema_qualified_columns_and_table_qualifiers(live_server):
     database = _database(live_server)
     with live_server.connect(database=database) as conn:

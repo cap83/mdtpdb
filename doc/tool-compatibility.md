@@ -10,6 +10,7 @@ to the current Power BI DAX coverage report.
 - [SQL clients](#sql-clients)
 - [dbt](#dbt)
 - [SQLAlchemy](#sqlalchemy)
+- [Superset](#superset)
 - [Airflow](#airflow)
 - [Kafka](#kafka)
 - [Spark](#spark)
@@ -25,6 +26,7 @@ to the current Power BI DAX coverage report.
 | Catalog and SQL surface | `psql`, JDBC/pgJDBC, DBeaver | `pg_catalog`/`information_schema`, DDL, catalog commands, type metadata and SQL compatibility |
 | SQL transformation | dbt Core (`dbt-postgres`) | `debug`, view/table models, seed, snapshot, generic data tests and incremental models with the repository compatibility macros |
 | Python SQL toolkit | SQLAlchemy Core (`mdtpdb-sqlalchemy`) | Connection through psycopg, schema/table/view/column reflection, parameterized SELECT, DML with `WAIT` and documented transaction boundaries |
+| BI and SQL UI | Apache Superset 6.1 (`mdtpdb-superset`) | Database connection, SQL Lab, table dataset reflection, chart creation and chart data queries |
 | Orchestration | Apache Airflow (`mdtpdb-airflow`) | Flight loading through `MdtpdbFlightLoadOperator`, connection type `mdtpdb`, idempotent request ids and an example DAG |
 | Streaming | Apache Kafka Connect (`mdtpdb-kafka-connect`) | Flight sink for schemaful records, topic-to-table mapping, batch acknowledgement and idempotent request ids |
 | Batch processing | Apache Spark 3.5 (`mdtpdb-spark`) | `DataFrameWriter` Flight sink, append/overwrite/ignore modes, primitive and logical column support |
@@ -80,6 +82,24 @@ not provide ACID isolation or rollback for permanent MDTPDB DML. `RETURNING` is
 not supported. The dialect is scoped to SQLAlchemy Core; full ORM behavior is
 not claimed. See [SQLAlchemy support](sqlalchemy.md) for the rationale,
 checked type coverage, transaction boundaries and intentional non-goals.
+
+## Superset
+
+Apache Superset 6.1 uses the optional `mdtpdb-superset` SQLAlchemy 1.4
+compatibility package. The checked path is:
+
+- connection through the `postgresql+mdtpdb` dialect and Superset's PostgreSQL
+  engine spec;
+- schema and table listing, SQL Lab and `pg_backend_pid()`;
+- table dataset creation with reflected columns and types;
+- basic chart creation and chart data execution.
+
+Superset 6.1 pins SQLAlchemy 1.4. The package is required because the stock
+PostgreSQL dialect's identity/constraint reflection queries use functions and
+types absent from MDTPDB. Constraint and index metadata is reported as empty.
+Superset is a read/query UI; loading remains an Arrow Flight operation. See
+[Superset support](superset.md) and the
+[package README](../packages/mdtpdb-superset/README.md).
 
 ## Airflow
 
