@@ -50,6 +50,13 @@ standard `dbt-postgres` adapter against MDTPDB.
 See the [dbt support document](../doc/dbt.md) for the checked surface and
 boundaries.
 
+## Airflow example
+
+[`airflow/`](airflow/README.md) contains a DAG and sample CSV for loading into
+MDTPDB through Arrow Flight. The DAG uses `MdtpdbFlightLoadOperator` from the
+optional [`mdtpdb-airflow`](../packages/mdtpdb-airflow/README.md) package and
+does not use PostgreSQL DML for loading.
+
 ## Flight loading
 
 | File | What it shows |

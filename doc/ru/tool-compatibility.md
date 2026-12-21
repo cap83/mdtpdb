@@ -10,6 +10,7 @@
 - [SQL-клиенты](#sql-клиенты)
 - [dbt](#dbt)
 - [SQLAlchemy](#sqlalchemy)
+- [Airflow](#airflow)
 - [DBeaver](#dbeaver)
 - [Power BI DirectQuery](#power-bi-directquery)
   - [Проверенные DAX-функции](#проверенные-dax-функции)
@@ -22,6 +23,7 @@
 | Каталог и SQL-поверхность | `psql`, JDBC/pgJDBC, DBeaver | `pg_catalog`/`information_schema`, DDL, команды каталога, метаданные типов и SQL-совместимость |
 | SQL-трансформации | dbt Core (`dbt-postgres`) | `debug`, view/table-модели, seed, snapshot, generic data tests и incremental-модели с макросами совместимости из репозитория |
 | Python SQL toolkit | SQLAlchemy Core (`mdtpdb-sqlalchemy`) | Подключение через psycopg, отражение схем/таблиц/вью/колонок, parameterized SELECT, DML с `WAIT` и документированные границы транзакций |
+| Оркестрация | Apache Airflow (`mdtpdb-airflow`) | Flight-загрузка через `MdtpdbFlightLoadOperator`, connection type `mdtpdb`, идемпотентные request id и пример DAG |
 | GUI/SQL UI | DBeaver | Ручные проверки подключения, просмотра метаданных, DDL/SQL editor и редактирования данных |
 | BI-коннектор | Встроенный PostgreSQL-коннектор Power BI Desktop | DirectQuery-подключение, обнаружение типов Npgsql, сброс сессии и базовые запросы отчётов |
 | BI semantic layer | Локальный SSAS Power BI Desktop | Ручное покрытие DAX через локальный Analysis Services |
@@ -76,6 +78,23 @@ ACID-изоляцию и откат постоянного DML MDTPDB. `RETURNIN
 Диалект рассчитан на SQLAlchemy Core; полное поведение ORM не заявляется.
 См. [поддержку SQLAlchemy](sqlalchemy.md) — там описаны мотивация, проверенный
 набор типов, границы транзакций и осознанные не-цели.
+
+## Airflow
+
+Apache Airflow 3.4.1 использует опциональный пакет `mdtpdb-airflow`.
+Проверенный путь:
+
+- connection type `mdtpdb` на базе `MdtpdbFlightHook`;
+- `MdtpdbFlightLoadOperator`, который читает локальный Parquet/CSV/JSONL и
+  вызывает Arrow Flight `do_put`;
+- режимы `append` и `overwrite`, опциональное сжатие потока `lz4`/`zstd` и
+  идемпотентный `request_id`, derived из DAG run, task, map index, пути
+  источника и таблицы.
+
+Загрузка через Airflow не использует PostgreSQL DML. Целевая база должна
+существовать; таблица создаётся Flight-загрузкой при первом `do_put`. Upsert/
+merge через Flight не поддерживается. См. [поддержку Airflow](airflow.md) и
+[пример](../examples/airflow/README.md).
 
 ## DBeaver
 

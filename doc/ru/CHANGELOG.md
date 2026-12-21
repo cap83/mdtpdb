@@ -18,6 +18,10 @@
   parenthesized CTAS/INSERT-запросы, а также `ALTER TABLE|VIEW ... RENAME TO`
   с переносом папки managed-таблицы. Добавлены пример проекта и
   интеграционный тест.
+- Добавлен опциональный пакет `mdtpdb-airflow`: провайдер Airflow 3 с
+  connection type `mdtpdb`, оператором `MdtpdbFlightLoadOperator` для загрузки
+  Parquet/CSV/JSONL через Arrow Flight `do_put`, идемпотентными request id и
+  примером DAG. Загрузка через Airflow не использует PostgreSQL DML.
 - Диапазон OID ниже `FirstNormalObjectId` (16384) зарезервирован за системными
   объектами. В свежем каталоге пользовательские OID могли совпадать с
   `pg_catalog`/`information_schema` и давать дубли строк метаданных.

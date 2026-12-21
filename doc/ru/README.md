@@ -4,6 +4,7 @@
 - [Совместимость инструментов](tool-compatibility.md)
 - [Поддержка dbt](dbt.md)
 - [Поддержка SQLAlchemy](sqlalchemy.md)
+- [Поддержка Airflow](airflow.md)
 - [Проверенные DAX-функции Power BI](powerbi-dax-coverage.md)
 - [Сценарии использования](use-cases.md)
 - [Загрузка данных](data-loading.md)

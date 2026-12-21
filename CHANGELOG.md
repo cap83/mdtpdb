@@ -18,6 +18,10 @@ Notable changes in each released version. The same notes are published on the
   delete+insert and microbatch batches), dbt-style comments and parenthesized
   CTAS/INSERT queries, and `ALTER TABLE|VIEW ... RENAME TO` with managed-folder
   moves. Added an example project and an integration test.
+- Added the optional `mdtpdb-airflow` package: an Airflow 3 provider with a
+  `mdtpdb` Flight connection type, `MdtpdbFlightLoadOperator` for Parquet/CSV/
+  JSONL loading through Arrow Flight `do_put`, idempotent request ids and an
+  example DAG. Airflow loading does not use PostgreSQL DML.
 - Reserved catalog OIDs below PostgreSQL's `FirstNormalObjectId` (16384) for
   system objects. Fresh catalogs could otherwise collide with `pg_catalog` /
   `information_schema` OIDs and produce duplicate metadata rows.

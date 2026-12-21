@@ -10,6 +10,7 @@ to the current Power BI DAX coverage report.
 - [SQL clients](#sql-clients)
 - [dbt](#dbt)
 - [SQLAlchemy](#sqlalchemy)
+- [Airflow](#airflow)
 - [DBeaver](#dbeaver)
 - [Power BI DirectQuery](#power-bi-directquery)
   - [Checked DAX functions](#checked-dax-functions)
@@ -22,6 +23,7 @@ to the current Power BI DAX coverage report.
 | Catalog and SQL surface | `psql`, JDBC/pgJDBC, DBeaver | `pg_catalog`/`information_schema`, DDL, catalog commands, type metadata and SQL compatibility |
 | SQL transformation | dbt Core (`dbt-postgres`) | `debug`, view/table models, seed, snapshot, generic data tests and incremental models with the repository compatibility macros |
 | Python SQL toolkit | SQLAlchemy Core (`mdtpdb-sqlalchemy`) | Connection through psycopg, schema/table/view/column reflection, parameterized SELECT, DML with `WAIT` and documented transaction boundaries |
+| Orchestration | Apache Airflow (`mdtpdb-airflow`) | Flight loading through `MdtpdbFlightLoadOperator`, connection type `mdtpdb`, idempotent request ids and an example DAG |
 | GUI/SQL UI | DBeaver | Manual connection, metadata browsing, DDL/SQL editor and data-editing checks |
 | BI connector | Power BI Desktop built-in PostgreSQL connector | DirectQuery connection, Npgsql type discovery, session reset and basic report queries |
 | BI semantic layer | Power BI Desktop local SSAS | Manual DAX coverage through the local Analysis Services instance |
@@ -74,6 +76,23 @@ not provide ACID isolation or rollback for permanent MDTPDB DML. `RETURNING` is
 not supported. The dialect is scoped to SQLAlchemy Core; full ORM behavior is
 not claimed. See [SQLAlchemy support](sqlalchemy.md) for the rationale,
 checked type coverage, transaction boundaries and intentional non-goals.
+
+## Airflow
+
+Apache Airflow 3.4.1 uses the optional `mdtpdb-airflow` package. The checked
+path is:
+
+- connection type `mdtpdb` backed by `MdtpdbFlightHook`;
+- `MdtpdbFlightLoadOperator` reading a local Parquet, CSV or JSONL file and
+  calling Arrow Flight `do_put`;
+- `append` and `overwrite` Flight modes, optional `lz4`/`zstd` stream
+  compression and an idempotent `request_id` derived from the DAG run, task,
+  map index, source path and table.
+
+Loading through Airflow does not use PostgreSQL DML. The target database must
+exist, and Flight creates the table on first load. Flight does not provide
+upsert/merge semantics. See [Airflow support](airflow.md) and the
+[example project](../examples/airflow/README.md).
 
 ## DBeaver
 
