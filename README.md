@@ -1,20 +1,16 @@
-# MDTPDB
+# MinDTriP.db
 
-<img src="assets/mascot-3.1.webp" alt="MDTPDB mascot" width="420" align="right">
+<img src="assets/mascot-3.1.webp" alt="MinDTriP.db mascot" width="420" align="right">
 
-**Metadata-Driven Tabular Platform, DuckDB Backend** — an analytical database
-that speaks PostgreSQL on the client side, ingests data over Arrow Flight and
-stores table data as parquet. A DuckDB catalog defines tables, file locations
-and privileges; SQL is rewritten from that catalog before it reaches the
-per-session DuckDB engine.
+**MinDTriP.db is an OLAP DBMS powered by the DuckDB engine with managed
+Parquet storage.**
 
-**AI-friendly.** MDTPDB is an AI-friendly analytical database: a developer
-with an AI coding assistant can add a typical feature relatively quickly.
-The control plane is written in Python and kept compact, modular and testable,
-so work on catalog rules, SQL dispatch, sessions, storage orchestration and
-similar functionality does not require a long native-code build cycle. Both
-AI coding assistants and external AI clients can work with MDTPDB through
-standard SQL and Arrow Flight interfaces.
+It is built for fast analytical SQL. DuckDB executes queries over columnar
+data; MinDTriP.db provides the database layer around it: a durable catalog,
+multiple databases and schemas, users and privileges, per-session engines,
+managed Parquet table storage, and data ingestion over Arrow Flight. For tooling
+compatibility, MinDTriP.db mimics the PostgreSQL wire protocol and exposes its
+own SQL dialect layered over DuckDB SQL.
 
 [![GitHub release](https://img.shields.io/github/v/release/cap83/mdtpdb)](https://github.com/cap83/mdtpdb/releases/latest)
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
@@ -26,138 +22,103 @@ patch = partially implemented functionality or bug fixes
 ([details](doc/versioning.md)).
 
 > [!NOTE]
-> **MDTPDB is in beta, but the core analytical functionality is already
+> **MinDTriP.db is in beta, but the core analytical functionality is already
 > implemented. Feel free to try it!**
 >
-> PostgreSQL wire access, Arrow Flight ingestion, parquet storage, catalog and
-> permissions, and SQL execution are usable. MDTPDB is not a drop-in PostgreSQL
-> replacement, and some features remain limited; APIs, the catalog schema, SQL
-> behavior and on-disk formats may still change before 1.0.
+> PostgreSQL wire access, Arrow Flight ingestion, managed Parquet storage,
+> catalog and permissions, and SQL execution are usable. MinDTriP.db is not a
+> drop-in PostgreSQL replacement, and some features remain limited; APIs, the
+> catalog schema, SQL behavior and on-disk formats may still change before 1.0.
 >
 > Feedback, bug reports and compatibility findings are welcome:
 > <https://github.com/cap83/mdtpdb/issues>.
+>
+> **Name note.** `MinDTriP.db` is the product name. `MDTPDB` is short for
+> `MinDTriP.db`; the shorter forms `mdtpdb` and `mdtp` are used below. The
+> repository, Python packages, Docker image, `MDTPDB_*` environment variables
+> and installer names retain the `mdtpdb` identifier.
 
 ## Keywords
 
-OLAP database · analytical SQL engine · Parquet query engine ·
-PostgreSQL-compatible server · Arrow Flight ingestion · DuckDB-backed analytics
+OLAP DBMS · analytical database · DuckDB engine · managed Parquet storage ·
+PostgreSQL wire compatibility · Arrow Flight ingestion · catalog-aware SQL
+dialect
 
-## Why this project exists
+## Product overview
 
-DuckDB is an excellent analytical engine: it uses **columnar storage**, delivers
-strong performance for scans, aggregations and joins, and ships a very rich set
-of SQL functions and types. That combination is exactly what this project wants
-to use.
+### Fast OLAP on DuckDB
 
-The gap is not the query engine, but the database layer around it: a durable
-catalog, parquet-backed tables, network access for ordinary SQL clients,
-data ingestion over Arrow Flight, per-user isolation and privilege checks.
-MDTPDB keeps DuckDB as the execution engine and adds those pieces, so a
-PostgreSQL client can work with analytical data without every user having to
-open the same embedded DuckDB file.
+DuckDB is the execution engine. Its vectorized, columnar engine handles scans,
+filters, joins, aggregations and analytical SQL; each session runs in its own
+DuckDB process with temporary tables, limits and cancellation. The query path
+is therefore DuckDB's analytical engine over columnar Parquet data, not a
+row-oriented PostgreSQL execution path.
 
-### Built on existing components
+### Managed Parquet storage
+
+Table data lives in folders of Parquet files, not in a single embedded DuckDB
+file. The catalog tracks databases, schemas, tables, views, grants and managed
+file manifests; compaction, retention and session lifecycle policies work on top
+of that metadata. This keeps storage inspectable and portable while the engine
+still sees columnar data.
+
+### PostgreSQL mimicry for tooling compatibility
+
+mdtpdb mimics PostgreSQL at the wire level so existing tools can connect:
+`psql`, DBeaver, BI clients and PostgreSQL drivers use their normal connection
+flow. The project emulates the PostgreSQL catalog to improve compatibility.
+
+### SQL dialect
+
+DDL follows DuckDB SQL. DML is extended with mdtpdb's own partition-aware and
+async semantics. The permission model and commands mirror PostgreSQL: roles,
+`GRANT`/`REVOKE`, ownership and default privileges.
+
+### Arrow Flight ingestion
+
+Bulk data enters through the Arrow Flight API. The server writes Parquet and
+updates the catalog, with append/overwrite modes, batching and compression
+options. DML is available for smaller changes; Flight is the main loading path.
+
+### Data-loading integrations
+
+Dedicated clients are available for Python, Apache Airflow, Apache Spark and
+Kafka Connect. All load through the Arrow Flight API.
+
+### Catalog, isolation and access control
+
+mdtpdb runs multiple databases and schemas over one managed data root.
+Users, roles, grants, default privileges, session lifecycle and per-session
+engine isolation sit above the storage and execution layers. DuckDB remains the
+query engine; mdtpdb is the database, catalog and storage layer around it.
+
+## Built on existing components
 
 The project deliberately reuses mature components instead of reimplementing
 low-level infrastructure:
 
 - **riffq** — PostgreSQL wire protocol, prepared statements and catalog
   emulation;
-- **DuckDB** — query execution, catalog metadata and local session databases;
+- **DuckDB** — query execution and local session databases;
 - **pyarrow / parquet** — Arrow data interchange and columnar storage;
 - **sqlglot** — SQL parsing, validation and rewriting;
+- **ZeroMQ (pyzmq)** — inter-process transport for session and metadata-service
+  messages;
 - **Python 3.12** — the orchestration, session protocol and catalog logic.
 
 As a result, almost all project code is high-level Python and stays small
 enough to audit and extend. The performance-critical work — protocol handling,
-DuckDB execution and Arrow/parquet IO — happens inside the native libraries.
+DuckDB execution and Arrow/Parquet IO — happens inside the native libraries.
 The trade-off is that deep protocol or planner changes require changes in
-riffq or DuckDB rather than in MDTPDB itself.
+riffq or DuckDB rather than in mdtpdb itself.
 
-## Why MDTPDB?
-
-### Not a plain DuckDB server
-
-A "DuckDB server" usually exposes one DuckDB database file: one schema tree, one
-set of tables, one storage model, and often one shared process.
-
-MDTPDB adds a database layer around DuckDB:
-
-- a persistent **catalog** with multiple databases, schemas, tables, views and
-  grants;
-- table data as **folders of parquet files**, not as a single DuckDB file;
-- **SQL rewriting**: `SELECT ... FROM sales` becomes
-  `read_parquet('.../sales/*.parquet')` before execution;
-- **per-session processes**, each with its own DuckDB engine, temporary tables
-  and resource limits;
-- **Arrow Flight `do_put`** as the ingestion path, plus catalog DDL and
-  PostgreSQL-style privileges;
-- **DuckDB database import**: copy a standalone `.duckdb` file into a new
-  parquet-backed database with `mdp_import_duckdb(...)`;
-- **PostgreSQL-style roles**: `CREATE ROLE`, `GRANT role TO user`, and
-  privilege inheritance for user groups;
-- session lifecycle management: idle suspension, cancellation, monitoring and
-  compaction.
-
-In short: DuckDB is the query engine; MDTPDB is the database, catalog and
-storage layer around it.
-
-### Not a PostgreSQL proxy
-
-A PostgreSQL proxy (pgbouncer, a forwarding gateway, or a foreign-data wrapper)
-connects to an **existing PostgreSQL server** and forwards SQL to it.
-
-MDTPDB does not connect to PostgreSQL upstream. It *is* the database: the
-PostgreSQL wire protocol is a frontend for compatibility with psql, DBeaver and
-BI tools. Queries are executed by DuckDB over parquet, not by PostgreSQL.
-MDTPDB also has no transactions: `BEGIN`/`COMMIT`/`ROLLBACK` are accepted but do
-nothing. For the same reason it is not a drop-in replacement for every
-PostgreSQL feature; see the
-[SQL reference](doc/sql-reference.md) for the exact behavior.
-
-| | Plain DuckDB server | PostgreSQL proxy | MDTPDB |
-|---|---|---|---|
-| Storage | DuckDB file | Upstream PostgreSQL | Parquet folders |
-| Catalog | DuckDB internal | Upstream PostgreSQL | MDTPDB catalog + grants |
-| Query engine | DuckDB | PostgreSQL | DuckDB per session |
-| Data loading | SQL/files | Upstream | Arrow Flight `do_put` |
-| Client protocol | Depending on server | PostgreSQL | PostgreSQL wire + Flight |
-| Temporary tables | In the DuckDB file | Upstream session | Per-session DuckDB file |
-
-## Architecture
-
-```text
- SQL clients (psql, DBeaver, psycopg)
-                  │ PostgreSQL wire :5432
-                  ▼
-      ┌───────────────────────────────┐
-      │ MDTPDB PG frontend (riffq)    │
-      │ auth, prepared statements,    │
-      │ catalog DDL, system views     │
-      └───────────────┬───────────────┘
-                      │ Flight session
-                      ▼
-      ┌───────────────────────────────┐       ┌──────────────────┐
-      │ Session process               │──────▶│ parquet folders  │
-      │ DuckDB + SQL rewrite          │       │ (table data)     │
-      │ temp tables, limits, cancel   │       └──────────────────┘
-      └───────────────▲───────────────┘
-                      │ catalog snapshot
-      ┌───────────────┴───────────────┐
-      │ Catalog: DuckDB metadata_db   │
-      │ databases, schemas, tables,   │
-      │ grants, default privileges    │
-      └───────────────▲───────────────┘
-                      │ do_put / health / cancel / compact
-                      │ Arrow Flight :8815
-             Data loaders and Flight clients
-```
+The compact Python control plane also makes the project practical to work on
+with AI coding assistants, and external AI clients can use mdtpdb through
+standard SQL and Arrow Flight interfaces.
 
 ## Quick start
 
-### Linux — Docker Hub
-
-The published image includes the server and all dependencies:
+The published Docker image includes the server and all dependencies:
 
 ```bash
 docker pull cap83/mdtpdb:latest
@@ -197,85 +158,8 @@ SELECT 42 AS answer;
 A complete INSERT/SELECT example is in the
 [Quick start guide](doc/quickstart.md).
 
-### Windows — GitHub Release
-
-> **0.6.0 Windows installers are signed with a self-signed code-signing
-> certificate.** Windows shows an "Unknown publisher" warning until the public
-> certificate is trusted. Verify the published SHA-256 checksums before running.
-> The certificate is published as `MDTPDB-SelfSigned-CodeSigning.cer`.
-
-Download the installers from
-[GitHub Releases](https://github.com/cap83/mdtpdb/releases/tag/v0.6.0):
-
-- [MDTPDB-Setup-0.6.0.exe](https://github.com/cap83/mdtpdb/releases/download/v0.6.0/MDTPDB-Setup-0.6.0.exe)
-  — per-user installation, no administrator rights;
-- [MDTPDB-AllUsers-Setup-0.6.0.exe](https://github.com/cap83/mdtpdb/releases/download/v0.6.0/MDTPDB-AllUsers-Setup-0.6.0.exe)
-  — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
-
-The self-signed signing certificate is
-[MDTPDB-SelfSigned-CodeSigning.cer](https://github.com/cap83/mdtpdb/releases/download/v0.6.0/MDTPDB-SelfSigned-CodeSigning.cer). To trust it on a target
-machine, import it into `Trusted Root Certification Authorities` and
-`Trusted Publishers` for the current user, then verify the installer signature.
-A self-signed certificate proves the file was signed by the holder of that
-certificate; it does not replace a publicly trusted CA certificate.
-
-After installation the server listens on PostgreSQL `5432`, Flight `8815` and
-metrics on `127.0.0.1:9090` (HTTP; HTTPS when TLS is configured). The all-users
-installer can change the metrics port; metrics stay on loopback and are not
-opened in Windows Firewall. The per-user installer uses the config default
-`9090`; edit `config\server.yaml` if that port is busy.
-
-### From source
-
-Windows project virtual environment:
-
-```powershell
-.\.venv\Scripts\python.exe -m mdtpdb.server
-```
-
-## Demo database
-
-For demos, tutorials and tooling experiments, the repository includes the
-RoastDuckStore synthetic online-store database. It has a staging layer, a
-Kimball star schema in `dwh`, analytical views and an optional web dataset,
-and loads with one command:
-
-```powershell
-.\.venv\Scripts\python.exe examples\roastduckstore\load_demo.py --reset --with-web-events
-```
-
-See [the demo guide](examples/roastduckstore/README.md) for connection options,
-the Kimball schema, CSV stage→transform→dedup→partition-swap scenario,
-analytics/retention scripts and sample queries.
-A Russian guide is available at
-[README.ru.md](examples/roastduckstore/README.ru.md).
-
-## Python client
-
-The lightweight Arrow Flight client is distributed separately as
-`mdtpdb-client`. It depends on `pyarrow` and does not require the server
-runtime (`duckdb`, riffq, pandas):
-
-```bash
-pip install mdtpdb-client
-# pandas support for MdtpFlightClient.execute()
-pip install "mdtpdb-client[pandas]"
-```
-
-```python
-from mdtpdb_client import MdtpFlightClient
-
-with MdtpFlightClient("grpc://127.0.0.1:8815") as client:
-    client.login(user="admin", password="secret", database="demo")
-    print(client.query("select 42 as answer"))
-```
-
-Uploads can use `put(..., compression="lz4")` or `"zstd"` to compress Arrow
-record batches on the Flight wire. Query results are still sent uncompressed by
-the server.
-
-See the [client package README](packages/mdtpdb-client/README.md). The legacy
-import `mdtpdb.protocols.flight_client` remains as a compatibility shim.
+For Windows installers, deployment and other setup details, see the
+documentation below.
 
 ## Documentation
 
@@ -288,6 +172,7 @@ import `mdtpdb.protocols.flight_client` remains as a compatibility shim.
 - [Architecture](doc/arch.md)
 - [Partitioning](doc/partitioning.md)
 - [SQL reference](doc/sql-reference.md)
+- [Type system contract](doc/type-system.md)
 - [Type compatibility](doc/type-compatibility.md)
 - [Benchmark](doc/benchmark.md)
 - [Deployment](doc/deployment.md)
@@ -302,7 +187,7 @@ import `mdtpdb.protocols.flight_client` remains as a compatibility shim.
 
 ## License
 
-MDTPDB is licensed under the **Apache License 2.0**. See [LICENSE](LICENSE),
+mdtpdb is licensed under the **Apache License 2.0**. See [LICENSE](LICENSE),
 [NOTICE](NOTICE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the full
 third-party license texts in [`licenses/`](licenses/).
 
