@@ -1,15 +1,15 @@
-# MDTPDB (MaDeToProcess.db)
+# ModeTopDB
 
-<img src="assets/mascot-3.1.webp" alt="MDTPDB mascot" width="420" align="right">
+<img src="assets/mascot-3.1.webp" alt="ModeTopDB mascot" width="420" align="right">
 
-**MDTPDB (MaDeToProcess.db) is an OLAP DBMS powered by the DuckDB engine with
+**ModeTopDB is an OLAP DBMS powered by the DuckDB engine with
 managed Parquet storage.**
 
 It is built for fast analytical SQL. DuckDB executes queries over columnar
-data; MDTPDB provides the database layer around it: a durable catalog, multiple
-databases and schemas, users and privileges, per-session engines, managed
-Parquet table storage, and data ingestion over Arrow Flight. For tooling
-compatibility, MDTPDB mimics the PostgreSQL wire protocol and exposes its own
+data; ModeTopDB provides the database layer around it: a durable catalog,
+multiple databases and schemas, users and privileges, per-session engines,
+managed Parquet table storage, and data ingestion over Arrow Flight. For tooling
+compatibility, ModeTopDB mimics the PostgreSQL wire protocol and exposes its own
 SQL dialect layered over DuckDB SQL.
 
 [![GitHub release](https://img.shields.io/github/v/release/cap83/mdtpdb)](https://github.com/cap83/mdtpdb/releases/latest)
@@ -22,21 +22,20 @@ patch = partially implemented functionality or bug fixes
 ([details](doc/versioning.md)).
 
 > [!NOTE]
-> **MDTPDB is in beta, but the core analytical functionality is already
+> **ModeTopDB is in beta, but the core analytical functionality is already
 > implemented. Feel free to try it!**
 >
 > PostgreSQL wire access, Arrow Flight ingestion, managed Parquet storage,
-> catalog and permissions, and SQL execution are usable. MDTPDB is not a
+> catalog and permissions, and SQL execution are usable. ModeTopDB is not a
 > drop-in PostgreSQL replacement, and some features remain limited; APIs, the
 > catalog schema, SQL behavior and on-disk formats may still change before 1.0.
 >
 > Feedback, bug reports and compatibility findings are welcome:
 > <https://github.com/cap83/mdtpdb/issues>.
 >
-> **Name note.** `MDTPDB` is short for `MaDeToProcess.db`; the shorter forms
-> `mdtpdb` and `mdtp` are used below. The repository, Python packages, Docker
-> image, `MDTPDB_*` environment variables and installer names retain the
-> `mdtpdb` identifier.
+> **Name note.** `ModeTopDB` is the product name. The repository, Python
+> packages, Docker image, `MDTPDB_*` environment variables and installer names
+> retain the `mdtpdb` identifier.
 
 ## Keywords
 
@@ -64,13 +63,13 @@ still sees columnar data.
 
 ### PostgreSQL mimicry for tooling compatibility
 
-mdtpdb mimics PostgreSQL at the wire level so existing tools can connect:
+ModeTopDB mimics PostgreSQL at the wire level so existing tools can connect:
 `psql`, DBeaver, BI clients and PostgreSQL drivers use their normal connection
 flow. The project emulates the PostgreSQL catalog to improve compatibility.
 
 ### SQL dialect
 
-DDL follows DuckDB SQL. DML is extended with mdtpdb's own partition-aware and
+DDL follows DuckDB SQL. DML is extended with ModeTopDB's own partition-aware and
 async semantics. The permission model and commands mirror PostgreSQL: roles,
 `GRANT`/`REVOKE`, ownership and default privileges.
 
@@ -87,10 +86,10 @@ Kafka Connect. All load through the Arrow Flight API.
 
 ### Catalog, isolation and access control
 
-mdtpdb runs multiple databases and schemas over one managed data root.
+ModeTopDB runs multiple databases and schemas over one managed data root.
 Users, roles, grants, default privileges, session lifecycle and per-session
 engine isolation sit above the storage and execution layers. DuckDB remains the
-query engine; mdtpdb is the database, catalog and storage layer around it.
+query engine; ModeTopDB is the database, catalog and storage layer around it.
 
 ## Built on existing components
 
@@ -110,10 +109,10 @@ As a result, almost all project code is high-level Python and stays small
 enough to audit and extend. The performance-critical work — protocol handling,
 DuckDB execution and Arrow/Parquet IO — happens inside the native libraries.
 The trade-off is that deep protocol or planner changes require changes in
-riffq or DuckDB rather than in mdtpdb itself.
+riffq or DuckDB rather than in ModeTopDB itself.
 
 The compact Python control plane also makes the project practical to work on
-with AI coding assistants, and external AI clients can use mdtpdb through
+with AI coding assistants, and external AI clients can use ModeTopDB through
 standard SQL and Arrow Flight interfaces.
 
 ## Quick start
@@ -187,7 +186,7 @@ documentation below.
 
 ## License
 
-mdtpdb is licensed under the **Apache License 2.0**. See [LICENSE](LICENSE),
+ModeTopDB is licensed under the **Apache License 2.0**. See [LICENSE](LICENSE),
 [NOTICE](NOTICE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the full
 third-party license texts in [`licenses/`](licenses/).
 
