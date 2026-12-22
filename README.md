@@ -28,9 +28,9 @@ patch = partially implemented functionality or bug fixes
 > Feedback, bug reports and compatibility findings are welcome:
 > <https://github.com/cap83/mdtpdb/issues>.
 >
-> **Name note.** `ModeTopDB` is the product name. The repository, Python
-> packages, Docker image, `MDTPDB_*` environment variables and installer names
-> retain the `mdtpdb` identifier.
+> **Name note.** `ModeTopDB` is the product name; in prose it may be shortened
+> to `MDTP`. The repository, Python packages, Docker image, `MDTPDB_*`
+> environment variables and installer names retain the `mdtpdb` identifier.
 
 ## Keywords
 
@@ -58,14 +58,14 @@ still sees columnar data.
 
 ### PostgreSQL mimicry for tooling compatibility
 
-ModeTopDB mimics PostgreSQL at the wire level so existing tools can connect:
+MDTP mimics PostgreSQL at the wire level so existing tools can connect:
 `psql`, DBeaver, BI clients and PostgreSQL drivers use their normal connection
 flow. The project emulates the PostgreSQL catalog to improve compatibility.
 See the [verified compatibility list](doc/tool-compatibility.md).
 
 ### SQL dialect
 
-DDL follows DuckDB SQL. DML is extended with ModeTopDB's own partition-aware and
+DDL follows DuckDB SQL. DML is extended with MDTP's own partition-aware and
 async semantics. The permission model and commands mirror PostgreSQL: roles,
 `GRANT`/`REVOKE`, ownership and default privileges.
 
@@ -82,10 +82,10 @@ Kafka Connect. All load through the Arrow Flight API.
 
 ### Catalog, isolation and access control
 
-ModeTopDB runs multiple databases and schemas over one managed data root.
+MDTP runs multiple databases and schemas over one managed data root.
 Users, roles, grants, default privileges, session lifecycle and per-session
 engine isolation sit above the storage and execution layers. DuckDB remains the
-query engine; ModeTopDB is the database, catalog and storage layer around it.
+query engine; MDTP is the database, catalog and storage layer around it.
 
 ## Built on existing components
 
@@ -105,10 +105,10 @@ As a result, almost all project code is high-level Python and stays small
 enough to audit and extend. The performance-critical work — protocol handling,
 DuckDB execution and Arrow/Parquet IO — happens inside the native libraries.
 The trade-off is that deep protocol or planner changes require changes in
-riffq or DuckDB rather than in ModeTopDB itself.
+riffq or DuckDB rather than in MDTP itself.
 
 The compact Python control plane also makes the project practical to work on
-with AI coding assistants, and external AI clients can use ModeTopDB through
+with AI coding assistants, and external AI clients can use MDTP through
 standard SQL and Arrow Flight interfaces.
 
 ## Quick start
