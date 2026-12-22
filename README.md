@@ -1,16 +1,16 @@
-# MinDTriP.db
+# MaDeToProcess.db
 
-<img src="assets/mascot-3.1.webp" alt="MinDTriP.db mascot" width="420" align="right">
+<img src="assets/mascot-3.1.webp" alt="MaDeToProcess.db mascot" width="420" align="right">
 
-**MinDTriP.db is an OLAP DBMS powered by the DuckDB engine with managed
+**MaDeToProcess.db is an OLAP DBMS powered by the DuckDB engine with managed
 Parquet storage.**
 
 It is built for fast analytical SQL. DuckDB executes queries over columnar
-data; MinDTriP.db provides the database layer around it: a durable catalog,
-multiple databases and schemas, users and privileges, per-session engines,
-managed Parquet table storage, and data ingestion over Arrow Flight. For tooling
-compatibility, MinDTriP.db mimics the PostgreSQL wire protocol and exposes its
-own SQL dialect layered over DuckDB SQL.
+data; MaDeToProcess.db provides the database layer around it: a durable
+catalog, multiple databases and schemas, users and privileges, per-session
+engines, managed Parquet table storage, and data ingestion over Arrow Flight.
+For tooling compatibility, MaDeToProcess.db mimics the PostgreSQL wire protocol
+and exposes its own SQL dialect layered over DuckDB SQL.
 
 [![GitHub release](https://img.shields.io/github/v/release/cap83/mdtpdb)](https://github.com/cap83/mdtpdb/releases/latest)
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
@@ -22,19 +22,19 @@ patch = partially implemented functionality or bug fixes
 ([details](doc/versioning.md)).
 
 > [!NOTE]
-> **MinDTriP.db is in beta, but the core analytical functionality is already
+> **MaDeToProcess.db is in beta, but the core analytical functionality is already
 > implemented. Feel free to try it!**
 >
 > PostgreSQL wire access, Arrow Flight ingestion, managed Parquet storage,
-> catalog and permissions, and SQL execution are usable. MinDTriP.db is not a
+> catalog and permissions, and SQL execution are usable. MaDeToProcess.db is not a
 > drop-in PostgreSQL replacement, and some features remain limited; APIs, the
 > catalog schema, SQL behavior and on-disk formats may still change before 1.0.
 >
 > Feedback, bug reports and compatibility findings are welcome:
 > <https://github.com/cap83/mdtpdb/issues>.
 >
-> **Name note.** `MinDTriP.db` is the product name. `MDTPDB` is short for
-> `MinDTriP.db`; the shorter forms `mdtpdb` and `mdtp` are used below. The
+> **Name note.** `MaDeToProcess.db` is the product name. `MDTPDB` is short for
+> `MaDeToProcess.db`; the shorter forms `mdtpdb` and `mdtp` are used below. The
 > repository, Python packages, Docker image, `MDTPDB_*` environment variables
 > and installer names retain the `mdtpdb` identifier.
 
