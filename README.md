@@ -29,8 +29,9 @@ patch = partially implemented functionality or bug fixes
 > <https://github.com/cap83/mdtpdb/issues>.
 >
 > **Name note.** `ModeTopDB` is the product name; in prose it may be shortened
-> to `MDTP`. The repository, Python packages, Docker image, `MDTPDB_*`
-> environment variables and installer names retain the `mdtpdb` identifier.
+> to `MDTP`, `mdtpdb` or `mdtp`. The repository, Python packages, Docker image,
+> `MDTPDB_*` environment variables and installer names retain the `mdtpdb`
+> identifier.
 
 ## Keywords
 
