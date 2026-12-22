@@ -5,12 +5,13 @@
 **ModeTopDB is an OLAP DBMS powered by the DuckDB engine with
 managed Parquet storage.**
 
-It is built for fast analytical SQL. DuckDB executes queries over columnar
-data; ModeTopDB provides the database layer around it: a durable catalog,
-multiple databases and schemas, users and privileges, per-session engines,
-managed Parquet table storage, and data ingestion over Arrow Flight. For tooling
-compatibility, ModeTopDB mimics the PostgreSQL wire protocol and exposes its own
-SQL dialect layered over DuckDB SQL.
+It combines fast analytical SQL on DuckDB with a durable multi-database
+catalog, users and privileges, per-session engines, Arrow Flight ingestion and
+managed Parquet table storage. For tooling compatibility, ModeTopDB mimics
+PostgreSQL with an emulated catalog, while its own SQL dialect extends DuckDB
+SQL with partition-aware and async DML and PostgreSQL-style permissions.
+
+See the [verified compatibility list](doc/tool-compatibility.md).
 
 [![GitHub release](https://img.shields.io/github/v/release/cap83/mdtpdb)](https://github.com/cap83/mdtpdb/releases/latest)
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
@@ -43,54 +44,10 @@ OLAP DBMS · analytical database · DuckDB engine · managed Parquet storage ·
 PostgreSQL wire compatibility · Arrow Flight ingestion · catalog-aware SQL
 dialect
 
-## Product overview
-
-### Fast OLAP on DuckDB
-
-DuckDB is the execution engine. Its vectorized, columnar engine handles scans,
-filters, joins, aggregations and analytical SQL; each session runs in its own
-DuckDB process with temporary tables, limits and cancellation. The query path
-is therefore DuckDB's analytical engine over columnar Parquet data, not a
-row-oriented PostgreSQL execution path.
-
-### Managed Parquet storage
-
-Table data lives in folders of Parquet files, not in a single embedded DuckDB
-file. The catalog tracks databases, schemas, tables, views, grants and managed
-file manifests; compaction, retention and session lifecycle policies work on top
-of that metadata. This keeps storage inspectable and portable while the engine
-still sees columnar data.
-
-### PostgreSQL mimicry for tooling compatibility
-
-ModeTopDB mimics PostgreSQL at the wire level so existing tools can connect:
-`psql`, DBeaver, BI clients and PostgreSQL drivers use their normal connection
-flow. The project emulates the PostgreSQL catalog to improve compatibility.
-See the [verified compatibility list](doc/tool-compatibility.md).
-
-### SQL dialect
-
-DDL follows DuckDB SQL. DML is extended with ModeTopDB's own partition-aware and
-async semantics. The permission model and commands mirror PostgreSQL: roles,
-`GRANT`/`REVOKE`, ownership and default privileges.
-
-### Arrow Flight ingestion
-
-Bulk data enters through the Arrow Flight API. The server writes Parquet and
-updates the catalog, with append/overwrite modes, batching and compression
-options. DML is available for smaller changes; Flight is the main loading path.
-
-### Data-loading integrations
+## Data-loading integrations
 
 Dedicated clients are available for Python, Apache Airflow, Apache Spark and
 Kafka Connect. All load through the Arrow Flight API.
-
-### Catalog, isolation and access control
-
-ModeTopDB runs multiple databases and schemas over one managed data root.
-Users, roles, grants, default privileges, session lifecycle and per-session
-engine isolation sit above the storage and execution layers. DuckDB remains the
-query engine; ModeTopDB is the database, catalog and storage layer around it.
 
 ## Built on existing components
 
