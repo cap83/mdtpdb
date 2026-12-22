@@ -5,12 +5,7 @@
 **ModeTopDB is an OLAP DBMS powered by the DuckDB engine with
 managed Parquet storage.**
 
-It is built for fast analytical SQL. DuckDB executes queries over columnar
-data; ModeTopDB provides the database layer around it: a durable catalog,
-multiple databases and schemas, users and privileges, per-session engines,
-managed Parquet table storage, and data ingestion over Arrow Flight. For tooling
-compatibility, ModeTopDB mimics the PostgreSQL wire protocol and exposes its own
-SQL dialect layered over DuckDB SQL.
+It is built for fast analytical SQL over billion-row tables.
 
 [![GitHub release](https://img.shields.io/github/v/release/cap83/mdtpdb)](https://github.com/cap83/mdtpdb/releases/latest)
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
