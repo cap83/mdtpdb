@@ -66,6 +66,7 @@ still sees columnar data.
 ModeTopDB mimics PostgreSQL at the wire level so existing tools can connect:
 `psql`, DBeaver, BI clients and PostgreSQL drivers use their normal connection
 flow. The project emulates the PostgreSQL catalog to improve compatibility.
+See the [verified compatibility list](doc/tool-compatibility.md).
 
 ### SQL dialect
 
