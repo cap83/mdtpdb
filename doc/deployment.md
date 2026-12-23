@@ -196,13 +196,16 @@ supported, exclude the MDTPDB worker process tree as well. Do not disable
 antivirus globally; allow only the trusted MDTPDB paths and processes.
 
 Sizing starting point: `max_sessions` is a logical-session cap, not a target for
-concurrent heavy queries. Set `max_active_operations` and `resource_shares` to
-the concurrency the host can really sustain, set
-`memory_per_session_mb`/`threads_per_session` explicitly, and set
-`max_sessions_per_user` for shared servers. Keep `workers.process_memory_mb` and
-`workers.cgroup_memory_mb` at `0` until measured, then add headroom. An example
-for a dedicated 24 CPU / 32 GiB host is in the installed `README-INSTALL.md`.
-Start conservative, change one dimension at a time, and inspect `mdp.resources`,
+concurrent heavy queries. Set `max_active_operations` to the concurrency the
+host can really sustain, set `memory_per_session_mb`/`threads_per_session`
+explicitly, and set `max_sessions_per_user` for shared servers. `temp_root` is
+the shared root for session DuckDB files and DuckDB spill; point it at a
+separate disk if needed. `workers.process_memory_mb` and
+`workers.cgroup_memory_mb` default to `0`; that means operation without hard
+memory limits (unsafe mode). After measuring peak usage, set limits with
+headroom. An example for a dedicated 24 CPU / 32 GiB host is in the installed
+`README-INSTALL.md`. Start conservative, change one dimension at a time, and
+inspect `mdp.resources`,
 `mdp.active_queries`, `mdp.dml_queue`, cgroup `memory.events` and service logs.
 
 Requirements: Linux x86_64, Python 3.12 with `venv`, systemd, and root access.

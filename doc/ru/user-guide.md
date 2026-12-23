@@ -48,6 +48,7 @@ cd C:\code\mdtpdb
 | `metadata_template` | `config/catalog_template.duckdb` | эталон пустого каталога |
 | `default_db_name` | `main` | имя базы, создаваемой при пустом каталоге |
 | `default_db_path` | `data/main` | папка этой базы |
+| `temp_root` | `data/tmp` | корень временных файлов сессий и воркеров |
 | `host` | `0.0.0.0` | адрес обоих листенеров |
 | `pg_port` | `5432` | порт PostgreSQL |
 | `flight_port` | `8815` | порт Arrow Flight |
@@ -58,12 +59,9 @@ cd C:\code\mdtpdb
 | `dml.insert_batch_wait_ms` | `250` | окно объединения последовательных INSERT |
 | `sessions.max_sessions` | `50` | одновременных сессий |
 | `sessions.max_sessions_per_user` | `0` | лимит сессий на пользователя; `0` отключает |
-| `sessions.memory_fraction` | `0.8` | доля памяти сервера для сессий |
-| `sessions.resource_shares` | `5` | на сколько долей делятся ресурсы |
-| `sessions.memory_per_session_mb` | `0` | фиксированный размер доли в МБ (0 = авто) |
-| `sessions.threads_per_session` | `0` | ядер на долю (0 = авто) |
+| `sessions.memory_per_session_mb` | `0` | явный лимит памяти сессии в МиБ (0 = авто) |
+| `sessions.threads_per_session` | `0` | явное число threads на сессию (0 = авто по физическим ядрам) |
 | `sessions.idle_timeout_seconds` | `900` | закрыть процесс сессии после простоя (0 = никогда) |
-| `sessions.storage_dir` | `data/sessions` | каталог DuckDB-файлов сессий |
 
 Переменные окружения (bootstrap и runtime-override; DML-переменные
 переопределяют блок `dml` в YAML):
@@ -84,13 +82,15 @@ cd C:\code\mdtpdb
 предупреждение). Как только пользователь создан, пароль требуется и на
 PostgreSQL-порту, и на Flight.
 
-Ресурсы сессий делятся на `resource_shares` долей (по умолчанию 5). Пока
-одновременно выполняющихся запросов не больше долей, каждая сессия получает
-одну долю — свой `memory_limit` и `threads` в DuckDB. Если запросов больше,
-искусственное деление отключается: память сессии остаётся на уровне дефолта
-DuckDB (80% RAM), а ядра делятся между активными запросами
-(`cpus // active_queries`), чтобы суммарный пул потоков не превышал ядра.
-`memory_per_session_mb` и `threads_per_session` задают размер доли вручную.
+Потоки сессии по умолчанию выбираются по числу доступных физических ядер:
+до 4 — все доступные, 5–6 — 3, 7–16 — 4, 17–32 — 8, больше 32 — 16.
+Память рассчитывается как `worker_memory × threads / physical_cores`, где
+`worker_memory` — это `workers.process_memory_mb`, если он задан, иначе
+`workers.cgroup_memory_mb`, иначе 80% физической RAM. Это лимит, а не
+резервирование: сессии могут переподписаться. `memory_per_session_mb` и
+`threads_per_session` задают лимиты вручную. Без cgroup/Job Object лимитов
+система работает в небезопасном режиме; подробности — в
+[справочнике конфигурации](configuration-reference.md#8-sessions).
 Посмотреть план и текущую загрузку можно в `mdp.resources` и в `health`.
 
 Запросить больше ресурсов можно командой (нужно право `CONNECT` на базу или
@@ -101,7 +101,7 @@ DuckDB (80% RAM), а ядра делятся между активными за�
 SET mdp_memory_limit = '2GB';
 -- ядра на сессию
 SET mdp_threads = 4;
--- вернуть автоматическую долю
+-- вернуть автоматический лимит памяти
 SET mdp_memory_limit = 'auto';
 -- вернуть автоматические ядра
 SET mdp_threads = 0;
@@ -611,12 +611,13 @@ JOIN mdp.session_metrics m USING (session_id);
 | `last_query` | последний завершённый запрос |
 | `queries` | сколько запросов выполнено |
 | `memory_limit_bytes`, `threads` | действующие лимиты сессии |
-| `resource_mode` | `share` (доля), `os` (деление у ОС) или `requested` |
+| `resource_mode` | `auto` (автоматический расчёт) или `requested` (явный `SET`) |
 | `requested_memory_bytes`, `requested_threads` | запрошенные пользователем лимиты |
 | `current_query_started_at` | когда начался текущий запрос |
 
-`mdp.resources` — одна строка с настройками: всего памяти и ядер,
-`resource_shares`, размер доли, лимиты режима `os`, `max_sessions`,
+`mdp.resources` — одна строка с планом: всего памяти и логических/физических
+ядер, доступные CPU, бюджет и источник памяти воркеров, `threads_per_session`,
+`memory_per_session_bytes`, источник лимитов (`auto`/`manual`), `max_sessions`,
 `max_sessions_per_user`, `active_sessions`, `active_queries`.
 
 `mdp.session_metrics` — накопительные счётчики процесса сессии:
@@ -634,7 +635,7 @@ Windows `GetProcessIoCounters`, Linux `/proc/self/io`).
 ### Приостановка простаивающих сессий
 
 Временные таблицы сессии хранятся в отдельном DuckDB-файле
-`<sessions.storage_dir>/<session_id>/session.duckdb`. Если сессия не
+`<temp_root>/sessions/<session_id>/session.duckdb`. Если сессия не
 выполняла запросов дольше `sessions.idle_timeout_seconds` (по умолчанию
 900 секунд, `0` — не приостанавливать), процесс сессии закрывается и
 освобождает память. При следующем запросе процесс открывается заново,
@@ -735,7 +736,8 @@ SELECT arr[1], len(arr), st.a, mp['k'], json_extract(doc, '$.a') FROM ...;
   файлы;
 - TTL нет, но простаивающие сессии приостанавливаются
   (`sessions.idle_timeout_seconds`);
-- доли не перераспределяются: простаивающая сессия не отдаёт свою долю, а при
-  превышении числа долей память не резервируется — каждая сессия может занять
-  до 80% RAM, и за это отвечает ОС;
+- лимиты памяти не резервируются и не перераспределяются: сессии конкурируют
+  first-come-first-served и могут переподписаться. Без cgroup/Job Object
+  лимитов сервер работает в небезопасном режиме, и за переподписку отвечает
+  ОС (возможен OOM);
 - пути `LOCATION` не ограничены разрешённым корнем — доверяйте конфигурации.

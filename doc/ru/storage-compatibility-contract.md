@@ -135,7 +135,7 @@ manifest commit в пути записи parquet не было. После 2026-
 
 ### Session storage
 
-- Per-session DuckDB-файл в `sessions.storage_dir`.
+- Per-session DuckDB-файл и spill в `temp_root/sessions`.
 - Это временные таблицы сессии, **не** durable-данные сервера.
 - При старте `cleanup_session_storage()` удаляет старые session-каталоги.
 - Сессия может выжить idle-suspend, но не обязана переживать рестарт сервера.

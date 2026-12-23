@@ -186,14 +186,17 @@ MDTPDB. Не отключайте антивирус глобально: иск�
 сбоям compaction/ingestion.
 
 Ориентир по настройке: `max_sessions` — лимит логических сессий, а не цель по
-числу одновременно тяжёлых запросов. Задайте `max_active_operations` и
-`resource_shares` равными реальной конкуренции хоста, явно задайте
+числу одновременно тяжёлых запросов. Задайте `max_active_operations` равным
+реальной конкуренции хоста, явно задайте
 `memory_per_session_mb`/`threads_per_session`, а для общего сервера —
-`max_sessions_per_user`. `workers.process_memory_mb` и
-`workers.cgroup_memory_mb` оставляйте `0`, пока не измерите пиковое
-потребление, затем ставьте с запасом. Пример для выделенного хоста 24 CPU /
-32 GiB — в установленном `README-INSTALL.md`. Меняйте параметры по одному,
-перезапускайте сервис и проверяйте `mdp.resources`, `mdp.active_queries`,
+`max_sessions_per_user`. `temp_root` — общий корень DuckDB-файлов сессий и
+spill; при необходимости вынесите его на отдельный диск.
+`workers.process_memory_mb` и `workers.cgroup_memory_mb` по умолчанию равны
+`0`; это означает работу без жёстких лимитов памяти (небезопасный режим).
+После замера пикового потребления задайте лимиты с запасом. Пример для выделенного хоста
+24 CPU / 32 GiB — в установленном `README-INSTALL.md`. Меняйте параметры по
+одному, перезапускайте сервис и проверяйте `mdp.resources`,
+`mdp.active_queries`,
 `mdp.dml_queue`, cgroup `memory.events` и логи.
 
 Требования: Linux x86_64, Python 3.12 с `venv`, systemd и root-доступ. Для

@@ -48,6 +48,7 @@ Default file: `config/server.yaml` (override with `--config <file>` or the
 | `metadata_template` | `config/catalog_template.duckdb` | empty catalog template |
 | `default_db_name` | `main` | database created for an empty catalog |
 | `default_db_path` | `data/main` | its data folder |
+| `temp_root` | `data/tmp` | root for session and worker temporary files |
 | `host` | `0.0.0.0` | bind address for both listeners |
 | `pg_port` | `5432` | PostgreSQL port |
 | `flight_port` | `8815` | Arrow Flight port |
@@ -58,12 +59,9 @@ Default file: `config/server.yaml` (override with `--config <file>` or the
 | `dml.insert_batch_wait_ms` | `250` | coalescing window for sequential INSERTs |
 | `sessions.max_sessions` | `50` | concurrent sessions |
 | `sessions.max_sessions_per_user` | `0` | per-user session cap; `0` disables it |
-| `sessions.memory_fraction` | `0.8` | share of server RAM for sessions |
-| `sessions.resource_shares` | `5` | how many shares resources are split into |
-| `sessions.memory_per_session_mb` | `0` | fixed share size in MB (0 = auto) |
-| `sessions.threads_per_session` | `0` | threads per share (0 = auto) |
+| `sessions.memory_per_session_mb` | `0` | explicit session memory limit in MiB (0 = auto) |
+| `sessions.threads_per_session` | `0` | explicit threads per session (0 = auto by physical cores) |
 | `sessions.idle_timeout_seconds` | `900` | close an idle session process after this time (0 = never) |
-| `sessions.storage_dir` | `data/sessions` | directory for per-session DuckDB files |
 
 Environment overrides (bootstrap and runtime settings; DML variables override
 the `dml` YAML block):
@@ -82,14 +80,15 @@ Authentication: while the catalog has no users, everyone can connect (a warning
 is logged). Once a user exists, a password is required on both the PostgreSQL
 port and Flight.
 
-Session resources are split into `resource_shares` shares (5 by default). While
-the number of concurrently executing queries does not exceed the shares, each
-session gets one share — its own DuckDB `memory_limit` and `threads`. Beyond
-that, the artificial split is disabled: session memory stays at the DuckDB
-default (80% of RAM), while cores are divided between active queries
-(`cpus // active_queries`) so the total thread pool does not exceed the cores.
-`memory_per_session_mb` / `threads_per_session` set the share size manually.
-The plan and current load are visible in `mdp.resources` and in `health`.
+Session threads default to the usable physical-core table: up to 4 — all
+available, 5–6 — 3, 7–16 — 4, 17–32 — 8, more than 32 — 16. Memory is sized as
+`worker_memory × threads / physical_cores`, where `worker_memory` is
+`workers.process_memory_mb` when set, otherwise `workers.cgroup_memory_mb`,
+otherwise 80% of physical RAM. It is a limit, not a reservation, so sessions may
+overcommit. `memory_per_session_mb` / `threads_per_session` set explicit limits.
+Without cgroup/Job Object limits the server runs in an unsafe mode; see the
+[configuration reference](configuration-reference.md#8-sessions). The plan and
+current load are visible in `mdp.resources` and in `health`.
 
 A user may request more resources for their session (requires the `CONNECT`
 privilege on the database or a superuser):
@@ -99,7 +98,7 @@ privilege on the database or a superuser):
 SET mdp_memory_limit = '2GB';
 -- per-session threads
 SET mdp_threads = 4;
--- back to the automatic share
+-- back to the automatic memory limit
 SET mdp_memory_limit = 'auto';
 -- back to automatic threads
 SET mdp_threads = 0;
@@ -613,13 +612,15 @@ JOIN mdp.session_metrics m USING (session_id);
 | `last_query` | the last finished query |
 | `queries` | number of queries executed |
 | `memory_limit_bytes`, `threads` | effective limits of this session |
-| `resource_mode` | `share`, `os` (left to the OS) or `requested` |
+| `resource_mode` | `auto` (automatic sizing) or `requested` (explicit `SET`) |
 | `requested_memory_bytes`, `requested_threads` | limits requested by the user |
 | `current_query_started_at` | when the current query started |
 
-`mdp.resources` — a single row with settings: total memory and CPUs,
-`resource_shares`, share size, the `os`-mode limits, `max_sessions`,
-`max_sessions_per_user`, `active_sessions`, `active_queries`.
+`mdp.resources` — a single row with the plan: total memory and logical/physical
+CPUs, usable CPUs, the worker memory budget and its source,
+`threads_per_session`, `memory_per_session_bytes`, limit sources
+(`auto`/`manual`), `max_sessions`, `max_sessions_per_user`, `active_sessions`,
+`active_queries`.
 
 `mdp.session_metrics` holds cumulative per-process counters:
 `read_bytes`, `write_bytes`, `read_ops`, `write_ops` (real OS counters:
@@ -682,7 +683,7 @@ folders and is intended for incident diagnostics, not for frequent polling.
 ### Suspending idle sessions
 
 Temporary tables live in a separate DuckDB file
-`<sessions.storage_dir>/<session_id>/session.duckdb`. If a session has not run
+`<temp_root>/sessions/<session_id>/session.duckdb`. If a session has not run
 a query for longer than `sessions.idle_timeout_seconds` (900 seconds by
 default, `0` disables suspension), its process is closed and its memory is
 released. The next query starts a new process and reopens the file; temporary
@@ -790,8 +791,8 @@ SELECT arr[1], len(arr), st.a, mp['k'], json_extract(doc, '$.a') FROM ...;
   not delete the files;
 - there is no TTL, but idle sessions are suspended
   (`sessions.idle_timeout_seconds`);
-- shares are not rebalanced: an idle session does not give its share back, and
-  beyond the share count memory is not reserved — each session may use up to
-  80% of RAM, which is left to the OS to arbitrate;
+- memory limits are neither reserved nor rebalanced: sessions compete
+  first-come-first-served and may overcommit. Without cgroup/Job Object limits
+  the server runs in an unsafe mode, and the OS (possibly with OOM) arbitrates;
 - `LOCATION` paths are not restricted to an allowed root — trust your
   configuration.

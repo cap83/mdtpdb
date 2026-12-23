@@ -17,8 +17,8 @@ values, defaults, operational semantics and environment overrides. The
    sections are ignored and are not validated as typos.
 5. Configuration is read once at startup. Restart the server after changing
    YAML or environment values; there is no hot reload.
-6. Relative paths (`metadata_db`, `default_db_path`, `sessions.storage_dir`,
-   TLS files) resolve against the server process's current directory. In the
+6. Relative paths (`metadata_db`, `default_db_path`, `temp_root`, TLS files)
+   resolve against the server process's current directory. In the
    official Docker image it is `/app`, so `data/system.db` becomes
    `/app/data/system.db`.
 
@@ -54,7 +54,9 @@ Some paths are derived from `metadata_db`:
 - `dml.wal`: binary permanent-DML WAL;
 - `metadata_service.state.json`: derived metadata-service read-model cache
   (not authoritative and not part of the metadata backup);
-- `sessions.storage_dir`: temporary per-session DuckDB files;
+- `temp_root`: shared temporary root; `temp_root/sessions` holds per-session
+  DuckDB/database spill files and `temp_root/workers` holds spill directories
+  for background DML and compaction workers;
 - `default_db_path`: data folder of the database created for an empty catalog.
 
 Do not run multiple writers against the same `metadata_db` DuckDB file.
@@ -67,6 +69,7 @@ Do not run multiple writers against the same `metadata_db` DuckDB file.
 | `metadata_template` | string | `config/catalog_template.duckdb` | non-empty string | Empty-catalog template used only when `metadata_db` does not exist yet. The image provides this file. |
 | `default_db_name` | string | `main` | non-empty string | Name of the database created on first start with an empty catalog. Overridden by the `MDTPDB_DB_NAME`/`MDTPDB_DB_PATH` pair. |
 | `default_db_path` | string | `data/main` | non-empty string | Data directory of the default database. Stored in the catalog as its location; relative to the server working directory. |
+| `temp_root` | string | `data/tmp` | non-empty string | Root for temporary files: session DuckDB files, session spill and spill directories for background DML/compaction workers. May point to a separate disk; must be writable. The corresponding subdirectories are cleared at server startup. |
 | `host` | string | `0.0.0.0` | non-empty string | Bind address for PostgreSQL and Arrow Flight listeners. Metrics has a separate `metrics.host`. |
 | `pg_port` | port | `5432` | `1..65535` | PostgreSQL wire port. With TLS enabled, this port requires TLS. |
 | `flight_port` | port | `8815` | `1..65535` | Arrow Flight port (queries, ingestion, actions). For backward compatibility, `port` is read when `flight_port` is absent; if both are present, `flight_port` wins. |
@@ -178,20 +181,41 @@ DuckDB buffer limits; use `workers.process_memory_mb` for OS-level caps.
 | `max_sessions` | int | `50` | `>=1` | Maximum concurrent logical sessions. Exceeding it returns SQLSTATE `53300`. A session is created on the first query of a connection; this is not a raw TCP-connection limit. |
 | `max_sessions_per_user` | int | `0` | `>=0` | Optional maximum concurrent sessions for one user; `0` disables the per-user limit. Exceeding it returns SQLSTATE `53300`. |
 | `max_active_operations` | int | `0` | `>=0` | Shared FIFO limit for heavy operations: interactive queries, DML execution, ingestion streams and compaction merge batches. `0` disables admission; excess operations wait in queue. |
-| `resource_shares` | int | `5` | `>=1` | Number of equal resource shares. While active queries do not exceed this number, each session gets one share; above it the server switches to `os` mode. |
-| `memory_fraction` | float | `0.8` | `(0, 1]` | Fraction of host RAM allocated to session shares when `memory_per_session_mb == 0`. Share size = `RAM × memory_fraction / resource_shares` (with a per-session floor). |
-| `memory_per_session_mb` | int | `0` | `>=0` | Fixed share size in MiB; when `>0` it overrides `memory_fraction`. `0` means automatic calculation. |
-| `threads_per_session` | int | `0` | `>=0` | DuckDB threads per share. `0` means automatic `CPU // resource_shares` (at least 1). |
+| `memory_per_session_mb` | int | `0` | `>=0` | Explicit DuckDB memory limit per session in MiB. `>0` overrides automatic sizing; `0` means automatic. |
+| `threads_per_session` | int | `0` | `>=0` | Explicit DuckDB thread count per session. `>0` overrides automatic sizing; `0` means automatic by physical cores. |
 | `idle_timeout_seconds` | int | `900` | `>=0` | Seconds of inactivity before a session's DuckDB process is suspended. `0` means never. The per-session DuckDB file stays on disk and is reopened on the next query. The reaper checks every roughly `clamp(timeout/4, 1, 30)` seconds. |
-| `storage_dir` | string | `data/sessions` | non-empty string | Directory for per-session DuckDB files (temporary tables). The server clears leftover session files at startup; the directory must be writable. |
 
-Resource allocation: with `active_queries <= resource_shares`, `share` mode gives
-each session `memory_per_share` and `threads_per_share`. With more active
-queries, `os` mode keeps DuckDB's default memory (80% of RAM) and divides CPU
-as `CPU // active_queries` (minimum 1) so the total thread pool does not exceed
-the host. A user can request other limits with `SET mdp_memory_limit` /
-`SET mdp_threads` (requires `CONNECT` on a database or superuser). The current
-plan and load are visible in `mdp.resources` and `/health`.
+Automatic threads: up to 4 physical cores — all available; 5–6 — 3; 7–16 — 4;
+17–32 — 8; more than 32 — 16. Affinity, cpuset and cgroup CPU quota are
+considered; if topology detection fails, `os.cpu_count()` is used.
+
+Automatic memory:
+
+- worker budget = `workers.process_memory_mb` when set, otherwise
+  `workers.cgroup_memory_mb` when set, otherwise 80% of physical RAM (20% is
+  reserved for the control plane);
+- session `memory_limit` = worker budget × threads / usable physical CPUs;
+- this is a limit, not a reservation: sessions compete first-come-first-served
+  and can overcommit;
+- `memory_per_session_mb > 0` and `SET mdp_memory_limit` are explicit user
+  limits and override automatic sizing.
+
+Without `workers.process_memory_mb` and without cgroup/Job Object memory limits
+the server runs in an **unsafe mode**: DuckDB `memory_limit` is a buffer-manager
+limit, not a hard process limit. Overcommit can cause OOM-kill or Allocation
+failure. Configure cgroup v2 (Linux) or Job Objects (Windows), or otherwise
+bound the workers, for production.
+
+After DuckDB-level OOM the server returns a query error but keeps the session
+and worker alive: once memory is released the connection remains usable. This
+version has no automatic retry and no soft watchdog. Users can request other
+limits with `SET mdp_memory_limit` / `SET mdp_threads` (requires `CONNECT` on a
+database or superuser). The current plan and load are visible in
+`mdp.resources` and `/health`.
+
+Ingestion workers do not use DuckDB spill: their `.ingest-*.tmp` staging files
+stay beside the target parquet so the final rename is atomic on the same
+filesystem; `temp_root` does not move them.
 
 ## 9. `metrics`
 

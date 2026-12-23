@@ -24,8 +24,10 @@ read-запроса. Порог по умолчанию — не ниже 50 000
 - Windows, 12 CPU, 23.8 GiB RAM, локальный SSD;
 - Python 3.12, DuckDB 1.5.4, pyarrow 24.0.0;
 - сервер локально (`127.0.0.1`), компактизация выключена;
-- `sessions`: `max_sessions: 8`, `resource_shares: 5`, `memory_fraction: 0.8`
-  → доля ≈ 2 ядра (12 // 5), режим `share`;
+- `sessions`: `max_sessions: 8`; историческая модель долей с
+  `resource_shares: 5` / `memory_fraction: 0.8` (эти параметры удалены,
+  дальше результаты относятся к старой auto-share модели) → доля ≈ 2 ядра
+  (12 // 5), режим `share`;
 - данные: `bench_events` — 3 000 000 строк, 8 колонок
   (`id`, `ts`, `category`, `region`, `amount`, `qty`, `flag`, `user_id`);
   12 parquet-файлов, **57.7 MB** (сжатый parquet);

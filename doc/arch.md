@@ -273,7 +273,8 @@ resources bounded:
 - it removes session directories that are no longer referenced by a live
   session after a grace period;
 - on server startup, stale session storage is removed before workers are
-  created.
+  created. Session DuckDB files and DuckDB spill live below `temp_root/sessions`;
+  background DML and compaction spill directories live below `temp_root/workers`.
 
 Stopping an idle worker releases its process memory and shared-memory segment.
 It is not a query cancellation mechanism: an active query is not stopped by
@@ -754,12 +755,16 @@ catalog-managed artifacts instead of being bolted onto session processes.
 
 ### 8.1 Resource model
 
-The coordinator's resource manager assigns per-query memory and thread limits based
-on the configured session shares and the number of running queries. When the
-number of concurrent queries exceeds the configured share count, limits fall
-back to a more permissive OS-scheduled mode while thread counts are divided
-between active queries. A user with the `CONNECT` privilege on the database
-(or a superuser) can request larger limits for a session.
+The coordinator's resource manager computes one automatic limit per session at
+startup: threads come from the usable physical-core table, and memory is
+`worker_budget * threads / physical_cores`. The worker budget is
+`workers.process_memory_mb` when set, otherwise `workers.cgroup_memory_mb`,
+otherwise 80% of physical RAM (20% for the control plane). Limits are not
+reservations, so concurrent sessions compete first-come-first-served and may
+overcommit. A user with the `CONNECT` privilege on the database (or a
+superuser) can request larger limits for a session. Without cgroup/Job Object
+memory limits the server runs in an unsafe mode; DuckDB `memory_limit` is not an
+OS hard cap.
 
 Limits are applied to DuckDB before query execution. In addition,
 `sessions.max_active_operations` (default 0, disabled) provides a FIFO admission

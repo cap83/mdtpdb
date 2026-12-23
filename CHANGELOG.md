@@ -5,6 +5,17 @@ Notable changes in each released version. The same notes are published on the
 
 ## Unreleased
 
+- Replaced the share-based session resource model with automatic sizing from
+  usable physical cores and a worker-memory budget:
+  `threads_per_session` uses the physical-core table and memory is
+  `worker_memory * threads / physical_cores`. The worker memory is
+  `workers.process_memory_mb`, otherwise `workers.cgroup_memory_mb`, otherwise
+  80% of physical RAM. Removed `sessions.resource_shares` and
+  `sessions.memory_fraction`. Added `temp_root` (default `data/tmp`) for
+  session DuckDB/spill files and background DML/compaction spill; removed
+  `sessions.storage_dir`. Limits remain first-come-first-served (no memory
+  reservation), DuckDB OOM keeps the worker/session alive, and deployments
+  without cgroup/Job Object memory limits operate in a documented unsafe mode.
 - Documented the product-level MDTPDB type system contract: the supported
   scalar, temporal and structured types, lifecycle guarantees across DDL/CTAS,
   Flight and DML, typing gates for casts/functions/CTAS/Flight, and candidates

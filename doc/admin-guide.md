@@ -91,12 +91,14 @@ host: 0.0.0.0
 pg_port: 5432
 flight_port: 8815
 
+temp_root: data/tmp
+
 sessions:
   max_sessions: 50
   max_sessions_per_user: 0
   max_active_operations: 0
-  resource_shares: 5
-  memory_fraction: 0.8
+  memory_per_session_mb: 0
+  threads_per_session: 0
   idle_timeout_seconds: 900
 
 compaction:
@@ -571,7 +573,9 @@ Tuning:
 - set `max_active_operations` to keep compute-heavy jobs below the CPU/memory
   capacity of the host;
 - leave headroom for compaction and the parent;
-- use `resource_shares` to reserve memory for concurrent queries;
+- automatic memory is a limit, not a reservation; overcommit can cause OOM.
+  Without `workers.process_memory_mb` and cgroup/Job Object limits, the server
+  runs in an unsafe mode;
 - do not raise `threads_per_session` blindly: more DuckDB threads can increase
   memory and CPU contention;
 - if antivirus/EDR scans files in real time, exclude the trusted MDTPDB
@@ -742,7 +746,7 @@ Restore to the **same paths** and the same DuckDB version, remove the old
 `data/metadata_service.state.json` and (when not restored) `dml.wal`, and verify
 both regular and partitioned tables. Backup RPO is the interval between
 successful backups; RTO is measured by the restore drill. Session temporary
-databases (`data/sessions`) and TLS keys are not in the manifest. Full details:
+databases (`temp_root/sessions`) and TLS keys are not in the manifest. Full details:
 [Backup manifest](backup.md).
 
 ---

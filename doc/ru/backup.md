@@ -39,7 +39,7 @@ external_table demo     public taxi   s3://my-bucket/taxi/
 
 Функция требует суперпользователя. Для партиционных таблиц в манифест входят
 все файлы из активных partition manifest. В манифест не входят временные БД
-сессий (`data/sessions`), конфигурация и сертификаты.
+сессий (`temp_root/sessions`), конфигурация и сертификаты.
 
 ## Что копировать
 
@@ -211,7 +211,7 @@ standalone-копию только каталога (`.schema3-backup-*.bak`). �
 
 ## Чего нет в манифесте
 
-- `data/sessions` (временные БД сессий);
+- `temp_root/sessions` (временные БД сессий) и `temp_root/workers` (spill воркеров);
 - `data/metadata_service.state.json` (производный кэш read model; после restore
   перестраивается из каталога);
 - TLS-сертификаты, S3-креды и `config/server.yaml`;

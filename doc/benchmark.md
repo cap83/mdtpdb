@@ -23,8 +23,10 @@ independently of the checked `parquet.compression` file setting.
 - Windows, 12 CPU, 23.8 GiB RAM, local SSD;
 - Python 3.12, DuckDB 1.5.4, pyarrow 24.0.0;
 - server local (`127.0.0.1`), compaction disabled;
-- `sessions`: `max_sessions: 8`, `resource_shares: 5`, `memory_fraction: 0.8`
-  → share ≈ 2 cores (12 // 5), `share` mode;
+- `sessions`: `max_sessions: 8`; this is the historical share model with
+  `resource_shares: 5` / `memory_fraction: 0.8` (both settings have since been
+  removed), so the numbers below predate the physical-core auto model:
+  share ≈ 2 cores (12 // 5), `share` mode;
 - data: `bench_events` — 3,000,000 rows, 8 columns
   (`id`, `ts`, `category`, `region`, `amount`, `qty`, `flag`, `user_id`);
   12 parquet files, **57.7 MB** (compressed parquet);

@@ -13,7 +13,10 @@ is needed on the target host.
 > share a host, put the other services in constrained systemd slices/cgroups
 > and leave explicit headroom for the kernel, MDTPDB's coordinator, compaction
 > and page cache. Otherwise OOM kills, CPU starvation, disk throttling and
-> latency spikes are possible even with MDTPDB limits enabled.
+> latency spikes are possible even with MDTPDB limits enabled. In particular,
+> without `workers.process_memory_mb` and cgroup/Job Object memory limits,
+> MDTPDB runs in an **unsafe mode**: DuckDB `memory_limit` is not a hard OS
+> process cap, sessions may overcommit, and the OS must arbitrate.
 
 ## Requirements
 
@@ -182,9 +185,7 @@ sudo ln -sfn /home/anton/mdtpdb-parquet /data/parquet
 metadata_db: /app/data/system.db
 metadata_template: /etc/mdtpdb/catalog_template.duckdb
 default_db_path: /app/data/main
-
-sessions:
-  storage_dir: /app/data/sessions
+temp_root: /app/data/tmp
 
 workers:
   cgroup_root: /sys/fs/cgroup/system.slice/mdtpdb.service
@@ -266,14 +267,14 @@ set the session cap above it. The key controls are:
 - `sessions.max_active_operations` — global admission limit for interactive
   queries, DML execution, ingestion streams and compaction merges; `0` disables
   admission. Set this to what the host can actually run concurrently.
-- `sessions.resource_shares` — number of equal resource shares. While active
-  queries do not exceed this number, each query gets one share. Above it the
-  server switches to `os` mode, giving each session a much larger default
-  memory limit and dividing CPU threads; avoid this on purpose unless you have
-  measured the host capacity.
 - `sessions.memory_per_session_mb` and `sessions.threads_per_session` — explicit
   per-session DuckDB limits. Set them for predictable production behavior;
-  `0` means automatic calculation from `memory_fraction`/`resource_shares`.
+  `0` means automatic sizing: threads come from usable physical cores, and
+  memory is `worker_memory * threads / physical_cores`. The worker memory is
+  `workers.process_memory_mb` when set, otherwise `workers.cgroup_memory_mb`,
+  otherwise 80% of host RAM (20% is left for the control plane).
+- `temp_root` — root for session DuckDB files and spill files. Point it at a
+  separate disk when spill must not share space with managed parquet data.
 - `workers.process_memory_mb` — per-execution-worker OS memory cap (SQL, DML,
   ingestion, compaction merge); `workers.cgroup_memory_mb` is an aggregate cap
   over all child cgroup leaves. Both are optional and independent of DuckDB
@@ -294,7 +295,6 @@ sessions:
   max_sessions: 50
   max_sessions_per_user: 10
   max_active_operations: 8
-  resource_shares: 8
   memory_per_session_mb: 2048
   threads_per_session: 2
   idle_timeout_seconds: 900
@@ -309,12 +309,13 @@ dml:
   worker_memory_mb: 1024
 ```
 
-This example reserves about 16 GiB for eight session shares and leaves the
-rest for DML/ingestion/compaction workers, the coordinator, kernel and page
-cache. For an 8-16 GiB host start with 2-4 shares, 512-1024 MiB per session
-and 1-2 threads per session. Set `max_active_operations` no higher than
-`resource_shares` to avoid entering `os` mode; remember that DML, ingestion and
-compaction also count toward `max_active_operations`.
+The example caps the eight allowed concurrent operations at 2 GiB each. These
+limits are not reservations: sessions compete first-come-first-served and can
+overcommit. For an 8-16 GiB host start with 512-1024 MiB per session and 1-2
+threads per session. Remember that DML, ingestion and compaction also count
+toward `max_active_operations`. Without `workers.process_memory_mb` or cgroup
+limits, the 20% control-plane headroom is only a sizing convention; see the
+safety warning above.
 
 Other settings worth tuning:
 
@@ -339,7 +340,11 @@ planning or isolate you from co-located services that consume host resources.
 
 Upgrade by unpacking the new tarball and running `sudo ./install.sh` again.
 The installer updates the wheelhouse, catalog template and unit file; it keeps
-an existing `/etc/mdtpdb/server.yaml` and `/etc/mdtpdb/mdtpdb.env`.
+an existing `/etc/mdtpdb/server.yaml` and `/etc/mdtpdb/mdtpdb.env`. When
+upgrading from a version with the old share model, add `temp_root` (for example
+`/var/lib/mdtpdb/tmp`) and remove the obsolete `sessions.storage_dir`,
+`sessions.resource_shares` and `sessions.memory_fraction` keys; session files
+are temporary, so no data migration is needed.
 
 Uninstall:
 

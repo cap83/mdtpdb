@@ -39,7 +39,7 @@ external_table demo     public taxi   s3://my-bucket/taxi/
 
 The function requires a superuser. For partitioned tables the manifest includes
 all files from active partition manifests. It does not include session temporary
-databases (`data/sessions`) or configuration/certificate files.
+databases (`temp_root/sessions`) or configuration/certificate files.
 
 ## What to copy
 
@@ -215,7 +215,8 @@ parquet); in-place downgrade is not supported. See
 
 ## What is not in the manifest
 
-- `data/sessions` (temporary session databases);
+- `temp_root/sessions` (temporary session databases) and `temp_root/workers`
+  (worker spill files);
 - `data/metadata_service.state.json` (derived read-model cache; rebuilt from the
   catalog after restore);
 - TLS certificates, S3 credentials and `config/server.yaml`;
