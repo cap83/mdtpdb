@@ -1,0 +1,723 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
+"""Flight SQL metadata and prepared-statement service.
+
+The coordinator owns catalog metadata, sessions and query workers.  This
+module turns Flight SQL protobuf requests into Arrow tables and prepared
+statement handles; the Flight gateway only translates the wire RPCs.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import re
+import threading
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+
+import duckdb
+import pyarrow as pa
+import sqlglot
+from sqlglot import exp
+
+from mdtpdb import __version__
+from mdtpdb.catalog.api.commands import (
+    CommandError,
+    parse_command,
+    parse_create_table_as,
+)
+from mdtpdb.catalog.api.errors import CatalogError
+from mdtpdb.catalog.metadata.model import Metadata
+from mdtpdb.protocols.flight_sql import FlightSql_pb2 as fs
+from mdtpdb.runtime.logger import log
+from mdtpdb.protocols.flight_sql import Flight_pb2 as fp
+from mdtpdb.protocols.flight_sql.protocol import (
+    CLOSE_SESSION,
+    GET_SESSION_OPTIONS,
+    PREPARED_CLOSE,
+    PREPARED_CREATE,
+    SET_SESSION_OPTIONS,
+    FlightSqlProtocolError,
+    pack_any,
+    unpack_any,
+    unpack_command,
+)
+from mdtpdb.sql.dialect import MdtpDuckDB
+from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
+from mdtpdb.sql.text import strip_leading_comments
+
+
+@dataclass
+class _Prepared:
+    session_id: str
+    sql: str
+    is_update: bool
+
+
+def _like_pattern(value: str, pattern: str) -> bool:
+    """SQL LIKE semantics for the two wildcard characters in Flight SQL."""
+
+    expression = []
+    for char in pattern:
+        if char == "%":
+            expression.append(".*")
+        elif char == "_":
+            expression.append(".")
+        else:
+            expression.append(re.escape(char))
+    return re.fullmatch("".join(expression), value) is not None
+
+
+def _quote_identifier(name: str) -> str:
+    return '"' + str(name).replace('"', '""') + '"'
+
+
+def _optional_string(message, field: str) -> str | None:
+    if field in message.DESCRIPTOR.fields_by_name and message.HasField(field):
+        return str(getattr(message, field))
+    return None
+
+
+def _is_query_sql(sql: str) -> bool:
+    text = strip_leading_comments(sql).strip().rstrip(";").strip()
+    if not text:
+        return True
+    try:
+        statement = sqlglot.parse_one(text, read=MdtpDuckDB)
+    except Exception:
+        first = text.split(None, 1)[0].lower()
+        return first in {
+            "select",
+            "with",
+            "values",
+            "show",
+            "describe",
+            "desc",
+            "explain",
+            "pragma",
+        }
+    query_types = tuple(
+        kind
+        for kind in (
+            getattr(exp, "Select", None),
+            getattr(exp, "Union", None),
+            getattr(exp, "Show", None),
+            getattr(exp, "Describe", None),
+            getattr(exp, "Explain", None),
+            getattr(exp, "Pragma", None),
+        )
+        if kind is not None
+    )
+    return isinstance(statement, query_types)
+
+
+class FlightSqlService:
+    """Implement Flight SQL's catalog metadata and prepared statements."""
+
+    def __init__(self, server) -> None:
+        self.server = server
+        self._lock = threading.Lock()
+        self._prepared: dict[bytes, _Prepared] = {}
+
+    # -- metadata ---------------------------------------------------------
+
+    def metadata(self, command: bytes, worker) -> pa.Table:
+        parsed = unpack_command(command)
+        if parsed is None:
+            raise FlightSqlProtocolError("not a Flight SQL command")
+        name, message = parsed
+        if name == "CommandGetCatalogs":
+            return self._get_catalogs()
+        if name == "CommandGetDbSchemas":
+            return self._get_db_schemas(message, worker)
+        if name == "CommandGetTables":
+            return self._get_tables(message, worker)
+        if name == "CommandGetTableTypes":
+            return self._get_table_types()
+        if name == "CommandGetSqlInfo":
+            return self._get_sql_info(message)
+        if name == "CommandGetPrimaryKeys":
+            return self._empty_primary_keys()
+        if name in {
+            "CommandGetExportedKeys",
+            "CommandGetImportedKeys",
+            "CommandGetCrossReference",
+        }:
+            return self._empty_foreign_keys()
+        if name == "CommandGetXdbcTypeInfo":
+            return self._empty_xdbc_types()
+        raise FlightSqlProtocolError(
+            f"unsupported Flight SQL metadata command: {name}"
+        )
+
+    def _metadata_snapshot(self) -> Metadata:
+        lock = getattr(self.server, "_lock", None)
+        with lock if lock is not None else contextlib.nullcontext():
+            return self.server.metadata
+
+    def _get_catalogs(self) -> pa.Table:
+        metadata = self._metadata_snapshot()
+        names = sorted(metadata.databases)
+        return pa.table(
+            {
+                "catalog_name": pa.array(names, type=pa.string()),
+            }
+        )
+
+    def _get_db_schemas(self, command, worker) -> pa.Table:
+        metadata = self._metadata_snapshot()
+        catalog = _optional_string(command, "catalog")
+        pattern = _optional_string(command, "db_schema_filter_pattern")
+        catalogs = []
+        schemas = []
+        for db in sorted(metadata.databases.values(), key=lambda item: item.name):
+            if catalog is not None:
+                if catalog == "" or db.name != catalog:
+                    continue
+            for schema in sorted(
+                db.schemas.values(), key=lambda item: item.name
+            ):
+                if pattern is not None and not _like_pattern(schema.name, pattern):
+                    continue
+                catalogs.append(db.name)
+                schemas.append(schema.name)
+        return pa.table(
+            {
+                "catalog_name": pa.array(catalogs, type=pa.string()),
+                "db_schema_name": pa.array(schemas, type=pa.string()),
+            }
+        )
+
+    def _get_tables(self, command, worker) -> pa.Table:
+        metadata = self._metadata_snapshot()
+        checker = PermissionChecker(metadata, worker.session.user)
+        catalog_filter = _optional_string(command, "catalog")
+        schema_pattern = _optional_string(command, "db_schema_filter_pattern")
+        table_pattern = _optional_string(command, "table_name_filter_pattern")
+        wanted_types = {
+            str(value).upper() for value in command.table_types
+        }
+        include_schema = bool(command.include_schema)
+
+        rows = []
+        for db in sorted(metadata.databases.values(), key=lambda item: item.name):
+            if catalog_filter is not None:
+                if catalog_filter == "" or db.name != catalog_filter:
+                    continue
+            for schema in sorted(
+                db.schemas.values(), key=lambda item: item.name
+            ):
+                if schema_pattern is not None and not _like_pattern(
+                    schema.name, schema_pattern
+                ):
+                    continue
+                for table in sorted(
+                    schema.tables.values(), key=lambda item: item.name
+                ):
+                    if wanted_types and "TABLE" not in wanted_types:
+                        continue
+                    if table_pattern is not None and not _like_pattern(
+                        table.name, table_pattern
+                    ):
+                        continue
+                    try:
+                        checker.check_select(db, schema, table)
+                    except RewriteError:
+                        continue
+                    rows.append(
+                        (db.name, schema.name, table.name, "TABLE", table)
+                    )
+                for view in sorted(
+                    schema.views.values(), key=lambda item: item.name
+                ):
+                    if wanted_types and "VIEW" not in wanted_types:
+                        continue
+                    if table_pattern is not None and not _like_pattern(
+                        view.name, table_pattern
+                    ):
+                        continue
+                    try:
+                        checker.check_select(db, schema, view)
+                    except RewriteError:
+                        continue
+                    rows.append(
+                        (db.name, schema.name, view.name, "VIEW", view)
+                    )
+
+        rows.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
+        catalogs = [row[0] for row in rows]
+        schemas = [row[1] for row in rows]
+        tables = [row[2] for row in rows]
+        types = [row[3] for row in rows]
+        arrays = {
+            "catalog_name": pa.array(catalogs, type=pa.string()),
+            "db_schema_name": pa.array(schemas, type=pa.string()),
+            "table_name": pa.array(tables, type=pa.string()),
+            "table_type": pa.array(types, type=pa.string()),
+        }
+        if include_schema:
+            arrays["table_schema"] = pa.array(
+                [
+                    self._table_schema_bytes(item[4])
+                    for item in rows
+                ],
+                type=pa.binary(),
+            )
+        return pa.table(arrays)
+
+    def _get_table_types(self) -> pa.Table:
+        return pa.table(
+            {
+                "table_type": pa.array(
+                    ["TABLE", "VIEW"], type=pa.string()
+                )
+            }
+        )
+
+    def _table_schema_bytes(self, table) -> bytes:
+        columns = []
+        seen = set()
+        for column in sorted(
+            getattr(table, "columns", []) or [],
+            key=lambda item: getattr(item, "ordinal", 0),
+        ):
+            if column.name in seen:
+                continue
+            seen.add(column.name)
+            columns.append(column)
+        if not columns:
+            return b""
+        try:
+            connection = duckdb.connect(":memory:")
+            try:
+                expressions = ", ".join(
+                    f"CAST(NULL AS {column.data_type}) "
+                    f"AS {_quote_identifier(column.name)}"
+                    for column in columns
+                )
+                schema = connection.execute(
+                    f"SELECT {expressions} LIMIT 0"
+                ).arrow().schema
+            finally:
+                connection.close()
+            return schema.serialize().to_pybytes()
+        except Exception:
+            # Flight SQL allows the schema to be optional.  Returning an
+            # empty value is better than failing metadata discovery because
+            # one legacy/extension type cannot be represented.
+            return b""
+
+    @staticmethod
+    def _empty_table(fields) -> pa.Table:
+        schema = pa.schema(fields)
+        return pa.Table.from_arrays(
+            [pa.array([], type=field.type) for field in fields],
+            schema=schema,
+        )
+
+    def _empty_primary_keys(self) -> pa.Table:
+        return self._empty_table(
+            [
+                pa.field("catalog_name", pa.string()),
+                pa.field("db_schema_name", pa.string()),
+                pa.field("table_name", pa.string(), nullable=False),
+                pa.field("column_name", pa.string(), nullable=False),
+                pa.field("key_name", pa.string()),
+                pa.field("key_sequence", pa.int32(), nullable=False),
+            ]
+        )
+
+    def _empty_foreign_keys(self) -> pa.Table:
+        return self._empty_table(
+            [
+                pa.field("pk_catalog_name", pa.string()),
+                pa.field("pk_db_schema_name", pa.string()),
+                pa.field("pk_table_name", pa.string(), nullable=False),
+                pa.field("pk_column_name", pa.string(), nullable=False),
+                pa.field("fk_catalog_name", pa.string()),
+                pa.field("fk_db_schema_name", pa.string()),
+                pa.field("fk_table_name", pa.string(), nullable=False),
+                pa.field("fk_column_name", pa.string(), nullable=False),
+                pa.field("key_sequence", pa.int32(), nullable=False),
+                pa.field("fk_key_name", pa.string()),
+                pa.field("pk_key_name", pa.string()),
+                pa.field("update_rule", pa.uint8(), nullable=False),
+                pa.field("delete_rule", pa.uint8(), nullable=False),
+            ]
+        )
+
+    def _empty_xdbc_types(self) -> pa.Table:
+        return self._empty_table(
+            [
+                pa.field("type_name", pa.string(), nullable=False),
+                pa.field("data_type", pa.int32(), nullable=False),
+                pa.field("column_size", pa.int32()),
+                pa.field("literal_prefix", pa.string()),
+                pa.field("literal_suffix", pa.string()),
+                pa.field("create_params", pa.list_(pa.string())),
+                pa.field("nullable", pa.int32(), nullable=False),
+                pa.field("case_sensitive", pa.bool_(), nullable=False),
+                pa.field("searchable", pa.int32(), nullable=False),
+                pa.field("unsigned_attribute", pa.bool_()),
+                pa.field("fixed_prec_scale", pa.bool_(), nullable=False),
+                pa.field("auto_increment", pa.bool_()),
+                pa.field("local_type_name", pa.string()),
+                pa.field("minimum_scale", pa.int32()),
+                pa.field("maximum_scale", pa.int32()),
+                pa.field("sql_data_type", pa.int32(), nullable=False),
+                pa.field("datetime_subcode", pa.int32()),
+                pa.field("num_prec_radix", pa.int32()),
+                pa.field("interval_precision", pa.int32()),
+            ]
+        )
+
+    def _get_sql_info(self, command) -> pa.Table:
+        rows = self._sql_info_rows()
+        requested = set(int(value) for value in command.info)
+        if requested:
+            rows = [row for row in rows if row[0] in requested]
+        return _sql_info_table(rows)
+
+    def _sql_info_rows(self) -> list[tuple[int, str, object]]:
+        return [
+            (fs.SqlInfo.FLIGHT_SQL_SERVER_NAME, "string", "MDTPDB"),
+            (fs.SqlInfo.FLIGHT_SQL_SERVER_VERSION, "string", __version__),
+            (fs.SqlInfo.FLIGHT_SQL_SERVER_ARROW_VERSION, "string", pa.__version__),
+            (fs.SqlInfo.FLIGHT_SQL_SERVER_READ_ONLY, "bool", False),
+            (fs.SqlInfo.FLIGHT_SQL_SERVER_SQL, "bool", True),
+            (fs.SqlInfo.FLIGHT_SQL_SERVER_SUBSTRAIT, "bool", False),
+            (fs.SqlInfo.FLIGHT_SQL_SERVER_TRANSACTION, "int32", 0),
+            (fs.SqlInfo.FLIGHT_SQL_SERVER_CANCEL, "bool", True),
+            (fs.SqlInfo.FLIGHT_SQL_SERVER_BULK_INGESTION, "bool", True),
+            (fs.SqlInfo.FLIGHT_SQL_SERVER_INGEST_TRANSACTIONS_SUPPORTED, "bool", False),
+            (fs.SqlInfo.FLIGHT_SQL_SERVER_STATEMENT_TIMEOUT, "int32", 0),
+            (fs.SqlInfo.FLIGHT_SQL_SERVER_TRANSACTION_TIMEOUT, "int32", 0),
+            (fs.SqlInfo.SQL_DDL_CATALOG, "bool", True),
+            (fs.SqlInfo.SQL_DDL_SCHEMA, "bool", True),
+            (fs.SqlInfo.SQL_DDL_TABLE, "bool", True),
+            (fs.SqlInfo.SQL_IDENTIFIER_QUOTE_CHAR, "string", '"'),
+            (fs.SqlInfo.SQL_SCHEMA_TERM, "string", "schema"),
+            (fs.SqlInfo.SQL_PROCEDURE_TERM, "string", "procedure"),
+            (fs.SqlInfo.SQL_CATALOG_TERM, "string", "database"),
+            (fs.SqlInfo.SQL_CATALOG_AT_START, "bool", True),
+        ]
+
+    # -- prepared statements ---------------------------------------------
+
+    def action(self, action_type: str, body: bytes, worker) -> bytes:
+        session_id = worker.session.session_id
+        if action_type == PREPARED_CREATE:
+            request = unpack_any(
+                body, fs.ActionCreatePreparedStatementRequest
+            )
+            if getattr(request, "transaction_id", b""):
+                raise FlightSqlProtocolError(
+                    "transactions are not supported"
+                )
+            sql = str(request.query or "").strip()
+            if not sql:
+                raise FlightSqlProtocolError(
+                    "CreatePreparedStatement requires non-empty SQL"
+                )
+            handle = uuid.uuid4().hex.encode("ascii")
+            record = _Prepared(
+                session_id=session_id,
+                sql=sql,
+                is_update=not _is_query_sql(sql),
+            )
+            with self._lock:
+                self._prepared[handle] = record
+            result = fs.ActionCreatePreparedStatementResult(
+                prepared_statement_handle=handle,
+                is_update=record.is_update,
+            )
+            return pack_any(result)
+
+        if action_type == PREPARED_CLOSE:
+            request = unpack_any(
+                body, fs.ActionClosePreparedStatementRequest
+            )
+            handle = bytes(request.prepared_statement_handle or b"")
+            with self._lock:
+                record = self._prepared.get(handle)
+                if record is not None and record.session_id == session_id:
+                    self._prepared.pop(handle, None)
+            return b""
+
+        if action_type == SET_SESSION_OPTIONS:
+            request = unpack_any(body, fp.SetSessionOptionsRequest)
+            return self._set_session_options(request, worker)
+        if action_type == GET_SESSION_OPTIONS:
+            request = unpack_any(body, fp.GetSessionOptionsRequest)
+            return pack_any(self._get_session_options(worker))
+        if action_type == CLOSE_SESSION:
+            request = unpack_any(body, fp.CloseSessionRequest)
+            self.server.session_manager.remove(session_id)
+            try:
+                worker.close()
+            except Exception:
+                log.exception("flight: session close failed")
+            return pack_any(
+                fp.CloseSessionResult(
+                    status=fp.CloseSessionResult.Status.CLOSED
+                )
+            )
+
+        raise FlightSqlProtocolError(
+            f"unsupported Flight SQL action: {action_type}"
+        )
+
+    def _session_option_string(self, value) -> str | None:
+        kind = value.WhichOneof("option_value")
+        if kind == "string_value":
+            return str(value.string_value)
+        return None
+
+    def _set_session_options(self, request, worker) -> bytes:
+        catalog = None
+        schema = None
+        errors = {}
+        for name, value in request.session_options.items():
+            lowered = str(name).lower()
+            if lowered in {
+                "catalog",
+                "database",
+                "adbc.connection.catalog",
+            }:
+                text = self._session_option_string(value)
+                if text is None:
+                    errors[name] = fp.SetSessionOptionsResult.Error(
+                        value=fp.SetSessionOptionsResult.INVALID_VALUE
+                    )
+                else:
+                    catalog = text
+            elif lowered in {
+                "schema",
+                "db_schema",
+                "adbc.connection.db_schema",
+            }:
+                text = self._session_option_string(value)
+                if text is None:
+                    errors[name] = fp.SetSessionOptionsResult.Error(
+                        value=fp.SetSessionOptionsResult.INVALID_VALUE
+                    )
+                else:
+                    schema = text
+        if errors:
+            return pack_any(
+                fp.SetSessionOptionsResult(errors=errors)
+            )
+        try:
+            worker.reconfigure(database=catalog, schema=schema)
+        except Exception as exc:
+            for name in request.session_options:
+                errors[name] = fp.SetSessionOptionsResult.Error(
+                    value=fp.SetSessionOptionsResult.ERROR
+                )
+            return pack_any(
+                fp.SetSessionOptionsResult(errors=errors)
+            )
+        return pack_any(fp.SetSessionOptionsResult())
+
+    def _get_session_options(self, worker) -> object:
+        result = fp.GetSessionOptionsResult()
+        if worker.session.current_db is not None:
+            result.session_options["catalog"].string_value = str(
+                worker.session.current_db
+            )
+        result.session_options["schema"].string_value = str(
+            worker.session.current_schema
+        )
+        return result
+
+    def prepared_sql(self, handle: bytes, worker) -> str:
+        with self._lock:
+            record = self._prepared.get(bytes(handle))
+        if record is None or record.session_id != worker.session.session_id:
+            raise FlightSqlProtocolError("prepared statement not found")
+        return record.sql
+
+    def prepared_is_update(self, handle: bytes, worker) -> bool:
+        with self._lock:
+            record = self._prepared.get(bytes(handle))
+        if record is None or record.session_id != worker.session.session_id:
+            raise FlightSqlProtocolError("prepared statement not found")
+        return record.is_update
+
+    # -- statement updates ------------------------------------------------
+
+    def statement_update(self, sql: str, worker) -> int:
+        """Execute a Flight SQL update statement.
+
+        Flight SQL's update commands are synchronous (affected rows are
+        returned in ``DoPutUpdateResult``).  MDTPDB keeps permanent DML
+        asynchronous, so this adapter waits for the accepted DML job before
+        returning its row count.
+        """
+
+        text = strip_leading_comments(sql).strip()
+        if not text:
+            raise FlightSqlProtocolError("empty update statement")
+        try:
+            command = parse_command(text)
+        except CommandError as exc:
+            raise FlightSqlProtocolError(str(exc)) from exc
+        if command is not None:
+            if type(command).__name__ in {
+                "ShowDatabases",
+                "ShowSchemas",
+                "ShowTables",
+            }:
+                raise FlightSqlProtocolError(
+                    "SHOW is a query, not an update"
+                )
+            self.server.catalog.execute(
+                command,
+                worker.session.current_db,
+                user=worker.session.user,
+            )
+            return 0
+
+        try:
+            create_as = parse_create_table_as(text)
+        except CommandError as exc:
+            raise FlightSqlProtocolError(str(exc)) from exc
+        if create_as is not None:
+            return self._create_table_as(create_as, worker)
+
+        job = self.server.submit_dml(
+            text,
+            worker.session.user,
+            worker.session.current_db,
+        )
+        if job is None:
+            raise FlightSqlProtocolError(
+                "statement is not a supported Flight SQL update"
+            )
+        timeout = getattr(job, "wait_timeout", None)
+        deadline = (
+            time.monotonic() + float(timeout)
+            if timeout is not None
+            else None
+        )
+        while True:
+            row = self.server.get_dml_job(job.operation_id) or {}
+            status = str(row.get("status") or job.status or "")
+            if status not in ("queued", "running", ""):
+                break
+            if deadline is not None and time.monotonic() >= deadline:
+                raise RuntimeError("DML wait timed out")
+            time.sleep(0.02)
+        if status != "succeeded":
+            message = row.get("error") or f"DML {status}"
+            code = row.get("error_code")
+            if code:
+                message = f"{code}: {message}"
+            raise RuntimeError(message)
+        return int(row.get("rows_affected") or 0)
+
+    def _create_table_as(self, command, worker) -> int:
+        state = None
+        success = False
+        try:
+            state = self.server.catalog.begin_promotion(
+                command.parts,
+                worker.session.current_db,
+                user=worker.session.user,
+                replace=command.replace,
+                if_not_exists=command.if_not_exists,
+            )
+            if state.get("skip"):
+                success = True
+                return 0
+            rows, columns = worker.export_parquet(
+                command.select_sql,
+                state["temp_path"],
+                state["file_path"],
+            )
+            state["rows"] = rows
+            state["columns"] = columns
+            self.server.catalog.finish_promotion(state)
+            success = True
+            return int(rows or 0)
+        except (CatalogError, RewriteError, FlightSqlProtocolError):
+            raise
+        except Exception as exc:
+            raise FlightSqlProtocolError(str(exc)) from exc
+        finally:
+            if state is not None and not state.get("skip") and not success:
+                for key in ("temp_path", "file_path"):
+                    try:
+                        Path(state[key]).unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+
+def _sql_info_table(rows: list[tuple[int, str, object]]) -> pa.Table:
+    kinds = {
+        "string": 0,
+        "bool": 1,
+        "bigint": 2,
+        "int32": 3,
+        "string_list": 4,
+        "int32_to_int32_list_map": 5,
+    }
+    fields = [
+        pa.field("string_value", pa.string()),
+        pa.field("bool_value", pa.bool_()),
+        pa.field("bigint_value", pa.int64()),
+        pa.field("int32_bitmask", pa.int32()),
+        pa.field("string_list", pa.list_(pa.string())),
+        pa.field("int32_to_int32_list_map", pa.map_(pa.int32(), pa.list_(pa.int32()))),
+    ]
+    values: dict[str, list] = {
+        "string": [],
+        "bool": [],
+        "bigint": [],
+        "int32": [],
+        "string_list": [],
+        "int32_to_int32_list_map": [],
+    }
+    types = []
+    offsets = []
+    info_names = []
+    for info_name, kind, value in rows:
+        if kind not in values:
+            raise ValueError(f"unsupported SqlInfo value kind: {kind}")
+        info_names.append(int(info_name))
+        type_code = kinds[kind]
+        types.append(type_code)
+        offsets.append(len(values[kind]))
+        values[kind].append(value)
+
+    children = [
+        pa.array(values["string"], type=pa.string()),
+        pa.array(values["bool"], type=pa.bool_()),
+        pa.array(values["bigint"], type=pa.int64()),
+        pa.array(values["int32"], type=pa.int32()),
+        pa.array(values["string_list"], type=pa.list_(pa.string())),
+        pa.array(
+            values["int32_to_int32_list_map"],
+            type=pa.map_(pa.int32(), pa.list_(pa.int32())),
+        ),
+    ]
+    union = pa.UnionArray.from_dense(
+        pa.array(types, type=pa.int8()),
+        pa.array(offsets, type=pa.int32()),
+        children,
+        field_names=[field.name for field in fields],
+        type_codes=[0, 1, 2, 3, 4, 5],
+    )
+    schema = pa.schema(
+        [
+            pa.field("info_name", pa.uint32(), nullable=False),
+            pa.field("value", union.type, nullable=False),
+        ]
+    )
+    return pa.Table.from_arrays(
+        [pa.array(info_names, type=pa.uint32()), union],
+        schema=schema,
+    )

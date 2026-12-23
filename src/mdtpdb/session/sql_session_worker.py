@@ -447,6 +447,25 @@ class SQLSessionWorker:
                 pass
             shutil.rmtree(self.session_dir, ignore_errors=True)
 
+    def reconfigure(self, database=None, schema=None) -> None:
+        """Change the session database/schema and restart the DuckDB child.
+
+        The session database file (including temporary tables) is preserved;
+        only the child's resolution context changes.  An active query or an
+        open result stream must finish before reconfiguration.
+        """
+        with self._lifecycle_lock:
+            with self._status_lock:
+                if self.state == "running":
+                    raise RuntimeError(
+                        "cannot change session options while a query is running"
+                    )
+            if database is not None:
+                self.session.set_current_db(str(database))
+            if schema is not None:
+                self.session.set_current_schema(str(schema))
+            self._stop_process()
+
     # --- session status ---------------------------------------------------
 
     def cancel(self, notify: bool = True) -> None:

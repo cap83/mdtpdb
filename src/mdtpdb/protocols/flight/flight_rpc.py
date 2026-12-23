@@ -11,6 +11,14 @@ from mdtpdb.protocols.control.gateway_rpc import GatewayRpcServer, RpcClientPool
 class FlightRpcServer(GatewayRpcServer):
     _ALLOWED = {
         "action",
+        "flight_sql_action",
+        "flight_sql_authenticate",
+        "flight_sql_metadata",
+        "flight_sql_prepared_query_schema",
+        "flight_sql_prepared_query_start",
+        "flight_sql_prepared_update",
+        "flight_sql_query_schema",
+        "flight_sql_update",
         "ingest_abort",
         "ingest_begin",
         "ingest_empty",
@@ -44,6 +52,70 @@ class FlightRpcBackend:
 
     def query_start(self, session_id, token, sql):
         return self._clients.call("query_start", session_id, token, sql)
+
+    def flight_sql_authenticate(self, user, password):
+        return self._clients.call(
+            "flight_sql_authenticate",
+            user,
+            password,
+        )
+
+    def flight_sql_metadata(self, command, session_id, token):
+        return self._clients.call(
+            "flight_sql_metadata",
+            command,
+            session_id,
+            token,
+        )
+
+    def flight_sql_action(self, action_type, body, session_id, token):
+        return self._clients.call(
+            "flight_sql_action",
+            action_type,
+            body,
+            session_id,
+            token,
+        )
+
+    def flight_sql_query_schema(self, sql, session_id, token):
+        return self._clients.call(
+            "flight_sql_query_schema",
+            sql,
+            session_id,
+            token,
+        )
+
+    def flight_sql_prepared_query_start(self, handle, session_id, token):
+        return self._clients.call(
+            "flight_sql_prepared_query_start",
+            handle,
+            session_id,
+            token,
+        )
+
+    def flight_sql_prepared_query_schema(self, handle, session_id, token):
+        return self._clients.call(
+            "flight_sql_prepared_query_schema",
+            handle,
+            session_id,
+            token,
+        )
+
+    def flight_sql_update(self, sql, session_id, token):
+        return self._clients.call(
+            "flight_sql_update",
+            sql,
+            session_id,
+            token,
+        )
+
+    def flight_sql_prepared_update(self, handle, session_id, token):
+        return self._clients.call(
+            "flight_sql_prepared_update",
+            handle,
+            session_id,
+            token,
+        )
 
     def query_next(self, session_id, token, ticket):
         return self._clients.call(

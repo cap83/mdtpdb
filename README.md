@@ -73,11 +73,16 @@ SELECT queries follow DuckDB SQL. DML is extended with MDTP's own partition-awar
 and async semantics. The permission model and commands mirror PostgreSQL: roles,
 `GRANT`/`REVOKE`, ownership and default privileges.
 
-### Arrow Flight ingestion
+### Arrow Flight and Flight SQL
 
-Bulk data enters through the Arrow Flight API. The server writes Parquet and
-updates the catalog, with append/overwrite modes, batching and compression
-options. DML is available for smaller changes; Flight is the main loading path.
+The Arrow Flight endpoint is the primary programmatic interface. It provides
+the MDTP arrow-native ingestion and query API and a standard Arrow Flight SQL
+compatibility layer: SQL query/update, catalog metadata, SQL info, prepared
+statements, bulk ingest and HTTP Basic/Bearer session authentication. The
+legacy raw-SQL and JSON actions remain on the same listener.
+
+Bulk data enters through Flight and writes Parquet with append/overwrite modes,
+batching and compression options. DML is available for smaller changes.
 
 ### Data-loading integrations
 
@@ -100,6 +105,7 @@ low-level infrastructure:
   emulation;
 - **DuckDB** — query execution and local session databases;
 - **pyarrow / parquet** — Arrow data interchange and columnar storage;
+- **protobuf** — typed Arrow Flight SQL protocol messages;
 - **sqlglot** — SQL parsing, validation and rewriting;
 - **ZeroMQ (pyzmq)** — inter-process transport for session and metadata-service
   messages;

@@ -16,6 +16,7 @@ distributions.
 | [DuckDB](https://duckdb.org/) | 1.5.4 | MIT | `licenses/duckdb/` |
 | [NumPy](https://numpy.org/) | 2.5.5 | BSD-3-Clause (plus bundled notices) | `licenses/numpy/` |
 | [Apache Arrow / pyarrow](https://arrow.apache.org/) | 24.0.0 | Apache-2.0 | `licenses/pyarrow/` |
+| [Protocol Buffers](https://protobuf.dev/) | 7.36.2 | BSD-3-Clause | `licenses/protobuf/` |
 | [pyzmq](https://pyzmq.readthedocs.io/) | 27.3.0 | BSD-3-Clause; bundled libzmq/libsodium/tornado notices | `licenses/pyzmq/` |
 | [sqlglot](https://github.com/tobymao/sqlglot) | 30.12.0 | MIT | `licenses/sqlglot/` |
 | [PyYAML](https://pyyaml.org/) | 6.0.4 | MIT | `licenses/pyyaml/` |

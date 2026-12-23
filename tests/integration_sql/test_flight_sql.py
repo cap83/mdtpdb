@@ -1,0 +1,340 @@
+"""Live Arrow Flight SQL contract tests.
+
+The tests use the standard Flight SQL protobuf envelopes through the regular
+Flight client, while authentication still follows the MDTPDB login/session
+API.
+"""
+
+from __future__ import annotations
+
+import os
+
+import pyarrow as pa
+import pytest
+from pyarrow import flight
+
+psycopg = pytest.importorskip("psycopg")
+
+from mdtpdb.protocols.flight.flight_client import MdtpFlightClient
+from mdtpdb.protocols.flight_sql import Flight_pb2 as fp
+from mdtpdb.protocols.flight_sql import FlightSql_pb2 as fs
+from mdtpdb.protocols.flight_sql.protocol import (
+    PREPARED_CREATE,
+    pack_any,
+    unpack_any,
+)
+
+from live_server import ADMIN_PASSWORD, LiveServer
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def live_server():
+    if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
+        pytest.skip("self-started live server disabled for external-only CI")
+    server = LiveServer(max_sessions=2)
+    try:
+        server.start()
+        yield server
+    finally:
+        server.close()
+
+
+def _descriptor(command):
+    return flight.FlightDescriptor.for_command(pack_any(command))
+
+
+def _table(client, command):
+    info = client.client.get_flight_info(_descriptor(command))
+    return client.client.do_get(info.endpoints[0].ticket).read_all()
+
+
+def _update(client, sql) -> int:
+    writer, reader = client.client.do_put(
+        _descriptor(fs.CommandStatementUpdate(query=sql)),
+        pa.schema([]),
+    )
+    writer.done_writing()
+    metadata = reader.read()
+    writer.close()
+    result = fs.DoPutUpdateResult()
+    if metadata is not None:
+        result.ParseFromString(metadata.to_pybytes())
+    return result.record_count
+
+
+def _prepared_update(client, handle: bytes) -> int:
+    writer, reader = client.client.do_put(
+        _descriptor(
+            fs.CommandPreparedStatementUpdate(
+                prepared_statement_handle=handle
+            )
+        ),
+        pa.schema([]),
+    )
+    writer.done_writing()
+    metadata = reader.read()
+    writer.close()
+    result = fs.DoPutUpdateResult()
+    if metadata is not None:
+        result.ParseFromString(metadata.to_pybytes())
+    return result.record_count
+
+
+def _ingest(
+    client,
+    table: pa.Table,
+    name: str,
+    *,
+    if_exists: int = fs.CommandStatementIngest.TableDefinitionOptions.TABLE_EXISTS_OPTION_APPEND,
+) -> int:
+    options = fs.CommandStatementIngest.TableDefinitionOptions(
+        if_not_exist=fs.CommandStatementIngest.TableDefinitionOptions.TABLE_NOT_EXIST_OPTION_CREATE,
+        if_exists=if_exists,
+    )
+    command = fs.CommandStatementIngest(
+        catalog="main",
+        schema="public",
+        table=name,
+        table_definition_options=options,
+    )
+    writer, reader = client.client.do_put(
+        _descriptor(command),
+        table.schema,
+    )
+    writer.write_table(table)
+    writer.done_writing()
+    metadata = reader.read()
+    writer.close()
+    result = fs.DoPutUpdateResult()
+    if metadata is not None:
+        result.ParseFromString(metadata.to_pybytes())
+    return result.record_count
+
+
+def test_flight_sql_discovery_query_and_schema(live_server):
+    pg = live_server.connect_admin()
+    pg.execute(
+        "CREATE TABLE public.flight_sql_orders (id BIGINT, name VARCHAR)"
+    )
+    pg.execute(
+        "INSERT INTO public.flight_sql_orders /* WAIT */ VALUES (1, 'a')"
+    )
+    pg.close()
+
+    client = MdtpFlightClient(live_server.flight_uri)
+    try:
+        client.login(
+            user="admin",
+            password=ADMIN_PASSWORD,
+            database="main",
+        )
+        tables = _table(
+            client,
+            fs.CommandGetTables(include_schema=True),
+        ).to_pydict()
+        index = tables["table_name"].index("flight_sql_orders")
+        assert tables["table_type"][index] == "TABLE"
+        schema = pa.ipc.read_schema(
+            pa.py_buffer(tables["table_schema"][index])
+        )
+        assert schema.names == ["id", "name"]
+
+        result = _table(
+            client,
+            fs.CommandStatementQuery(
+                query="SELECT id, name FROM public.flight_sql_orders"
+            ),
+        )
+        assert result.to_pydict() == {"id": [1], "name": ["a"]}
+
+        schema_result = client.client.get_schema(
+            _descriptor(
+                fs.CommandStatementQuery(
+                    query="SELECT id, name FROM public.flight_sql_orders"
+                )
+            )
+        )
+        assert schema_result.schema.names == ["id", "name"]
+
+        info = _table(client, fs.CommandGetSqlInfo())
+        values = dict(
+            zip(info.to_pydict()["info_name"], info.to_pydict()["value"])
+        )
+        assert values[fs.SqlInfo.FLIGHT_SQL_SERVER_NAME] == "MDTPDB"
+    finally:
+        client.logout()
+
+
+def test_flight_sql_basic_auth_handshake(live_server):
+    pg = live_server.connect_admin()
+    pg.close()
+    raw = flight.FlightClient(live_server.flight_uri)
+    try:
+        authorization = raw.authenticate_basic_token(
+            b"admin",
+            ADMIN_PASSWORD.encode(),
+        )
+        options = flight.FlightCallOptions(headers=[authorization])
+        info = raw.get_flight_info(
+            _descriptor(fs.CommandGetCatalogs()),
+            options=options,
+        )
+        catalogs = raw.do_get(
+            info.endpoints[0].ticket,
+            options=options,
+        ).read_all()
+        assert catalogs.to_pydict()["catalog_name"] == ["main"]
+
+        query_info = raw.get_flight_info(
+            _descriptor(
+                fs.CommandStatementQuery(query="SELECT 1 AS x")
+            ),
+            options=options,
+        )
+        result = raw.do_get(
+            query_info.endpoints[0].ticket,
+            options=options,
+        ).read_all()
+        assert result.to_pydict() == {"x": [1]}
+
+        set_result = next(
+            raw.do_action(
+                flight.Action(
+                    "SetSessionOptions",
+                    pack_any(
+                        fp.SetSessionOptionsRequest(
+                            session_options={
+                                "catalog": fp.SessionOptionValue(
+                                    string_value="main"
+                                ),
+                                "schema": fp.SessionOptionValue(
+                                    string_value="public"
+                                ),
+                            }
+                        )
+                    ),
+                ),
+                options=options,
+            )
+        )
+        errors = unpack_any(
+            set_result.body.to_pybytes(),
+            fp.SetSessionOptionsResult,
+        )
+        assert not errors.errors
+        get_result = next(
+            raw.do_action(
+                flight.Action(
+                    "GetSessionOptions",
+                    pack_any(fp.GetSessionOptionsRequest()),
+                ),
+                options=options,
+            )
+        )
+        session_options = unpack_any(
+            get_result.body.to_pybytes(),
+            fp.GetSessionOptionsResult,
+        ).session_options
+        assert session_options["catalog"].string_value == "main"
+        assert session_options["schema"].string_value == "public"
+
+        close_result = next(
+            raw.do_action(
+                flight.Action(
+                    "CloseSession",
+                    pack_any(fp.CloseSessionRequest()),
+                ),
+                options=options,
+            )
+        )
+        closed = unpack_any(
+            close_result.body.to_pybytes(),
+            fp.CloseSessionResult,
+        )
+        assert closed.status == fp.CloseSessionResult.Status.CLOSED
+    finally:
+        raw.close()
+
+
+def test_flight_sql_updates_prepared_and_bulk_ingest(live_server):
+    pg = live_server.connect_admin()
+    pg.close()
+
+    client = MdtpFlightClient(live_server.flight_uri)
+    try:
+        client.login(
+            user="admin",
+            password=ADMIN_PASSWORD,
+            database="main",
+        )
+        assert _update(
+            client,
+            "CREATE TABLE public.flight_sql_write (id BIGINT, name VARCHAR)",
+        ) == 0
+        assert _update(
+            client,
+            "INSERT INTO public.flight_sql_write VALUES (1, 'a')",
+        ) == 1
+
+        created = unpack_any(
+            next(
+                client.client.do_action(
+                    flight.Action(
+                        PREPARED_CREATE,
+                        pack_any(
+                            fs.ActionCreatePreparedStatementRequest(
+                                query="INSERT INTO public.flight_sql_write VALUES (2, 'b')"
+                            )
+                        ),
+                    )
+                )
+            ).body.to_pybytes(),
+            fs.ActionCreatePreparedStatementResult,
+        )
+        assert created.is_update is True
+        assert _prepared_update(
+            client,
+            created.prepared_statement_handle,
+        ) == 1
+
+        assert _ingest(
+            client,
+            pa.table({"id": [3], "name": ["c"]}),
+            "flight_sql_ingest",
+        ) == 1
+        assert _ingest(
+            client,
+            pa.table({"id": [4], "name": ["d"]}),
+            "flight_sql_ingest",
+        ) == 1
+
+        assert _update(
+            client,
+            "CREATE TABLE public.flight_sql_ctas AS SELECT 1 AS id, 'x' AS name",
+        ) == 1
+        ctas = _table(
+            client,
+            fs.CommandStatementQuery(
+                query="SELECT * FROM public.flight_sql_ctas"
+            ),
+        )
+        assert ctas.to_pydict() == {"id": [1], "name": ["x"]}
+
+        result = _table(
+            client,
+            fs.CommandStatementQuery(
+                query="SELECT id FROM public.flight_sql_write ORDER BY id"
+            ),
+        )
+        assert result.to_pydict()["id"] == [1, 2]
+        ingested = _table(
+            client,
+            fs.CommandStatementQuery(
+                query="SELECT id FROM public.flight_sql_ingest ORDER BY id"
+            ),
+        )
+        assert ingested.to_pydict()["id"] == [3, 4]
+    finally:
+        client.logout()

@@ -20,6 +20,7 @@ dependencies = [
     "mdtpdb-client==0.5.2",
     "numpy==2.5.5",
     "pyarrow==24.0.0",
+    "protobuf==7.36.2",
     "pyzmq==27.3.0",
     "riffq==0.4.1",
     "sqlglot==30.12.0",

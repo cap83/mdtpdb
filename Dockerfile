@@ -72,6 +72,7 @@ RUN python -m pip install --upgrade pip wheel \
       "duckdb==1.5.4" \
       "numpy==2.5.5" \
       "pyarrow==24.0.0" \
+      "protobuf==7.36.2" \
       "pyzmq==27.3.0" \
       "sqlglot==30.12.0" \
       "PyYAML==6.0.4"

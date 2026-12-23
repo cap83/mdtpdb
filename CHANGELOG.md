@@ -3,6 +3,18 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## Unreleased
+
+- Added an Arrow Flight SQL compatibility layer on the existing Flight
+  listener. Standard protobuf commands now work alongside the legacy raw-SQL
+  and JSON API: catalog/schema/table metadata, SQL info, query execution,
+  update/DDL/CTAS, prepared statements, bulk ingest, session options, HTTP
+  Basic/Bearer session authentication and empty key/type metadata results.
+  Transactions and prepared-statement parameter binding remain unsupported.
+- Added the `protobuf` runtime dependency for the Flight SQL protocol
+  messages, with the corresponding third-party license and build wheelhouse
+  entry.
+
 ## [0.6.1] — 2026-12-23
 
 - Fixed a session-worker lifecycle deadlock after the OS or cgroup OOM killer

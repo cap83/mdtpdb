@@ -13,6 +13,7 @@
 - [Проверенные DAX-функции Power BI](powerbi-dax-coverage.md)
 - [Сценарии использования](use-cases.md)
 - [Загрузка данных](data-loading.md)
+- [Arrow Flight SQL](flight-sql.md)
 - [Python-клиент](../../packages/mdtpdb-client/README.md)
 - [Руководство пользователя](user-guide.md)
 - [Руководство администратора](admin-guide.md)

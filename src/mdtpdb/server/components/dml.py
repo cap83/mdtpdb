@@ -180,6 +180,18 @@ class ServerDmlMixin:
     def prepare_ingest_stream(self, payload: dict, schema, user: str | None = None) -> dict:
         """Prepare an ingestion target for a direct gateway-to-worker stream."""
         name, mode, database, schema_name, parts = self._ingest_target(payload)
+        if_not_exist = payload.get("if_not_exist")
+        if_exists = payload.get("if_exists")
+        if if_not_exist or if_exists:
+            exists = bool(self.catalog.table_exists(parts, database))
+            if exists and str(if_exists).lower() == "fail":
+                raise CatalogError(
+                    f"table already exists: {'.'.join(parts)}"
+                )
+            if not exists and str(if_not_exist).lower() == "fail":
+                raise CatalogError(
+                    f"table does not exist: {'.'.join(parts)}"
+                )
         column_count = len(schema) if schema is not None else 0
         if column_count <= 0:
             raise ValueError("do_put: input schema is required")

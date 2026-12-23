@@ -22,7 +22,9 @@ from mdtpdb.catalog.metadata.model import DEFAULT_SCHEMA
 from mdtpdb.runtime.logger import log
 from mdtpdb.runtime.idempotency import normalize_request_id
 from mdtpdb.runtime.password_policy import before_password_change_allowed
+from mdtpdb.protocols.flight_sql.service import FlightSqlService
 from mdtpdb.session.sql_session_worker import SQLSessionWorker
+from mdtpdb.sql.text import strip_leading_comments
 
 
 class _ReaderLease:
@@ -150,6 +152,7 @@ class FlightSessionService:
         self.manager = server.session_manager
         self._lock = threading.Lock()
         self._ingest = {}
+        self._flight_sql = FlightSqlService(server)
 
     def _json_payload(self, raw, what: str) -> dict:
         if isinstance(raw, bytes):
@@ -204,6 +207,18 @@ class FlightSessionService:
             releaser(request_id)
         except Exception:
             log.debug("flight: request claim release failed", exc_info=True)
+
+    def flight_sql_authenticate(self, user: str, password: str) -> dict:
+        """Create a session for the HTTP Basic Flight handshake."""
+
+        database = getattr(self.server.config, "default_db_name", None)
+        return self.login(
+            {
+                "user": user,
+                "password": password,
+                "database": database,
+            }
+        )
 
     def login(self, payload: dict) -> dict:
         user = payload.get("user")
@@ -333,6 +348,94 @@ class FlightSessionService:
             log.info("flight: closed session %s", target)
             return None
         return None
+
+    def flight_sql_metadata(
+        self,
+        command: bytes,
+        session_id: str | None,
+        token: str | None,
+    ):
+        worker = self._session_worker(session_id, token)
+        return self._flight_sql.metadata(command, worker)
+
+    def flight_sql_action(
+        self,
+        action_type: str,
+        body: bytes,
+        session_id: str | None,
+        token: str | None,
+    ) -> bytes:
+        worker = self._session_worker(session_id, token)
+        return self._flight_sql.action(action_type, body, worker)
+
+    @staticmethod
+    def _schema_sql(sql: str) -> str:
+        text = strip_leading_comments(sql).strip().rstrip(";").strip()
+        first = (text.split(None, 1)[0] if text else "").lower()
+        if first in {"select", "with", "values"}:
+            return (
+                "SELECT * FROM ("
+                f"{text}"
+                ") AS __mdtpdb_flight_sql_schema LIMIT 0"
+            )
+        return text
+
+    def flight_sql_query_schema(
+        self,
+        sql: str,
+        session_id: str | None,
+        token: str | None,
+    ):
+        result = self.query_start(
+            session_id,
+            token,
+            self._schema_sql(sql),
+        )
+        if not result.get("empty"):
+            try:
+                self.query_close(session_id, token, result["ticket"])
+            except Exception:
+                log.debug("flight: schema probe close failed", exc_info=True)
+        return result["schema"]
+
+    def flight_sql_prepared_query_start(
+        self,
+        handle: bytes,
+        session_id: str | None,
+        token: str | None,
+    ) -> dict:
+        worker = self._session_worker(session_id, token)
+        sql = self._flight_sql.prepared_sql(handle, worker)
+        return self.query_start(session_id, token, sql)
+
+    def flight_sql_prepared_query_schema(
+        self,
+        handle: bytes,
+        session_id: str | None,
+        token: str | None,
+    ):
+        worker = self._session_worker(session_id, token)
+        sql = self._flight_sql.prepared_sql(handle, worker)
+        return self.flight_sql_query_schema(sql, session_id, token)
+
+    def flight_sql_update(
+        self,
+        sql: str,
+        session_id: str | None,
+        token: str | None,
+    ) -> int:
+        worker = self._session_worker(session_id, token)
+        return self._flight_sql.statement_update(sql, worker)
+
+    def flight_sql_prepared_update(
+        self,
+        handle: bytes,
+        session_id: str | None,
+        token: str | None,
+    ) -> int:
+        worker = self._session_worker(session_id, token)
+        sql = self._flight_sql.prepared_sql(handle, worker)
+        return self._flight_sql.statement_update(sql, worker)
 
     def query_start(
         self,

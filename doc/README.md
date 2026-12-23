@@ -13,6 +13,7 @@
 - [Power BI DAX coverage](powerbi-dax-coverage.md)
 - [Use cases](use-cases.md)
 - [Data loading](data-loading.md)
+- [Arrow Flight SQL](flight-sql.md)
 - [Python client](../packages/mdtpdb-client/README.md)
 - [User guide](user-guide.md)
 - [Administrator guide](admin-guide.md)
