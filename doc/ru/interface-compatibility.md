@@ -37,13 +37,13 @@ Flight SQL и типизированный MDTPDB API `mdtpdb.flight`.
 | DDL каталога | ✅ | ✅ | ❌ | Flight SQL: `CommandStatementUpdate`; DDL идёт через общий dispatcher. |
 | CTAS | ✅ | ✅ | ❌ | `CREATE TABLE ... AS SELECT`; request-id одинаково поддержан. |
 | DML INSERT/UPDATE/DELETE | ✅ | ✅ | ❌ | PG: async DML + WAIT; Flight SQL update: синхронно ждёт результат. |
-| Временные таблицы | ✅ | ❌ | ❌ | Flight SQL update path пока не создаёт session temp tables. |
+| Временные таблицы | ✅ | ✅ | ❌ | PG и Flight SQL updates поддерживают `CREATE TEMP TABLE`, temp DML и `DROP TABLE`; в typed API временных таблиц нет. |
 | Prepared statements и bind-параметры | ✅ | ✅ | ❌ | Flight SQL: query — один набор параметров; update — несколько. |
 | Транзакции | 🟡 | ❌ | ❌ | PG принимает BEGIN/COMMIT как compatibility-теги; реальных транзакций нет. Savepoints отсутствуют. |
 | PostgreSQL compatibility SQL | ✅ | ❌ | ❌ | `SHOW`/`SET` GUC, `DISCARD`, `DEALLOCATE`, command tags, `pg_catalog`/`information_schema`. |
 | `mdp_*()` SQL info functions | ✅ | ✅ | 🟡 | Простой `SELECT func() [AS alias]`; несколько info-функций в одном SELECT list поддержаны. |
 | `mdp.*` system views через SQL | ✅ | ✅ | 🟡 | Typed: `ListSystemViews` + отдельные typed-команды, не произвольный SQL. |
-| Catalog/schema/table metadata | ✅ | ✅ | ❌ | PG: pg_catalog/information_schema; Flight SQL: `GetCatalogs`, `GetDbSchemas`, `GetTables`, `GetTableTypes`. |
+| Catalog/schema/table metadata | ✅ | ✅ | ❌ | PG: pg_catalog/information_schema; Flight SQL: `GetCatalogs`, `GetDbSchemas`, `GetTables`, `GetTableTypes`; `mdp.*` system views также отдаются в `GetDbSchemas`/`GetTables`. |
 | SQL info / capabilities | 🟡 | ✅ | ✅ | PG: `mdp_*()`; Flight SQL: `GetSqlInfo`; typed: `GetServerInfo`, `GetCompatibilityInfo`. |
 | Bulk Arrow ingest | ❌ | ✅ | ❌ | Flight SQL: `CommandStatementIngest`; legacy Flight `put` также доступен. |
 
@@ -88,15 +88,12 @@ Flight SQL для SQL и `mdtpdb.flight` для typed-управления. Lega
 
 Приоритеты для работы над доступностью:
 
-1. **Временные таблицы через Flight SQL**: добавить поддержку `CREATE TEMP
-   TABLE` и связанных DDL в Flight SQL update path.
-2. **System views в metadata discovery**: решить, должны ли `mdp.*`
-   появляться в `GetTables`/дереве объектов DBeaver, либо оставаться только
-   SQL-доступными.
-3. **Legacy JSON actions**: мигрировать оставшиеся сценарии на typed/SQL API
+1. **Legacy JSON actions**: мигрировать оставшиеся сценарии на typed/SQL API
    и удалить transitional-пути после стабилизации.
-4. **Транзакции/savepoints/Substrait**: долгосрочные возможности, не
-   заявляются стандартным Flight SQL-слоем.
+2. **Транзакции/savepoints/Substrait**: намеренно не поддерживаются; это
+   compatibility-заглушки/no-op пути, а не планируемая SQL-возможность.
+3. **Runtime server settings**: изменение server settings через SQL не
+   поддерживается; `mdp.settings` / `GetSettings` намеренно read-only.
 
 PG GUC compatibility (`SHOW`/`SET`, `DISCARD`, `DEALLOCATE`, command tags)
 предлагается оставить только в PostgreSQL wire: это не бизнес-возможности

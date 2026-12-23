@@ -37,6 +37,12 @@ Notable changes in each released version. The same notes are published on the
   `mdp.system_views` system views.
 - Simple combinations of MDTP SQL info functions now work in one SELECT in both
   PostgreSQL and Flight SQL, e.g. `SELECT mdp_version(), mdp_current_user()`.
+- Flight SQL `CommandStatementUpdate` supports session temporary tables:
+  `CREATE TEMP TABLE`, `INSERT`/`UPDATE`/`DELETE` on temp tables and `DROP
+  TABLE`; temporary tables remain queryable through the same session.
+- `CommandGetDbSchemas` and `CommandGetTables` expose the `mdp` schema and all
+  system views (also with `include_schema`), and catalog-qualified
+  `catalog.mdp.view` queries are accepted for DBeaver metadata browsing.
 - Added the `protobuf` runtime dependency for the Flight SQL protocol
   messages, with the corresponding third-party license and build wheelhouse
   entry.

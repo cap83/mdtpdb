@@ -56,6 +56,10 @@ class SqlRequestConflict(RuntimeError):
     """A durable request-id was already claimed by another operation."""
 
 
+class SqlSessionRequired(RuntimeError):
+    """Statement must run inside the session worker (e.g. temporary tables)."""
+
+
 class SqlCommandDispatcher:
     """Execute catalog DDL, CTAS and DML for all SQL-facing adapters."""
 
@@ -199,6 +203,9 @@ class SqlCommandDispatcher:
 
         job = self.submit_dml(text, context)
         if job is None:
+            first = text.lstrip().split(None, 1)[0].lower()
+            if first in ("insert", "update", "delete"):
+                raise SqlSessionRequired(text)
             raise RewriteError(
                 "statement is not a supported update",
                 "0A000",

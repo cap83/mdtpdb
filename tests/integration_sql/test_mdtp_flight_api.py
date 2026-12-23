@@ -82,6 +82,13 @@ def _flight_sql_table(client, sql: str):
     return client.client.do_get(info.endpoints[0].ticket).read_all()
 
 
+def _flight_sql_metadata_table(client, command):
+    info = client.client.get_flight_info(
+        _flight_sql_descriptor(command)
+    )
+    return client.client.do_get(info.endpoints[0].ticket).read_all()
+
+
 def _flight_sql_update(client, sql: str) -> int:
     writer, reader = client.client.do_put(
         _flight_sql_descriptor(fs.CommandStatementUpdate(query=sql)),
@@ -677,6 +684,104 @@ def test_typed_client_convenience_methods(live_server):
                 other.logout()
             except Exception:
                 pass
+        try:
+            client.logout()
+        except Exception:
+            pass
+
+
+def test_flight_sql_metadata_discovers_system_views(live_server):
+    client = _login(live_server, database="main")
+    try:
+        schemas = _flight_sql_metadata_table(
+            client,
+            fs.CommandGetDbSchemas(
+                catalog="main",
+                db_schema_filter_pattern="%",
+            ),
+        ).to_pydict()
+        assert "mdp" in schemas["db_schema_name"]
+
+        tables = _flight_sql_metadata_table(
+            client,
+            fs.CommandGetTables(
+                catalog="main",
+                db_schema_filter_pattern="mdp",
+                table_name_filter_pattern="users",
+                include_schema=True,
+            ),
+        ).to_pydict()
+        index = tables["table_name"].index("users")
+        assert tables["table_type"][index] == "VIEW"
+        schema = pa.ipc.read_schema(
+            pa.py_buffer(tables["table_schema"][index])
+        )
+        assert schema.names == [
+            "name",
+            "oid",
+            "superuser",
+            "must_change_password",
+            "password_set",
+        ]
+
+        assert _flight_sql_table(
+            client,
+            "SELECT count(*) AS n FROM main.mdp.users",
+        ).to_pydict()["n"][0] >= 1
+    finally:
+        try:
+            client.logout()
+        except Exception:
+            pass
+
+
+def test_temporary_tables_via_flight_sql_updates(live_server):
+    client = _login(live_server)
+    suffix = uuid.uuid4().hex[:10]
+    table_name = f"f_sql_temp_{suffix}"
+    try:
+        assert _flight_sql_update(
+            client,
+            f"CREATE TEMP TABLE {table_name} AS "
+            "SELECT * FROM (VALUES (1), (2)) AS t(id)",
+        ) == 0
+        assert _flight_sql_table(
+            client,
+            f"SELECT count(*) AS n FROM {table_name}",
+        ).to_pydict() == {"n": [2]}
+
+        assert _flight_sql_update(
+            client,
+            f"INSERT INTO {table_name} VALUES (3)",
+        ) == 1
+        assert _flight_sql_table(
+            client,
+            f"SELECT sum(id) AS total FROM {table_name}",
+        ).to_pydict() == {"total": [6]}
+
+        assert _flight_sql_update(
+            client,
+            f"DROP TABLE {table_name}",
+        ) == 0
+
+        explicit_name = f"{table_name}_explicit"
+        assert _flight_sql_update(
+            client,
+            f"CREATE TEMP TABLE {explicit_name} (id BIGINT)",
+        ) == 0
+        assert _flight_sql_update(
+            client,
+            f"INSERT INTO {explicit_name} VALUES (11)",
+        ) == 1
+        assert _flight_sql_table(
+            client,
+            f"SELECT id FROM {explicit_name}",
+        ).to_pydict() == {"id": [11]}
+        assert _flight_sql_update(
+            client,
+            f"DROP TABLE IF EXISTS {explicit_name}",
+        ) == 0
+    finally:
         try:
             client.logout()
         except Exception:

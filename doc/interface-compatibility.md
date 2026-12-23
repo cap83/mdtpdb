@@ -37,13 +37,13 @@ a command or capability changes.
 | Catalog DDL | ✅ | ✅ | ❌ | Flight SQL: `CommandStatementUpdate`; DDL uses the shared dispatcher. |
 | CTAS | ✅ | ✅ | ❌ | `CREATE TABLE ... AS SELECT`; request-id semantics are shared. |
 | DML INSERT/UPDATE/DELETE | ✅ | ✅ | ❌ | PG: async DML + WAIT; Flight SQL update waits synchronously. |
-| Temporary tables | ✅ | ❌ | ❌ | The Flight SQL update path does not create session temp tables yet. |
+| Temporary tables | ✅ | ✅ | ❌ | PG and Flight SQL updates support `CREATE TEMP TABLE`, temp DML and `DROP TABLE`; typed API has no temp tables. |
 | Prepared statements and bind parameters | ✅ | ✅ | ❌ | Flight SQL: one parameter set for query; multiple for update. |
 | Transactions | 🟡 | ❌ | ❌ | PG accepts BEGIN/COMMIT as compatibility tags; there are no real transactions. Savepoints are absent. |
 | PostgreSQL compatibility SQL | ✅ | ❌ | ❌ | `SHOW`/`SET` GUC, `DISCARD`, `DEALLOCATE`, command tags, `pg_catalog`/`information_schema`. |
 | `mdp_*()` SQL info functions | ✅ | ✅ | 🟡 | Simple `SELECT func() [AS alias]`; multiple info functions in one SELECT list are supported. |
 | `mdp.*` system views through SQL | ✅ | ✅ | 🟡 | Typed: `ListSystemViews` plus specific typed commands, not arbitrary SQL. |
-| Catalog/schema/table metadata | ✅ | ✅ | ❌ | PG: pg_catalog/information_schema; Flight SQL: `GetCatalogs`, `GetDbSchemas`, `GetTables`, `GetTableTypes`. |
+| Catalog/schema/table metadata | ✅ | ✅ | ❌ | PG: pg_catalog/information_schema; Flight SQL: `GetCatalogs`, `GetDbSchemas`, `GetTables`, `GetTableTypes`; `mdp.*` system views are also exposed in `GetDbSchemas`/`GetTables`. |
 | SQL info / capabilities | 🟡 | ✅ | ✅ | PG: `mdp_*()`; Flight SQL: `GetSqlInfo`; typed: `GetServerInfo`, `GetCompatibilityInfo`. |
 | Bulk Arrow ingest | ❌ | ✅ | ❌ | Flight SQL: `CommandStatementIngest`; legacy Flight `put` is also available. |
 
@@ -88,14 +88,12 @@ remain for compatibility and later migration.
 
 Priority list for availability work:
 
-1. **Temporary tables through Flight SQL**: add `CREATE TEMP TABLE` and related
-   DDL to the Flight SQL update path.
-2. **System views in metadata discovery**: decide whether `mdp.*` should appear
-   in `GetTables`/DBeaver's object tree or remain SQL-only.
-3. **Legacy JSON actions**: migrate remaining scenarios to typed/SQL APIs and
+1. **Legacy JSON actions**: migrate remaining scenarios to typed/SQL APIs and
    remove transitional paths after stabilization.
-4. **Transactions/savepoints/Substrait**: long-term capabilities, not advertised
-   by the standard Flight SQL layer.
+2. **Transactions/savepoints/Substrait**: intentionally unsupported; these are
+   compatibility stubs / no-op paths, not a planned SQL feature.
+3. **Runtime server settings**: changing server settings through SQL is not
+   supported; `mdp.settings` / `GetSettings` are intentionally read-only.
 
 PG GUC compatibility (`SHOW`/`SET`, `DISCARD`, `DEALLOCATE`, command tags) is
 intended to remain PostgreSQL-wire-only: these are tool compatibility shims,

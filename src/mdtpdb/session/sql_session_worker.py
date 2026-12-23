@@ -774,6 +774,22 @@ class SQLSessionWorker:
             self.begin_query(command)
             self._send_command(command)
 
+    def session_temp_tables(self) -> set[str]:
+        """Return lowercase names of session-local tables."""
+        with self._lifecycle_lock:
+            if self.worker is None or not self.worker.is_alive():
+                return set()
+            self._send_command(("temp_tables",))
+            reply = self._recv_reply()
+        if reply is None:
+            return set()
+        if isinstance(reply, (list, tuple)):
+            if reply and reply[0] == "temp_tables":
+                return {str(name).lower() for name in reply[1]}
+            if reply and reply[0] == "error":
+                raise RuntimeError(reply[1])
+        raise RuntimeError("unexpected session temp-table reply")
+
     def _publish_io(self) -> None:
         """Update shared I/O counters (called in the child process)."""
         stats = process_io()
@@ -951,6 +967,17 @@ class SQLSessionWorker:
             if command is None:
                 stop_progress.set()
                 break
+
+            if (
+                isinstance(command, (list, tuple))
+                and command[0] == "temp_tables"
+            ):
+                apply_limits()
+                ready_queue.put(
+                    ("temp_tables", sorted(self._temp_tables(conn)))
+                )
+                self._publish_io()
+                continue
 
             # Internal export: write parquet from the session process without
             # streaming the result through the parent.

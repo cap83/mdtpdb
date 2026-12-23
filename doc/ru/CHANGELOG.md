@@ -38,6 +38,12 @@
 - Простые комбинации MDTP SQL info-функций теперь работают в одном SELECT и в
   PostgreSQL, и в Flight SQL, например
   `SELECT mdp_version(), mdp_current_user()`.
+- Flight SQL `CommandStatementUpdate` поддерживает сессионные временные
+  таблицы: `CREATE TEMP TABLE`, `INSERT`/`UPDATE`/`DELETE` по temp-таблицам и
+  `DROP TABLE`; временные таблицы остаются доступны в той же сессии.
+- `CommandGetDbSchemas` и `CommandGetTables` отдают schema `mdp` и все system
+  views (включая `include_schema`), а запросы вида `catalog.mdp.view`
+  принимаются при навигации в DBeaver.
 - Добавлена runtime-зависимость `protobuf` для сообщений протокола Flight SQL,
   её лицензия и запись в wheelhouse сборочных образов.
 - Вынесен протокольно-нейтральный `SqlCommandDispatcher` для catalog DDL, CTAS

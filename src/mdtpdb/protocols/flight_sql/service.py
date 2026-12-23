@@ -41,9 +41,14 @@ from mdtpdb.protocols.flight_sql.protocol import (
     unpack_command,
 )
 from mdtpdb.sql.dialect import MdtpDuckDB
-from mdtpdb.sql.dispatcher import SqlCommandContext, SqlCommandDispatcher
-from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
+from mdtpdb.sql.dispatcher import (
+    SqlCommandContext,
+    SqlCommandDispatcher,
+    SqlSessionRequired,
+)
+from mdtpdb.sql.rewrite import PermissionChecker, RewriteError, temp_table_ddl
 from mdtpdb.sql.text import quote_string_literal, strip_leading_comments
+from mdtpdb.system_views.registry import SYSTEM_VIEWS
 
 
 @dataclass
@@ -205,6 +210,7 @@ class FlightSqlService:
         self.server = server
         self._lock = threading.Lock()
         self._prepared: dict[bytes, _Prepared] = {}
+        self._system_view_schema_cache: dict[str, bytes] = {}
         self._commands = SqlCommandDispatcher(server)
 
     # -- metadata ---------------------------------------------------------
@@ -273,6 +279,13 @@ class FlightSqlService:
                     continue
                 catalogs.append(db.name)
                 schemas.append(schema.name)
+            if (
+                pattern is None or _like_pattern("mdp", pattern)
+            ) and "mdp" not in {
+                schema_name.lower() for schema_name in db.schemas
+            }:
+                catalogs.append(db.name)
+                schemas.append("mdp")
         schema = pa.schema(
             [
                 pa.field("catalog_name", pa.string()),
@@ -346,6 +359,21 @@ class FlightSqlService:
                     rows.append(
                         (db.name, schema.name, view.name, "VIEW", view)
                     )
+            if (
+                (not wanted_types or "VIEW" in wanted_types)
+                and (
+                    schema_pattern is None
+                    or _like_pattern("mdp", schema_pattern)
+                )
+                and "mdp"
+                not in {name.lower() for name in db.schemas}
+            ):
+                for view in sorted(SYSTEM_VIEWS, key=lambda item: item.name):
+                    if table_pattern is not None and not _like_pattern(
+                        view.name, table_pattern
+                    ):
+                        continue
+                    rows.append((db.name, "mdp", view.name, "VIEW", None))
 
         rows.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
         catalogs = [row[0] for row in rows]
@@ -371,7 +399,14 @@ class FlightSqlService:
             arrays.append(
                 pa.array(
                     [
-                        self._table_schema_bytes(item[4])
+                        (
+                            self._table_schema_bytes(item[4])
+                            if item[4] is not None
+                            else self._system_view_schema_bytes(
+                                item[2],
+                                worker,
+                            )
+                        )
                         for item in rows
                     ],
                     type=pa.binary(),
@@ -429,6 +464,21 @@ class FlightSqlService:
             # empty value is better than failing metadata discovery because
             # one legacy/extension type cannot be represented.
             return b""
+
+    def _system_view_schema_bytes(self, name: str, worker) -> bytes:
+        cached = self._system_view_schema_cache.get(name)
+        if cached is not None:
+            return cached
+        try:
+            table = self.server.system_query(
+                f"SELECT * FROM mdp.{name} LIMIT 0",
+                worker.session.user,
+            )
+            data = table.schema.serialize().to_pybytes()
+        except Exception:
+            return b""
+        self._system_view_schema_cache[name] = data
+        return data
 
     @staticmethod
     def _empty_table(fields) -> pa.Table:
@@ -708,17 +758,71 @@ class FlightSqlService:
     def statement_update(self, sql: str, worker) -> int:
         """Execute one Flight SQL update through the shared dispatcher."""
 
+        text = strip_leading_comments(sql).strip()
+        temp_effect = temp_table_ddl(text)
+        first = text.lstrip().split(None, 1)[0].lower() if text else ""
+        temp_tables = (
+            worker.session_temp_tables()
+            if temp_effect is not None
+            or first in ("insert", "update", "delete")
+            else set()
+        )
         context = SqlCommandContext(
             user=worker.session.user,
             database=worker.session.current_db,
             session_id=worker.session.session_id,
+            temp_tables=temp_tables,
         )
         try:
-            return self._commands.execute_update(sql, context)
+            if temp_effect is not None:
+                kind, name = temp_effect
+                if kind == "create" or name in temp_tables:
+                    return self._execute_session_update(
+                        sql,
+                        worker,
+                        ddl=True,
+                    )
+            try:
+                return self._commands.execute_update(sql, context)
+            except SqlSessionRequired:
+                if not temp_tables:
+                    raise
+                return self._execute_session_update(
+                    sql,
+                    worker,
+                    ddl=False,
+                )
         except (FlightSqlProtocolError, RewriteError):
             raise
         except Exception as exc:
             raise FlightSqlProtocolError(str(exc)) from exc
+
+    def _execute_session_update(
+        self,
+        sql: str,
+        worker,
+        *,
+        ddl: bool,
+    ) -> int:
+        """Run a temp-table DDL/DML in the session worker."""
+        self.server.assign_session_resources(worker)
+        worker.exec_sql(sql)
+        _, generator = worker.get_schema_and_generator_raw()
+        rows = 0
+        for batch in generator:
+            if ddl:
+                continue
+            if (
+                batch.num_columns == 1
+                and batch.schema.names[0].lower()
+                in ("count", "rows_affected")
+            ):
+                for value in batch.column(0).to_pylist():
+                    if isinstance(value, int):
+                        rows += value
+            else:
+                rows += batch.num_rows
+        return 0 if ddl else rows
 
 
 def _sql_info_table(rows: list[tuple[int, str, object]]) -> pa.Table:

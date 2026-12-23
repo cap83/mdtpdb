@@ -17,6 +17,7 @@ from mdtpdb.protocols.flight_sql.protocol import (
     unpack_command,
 )
 from mdtpdb.protocols.flight_sql.service import FlightSqlService
+from mdtpdb.system_views.registry import SYSTEM_VIEWS
 
 
 def _worker(user: str = "alice", session_id: str = "s-1"):
@@ -66,10 +67,13 @@ def test_catalog_metadata_tables_and_sql_info(metadata_snapshot):
         pack_any(fs.CommandGetTables(include_schema=True)),
         worker,
     )
-    assert tables.to_pydict()["table_name"] == ["orders"]
-    assert tables.to_pydict()["table_type"] == ["TABLE"]
+    table_data = tables.to_pydict()
+    index = table_data["table_name"].index("orders")
+    assert table_data["table_type"][index] == "TABLE"
+    assert table_data["table_type"].count("VIEW") >= len(SYSTEM_VIEWS)
+    assert "users" in table_data["table_name"]
     schema = pa.ipc.read_schema(
-        pa.py_buffer(tables.to_pydict()["table_schema"][0])
+        pa.py_buffer(table_data["table_schema"][index])
     )
     assert schema.names == ["id"]
 

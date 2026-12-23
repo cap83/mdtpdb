@@ -98,6 +98,20 @@ SELECT * FROM mdp_kill('<session_id>');
 The SQL surface and the typed Flight API call the same server/catalog
 operations.
 
+Session-local temporary tables work through standard Flight SQL updates too:
+
+```sql
+CREATE TEMP TABLE temp_orders AS
+SELECT * FROM public.orders WHERE created_at >= current_date;
+INSERT INTO temp_orders VALUES (...);
+SELECT count(*) FROM temp_orders;
+DROP TABLE temp_orders;
+```
+
+`CommandGetDbSchemas` and `CommandGetTables` expose the global `mdp` schema and
+its system views under each catalog, so they appear in DBeaver's object tree.
+Catalog-qualified names such as `main.mdp.sessions` are accepted.
+
 ## Arrow tables
 
 All metadata, query results and ingest streams use Arrow. DDL/DML results use

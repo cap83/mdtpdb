@@ -445,6 +445,33 @@ def is_system_query(sql: str) -> bool:
     return bool(referenced_system_tables(sql))
 
 
+def normalize_system_query(sql: str) -> str:
+    """Drop a catalog qualifier from mdp.* names for the in-memory engine.
+
+    DBeaver and the Flight SQL JDBC driver commonly address views as
+    ``main.mdp.sessions``; system views are server-global, so the catalog part
+    is not meaningful inside the isolated system-query connection.
+    """
+    try:
+        expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
+    except Exception:
+        return sql
+    changed = False
+    for table in expression.find_all(exp.Table):
+        schema = table.args.get("db")
+        catalog = table.args.get("catalog")
+        if (
+            catalog is not None
+            and schema is not None
+            and schema.name.lower() == "mdp"
+        ):
+            table.set("catalog", None)
+            changed = True
+    if not changed:
+        return sql
+    return expression.sql(dialect=MdtpDuckDB)
+
+
 def sessions_table(rows: list[dict]) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=SESSIONS_SCHEMA)
 
@@ -761,6 +788,8 @@ def execute_system_query(
             "AS SELECT * FROM sys_table_partitions"
         )
 
-        return connection.execute(sql).to_arrow_table()
+        return connection.execute(
+            normalize_system_query(sql)
+        ).to_arrow_table()
     finally:
         connection.close()

@@ -97,6 +97,20 @@ SELECT * FROM mdp_kill('<session_id>');
 SQL-поверхность и typed Flight API вызывают одни и те же серверные и
 каталожные операции.
 
+Сессионные временные таблицы работают и через стандартные Flight SQL updates:
+
+```sql
+CREATE TEMP TABLE temp_orders AS
+SELECT * FROM public.orders WHERE created_at >= current_date;
+INSERT INTO temp_orders VALUES (...);
+SELECT count(*) FROM temp_orders;
+DROP TABLE temp_orders;
+```
+
+`CommandGetDbSchemas` и `CommandGetTables` отдают глобальную schema `mdp` и её
+system views под каждым каталогом, поэтому они видны в дереве объектов
+DBeaver. Имена с каталогом вроде `main.mdp.sessions` поддерживаются.
+
 ## Arrow-таблицы
 
 Все metadata, результаты запросов и ingest-потоки используют Arrow. Результаты

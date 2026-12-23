@@ -16,7 +16,7 @@ from sqlglot import exp
 from mdtpdb.catalog.api.commands import AlterDefaultPrivileges, CommandError
 from mdtpdb.protocols.postgres.text import strip_sql_comments
 from mdtpdb.sql.dialect import MdtpDuckDB
-from mdtpdb.sql.rewrite import RewriteError
+from mdtpdb.sql.rewrite import RewriteError, temp_table_ddl
 
 _CLIENT_SETTINGS = frozenset(
     {
@@ -404,51 +404,7 @@ def _show_setting(sql: str):
 
 def _temp_table_ddl(sql: str):
     """Return ("create"|"drop", lowercase name) for unqualified TEMP DDL."""
-    text = strip_sql_comments(sql).strip().rstrip(";").strip()
-    if not text:
-        return None
-    try:
-        expression = sqlglot.parse_one(text, read=MdtpDuckDB)
-    except Exception:
-        return None
-
-    if isinstance(expression, exp.Create) and (expression.kind or "").upper() == "TABLE":
-        properties = expression.args.get("properties")
-        temporary = bool(
-            properties
-            and any(
-                isinstance(prop, exp.TemporaryProperty)
-                for prop in properties.expressions
-            )
-        )
-        if not temporary:
-            return None
-        target = expression.this
-        if isinstance(target, exp.Schema):
-            target = target.this
-        if (
-            isinstance(target, exp.Table)
-            and target.name
-            and not target.args.get("db")
-            and not target.args.get("catalog")
-        ):
-            return ("create", target.name.lower())
-        return None
-
-    if isinstance(expression, exp.Drop) and (expression.kind or "").upper() == "TABLE":
-        target = expression.this
-        if isinstance(target, exp.Schema):
-            target = target.this
-        if (
-            isinstance(target, exp.Table)
-            and target.name
-            and not target.args.get("db")
-            and not target.args.get("catalog")
-        ):
-            return ("drop", target.name.lower())
-    return None
-
-
+    return temp_table_ddl(sql)
 
 
 def _transaction_tag(sql: str) -> str:
