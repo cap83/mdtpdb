@@ -18,10 +18,18 @@ from mdtpdb.protocols.mdtp_flight.protocol import (
     unpack_command,
 )
 from mdtpdb.runtime.compatibility_view import COMPATIBILITY_ROWS, COMPATIBILITY_SCHEMA
+from mdtpdb.runtime.node_parts import (
+    NODE_TABLE_FILES_SCHEMA,
+    NODE_TABLE_STATS_SCHEMA,
+    get_table_stats,
+    list_table_files,
+    read_table_file,
+    resolve_table,
+)
 from mdtpdb.runtime.resources import ResourceRequest
 from mdtpdb.runtime.server_view import SERVER_INFO_SCHEMA, server_info_row
 from mdtpdb.runtime.settings_view import SETTINGS_SCHEMA, setting_rows
-from mdtpdb.sql.rewrite import RewriteError
+from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
 from mdtpdb.system_views.registry import (
     SYSTEM_VIEW_SCHEMA,
     system_view_rows,
@@ -71,6 +79,9 @@ class MdtpFlightService:
             "GetSettingsRequest": self._get_settings,
             "GetSessionResourcesRequest": self._get_session_resources,
             "GetCompatibilityInfoRequest": self._get_compatibility_info,
+            "NodeListTableFilesRequest": self._node_list_table_files,
+            "NodeGetTableStatsRequest": self._node_get_table_stats,
+            "NodeExportTableFileRequest": self._node_export_table_file,
         }
         self._action_handlers = {
             "SetSessionResourcesRequest": self._set_session_resources,
@@ -286,6 +297,78 @@ class MdtpFlightService:
         return pa.Table.from_pylist(
             list(COMPATIBILITY_ROWS),
             schema=COMPATIBILITY_SCHEMA,
+        )
+
+    def _node_table_scope(self, request, worker):
+        metadata = self._metadata()
+        if metadata is None:
+            raise RewriteError("catalog is not available", "XX000")
+        database = request.database or worker.session.current_db
+        schema = request.schema or worker.session.current_schema or "public"
+        db, sch, tbl = resolve_table(metadata, database, schema, request.table)
+        PermissionChecker(metadata, worker.session.user).check_select(
+            db,
+            sch,
+            tbl,
+        )
+        return metadata, db.name, sch.name, tbl.name
+
+    def _node_list_table_files(self, request, worker) -> pa.Table:
+        metadata, database, schema, table = self._node_table_scope(
+            request,
+            worker,
+        )
+        rows = list_table_files(
+            metadata,
+            database=database,
+            schema=schema,
+            table=table,
+            partition=request.partition or None,
+        )
+        return pa.Table.from_pylist(
+            rows,
+            schema=NODE_TABLE_FILES_SCHEMA,
+        )
+
+    def _node_get_table_stats(self, request, worker) -> pa.Table:
+        metadata, database, schema, table = self._node_table_scope(
+            request,
+            worker,
+        )
+        rows = get_table_stats(
+            metadata,
+            database=database,
+            schema=schema,
+            table=table,
+            file=request.file or None,
+            columns=list(request.columns),
+            sample_rows=(
+                int(request.sample_rows)
+                if request.HasField("sample_rows")
+                else None
+            ),
+            top_k=(
+                int(request.top_k)
+                if request.HasField("top_k")
+                else None
+            ),
+        )
+        return pa.Table.from_pylist(
+            rows,
+            schema=NODE_TABLE_STATS_SCHEMA,
+        )
+
+    def _node_export_table_file(self, request, worker) -> pa.Table:
+        metadata, database, schema, table = self._node_table_scope(
+            request,
+            worker,
+        )
+        return read_table_file(
+            metadata,
+            database=database,
+            schema=schema,
+            table=table,
+            file=request.file,
         )
 
     # -- mutations ---------------------------------------------------------

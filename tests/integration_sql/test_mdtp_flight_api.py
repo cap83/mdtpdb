@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import threading
 import time
@@ -786,6 +787,96 @@ def test_temporary_tables_via_flight_sql_updates(live_server):
             client.logout()
         except Exception:
             pass
+
+
+def test_node_table_file_api(live_server):
+    suffix = uuid.uuid4().hex[:10]
+    source_name = f"node_src_{suffix}"
+    target_name = f"node_dst_{suffix}"
+    admin = live_server.connect_admin()
+    try:
+        admin.execute(
+            f"CREATE TABLE public.{source_name} AS "
+            "SELECT * FROM (VALUES "
+            "(1, 'a'), (2, 'a'), (3, 'b'), (4, NULL)"
+            ") AS t(id, category)"
+        )
+    finally:
+        admin.close()
+
+    client = _login(live_server, database="main")
+    try:
+        files = client.typed.node_list_table_files(
+            source_name,
+            database="main",
+            schema="public",
+        ).to_pydict()
+        assert files["file"]
+        assert files["size_bytes"][0] > 0
+        assert files["rows"][0] == 4
+        file_name = files["file"][0]
+
+        exported = client.typed.node_export_table_file(
+            source_name,
+            file_name,
+            database="main",
+            schema="public",
+        )
+        assert exported.num_rows == 4
+        assert set(exported.column_names) == {"id", "category"}
+
+        stats = client.typed.node_get_table_stats(
+            source_name,
+            database="main",
+            schema="public",
+            columns=["category"],
+            sample_rows=0,
+            top_k=2,
+        ).to_pylist()[0]
+        assert stats["rows"] == 4
+        assert stats["sampled_rows"] == 4
+        assert stats["null_count"] == 1
+        assert stats["full"] is True
+        top = json.loads(stats["top_values"])
+        assert top == [
+            {"value": "a", "count": 2},
+            {"value": "b", "count": 1},
+        ]
+        file_stats = client.typed.node_get_table_stats(
+            source_name,
+            database="main",
+            schema="public",
+            file=file_name,
+            columns=["category"],
+            sample_rows=0,
+        ).to_pylist()[0]
+        assert file_stats["rows"] == 4
+        assert file_stats["full"] is True
+
+        imported = client.typed.node_import_table_file(
+            exported,
+            target_name,
+            mode="overwrite",
+        )
+        assert imported["table"] == target_name
+        assert imported["rows"] == 4
+        assert imported["file"]
+
+        assert _flight_sql_table(
+            client,
+            f"SELECT count(*) AS n FROM public.{target_name}",
+        ).to_pydict() == {"n": [4]}
+    finally:
+        try:
+            client.logout()
+        except Exception:
+            pass
+        admin = live_server.connect_admin()
+        try:
+            admin.execute(f"DROP TABLE IF EXISTS public.{source_name}")
+            admin.execute(f"DROP TABLE IF EXISTS public.{target_name}")
+        finally:
+            admin.close()
 
 
 def test_admin_sql_via_flight_sql(live_server):

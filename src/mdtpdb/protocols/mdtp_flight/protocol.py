@@ -38,6 +38,9 @@ READ_COMMANDS = _command_types(
     "GetSettingsRequest",
     "GetSessionResourcesRequest",
     "GetCompatibilityInfoRequest",
+    "NodeListTableFilesRequest",
+    "NodeGetTableStatsRequest",
+    "NodeExportTableFileRequest",
 )
 
 ACTION_COMMANDS = _command_types(
@@ -58,8 +61,13 @@ ACTION_COMMANDS = _command_types(
     "CompactRequest",
 )
 
+IMPORT_COMMANDS = _command_types(
+    "NodeImportTableFileRequest",
+)
+
 READ_COMMAND_NAMES = frozenset(READ_COMMANDS)
 ACTION_COMMAND_NAMES = frozenset(ACTION_COMMANDS)
+IMPORT_COMMAND_NAMES = frozenset(IMPORT_COMMANDS)
 
 
 def pack_message(message: _message.Message) -> bytes:

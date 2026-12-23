@@ -13,10 +13,13 @@ from pyarrow import flight
 
 from mdtpdb.protocols.flight_sql import Flight_pb2 as flight_pb
 from mdtpdb.protocols.flight_sql import FlightSql_pb2 as flight_sql
+from mdtpdb.protocols.mdtp_flight import MdtpFlight_pb2 as mdtp_api
 from mdtpdb.protocols.mdtp_flight.protocol import (
     COMMAND_ACTION,
+    IMPORT_COMMANDS,
     READ_COMMANDS,
     MdtpFlightProtocolError,
+    pack_message,
     unpack_command as unpack_mdtp_command,
 )
 from mdtpdb.protocols.flight_sql.protocol import (
@@ -327,6 +330,7 @@ class MdtpFlightServer(flight.FlightServerBase):
     def do_put(self, context, descriptor, reader, writer):
         session_id, token = self._session_context(context)
         flight_sql_ingest = False
+        node_import_ingest = False
         try:
             parsed = unpack_command(descriptor.command)
         except FlightSqlProtocolError as exc:
@@ -446,16 +450,40 @@ class MdtpFlightServer(flight.FlightServerBase):
                     f"unsupported Flight SQL DoPut command: {name}"
                 )
         else:
+            node_import = None
             try:
-                payload = json.loads(descriptor.command.decode() or "{}")
-            except (TypeError, ValueError) as exc:
-                raise flight.FlightServerError(
-                    f"do_put: command must be JSON: {exc}"
-                ) from exc
-            if not isinstance(payload, dict):
-                raise flight.FlightServerError(
-                    "do_put: command must be a JSON object"
+                node_import = unpack_mdtp_command(
+                    descriptor.command,
+                    allowed=IMPORT_COMMANDS,
+                    description="node import command",
                 )
+            except MdtpFlightProtocolError as exc:
+                raise flight.FlightServerError(str(exc)) from exc
+            if node_import is not None:
+                name, message = node_import
+                if name != "NodeImportTableFileRequest":
+                    raise flight.FlightServerError(
+                        f"unsupported node DoPut command: {name}"
+                    )
+                payload = {
+                    "database": message.database or None,
+                    "schema": message.schema or None,
+                    "table": message.table,
+                    "mode": message.mode or "append",
+                    "request_id": message.request_id or None,
+                }
+                node_import_ingest = True
+            else:
+                try:
+                    payload = json.loads(descriptor.command.decode() or "{}")
+                except (TypeError, ValueError) as exc:
+                    raise flight.FlightServerError(
+                        f"do_put: command must be JSON: {exc}"
+                    ) from exc
+                if not isinstance(payload, dict):
+                    raise flight.FlightServerError(
+                        "do_put: command must be a JSON object"
+                    )
 
         def write_result(result):
             if flight_sql_ingest:
@@ -464,6 +492,21 @@ class MdtpFlightServer(flight.FlightServerBase):
                         record_count=int(result.get("rows") or 0)
                     ).SerializeToString()
                 )
+            elif node_import_ingest:
+                detail = mdtp_api.NodeImportTableFileResult(
+                    database=str(result.get("database") or ""),
+                    schema=str(result.get("schema") or ""),
+                    table=str(result.get("table") or ""),
+                    file=str(result.get("file") or ""),
+                    rows=int(result.get("rows") or 0),
+                    bytes=int(result.get("bytes") or 0),
+                )
+                message = mdtp_api.CommandResult(
+                    message="table file imported",
+                    affected=int(result.get("rows") or 0),
+                )
+                message.detail.Pack(detail)
+                writer.write(pack_message(message))
             else:
                 writer.write(json.dumps(result).encode())
 

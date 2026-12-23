@@ -103,6 +103,105 @@ class TypedFlightApi:
     def get_compatibility_info(self) -> pa.Table:
         return self.read(api.GetCompatibilityInfoRequest())
 
+    # -- internal node-level table-file API --------------------------------
+
+    def node_list_table_files(
+        self,
+        table: str,
+        *,
+        database: str = "",
+        schema: str = "",
+        partition: str = "",
+    ) -> pa.Table:
+        return self.read(
+            api.NodeListTableFilesRequest(
+                database=database,
+                schema=schema,
+                table=table,
+                partition=partition,
+            )
+        )
+
+    def node_get_table_stats(
+        self,
+        table: str,
+        *,
+        database: str = "",
+        schema: str = "",
+        file: str = "",
+        columns: Iterable[str] = (),
+        sample_rows: int | None = None,
+        top_k: int | None = None,
+    ) -> pa.Table:
+        request = api.NodeGetTableStatsRequest(
+            database=database,
+            schema=schema,
+            table=table,
+            file=file,
+            columns=list(columns),
+        )
+        if sample_rows is not None:
+            request.sample_rows = int(sample_rows)
+        if top_k is not None:
+            request.top_k = int(top_k)
+        return self.read(request)
+
+    def node_export_table_file(
+        self,
+        table: str,
+        file: str,
+        *,
+        database: str = "",
+        schema: str = "",
+    ) -> pa.Table:
+        return self.read(
+            api.NodeExportTableFileRequest(
+                database=database,
+                schema=schema,
+                table=table,
+                file=file,
+            )
+        )
+
+    def node_import_table_file(
+        self,
+        data: pa.Table,
+        table: str,
+        *,
+        database: str = "",
+        schema: str = "",
+        mode: str = "append",
+        request_id: str = "",
+    ) -> dict[str, Any]:
+        request = api.NodeImportTableFileRequest(
+            database=database,
+            schema=schema,
+            table=table,
+            mode=mode,
+            request_id=request_id,
+        )
+        writer, reader = self._client.client.do_put(
+            flight.FlightDescriptor.for_command(pack_message(request)),
+            data.schema,
+        )
+        try:
+            writer.write_table(data)
+            writer.done_writing()
+            metadata = reader.read()
+        finally:
+            writer.close()
+        raw = metadata.to_pybytes() if metadata is not None else b""
+        result = unpack_result(raw, api.CommandResult)
+        detail = self._detail(result, api.NodeImportTableFileResult)
+        return {
+            "database": detail.database,
+            "schema": detail.schema,
+            "table": detail.table,
+            "file": detail.file,
+            "rows": detail.rows,
+            "bytes": detail.bytes,
+        }
+
     # -- mutations ---------------------------------------------------------
 
     def set_session_resources(

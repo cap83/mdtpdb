@@ -159,3 +159,53 @@ message CommandResult {
   int64 affected = 2;
   google.protobuf.Any detail = 3;
 }
+
+// Internal node-level files/statistics/transfer API used by ansodp.
+// This group is intentionally documented separately from the public
+// mdtpdb.flight control API.
+
+message NodeListTableFilesRequest {
+  string database = 1;
+  string schema = 2;
+  string table = 3;
+  string partition = 4;
+}
+
+message NodeGetTableStatsRequest {
+  string database = 1;
+  string schema = 2;
+  string table = 3;
+  // Optional relative file name from NodeListTableFiles. Empty means the
+  // whole table (all active files/partitions).
+  string file = 4;
+  repeated string columns = 5;
+  // Absent means 100000 sampled rows; 0 means a full scan.
+  optional int64 sample_rows = 6;
+  // Absent or 0 means 10 most frequent values per column.
+  optional int32 top_k = 7;
+}
+
+message NodeExportTableFileRequest {
+  string database = 1;
+  string schema = 2;
+  string table = 3;
+  string file = 4;
+}
+
+message NodeImportTableFileRequest {
+  string database = 1;
+  string schema = 2;
+  string table = 3;
+  // append (default) or overwrite.
+  string mode = 4;
+  string request_id = 5;
+}
+
+message NodeImportTableFileResult {
+  string database = 1;
+  string schema = 2;
+  string table = 3;
+  string file = 4;
+  int64 rows = 5;
+  int64 bytes = 6;
+}

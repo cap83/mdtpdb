@@ -670,6 +670,13 @@ class FlightSessionService:
             raise RuntimeError(
                 "password change required: use ALTER USER current_user WITH PASSWORD"
             )
+        payload = dict(payload)
+        current_db = getattr(worker.session, "current_db", None)
+        current_schema = getattr(worker.session, "current_schema", None)
+        if not payload.get("database") and current_db:
+            payload["database"] = current_db
+        if not payload.get("schema") and current_schema:
+            payload["schema"] = current_schema
         request_id = self._request_id(payload)
         previous = self._claim_request(request_id)
         if previous is not None:
@@ -736,6 +743,13 @@ class FlightSessionService:
             )
         if schema is None:
             raise RuntimeError("do_put: input schema is required")
+        payload = dict(payload)
+        current_db = getattr(worker.session, "current_db", None)
+        current_schema = getattr(worker.session, "current_schema", None)
+        if not payload.get("database") and current_db:
+            payload["database"] = current_db
+        if not payload.get("schema") and current_schema:
+            payload["schema"] = current_schema
         request_id = self._request_id(payload)
         previous = self._claim_request(request_id)
         if previous is not None:
