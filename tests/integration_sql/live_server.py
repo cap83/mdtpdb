@@ -66,6 +66,7 @@ metadata_db: {system_db}
 metadata_template: {template}
 default_db_name: main
 default_db_path: {data / 'main'}
+temp_root: {self.root / 'tmp'}
 compaction:
   enabled: false
   interval_seconds: 60
@@ -78,12 +79,9 @@ sessions:
   max_sessions: {self.max_sessions}
   max_sessions_per_user: {self.max_sessions_per_user}
   max_active_operations: {self.max_active_operations}
-  resource_shares: 2
-  memory_fraction: 0.5
   memory_per_session_mb: 256
   threads_per_session: 1
   idle_timeout_seconds: 0
-  storage_dir: {self.root / 'sessions'}
 metrics:
   enabled: false
   host: 127.0.0.1

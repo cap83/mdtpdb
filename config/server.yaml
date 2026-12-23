@@ -13,6 +13,11 @@ metadata_template: config/catalog_template.duckdb
 default_db_name: main
 default_db_path: data/main
 
+# Root for ephemeral session databases and DuckDB spill files. It may be
+# pointed at a separate disk. Sessions and background workers live in
+# subdirectories below this path.
+temp_root: data/tmp
+
 # Background compaction: merge small parquet files of tables loaded via Flight.
 compaction:
   enabled: true
@@ -62,17 +67,18 @@ workers:
 
 # User sessions and their resources.
 # A session is created on the first query of a connection.
-# Memory and threads are applied to the session's DuckDB connection.
+# Threads and memory are applied to the session's DuckDB connection.
+# Auto threads follow usable physical cores. Auto memory is
+# memory_budget * threads / physical_cores, where memory_budget is
+# process_memory_mb, else cgroup_memory_mb, else 80% of RAM. Memory limits are
+# not reservations. Without OS memory limits this is an unsafe mode.
 sessions:
   max_sessions: 50           # concurrent sessions; over the limit -> error 53300
   max_sessions_per_user: 0   # per-user limit; 0 = disabled
   max_active_operations: 0   # shared FIFO admission limit; 0 = disabled
-  resource_shares: 5         # how many shares resources are split into
-  memory_fraction: 0.8       # share of server RAM given to sessions (0..1]
-  memory_per_session_mb: 0   # fixed share size in MB; 0 = auto
-  threads_per_session: 0     # threads per share; 0 = auto (cpu // resource_shares)
+  memory_per_session_mb: 0   # fixed session memory in MiB; 0 = auto
+  threads_per_session: 0     # fixed DuckDB threads; 0 = auto by physical cores
   idle_timeout_seconds: 900  # close DuckDB process after idle; 0 = never
-  storage_dir: data/sessions  # per-session DuckDB files (temporary tables)
 
 # Prometheus metrics. Bind to localhost unless a token/firewall/reverse proxy
 # protects the endpoint. TLS, when enabled below, also covers metrics.

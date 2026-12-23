@@ -33,6 +33,7 @@ DEFAULT_FLIGHT_PORT = 8815
 DEFAULT_DB_NAME = "main"
 DEFAULT_DB_PATH = "data/main"
 
+DEFAULT_TEMP_ROOT = "data/tmp"
 DEFAULT_COMPACTION_INTERVAL = 60
 DEFAULT_COMPACTION_MIN_FILE_SIZE_MB = 32
 DEFAULT_COMPACTION_MIN_FILES = 4
@@ -45,10 +46,7 @@ DEFAULT_COMPACTION_MERGE_THREADS = 1
 
 DEFAULT_MAX_SESSIONS = 50
 DEFAULT_MAX_SESSIONS_PER_USER = 0
-DEFAULT_RESOURCE_SHARES = 5
-DEFAULT_MEMORY_FRACTION = 0.8
 DEFAULT_IDLE_TIMEOUT_SECONDS = 900
-DEFAULT_SESSIONS_DIR = "data/sessions"
 
 DEFAULT_DML_QUEUE_SIZE = 10000
 DEFAULT_DML_INSERT_BATCH_JOBS = 64
@@ -93,12 +91,9 @@ class SessionsConfig:
 
     max_sessions: int = DEFAULT_MAX_SESSIONS
     max_sessions_per_user: int = DEFAULT_MAX_SESSIONS_PER_USER
-    resource_shares: int = DEFAULT_RESOURCE_SHARES
-    memory_fraction: float = DEFAULT_MEMORY_FRACTION
     memory_per_session_mb: int = 0
     threads_per_session: int = 0
     idle_timeout_seconds: int = DEFAULT_IDLE_TIMEOUT_SECONDS
-    storage_dir: str = DEFAULT_SESSIONS_DIR
     max_active_operations: int = 0
 
 
@@ -128,42 +123,16 @@ def _sessions_config(data: dict, config_path) -> SessionsConfig:
 
         return value
 
-    try:
-        fraction = float(raw.get("memory_fraction", DEFAULT_MEMORY_FRACTION))
-    except (TypeError, ValueError) as e:
-        raise StartupError(
-            f"Config file '{config_path}': 'sessions.memory_fraction' "
-            "must be a number"
-        ) from e
-
-    if not 0 < fraction <= 1:
-        raise StartupError(
-            f"Config file '{config_path}': 'sessions.memory_fraction' "
-            "must be in (0, 1]"
-        )
-
-    storage_dir = raw.get("storage_dir", DEFAULT_SESSIONS_DIR)
-    if not isinstance(storage_dir, str) or not storage_dir:
-        raise StartupError(
-            f"Config file '{config_path}': 'sessions.storage_dir' "
-            "must be a non-empty string"
-        )
-
     return SessionsConfig(
         max_sessions=_int("max_sessions", DEFAULT_MAX_SESSIONS, 1),
         max_sessions_per_user=_int(
             "max_sessions_per_user", DEFAULT_MAX_SESSIONS_PER_USER, 0
         ),
-        resource_shares=_int(
-            "resource_shares", DEFAULT_RESOURCE_SHARES, 1
-        ),
-        memory_fraction=fraction,
         memory_per_session_mb=_int("memory_per_session_mb", 0, 0),
         threads_per_session=_int("threads_per_session", 0, 0),
         idle_timeout_seconds=_int(
             "idle_timeout_seconds", DEFAULT_IDLE_TIMEOUT_SECONDS, 0
         ),
-        storage_dir=storage_dir,
         max_active_operations=_int("max_active_operations", 0, 0),
     )
 
@@ -736,6 +705,7 @@ class ServerConfig:
     metadata_template: str = DEFAULT_METADATA_TEMPLATE
     default_db_name: str = DEFAULT_DB_NAME
     default_db_path: str = DEFAULT_DB_PATH
+    temp_root: str = DEFAULT_TEMP_ROOT
     host: str = DEFAULT_HOST
     pg_port: int = DEFAULT_PG_PORT
     flight_port: int = DEFAULT_FLIGHT_PORT
@@ -814,6 +784,7 @@ class ServerConfig:
         metadata_template = _string("metadata_template", DEFAULT_METADATA_TEMPLATE)
         default_db_name = _string("default_db_name", DEFAULT_DB_NAME)
         default_db_path = _string("default_db_path", DEFAULT_DB_PATH)
+        temp_root = _string("temp_root", DEFAULT_TEMP_ROOT)
 
         # Backward compatibility: the old name of the single port.
         if "flight_port" in data:
@@ -826,6 +797,7 @@ class ServerConfig:
             metadata_template=metadata_template,
             default_db_name=default_db_name,
             default_db_path=default_db_path,
+            temp_root=temp_root,
             host=host,
             pg_port=_as_port(data, "pg_port", DEFAULT_PG_PORT),
             flight_port=flight_port,

@@ -143,7 +143,6 @@ def test_sessions_idle_defaults(workdir):
     cfg = ServerConfig.load(write_config(workdir, "default_db_path: data/main"))
 
     assert cfg.sessions.idle_timeout_seconds == 900
-    assert cfg.sessions.storage_dir == "data/sessions"
 
 
 def test_sessions_idle_overrides(workdir):
@@ -152,25 +151,24 @@ def test_sessions_idle_overrides(workdir):
             workdir,
             "default_db_path: data/main\n"
             "sessions:\n"
-            "  idle_timeout_seconds: 30\n"
-            "  storage_dir: .runtime/sessions\n",
+            "  idle_timeout_seconds: 30\n",
         )
     )
 
     assert cfg.sessions.idle_timeout_seconds == 30
-    assert cfg.sessions.storage_dir == ".runtime/sessions"
 
 
-def test_sessions_storage_dir_must_be_string(workdir):
+def test_temp_root_defaults_and_overrides(workdir):
+    cfg = ServerConfig.load(write_config(workdir, "default_db_path: data/main"))
+    assert cfg.temp_root == "data/tmp"
+
+    cfg = ServerConfig.load(
+        write_config(workdir, "temp_root: /var/lib/mdtpdb/tmp\n")
+    )
+    assert cfg.temp_root == "/var/lib/mdtpdb/tmp"
+
     with pytest.raises(StartupError):
-        ServerConfig.load(
-            write_config(
-                workdir,
-                "default_db_path: data/main\n"
-                "sessions:\n"
-                "  storage_dir: 42\n",
-            )
-        )
+        ServerConfig.load(write_config(workdir, "temp_root: 42\n"))
 
 
 def test_tls_requires_certificate_and_key(workdir):
@@ -233,8 +231,6 @@ def test_sessions_defaults(workdir):
 
     assert cfg.sessions.max_sessions == 50
     assert cfg.sessions.max_sessions_per_user == 0
-    assert cfg.sessions.resource_shares == 5
-    assert cfg.sessions.memory_fraction == 0.8
     assert cfg.sessions.memory_per_session_mb == 0
     assert cfg.sessions.threads_per_session == 0
     assert cfg.sessions.max_active_operations == 0
@@ -247,8 +243,6 @@ def test_sessions_are_parsed(workdir):
             "sessions:\n"
             "  max_sessions: 3\n"
             "  max_sessions_per_user: 2\n"
-            "  resource_shares: 4\n"
-            "  memory_fraction: 0.5\n"
             "  memory_per_session_mb: 256\n"
             "  threads_per_session: 2\n",
         )
@@ -256,8 +250,6 @@ def test_sessions_are_parsed(workdir):
 
     assert cfg.sessions.max_sessions == 3
     assert cfg.sessions.max_sessions_per_user == 2
-    assert cfg.sessions.resource_shares == 4
-    assert cfg.sessions.memory_fraction == 0.5
     assert cfg.sessions.memory_per_session_mb == 256
     assert cfg.sessions.threads_per_session == 2
     assert cfg.sessions.max_active_operations == 0
@@ -288,20 +280,6 @@ def test_sessions_max_sessions_per_user_must_be_non_negative(workdir):
     with pytest.raises(StartupError):
         ServerConfig.load(
             write_config(workdir, "sessions:\n  max_sessions_per_user: -1\n")
-        )
-
-
-def test_sessions_resource_shares_must_be_positive(workdir):
-    with pytest.raises(StartupError):
-        ServerConfig.load(
-            write_config(workdir, "sessions:\n  resource_shares: 0\n")
-        )
-
-
-def test_sessions_memory_fraction_range(workdir):
-    with pytest.raises(StartupError):
-        ServerConfig.load(
-            write_config(workdir, "sessions:\n  memory_fraction: 1.5\n")
         )
 
 

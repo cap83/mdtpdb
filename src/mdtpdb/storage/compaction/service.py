@@ -94,6 +94,7 @@ def _service_main(
             dml_pending=lambda: bool(coordinator.call("dml_pending")),
             merge_worker=_RemoteMergeWorker(coordinator),
             parquet_compression=config.parquet.compression,
+            temp_root=config.temp_root,
         )
         if config.compaction.enabled:
             worker.start()
@@ -120,6 +121,7 @@ def _service_main(
             worker.stop()
             if worker_started:
                 worker.join(timeout=5)
+            worker.cleanup()
         if catalog is not None:
             try:
                 catalog.close()

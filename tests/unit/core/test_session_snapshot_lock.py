@@ -19,7 +19,7 @@ def _status(session_id, user):
         "queries": 1,
         "memory_limit_bytes": 1024,
         "threads": 1,
-        "resource_mode": "share",
+        "resource_mode": "auto",
         "requested_memory_bytes": None,
         "requested_threads": None,
         "current_query_started_at": datetime(2026, 1, 1, 12, 0, 1),

@@ -28,7 +28,11 @@ from mdtpdb.storage.parquet import (
 from mdtpdb.runtime.process_job import ProcessJob
 from mdtpdb.runtime.process_watchdog import start_parent_watchdog
 from mdtpdb.sql.text import quote_string_literal
-from mdtpdb.runtime.worker_limits import configure_duckdb_connection
+from mdtpdb.runtime.worker_limits import (
+    configure_duckdb_connection,
+    make_worker_temp_directory,
+    remove_worker_temp_directory,
+)
 from mdtpdb.storage.files.store import fsync_directory, fsync_file
 
 
@@ -42,6 +46,7 @@ def execute_merge_batch(
     memory_limit_mb: int = 0,
     threads: int = 0,
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
+    temp_directory: str | None = None,
 ) -> dict:
     folder = Path(payload["folder"])
     files = payload["files"]
@@ -55,6 +60,7 @@ def execute_merge_batch(
         connection,
         memory_limit_mb=memory_limit_mb,
         threads=threads,
+        temp_directory=temp_directory,
     )
     interrupted = threading.Event()
     timer = None
@@ -105,8 +111,11 @@ def _worker_main(
     memory_limit_mb: int = 0,
     threads: int = 0,
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
+    temp_root: str | None = None,
 ) -> None:
     start_parent_watchdog()
+    temp_path = make_worker_temp_directory(temp_root, "compaction")
+    temp_directory = str(temp_path) if temp_path is not None else None
     context = zmq.Context()
     socket = context.socket(zmq.REP)
     socket.setsockopt(zmq.LINGER, 0)
@@ -145,6 +154,7 @@ def _worker_main(
                             memory_limit_mb=memory_limit_mb,
                             threads=threads,
                             parquet_compression=parquet_compression,
+                            temp_directory=temp_directory,
                         )
                     except Exception as exc:
                         response = {
@@ -173,6 +183,7 @@ def _worker_main(
             context.term()
         except Exception:
             pass
+        remove_worker_temp_directory(temp_path)
 
 
 class CompactionMergeWorkerProcess:
@@ -186,13 +197,20 @@ class CompactionMergeWorkerProcess:
         threads: int = 0,
         process_memory_mb: int = 0,
         parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
+        temp_root: str | None = None,
     ) -> None:
         self._context = mp.get_context("spawn")
         self._ready = self._context.Queue()
         compression = normalize_parquet_compression(parquet_compression)
         self._process = self._context.Process(
             target=_worker_main,
-            args=(self._ready, memory_limit_mb, threads, compression),
+            args=(
+                self._ready,
+                memory_limit_mb,
+                threads,
+                compression,
+                temp_root,
+            ),
             name="mdtpdb-compaction-merge",
             daemon=True,
         )

@@ -31,7 +31,11 @@ from mdtpdb.storage.parquet import (
 )
 from mdtpdb.runtime.process_job import ProcessJob
 from mdtpdb.runtime.process_watchdog import start_parent_watchdog
-from mdtpdb.runtime.worker_limits import configure_duckdb_connection
+from mdtpdb.runtime.worker_limits import (
+    configure_duckdb_connection,
+    make_worker_temp_directory,
+    remove_worker_temp_directory,
+)
 from mdtpdb.storage.files.store import FileStore
 from mdtpdb.storage.ingestion.partitioned_staging import (
     begin_partitioned_staging,
@@ -51,6 +55,7 @@ def _build_insert_tables(
     memory_limit_mb: int = 0,
     threads: int = 0,
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
+    temp_directory: str | None = None,
 ):
     metadata = decode_metadata(payload.get("metadata"))
     raw_jobs = payload.get("jobs")
@@ -66,6 +71,7 @@ def _build_insert_tables(
         connection,
         memory_limit_mb=memory_limit_mb,
         threads=threads,
+        temp_directory=temp_directory,
     )
     try:
         tables = []
@@ -109,6 +115,7 @@ def execute_insert_batch_payload(
     memory_limit_mb: int = 0,
     threads: int = 0,
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
+    temp_directory: str | None = None,
 ) -> list[int]:
     """Execute one INSERT batch and write one prepared parquet file."""
     file_path = payload.get("file_path")
@@ -119,6 +126,7 @@ def execute_insert_batch_payload(
         memory_limit_mb=memory_limit_mb,
         threads=threads,
         parquet_compression=parquet_compression,
+        temp_directory=temp_directory,
     )
     if len(tables) == 1:
         data = tables[0]
@@ -138,6 +146,7 @@ def execute_partitioned_insert_payload(
     memory_limit_mb: int = 0,
     threads: int = 0,
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
+    temp_directory: str | None = None,
 ) -> dict:
     """Execute INSERT jobs and stage per-partition parquet files."""
     database = str(payload.get("database") or "")
@@ -154,6 +163,7 @@ def execute_partitioned_insert_payload(
         memory_limit_mb=memory_limit_mb,
         threads=threads,
         parquet_compression=parquet_compression,
+        temp_directory=temp_directory,
     )
     state = begin_partitioned_staging(
         metadata,
@@ -182,6 +192,7 @@ def execute_dml_rewrite_payload(
     memory_limit_mb: int = 0,
     threads: int = 0,
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
+    temp_directory: str | None = None,
 ) -> dict:
     """Run a non-partitioned UPDATE/DELETE and prepare staged files."""
     metadata = decode_metadata(payload.get("metadata"))
@@ -238,6 +249,7 @@ def execute_dml_rewrite_payload(
         connection,
         memory_limit_mb=memory_limit_mb,
         threads=threads,
+        temp_directory=temp_directory,
     )
     try:
         prepared = executor.prepare_nonpartitioned_dml(
@@ -274,6 +286,7 @@ def execute_partitioned_dml_payload(
     memory_limit_mb: int = 0,
     threads: int = 0,
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
+    temp_directory: str | None = None,
 ) -> dict:
     """Run a partitioned UPDATE/DELETE and prepare staged files."""
     metadata = decode_metadata(payload.get("metadata"))
@@ -344,6 +357,7 @@ def execute_partitioned_dml_payload(
         connection,
         memory_limit_mb=memory_limit_mb,
         threads=threads,
+        temp_directory=temp_directory,
     )
     try:
         rows, replacements, staging = executor.prepare_partitioned_dml(
@@ -387,8 +401,11 @@ def _worker_main(
     memory_limit_mb: int = 0,
     threads: int = 0,
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
+    temp_root: str | None = None,
 ) -> None:
     start_parent_watchdog()
+    temp_path = make_worker_temp_directory(temp_root, "dml")
+    temp_directory = str(temp_path) if temp_path is not None else None
     context = zmq.Context()
     socket = context.socket(zmq.REP)
     socket.setsockopt(zmq.LINGER, 0)
@@ -424,6 +441,7 @@ def _worker_main(
                                 memory_limit_mb=memory_limit_mb,
                                 threads=threads,
                                 parquet_compression=parquet_compression,
+                                temp_directory=temp_directory,
                             )
                             result = {"rows": rows}
                         elif envelope.op == "partitioned_insert":
@@ -432,6 +450,7 @@ def _worker_main(
                                 memory_limit_mb=memory_limit_mb,
                                 threads=threads,
                                 parquet_compression=parquet_compression,
+                                temp_directory=temp_directory,
                             )
                         elif envelope.op == "dml_rewrite":
                             result = execute_dml_rewrite_payload(
@@ -439,6 +458,7 @@ def _worker_main(
                                 memory_limit_mb=memory_limit_mb,
                                 threads=threads,
                                 parquet_compression=parquet_compression,
+                                temp_directory=temp_directory,
                             )
                         elif envelope.op == "partitioned_rewrite":
                             result = execute_partitioned_dml_payload(
@@ -446,6 +466,7 @@ def _worker_main(
                                 memory_limit_mb=memory_limit_mb,
                                 threads=threads,
                                 parquet_compression=parquet_compression,
+                                temp_directory=temp_directory,
                             )
                         else:
                             raise ValueError(
@@ -478,6 +499,7 @@ def _worker_main(
             context.term()
         except Exception:
             pass
+        remove_worker_temp_directory(temp_path)
 
 
 class InsertWorkerProcess:
@@ -491,13 +513,20 @@ class InsertWorkerProcess:
         threads: int = 0,
         process_memory_mb: int = 0,
         parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
+        temp_root: str | None = None,
     ) -> None:
         self._context = mp.get_context("spawn")
         self._ready = self._context.Queue()
         compression = normalize_parquet_compression(parquet_compression)
         self._process = self._context.Process(
             target=_worker_main,
-            args=(self._ready, memory_limit_mb, threads, compression),
+            args=(
+                self._ready,
+                memory_limit_mb,
+                threads,
+                compression,
+                temp_root,
+            ),
             name="mdtpdb-dml-insert",
             daemon=True,
         )

@@ -43,6 +43,11 @@ from mdtpdb.storage.parquet import (
     normalize_parquet_compression,
 )
 from mdtpdb.sql.text import lookup_name, quote_string_literal
+from mdtpdb.runtime.worker_limits import (
+    configure_duckdb_connection,
+    make_worker_temp_directory,
+    remove_worker_temp_directory,
+)
 from mdtpdb.storage.files.store import fsync_directory, fsync_file
 from mdtpdb.storage.files.s3 import is_s3_uri
 
@@ -58,12 +63,20 @@ class CompactionWorker(threading.Thread):
         dml_pending=None,
         merge_worker=None,
         parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
+        temp_root: str | None = None,
     ) -> None:
         super().__init__(name="mdtpdb-compaction", daemon=True)
 
         self.catalog = catalog
         self.snapshot = snapshot
         self.config = config
+        self._temp_path = make_worker_temp_directory(
+            temp_root,
+            "compaction-planner",
+        )
+        self.temp_directory = (
+            str(self._temp_path) if self._temp_path is not None else None
+        )
         self.parquet_compression = normalize_parquet_compression(
             parquet_compression
         )
@@ -120,6 +133,10 @@ class CompactionWorker(threading.Thread):
 
     def stop(self) -> None:
         self._stop.set()
+
+    def cleanup(self) -> None:
+        remove_worker_temp_directory(self._temp_path)
+        self._temp_path = None
 
     def _prune_expired_partitions(self) -> None:
         prune = getattr(self.catalog, "prune_expired_partitions", None)
@@ -255,6 +272,10 @@ class CompactionWorker(threading.Thread):
                 return self.stats_snapshot()
 
             connection = duckdb.connect(":memory:")
+            configure_duckdb_connection(
+                connection,
+                temp_directory=self.temp_directory,
+            )
 
             try:
                 for database in list(metadata.databases.values()):
@@ -397,6 +418,10 @@ class CompactionWorker(threading.Thread):
                 ]
 
             connection = duckdb.connect(":memory:")
+            configure_duckdb_connection(
+                connection,
+                temp_directory=self.temp_directory,
+            )
             results = []
 
             try:

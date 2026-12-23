@@ -238,8 +238,8 @@ def test_login_enforces_max_sessions_per_user(monkeypatch):
     plan = SimpleNamespace(
         max_sessions=50,
         max_sessions_per_user=2,
-        memory_per_share_bytes=256 * 1024 * 1024,
-        threads_per_share=1,
+        memory_per_session_bytes=256 * 1024 * 1024,
+        threads_per_session=1,
     )
     service = FlightSessionService(_LoginServer(manager, plan))
 

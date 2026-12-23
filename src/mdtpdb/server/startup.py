@@ -57,19 +57,38 @@ def initialize_server(server, config: ServerConfig) -> None:
     server._metadata_published_version = None
     server._lock = threading.RLock()
 
-    server.resource_manager = ResourceManager(config.sessions)
+    server.resource_manager = ResourceManager(
+        config.sessions,
+        config.workers,
+    )
     server.host_metrics = HostMetricsSampler()
     resources = server.resource_manager.snapshot()
     log.info(
-        "resources: %d CPU, %s RAM, max sessions=%d, shares=%d "
-        "(%s / %d thread(s) each)",
-        resources["total_cpus"],
+        "resources: %d logical / %d usable physical CPU, %s RAM; "
+        "max sessions=%d; worker memory=%s (%s); "
+        "%d thread(s) / %s per session",
+        resources["usable_logical_cpus"],
+        resources["usable_physical_cpus"],
         resources["total_memory_human"],
         resources["max_sessions"],
-        resources["resource_shares"],
-        resources["memory_per_share_human"],
-        resources["threads_per_share"],
+        resources["available_worker_memory_human"],
+        resources["available_worker_memory_source"],
+        resources["threads_per_session"],
+        resources["memory_per_session_human"],
     )
+
+    server.temp_root = Path(config.temp_root)
+    ensure_writable_dir(server.temp_root, "temp root")
+    server.sessions_dir = server.temp_root / "sessions"
+    server.workers_temp_dir = server.temp_root / "workers"
+    ensure_writable_dir(server.sessions_dir, "sessions directory")
+    ensure_writable_dir(server.workers_temp_dir, "workers temp directory")
+    removed = cleanup_session_storage(server.sessions_dir)
+    if removed:
+        log.info("sessions: removed %d stale session dir(s)", removed)
+    removed_workers = cleanup_session_storage(server.workers_temp_dir)
+    if removed_workers:
+        log.info("workers: removed %d stale temp entry(ies)", removed_workers)
 
     try:
         server.metadata_service = MetadataServiceProcess(
@@ -128,6 +147,7 @@ def initialize_server(server, config: ServerConfig) -> None:
             process_memory_mb=config.workers.process_memory_mb,
             timeout_seconds=dml_settings.worker_timeout_seconds,
             parquet_compression=config.parquet.compression,
+            temp_root=str(server.temp_root),
         )
     except Exception as exc:
         raise StartupError(f"Cannot start DML worker pool: {exc}") from exc
@@ -154,6 +174,7 @@ def initialize_server(server, config: ServerConfig) -> None:
                 threads=config.compaction.merge_threads,
                 process_memory_mb=config.workers.process_memory_mb,
                 parquet_compression=config.parquet.compression,
+                temp_root=str(server.temp_root),
             ),
             name="compaction merge",
         )
@@ -161,12 +182,6 @@ def initialize_server(server, config: ServerConfig) -> None:
         raise StartupError(
             f"Cannot start compaction merge worker: {exc}"
         ) from exc
-    server.sessions_dir = Path(config.sessions.storage_dir)
-    ensure_writable_dir(server.sessions_dir, "sessions directory")
-    removed = cleanup_session_storage(server.sessions_dir)
-    if removed:
-        log.info("sessions: removed %d stale session dir(s)", removed)
-
     server.session_manager = SessionManager()
     server.flight_service = FlightSessionService(server)
     server._stopped = threading.Event()

@@ -96,7 +96,7 @@ else
         -e "s|^metadata_db:.*|metadata_db: $DATA_DIR/system.db|" \
         -e "s|^metadata_template:.*|metadata_template: $CONFIG_DIR/catalog_template.duckdb|" \
         -e "s|^default_db_path:.*|default_db_path: $DATA_DIR/main|" \
-        -e "s|^  storage_dir:.*|  storage_dir: $DATA_DIR/sessions|" \
+        -e "s|^temp_root:.*|temp_root: $DATA_DIR/tmp|" \
         -e "s|^  cgroup_root:.*|  cgroup_root: /sys/fs/cgroup/system.slice/$SERVICE_UNIT|" \
         "$CONFIG_DIR/server.yaml"
 fi

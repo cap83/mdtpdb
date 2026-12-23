@@ -35,6 +35,7 @@ class DmlWorkerPool:
         process_memory_mb: int = 0,
         timeout_seconds: int = 86_400,
         parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
+        temp_root: str | None = None,
     ) -> None:
         size = int(size)
         if size < 1:
@@ -44,6 +45,7 @@ class DmlWorkerPool:
         self.threads = int(threads or 0)
         self.process_memory_mb = int(process_memory_mb or 0)
         self.timeout_seconds = int(timeout_seconds or 0)
+        self.temp_root = temp_root
         self.parquet_compression = normalize_parquet_compression(
             parquet_compression
         )
@@ -62,6 +64,7 @@ class DmlWorkerPool:
                     process_memory_mb=self.process_memory_mb,
                     timeout_ms=self.timeout_ms,
                     parquet_compression=self.parquet_compression,
+                    temp_root=self.temp_root,
                 )
                 self._workers.append(worker)
                 self._free.put(worker)
@@ -99,6 +102,7 @@ class DmlWorkerPool:
                     process_memory_mb=self.process_memory_mb,
                     timeout_ms=self.timeout_ms,
                     parquet_compression=self.parquet_compression,
+                    temp_root=self.temp_root,
                 )
             except Exception:
                 log.exception("dml: cannot replace failed worker")

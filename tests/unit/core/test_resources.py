@@ -1,6 +1,7 @@
 import pytest
 
-from mdtpdb.runtime.config import SessionsConfig
+from mdtpdb.runtime.config import SessionsConfig, WorkersConfig
+from mdtpdb.runtime.cpu_topology import CpuTopology, auto_threads_for_physical
 from mdtpdb.runtime.resources import (
     MB,
     MIN_SESSION_MEMORY,
@@ -13,157 +14,173 @@ from mdtpdb.runtime.resources import (
 )
 
 TOTAL_MEMORY = 8 * 1024**3
-TOTAL_CPUS = 8
+TOPO_24_12 = CpuTopology(
+    logical_cpus=24,
+    physical_cpus=12,
+    usable_logical_cpus=24,
+    usable_physical_cpus=12,
+    source="test",
+)
 
 
-def test_plan_divides_resources_into_shares():
+@pytest.mark.parametrize(
+    "physical,expected",
+    [
+        (1, 1),
+        (4, 4),
+        (5, 3),
+        (6, 3),
+        (7, 4),
+        (16, 4),
+        (17, 8),
+        (32, 8),
+        (33, 16),
+    ],
+)
+def test_auto_threads_by_physical_cores(physical, expected):
+    assert auto_threads_for_physical(physical) == expected
+
+
+def test_plan_uses_host_fallback_and_physical_cpu_ratio():
     plan = plan_resources(
-        SessionsConfig(
-            max_sessions=8,
-            resource_shares=4,
-            memory_fraction=0.5,
-        ),
+        SessionsConfig(),
+        WorkersConfig(),
         total_memory=TOTAL_MEMORY,
-        total_cpus=TOTAL_CPUS,
+        topology=TOPO_24_12,
     )
 
-    assert plan.resource_shares == 4
-    assert plan.memory_per_share_bytes == 1024**3
-    assert plan.threads_per_share == 2
-    assert plan.default_memory_bytes == int(TOTAL_MEMORY * 0.8)
-    assert plan.default_threads == TOTAL_CPUS
+    available = int(TOTAL_MEMORY * 0.8)
+    assert plan.total_memory_bytes == TOTAL_MEMORY
+    assert plan.logical_cpus == 24
+    assert plan.physical_cpus == 12
+    assert plan.usable_logical_cpus == 24
+    assert plan.usable_physical_cpus == 12
+    assert plan.available_worker_memory_bytes == available
+    assert plan.available_worker_memory_source == "host"
+    assert plan.threads_per_session == 4
+    assert plan.threads_source == "auto"
+    assert plan.memory_per_session_bytes == int(available * 4 / 12)
+    assert plan.memory_source == "auto"
 
 
-def test_explicit_share_overrides_automatic_split():
+def test_process_memory_limit_wins_over_cgroup():
     plan = plan_resources(
-        SessionsConfig(
-            resource_shares=4,
-            memory_per_session_mb=256,
-            threads_per_session=3,
-        ),
+        SessionsConfig(),
+        WorkersConfig(process_memory_mb=4096, cgroup_memory_mb=24576),
         total_memory=TOTAL_MEMORY,
-        total_cpus=TOTAL_CPUS,
+        topology=TOPO_24_12,
     )
 
-    assert plan.memory_per_share_bytes == 256 * MB
-    assert plan.threads_per_share == 3
+    assert plan.available_worker_memory_bytes == 4096 * MB
+    assert plan.available_worker_memory_source == "process"
+    assert plan.memory_per_session_bytes == int(4096 * MB * 4 / 12)
 
 
-def test_limits_within_shares():
+def test_cgroup_memory_is_used_when_no_process_limit():
     plan = plan_resources(
-        SessionsConfig(resource_shares=4, memory_fraction=0.5),
+        SessionsConfig(),
+        WorkersConfig(cgroup_memory_mb=24576),
         total_memory=TOTAL_MEMORY,
-        total_cpus=TOTAL_CPUS,
+        topology=TOPO_24_12,
     )
 
-    limits = plan.limits_for(2)
-
-    assert limits.memory_bytes == 1024**3
-    assert limits.threads == 2
-    assert limits.mode == "share"
+    assert plan.available_worker_memory_bytes == 24576 * MB
+    assert plan.available_worker_memory_source == "cgroup"
 
 
-def test_limits_oversubscribed_go_to_os():
+def test_manual_session_memory_and_threads_override_auto():
     plan = plan_resources(
-        SessionsConfig(resource_shares=4, memory_fraction=0.5),
+        SessionsConfig(memory_per_session_mb=256, threads_per_session=3),
+        WorkersConfig(),
         total_memory=TOTAL_MEMORY,
-        total_cpus=TOTAL_CPUS,
+        topology=TOPO_24_12,
     )
 
-    limits = plan.limits_for(5)
-
-    assert limits.memory_bytes == int(TOTAL_MEMORY * 0.8)
-    # 8 cores / 5 active queries -> one thread per session
-    assert limits.threads == 1
-    assert limits.mode == "os"
+    assert plan.threads_per_session == 3
+    assert plan.threads_source == "manual"
+    assert plan.memory_per_session_bytes == 256 * MB
+    assert plan.memory_source == "manual"
 
 
-def test_os_mode_keeps_total_threads_bounded():
+def test_requested_memory_and_threads_override_plan():
     plan = plan_resources(
-        SessionsConfig(resource_shares=5),
+        SessionsConfig(),
+        WorkersConfig(),
         total_memory=TOTAL_MEMORY,
-        total_cpus=12,
+        topology=TOPO_24_12,
     )
 
-    total = sum(plan.limits_for(active).threads for active in range(6, 13))
-
-    # 6 queries -> 2 threads, 7..12 -> 1; the sum does not exceed the core count
-    assert total <= 12
-
-
-def test_requested_memory_overrides_share():
-    plan = plan_resources(
-        SessionsConfig(resource_shares=4),
-        total_memory=TOTAL_MEMORY,
-        total_cpus=TOTAL_CPUS,
+    limits = plan.limits_for(
+        requested_memory_bytes=2 * 1024**3,
+        requested_threads=6,
     )
-
-    limits = plan.limits_for(1, requested_memory_bytes=2 * 1024**3)
 
     assert limits.memory_bytes == 2 * 1024**3
-    assert limits.threads == 2
+    assert limits.threads == 6
     assert limits.mode == "requested"
 
 
-def test_requested_threads_only():
+def test_auto_limits_ignore_active_query_count():
     plan = plan_resources(
-        SessionsConfig(resource_shares=4),
+        SessionsConfig(),
+        WorkersConfig(),
         total_memory=TOTAL_MEMORY,
-        total_cpus=TOTAL_CPUS,
+        topology=TOPO_24_12,
     )
 
-    limits = plan.limits_for(10, requested_threads=3)
+    first = plan.limits_for(1)
+    many = plan.limits_for(100)
 
-    assert limits.memory_bytes == int(TOTAL_MEMORY * 0.8)
-    assert limits.threads == 3
-    assert limits.mode == "requested"
-
-
-def test_minimum_memory_per_share():
-    plan = plan_resources(
-        SessionsConfig(resource_shares=100),
-        total_memory=1024**3,
-        total_cpus=4,
-    )
-
-    assert plan.memory_per_share_bytes >= MIN_SESSION_MEMORY
+    assert first == many
+    assert first.mode == "auto"
 
 
 def test_unknown_memory_means_no_limit():
     plan = plan_resources(
-        SessionsConfig(resource_shares=3),
+        SessionsConfig(),
+        WorkersConfig(),
         total_memory=0,
-        total_cpus=4,
+        topology=TOPO_24_12,
     )
 
     assert plan.total_memory_bytes == 0
-    assert plan.memory_per_share_bytes == 0
-    assert plan.default_memory_bytes == 0
+    assert plan.available_worker_memory_bytes == 0
+    assert plan.memory_per_session_bytes == 0
+    assert plan.memory_source == "none"
 
 
-def test_threads_at_least_one():
+def test_small_worker_budget_uses_exact_ratio():
     plan = plan_resources(
-        SessionsConfig(resource_shares=64),
-        total_memory=1024**3,
-        total_cpus=4,
+        SessionsConfig(),
+        WorkersConfig(process_memory_mb=128),
+        total_memory=TOTAL_MEMORY,
+        topology=CpuTopology(24, 12, 24, 12, "test"),
     )
 
-    assert plan.threads_per_share == 1
+    assert plan.memory_per_session_bytes == int(128 * MB * 4 / 12)
+    assert plan.memory_per_session_bytes < MIN_SESSION_MEMORY
 
 
 def test_resource_manager_snapshot():
     manager = ResourceManager(
-        SessionsConfig(resource_shares=2),
+        SessionsConfig(),
+        WorkersConfig(),
         total_memory=TOTAL_MEMORY,
-        total_cpus=4,
+        topology=TOPO_24_12,
     )
 
     snapshot = manager.snapshot()
 
-    assert snapshot["resource_shares"] == 2
-    assert snapshot["total_cpus"] == 4
-    assert snapshot["memory_per_share_human"].endswith("B")
-    assert snapshot["default_memory_bytes"] == int(TOTAL_MEMORY * 0.8)
+    assert snapshot["total_cpus"] == 24
+    assert snapshot["physical_cpus"] == 12
+    assert snapshot["usable_physical_cpus"] == 12
+    assert snapshot["threads_per_session"] == 4
+    assert snapshot["memory_per_session_human"].endswith("B")
+    assert snapshot["memory_per_session_bytes"] == int(
+        int(TOTAL_MEMORY * 0.8) * 4 / 12
+    )
+    assert snapshot["available_worker_memory_source"] == "host"
+    assert "resource_shares" not in snapshot
 
 
 def test_parse_size_units():

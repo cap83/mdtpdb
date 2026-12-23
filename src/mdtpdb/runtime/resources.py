@@ -4,15 +4,16 @@
 """
 Resource manager: how much memory and how many cores a session gets.
 
-"Conditional division" model:
+Automatic sizing is intentionally simple:
 
-- all resources are split into `resource_shares` equal shares (5 by default);
-- while the number of concurrently executing queries does not exceed the
-  number of shares, each session gets one share;
-- beyond that, artificial division is disabled: memory stays at the DuckDB
-  default (80% of RAM), while cores are divided among all queries
-  (`max(1, cpus // active_queries)`) so the total thread pool does not grow;
-  actual distribution is left to the OS;
+- threads come from the usable physical-core table;
+- memory is a proportional share of the worker memory budget:
+  budget * threads / usable physical cores;
+- the worker budget is `workers.process_memory_mb` when set, otherwise
+  `workers.cgroup_memory_mb`, otherwise 80% of physical RAM (20% is left for
+  the control plane);
+- memory is a limit, not a reservation; concurrent sessions may overcommit and
+  the first one to allocate wins;
 - a user with the `CONNECT` privilege on the database (or a superuser) may
   request more resources for their session via `SET mdp_memory_limit` /
   `SET mdp_threads`.
@@ -27,12 +28,18 @@ from dataclasses import dataclass
 import sqlglot
 from sqlglot import exp
 
+from mdtpdb.runtime.config import WorkersConfig
+from mdtpdb.runtime.cpu_topology import (
+    CpuTopology,
+    auto_threads_for_physical,
+    detect_cpu_topology,
+)
 from mdtpdb.sql.dialect import MdtpDuckDB
 
 MB = 1024 * 1024
 MIN_SESSION_MEMORY = 64 * MB
 
-# DuckDB uses ~80% of memory by default; we give the same in "os" mode.
+# Fallback when no OS worker limit is configured: leave 20% for control plane.
 DEFAULT_MEMORY_HEADROOM = 0.8
 
 RESOURCE_MEMORY_SETTING = "mdp_memory_limit"
@@ -160,7 +167,7 @@ def parse_size(text: str) -> int:
 class ResourceLimits:
     memory_bytes: int
     threads: int
-    mode: str  # share | os | requested
+    mode: str  # auto | requested
 
 
 @dataclass(frozen=True)
@@ -177,38 +184,33 @@ class ResourceRequest:
 class ResourcePlan:
     total_memory_bytes: int
     total_cpus: int
+    logical_cpus: int
+    physical_cpus: int
+    usable_logical_cpus: int
+    usable_physical_cpus: int
+    available_worker_memory_bytes: int
+    available_worker_memory_source: str
     max_sessions: int
     max_sessions_per_user: int
-    resource_shares: int
-    memory_per_share_bytes: int
-    threads_per_share: int
-    default_memory_bytes: int
-    default_threads: int
+    threads_per_session: int
+    threads_source: str
+    memory_per_session_bytes: int
+    memory_source: str
 
     def limits_for(
         self,
-        active_queries: int,
+        active_queries: int = 0,
         requested_memory_bytes: int | None = None,
         requested_threads: int | None = None,
     ) -> ResourceLimits:
-        """Session limits given the number of concurrently running queries."""
-        oversubscribed = active_queries > self.resource_shares
+        """Session limits; `active_queries` is kept for API compatibility.
 
-        memory = (
-            self.default_memory_bytes
-            if oversubscribed
-            else self.memory_per_share_bytes
-        )
-
-        if oversubscribed:
-            # Do not give every session all cores: the total thread pool must
-            # not greatly exceed the core count, otherwise 8 sessions x 12
-            # threads compete with themselves.
-            threads = max(1, self.total_cpus // max(1, active_queries))
-        else:
-            threads = self.threads_per_share
-
-        mode = "os" if oversubscribed else "share"
+        Memory is an upper limit, not a reservation, so the number of active
+        queries does not change the per-session limit.
+        """
+        memory = self.memory_per_session_bytes
+        threads = self.threads_per_session
+        mode = "auto"
 
         if requested_memory_bytes is not None:
             memory = requested_memory_bytes
@@ -224,74 +226,115 @@ class ResourcePlan:
             "total_memory_bytes": self.total_memory_bytes,
             "total_memory_human": format_bytes(self.total_memory_bytes),
             "total_cpus": self.total_cpus,
+            "logical_cpus": self.logical_cpus,
+            "physical_cpus": self.physical_cpus,
+            "usable_logical_cpus": self.usable_logical_cpus,
+            "usable_physical_cpus": self.usable_physical_cpus,
+            "available_worker_memory_bytes": self.available_worker_memory_bytes,
+            "available_worker_memory_human": format_bytes(
+                self.available_worker_memory_bytes
+            ),
+            "available_worker_memory_source": self.available_worker_memory_source,
             "max_sessions": self.max_sessions,
             "max_sessions_per_user": self.max_sessions_per_user,
-            "resource_shares": self.resource_shares,
-            "memory_per_share_bytes": self.memory_per_share_bytes,
-            "memory_per_share_human": format_bytes(
-                self.memory_per_share_bytes
+            "threads_per_session": self.threads_per_session,
+            "threads_source": self.threads_source,
+            "memory_per_session_bytes": self.memory_per_session_bytes,
+            "memory_per_session_human": format_bytes(
+                self.memory_per_session_bytes
             ),
-            "threads_per_share": self.threads_per_share,
-            "default_memory_bytes": self.default_memory_bytes,
-            "default_memory_human": format_bytes(self.default_memory_bytes),
-            "default_threads": self.default_threads,
+            "memory_source": self.memory_source,
         }
 
 
 def plan_resources(
     config,
+    workers=None,
     total_memory: int | None = None,
-    total_cpus: int | None = None,
+    topology: CpuTopology | None = None,
 ) -> ResourcePlan:
-    """Compute resource shares (a naive equal split)."""
+    """Compute the automatic CPU and memory limits for one session."""
     memory = detect_total_memory() if total_memory is None else total_memory
-    cpus = detect_cpu_count() if total_cpus is None else total_cpus
+    topology = topology or detect_cpu_topology()
+    workers = workers or WorkersConfig()
 
-    shares = max(1, int(config.resource_shares))
+    logical = max(1, int(topology.logical_cpus))
+    physical = max(1, int(topology.physical_cpus))
+    usable_logical = max(1, int(topology.usable_logical_cpus))
+    usable_physical = max(1, int(topology.usable_physical_cpus))
 
-    if config.memory_per_session_mb > 0:
-        share_memory = int(config.memory_per_session_mb) * MB
+    if workers.process_memory_mb > 0:
+        available = int(workers.process_memory_mb) * MB
+        available_source = "process"
+    elif workers.cgroup_memory_mb > 0:
+        available = int(workers.cgroup_memory_mb) * MB
+        available_source = "cgroup"
     elif memory:
-        share_memory = int(memory * config.memory_fraction / shares)
-        share_memory = max(share_memory, MIN_SESSION_MEMORY)
-        share_memory = min(share_memory, memory)
+        available = int(memory * DEFAULT_MEMORY_HEADROOM)
+        available_source = "host"
     else:
-        share_memory = 0
+        available = 0
+        available_source = "none"
 
     if config.threads_per_session > 0:
-        share_threads = int(config.threads_per_session)
+        threads = int(config.threads_per_session)
+        threads_source = "manual"
     else:
-        share_threads = max(1, cpus // shares)
+        threads = auto_threads_for_physical(usable_physical)
+        threads_source = "auto"
 
-    default_memory = (
-        int(memory * DEFAULT_MEMORY_HEADROOM) if memory else 0
-    )
+    if config.memory_per_session_mb > 0:
+        session_memory = int(config.memory_per_session_mb) * MB
+        memory_source = "manual"
+    elif available > 0:
+        session_memory = int(available * threads / usable_physical)
+        session_memory = min(session_memory, available)
+        memory_source = "auto"
+    else:
+        session_memory = 0
+        memory_source = "none"
 
     return ResourcePlan(
         total_memory_bytes=int(memory or 0),
-        total_cpus=int(cpus),
+        total_cpus=logical,
+        logical_cpus=logical,
+        physical_cpus=physical,
+        usable_logical_cpus=usable_logical,
+        usable_physical_cpus=usable_physical,
+        available_worker_memory_bytes=available,
+        available_worker_memory_source=available_source,
         max_sessions=max(1, int(config.max_sessions)),
         max_sessions_per_user=max(0, int(config.max_sessions_per_user)),
-        resource_shares=shares,
-        memory_per_share_bytes=share_memory,
-        threads_per_share=share_threads,
-        default_memory_bytes=default_memory,
-        default_threads=int(cpus),
+        threads_per_session=int(threads),
+        threads_source=threads_source,
+        memory_per_session_bytes=int(session_memory),
+        memory_source=memory_source,
     )
 
 
 class ResourceManager:
     """Server resource plan, computed once at startup."""
 
-    def __init__(self, sessions_config, total_memory=None, total_cpus=None):
+    def __init__(
+        self,
+        sessions_config,
+        workers_config=None,
+        total_memory=None,
+        topology=None,
+    ):
         self.config = sessions_config
-        self.plan = plan_resources(sessions_config, total_memory, total_cpus)
+        self.plan = plan_resources(
+            sessions_config,
+            workers_config,
+            total_memory=total_memory,
+            topology=topology,
+        )
 
     @property
     def max_sessions(self) -> int:
         return self.plan.max_sessions
 
-    def limits_for(self, active_queries, requested_memory=None, requested_threads=None):
+    def limits_for(self, active_queries=0, requested_memory=None, requested_threads=None):
         return self.plan.limits_for(
             active_queries, requested_memory, requested_threads
         )

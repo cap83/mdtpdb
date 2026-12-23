@@ -314,18 +314,19 @@ class ServerSessionMixin:
                     f"memory must be at least "
                     f"{MIN_SESSION_MEMORY // (1024 * 1024)} MiB"
                 )
-            if (
-                plan.total_memory_bytes
-                and request.memory_bytes > plan.total_memory_bytes
-            ):
+            memory_cap = (
+                plan.available_worker_memory_bytes
+                or plan.total_memory_bytes
+            )
+            if memory_cap and request.memory_bytes > memory_cap:
                 raise ResourceLimitError(
-                    "memory request exceeds total server memory"
+                    "memory request exceeds available worker memory"
                 )
 
         if request.threads is not None:
-            if not 1 <= request.threads <= plan.total_cpus:
+            if not 1 <= request.threads <= plan.usable_logical_cpus:
                 raise ResourceLimitError(
-                    f"threads must be in 1..{plan.total_cpus}"
+                    f"threads must be in 1..{plan.usable_logical_cpus}"
                 )
 
         worker.set_requested_resources(

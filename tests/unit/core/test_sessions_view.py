@@ -26,7 +26,7 @@ def _session_row(**overrides):
         "queries": 3,
         "memory_limit_bytes": 1024,
         "threads": 2,
-        "resource_mode": "share",
+        "resource_mode": "auto",
         "requested_memory_bytes": None,
         "requested_threads": None,
         "current_query_started_at": None,
@@ -43,15 +43,20 @@ def _resources_row():
         "total_memory_bytes": 8 * 1024**3,
         "total_memory_human": "8.0 GiB",
         "total_cpus": 8,
+        "logical_cpus": 8,
+        "physical_cpus": 4,
+        "usable_logical_cpus": 8,
+        "usable_physical_cpus": 4,
+        "available_worker_memory_bytes": 6 * 1024**3,
+        "available_worker_memory_human": "6.0 GiB",
+        "available_worker_memory_source": "host",
         "max_sessions": 8,
         "max_sessions_per_user": 0,
-        "resource_shares": 5,
-        "memory_per_share_bytes": 1024**3,
-        "memory_per_share_human": "1.0 GiB",
-        "threads_per_share": 2,
-        "default_memory_bytes": 6 * 1024**3,
-        "default_memory_human": "6.0 GiB",
-        "default_threads": 8,
+        "threads_per_session": 4,
+        "threads_source": "auto",
+        "memory_per_session_bytes": 6 * 1024**3,
+        "memory_per_session_human": "6.0 GiB",
+        "memory_source": "auto",
         "active_sessions": 2,
         "active_queries": 1,
     }
@@ -174,8 +179,8 @@ def test_system_query_filters_by_state():
 
 def test_system_query_reads_resources():
     table = execute_system_query(
-        "select resource_shares, active_queries, "
-        "memory_per_share_human from mdp.resources",
+        "select usable_physical_cpus, active_queries, "
+        "memory_per_session_human from mdp.resources",
         [],
         [],
         [_resources_row()],
@@ -183,9 +188,9 @@ def test_system_query_reads_resources():
 
     assert table.to_pylist() == [
         {
-            "resource_shares": 5,
+            "usable_physical_cpus": 4,
             "active_queries": 1,
-            "memory_per_share_human": "1.0 GiB",
+            "memory_per_session_human": "6.0 GiB",
         }
     ]
 

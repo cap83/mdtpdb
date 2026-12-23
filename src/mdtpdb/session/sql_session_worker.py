@@ -210,7 +210,7 @@ class SQLSessionWorker:
         # Temporary tables live in a per-session DuckDB file, so the child
         # process can be closed and reopened without losing them.
         self.session_dir = (
-            Path(sessions_dir or "data/sessions") / self.session.session_id
+            Path(sessions_dir or "data/tmp/sessions") / self.session.session_id
         )
         self.session_dir.mkdir(parents=True, exist_ok=True)
         self.db_path = (self.session_dir / "session.duckdb").resolve()
