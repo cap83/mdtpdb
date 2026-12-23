@@ -69,8 +69,8 @@ See the [verified compatibility list](doc/tool-compatibility.md).
 
 ### SQL dialect
 
-DDL follows DuckDB SQL. DML is extended with MDTP's own partition-aware and
-async semantics. The permission model and commands mirror PostgreSQL: roles,
+SELECT queries follow DuckDB SQL. DML is extended with MDTP's own partition-aware
+and async semantics. The permission model and commands mirror PostgreSQL: roles,
 `GRANT`/`REVOKE`, ownership and default privileges.
 
 ### Arrow Flight ingestion
