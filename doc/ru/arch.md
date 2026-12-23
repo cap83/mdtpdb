@@ -356,8 +356,15 @@ gateway стримит напрямую в арендованный ingestion wo
 
 Flight также несёт операции, которые не являются SQL: загрузку данных, health,
 ручной compaction, backup метаданных, отмену, завершение сессии и
-административные действия. DDL каталога в этой архитектуре намеренно не является
-частью Flight SQL; он относится к PostgreSQL frontend.
+административные действия. Дополнительно он предоставляет стандартный слой
+Arrow Flight SQL (metadata, query/update, prepared statements, sessions и bulk
+ingest).
+
+Catalog DDL, CTAS и permanent DML из PostgreSQL и Flight SQL проходят через
+протокольно-нейтральный `SqlCommandDispatcher`. Протокольные адаптеры
+оставляют себе только wire-формат, маппинг ошибок и протокольную совместимость
+(PostgreSQL system views, роли, настройки и command tags). Транзакции/savepoints
+и Substrait в Flight SQL не поддерживаются.
 
 ### 4.3 Переписывание SQL и права
 
@@ -930,7 +937,7 @@ Session и data workers изолируют исполнение, но не яв�
 - Перемещения между файловыми системами отклоняются.
 - Внешние/S3-таблицы read-only; managed parquet-таблицы участвуют в lifecycle
   compaction и retention.
-- DDL каталога не предоставляется как Flight SQL; это путь через PostgreSQL frontend.
+- Транзакции/savepoints и Substrait-планы в Flight SQL не поддерживаются.
 - Обновление partition key (перемещение строк между партициями) не
   поддерживается.
 
@@ -956,6 +963,7 @@ multi-node failover/HA отсутствует. Связанные проектн
 | Решение | Обоснование | Ссылка |
 |---|---|---|
 | PostgreSQL frontend поверх Arrow Flight | Один путь исполнения для SQL- и Flight-клиентов; Flight остаётся внутренним и будущим межузловым протоколом. | Этот раздел, 4; SQL reference. |
+| Протокольно-нейтральный SQL command dispatcher | PostgreSQL и Flight SQL разделяют семантику catalog DDL, CTAS и DML; адаптеры оставляют себе wire-формат, маппинг ошибок и протокольную совместимость. | Разделы 4.2 и 10.3; [Flight SQL](flight-sql.md). |
 | Сессия — отдельный процесс со своим DuckDB | Изолировать память, потоки, сбои и временное состояние движка от процесса координатора; локализовать патологические запросы; обеспечить отмену/завершение. | Разделы 1, 3 и 8. |
 | Каталог в процессе координатора и отдельный read-only metadata service | У каталога один писатель; сессии получают неизменяемые metadata subset вместо общего изменяемого каталога метаданных или соединения с каталогом. | Раздел 6; [storage contract](storage-compatibility-contract.md). |
 | Parquet-папки вместо внутренних таблиц DuckDB | Single-writer/файловые блокировки DuckDB несовместимы с множеством независимых session-движков; parquet-папки дают контроль над compaction, retention, manifest и recovery. | Раздел 7; [секционирование](partitioning.md). |

@@ -20,6 +20,7 @@ from mdtpdb.protocols.postgres.handlers.introspection import IntrospectionComman
 from mdtpdb.protocols.postgres.handlers.query import QueryCommandMixin
 from mdtpdb.protocols.postgres.handlers.roles import RoleCommandMixin
 from mdtpdb.protocols.postgres.handlers.session import SessionCommandMixin
+from mdtpdb.sql.dispatcher import SqlCommandContext, SqlCommandDispatcher
 
 
 class MdtpPostgresConnection(ConnectionLifecycleMixin, QueryCommandMixin, DescribeCommandMixin, RoleCommandMixin, AdminCommandMixin, InfoCommandMixin, IntrospectionCommandMixin, CatalogCommandMixin, SessionCommandMixin, riffq.BaseConnection):
@@ -43,3 +44,12 @@ class MdtpPostgresConnection(ConnectionLifecycleMixin, QueryCommandMixin, Descri
         self._active_sql: Optional[str] = None
         self._active_schema = None
         self._temp_tables: set[str] = set()
+        self._sql_dispatcher = SqlCommandDispatcher(self.server)
+
+    def _sql_command_context(self) -> SqlCommandContext:
+        return SqlCommandContext(
+            user=self.user,
+            database=self.database,
+            session_id=self._session_id,
+            temp_tables=self._temp_tables,
+        )

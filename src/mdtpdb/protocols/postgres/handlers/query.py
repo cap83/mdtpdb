@@ -268,11 +268,9 @@ class QueryCommandMixin:
 
         try:
             dml_sql = _bind_sql_params(sql, kwargs.get("query_args"))
-            dml_job = self.server.submit_dml(
+            dml_job = self._sql_dispatcher.submit_dml(
                 dml_sql,
-                self.user,
-                self.database,
-                temp_tables=self._temp_tables,
+                self._sql_command_context(),
             )
         except RewriteError as exc:
             self.server.record_error()

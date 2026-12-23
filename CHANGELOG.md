@@ -16,6 +16,10 @@ Notable changes in each released version. The same notes are published on the
 - Added the `protobuf` runtime dependency for the Flight SQL protocol
   messages, with the corresponding third-party license and build wheelhouse
   entry.
+- Extracted a protocol-neutral `SqlCommandDispatcher` for catalog DDL, CTAS
+  and DML. PostgreSQL and Flight SQL adapters now share that execution layer;
+  the PostgreSQL handler keeps PG compatibility/error mapping, not a second
+  implementation of catalog/CTAS/DML semantics.
 
 ## [0.6.1] — 2026-12-23
 

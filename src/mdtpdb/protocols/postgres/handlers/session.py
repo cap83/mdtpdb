@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import re
 import threading
-from pathlib import Path
 
 import pyarrow as pa
 
@@ -205,17 +204,6 @@ class SessionCommandMixin:
             self._session_id,
             self.user,
         )
-
-    @staticmethod
-    def _cleanup_promotion(state) -> None:
-        if not state or state.get("skip"):
-            return
-
-        for key in ("temp_path", "file_path"):
-            try:
-                Path(state[key]).unlink(missing_ok=True)
-            except (OSError, KeyError):
-                pass
 
     def _execute(self, sql: str) -> pa.Table:
         with self._lock:

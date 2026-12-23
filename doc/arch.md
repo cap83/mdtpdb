@@ -356,8 +356,14 @@ by the gateway directly to a leased ingestion worker.
 
 Flight also carries operations that are not SQL: data ingestion, health,
 manual compaction, metadata backup, cancellation, session termination and
-administrative actions. Catalog DDL is intentionally not a Flight SQL feature
-in this architecture; it belongs to the PostgreSQL frontend.
+administrative actions. It additionally exposes the standard Arrow Flight SQL
+layer (metadata, query/update, prepared statements, sessions and bulk ingest).
+
+Catalog DDL, CTAS and permanent DML from both PostgreSQL and Flight SQL go
+through the protocol-neutral `SqlCommandDispatcher`. Protocol adapters keep
+only their wire format, error mapping and protocol-specific compatibility
+(PostgreSQL system views, roles, settings and command tags). Flight SQL
+transactions/savepoints and Substrait plans are not supported.
 
 ### 4.3 SQL rewriting and authorization
 
@@ -925,7 +931,7 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 - Cross-filesystem moves are rejected.
 - External/S3 tables are read-only; managed parquet tables participate in the
   compaction and retention lifecycle.
-- Catalog DDL is not exposed as Flight SQL; it is a PostgreSQL frontend path.
+- Flight SQL transactions/savepoints and Substrait plans are not supported.
 - Updating a partition key (row movement between partitions) is not supported.
 
 ## 11. Architecture decisions
@@ -949,6 +955,7 @@ records and contracts are linked below.
 | Decision | Rationale | Reference |
 |---|---|---|
 | PostgreSQL frontend over Arrow Flight | One execution path for SQL clients and Flight clients; Flight remains the internal and future node-to-node protocol. | This document, section 4; SQL reference. |
+| Protocol-neutral SQL command dispatcher | PostgreSQL and Flight SQL share catalog DDL, CTAS and DML semantics; adapters keep wire format, error mapping and protocol compatibility. | This document, sections 4.2 and 10.3; [Flight SQL](flight-sql.md). |
 | Session per process with its own DuckDB | Isolate engine memory, threads, crashes and temporary state from the coordinator; contain pathological queries; allow cancellation/termination. | Sections 1, 3 and 8. |
 | Catalog service owns the catalog; coordinator keeps a read-only mirror | Catalog has a single writer in a containment process; sessions receive immutable, query-sized snapshots from a separate metadata service. | Section 6; [storage contract](ru/storage-compatibility-contract.md). |
 | Parquet folders instead of internal DuckDB tables | DuckDB's single-writer/file-locking model is incompatible with many independent session engines; parquet folders give control over compaction, retention, manifests and recovery. | Section 7; [partitioning](partitioning.md). |

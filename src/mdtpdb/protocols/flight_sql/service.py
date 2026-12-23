@@ -15,11 +15,9 @@ import datetime
 import math
 import re
 import threading
-import time
 import uuid
 from dataclasses import dataclass
 from decimal import Decimal
-from pathlib import Path
 
 import duckdb
 import pyarrow as pa
@@ -27,12 +25,6 @@ import sqlglot
 from sqlglot import exp
 
 from mdtpdb import __version__
-from mdtpdb.catalog.api.commands import (
-    CommandError,
-    parse_command,
-    parse_create_table_as,
-)
-from mdtpdb.catalog.api.errors import CatalogError
 from mdtpdb.catalog.metadata.model import Metadata
 from mdtpdb.protocols.flight_sql import FlightSql_pb2 as fs
 from mdtpdb.runtime.logger import log
@@ -49,6 +41,7 @@ from mdtpdb.protocols.flight_sql.protocol import (
     unpack_command,
 )
 from mdtpdb.sql.dialect import MdtpDuckDB
+from mdtpdb.sql.dispatcher import SqlCommandContext, SqlCommandDispatcher
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
 from mdtpdb.sql.text import quote_string_literal, strip_leading_comments
 
@@ -212,6 +205,7 @@ class FlightSqlService:
         self.server = server
         self._lock = threading.Lock()
         self._prepared: dict[bytes, _Prepared] = {}
+        self._commands = SqlCommandDispatcher(server)
 
     # -- metadata ---------------------------------------------------------
 
@@ -712,110 +706,19 @@ class FlightSqlService:
     # -- statement updates ------------------------------------------------
 
     def statement_update(self, sql: str, worker) -> int:
-        """Execute a Flight SQL update statement.
+        """Execute one Flight SQL update through the shared dispatcher."""
 
-        Flight SQL's update commands are synchronous (affected rows are
-        returned in ``DoPutUpdateResult``).  MDTPDB keeps permanent DML
-        asynchronous, so this adapter waits for the accepted DML job before
-        returning its row count.
-        """
-
-        text = strip_leading_comments(sql).strip()
-        if not text:
-            raise FlightSqlProtocolError("empty update statement")
-        try:
-            command = parse_command(text)
-        except CommandError as exc:
-            raise FlightSqlProtocolError(str(exc)) from exc
-        if command is not None:
-            if type(command).__name__ in {
-                "ShowDatabases",
-                "ShowSchemas",
-                "ShowTables",
-            }:
-                raise FlightSqlProtocolError(
-                    "SHOW is a query, not an update"
-                )
-            self.server.catalog.execute(
-                command,
-                worker.session.current_db,
-                user=worker.session.user,
-            )
-            return 0
-
-        try:
-            create_as = parse_create_table_as(text)
-        except CommandError as exc:
-            raise FlightSqlProtocolError(str(exc)) from exc
-        if create_as is not None:
-            return self._create_table_as(create_as, worker)
-
-        job = self.server.submit_dml(
-            text,
-            worker.session.user,
-            worker.session.current_db,
+        context = SqlCommandContext(
+            user=worker.session.user,
+            database=worker.session.current_db,
+            session_id=worker.session.session_id,
         )
-        if job is None:
-            raise FlightSqlProtocolError(
-                "statement is not a supported Flight SQL update"
-            )
-        timeout = getattr(job, "wait_timeout", None)
-        deadline = (
-            time.monotonic() + float(timeout)
-            if timeout is not None
-            else None
-        )
-        while True:
-            row = self.server.get_dml_job(job.operation_id) or {}
-            status = str(row.get("status") or job.status or "")
-            if status not in ("queued", "running", ""):
-                break
-            if deadline is not None and time.monotonic() >= deadline:
-                raise RuntimeError("DML wait timed out")
-            time.sleep(0.02)
-        if status != "succeeded":
-            message = row.get("error") or f"DML {status}"
-            code = row.get("error_code")
-            if code:
-                message = f"{code}: {message}"
-            raise RuntimeError(message)
-        return int(row.get("rows_affected") or 0)
-
-    def _create_table_as(self, command, worker) -> int:
-        state = None
-        success = False
         try:
-            state = self.server.catalog.begin_promotion(
-                command.parts,
-                worker.session.current_db,
-                user=worker.session.user,
-                replace=command.replace,
-                if_not_exists=command.if_not_exists,
-            )
-            if state.get("skip"):
-                success = True
-                return 0
-            rows, columns = worker.export_parquet(
-                command.select_sql,
-                state["temp_path"],
-                state["file_path"],
-            )
-            state["rows"] = rows
-            state["columns"] = columns
-            self.server.catalog.finish_promotion(state)
-            success = True
-            return int(rows or 0)
-        except (CatalogError, RewriteError, FlightSqlProtocolError):
+            return self._commands.execute_update(sql, context)
+        except (FlightSqlProtocolError, RewriteError):
             raise
         except Exception as exc:
             raise FlightSqlProtocolError(str(exc)) from exc
-        finally:
-            if state is not None and not state.get("skip") and not success:
-                for key in ("temp_path", "file_path"):
-                    try:
-                        Path(state[key]).unlink(missing_ok=True)
-                    except OSError:
-                        pass
 
 
 def _sql_info_table(rows: list[tuple[int, str, object]]) -> pa.Table:

@@ -11,11 +11,11 @@ import pyarrow as pa
 
 from mdtpdb.catalog.api.commands import Drop
 from mdtpdb.catalog.api.errors import CatalogError
-from mdtpdb.runtime.idempotency import normalize_request_id, operation_token
 from mdtpdb.runtime.logger import log
 from mdtpdb.protocols.postgres.text import empty_reader as _empty_reader
 from mdtpdb.protocols.postgres.text import first_line as _first_line
 from mdtpdb.protocols.postgres.text import split_sqlstate as _split_sqlstate
+from mdtpdb.sql.dispatcher import SqlRequestConflict
 from mdtpdb.sql.rewrite import RewriteError
 
 
@@ -40,10 +40,9 @@ class CatalogCommandMixin:
         sql: str | None = None,
     ) -> None:
         try:
-            table = self.server.catalog.execute(
+            table = self._sql_dispatcher.execute_catalog_command(
                 command,
-                self.database,
-                user=self.user,
+                self._sql_command_context(),
             )
         except CatalogError as exc:
             message = str(exc).lower()
@@ -98,109 +97,21 @@ class CatalogCommandMixin:
         self.send_reader(reader, callback)
 
     def _handle_create_table_as(self, command, callback) -> None:
-        state = None
-        request_id = None
-        claimed = False
-        if command.request_id:
-            try:
-                request_id = normalize_request_id(command.request_id)
-            except ValueError as exc:
-                self.server.record_error()
-                callback(("ERROR", "22023", str(exc)), is_error=True)
-                return
-            try:
-                previous = self.server.catalog.claim_request(
-                    request_id,
-                    "ctas",
-                )
-            except CatalogError as exc:
-                self.server.record_error()
-                callback(("ERROR", "55000", str(exc)), is_error=True)
-                return
-            except Exception as exc:
-                self.server.record_error()
-                callback(("ERROR", "XX000", _first_line(exc)), is_error=True)
-                return
-            if previous is not None:
-                self.send_reader(_empty_reader(), callback)
-                return
-            claimed = True
-
         try:
-            state = self.server.catalog.begin_promotion(
-                command.parts,
-                self.database,
-                user=self.user,
-                replace=command.replace,
-                if_not_exists=command.if_not_exists,
-                operation_id=(
-                    operation_token(request_id) if request_id else None
-                ),
-            )
-
-            if state.get("skip"):
-                if request_id:
-                    try:
-                        self.server.catalog.record_request(
-                            request_id,
-                            "ctas",
-                            state,
-                        )
-                    except Exception:
-                        log.exception(
-                            "pg: cannot record CTAS request %s",
-                            request_id,
-                        )
-                        try:
-                            self.server.catalog.release_request(request_id)
-                        except Exception:
-                            log.exception(
-                                "pg: cannot release CTAS request %s",
-                                request_id,
-                            )
-                self.send_reader(_empty_reader(), callback)
-                return
-
             self._login()
-            rows, columns = self.server.export_session_parquet(
-                self._session_id,
-                command.select_sql,
-                state["temp_path"],
-                state["file_path"],
+            self._sql_dispatcher.execute_create_table_as(
+                command,
+                self._sql_command_context(),
             )
-            state["rows"] = rows
-            state["columns"] = columns
-            result = self.server.catalog.finish_promotion(state)
-            if request_id:
-                try:
-                    self.server.catalog.record_request(
-                        request_id,
-                        "ctas",
-                        result,
-                    )
-                except Exception:
-                    log.exception(
-                        "pg: cannot record CTAS request %s",
-                        request_id,
-                    )
-                    try:
-                        self.server.catalog.release_request(request_id)
-                    except Exception:
-                        log.exception(
-                            "pg: cannot release CTAS request %s",
-                            request_id,
-                        )
-
+        except SqlRequestConflict as exc:
+            self.server.record_error()
+            callback(("ERROR", "55000", str(exc)), is_error=True)
+            return
+        except ValueError as exc:
+            self.server.record_error()
+            callback(("ERROR", "22023", str(exc)), is_error=True)
+            return
         except CatalogError as exc:
-            self._cleanup_promotion(state)
-            if claimed:
-                try:
-                    self.server.catalog.release_request(request_id)
-                except Exception:
-                    log.exception(
-                        "pg: cannot release CTAS request %s",
-                        request_id,
-                    )
             self.server.record_error()
             message = str(exc)
             if "permission denied" in message.lower():
@@ -215,31 +126,11 @@ class CatalogCommandMixin:
                 code = "XX000"
             callback(("ERROR", code, message), is_error=True)
             return
-
         except RewriteError as exc:
-            self._cleanup_promotion(state)
-            if claimed:
-                try:
-                    self.server.catalog.release_request(request_id)
-                except Exception:
-                    log.exception(
-                        "pg: cannot release CTAS request %s",
-                        request_id,
-                    )
             self.server.record_error()
             callback(("ERROR", exc.code, str(exc)), is_error=True)
             return
-
         except Exception as exc:
-            self._cleanup_promotion(state)
-            if claimed:
-                try:
-                    self.server.catalog.release_request(request_id)
-                except Exception:
-                    log.exception(
-                        "pg: cannot release CTAS request %s",
-                        request_id,
-                    )
             self.server.record_error()
             code, message = _split_sqlstate(_first_line(exc))
             callback(("ERROR", code, message), is_error=True)
@@ -249,10 +140,9 @@ class CatalogCommandMixin:
 
     def _handle_default_privileges(self, command, callback) -> None:
         try:
-            self.server.catalog.execute(
+            self._sql_dispatcher.execute_catalog_command(
                 command,
-                self.database,
-                user=self.user,
+                self._sql_command_context(),
             )
         except CatalogError as exc:
             self.server.record_error()
