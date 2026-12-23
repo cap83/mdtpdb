@@ -5,6 +5,11 @@ the existing custom Arrow Flight API. Standard Flight SQL protobuf messages are
 placed in `FlightDescriptor.command` / Flight actions; the legacy raw SQL and
 JSON actions continue to work.
 
+Flight SQL is the preferred SQL interface for columnar and Arrow-native
+workloads: it was designed specifically for columnar databases and transfers
+results as Arrow columnar batches. PostgreSQL wire remains the compatibility
+path for existing PostgreSQL tools.
+
 ## Authentication
 
 The existing `login` action and `session-id` / `session-token` headers remain

@@ -5,6 +5,11 @@ listener, что и существующий собственный Arrow Flight
 protobuf-сообщения Flight SQL помещаются в `FlightDescriptor.command` и Flight
 actions; прежние raw SQL и JSON actions продолжают работать.
 
+Flight SQL выбран предпочтительным SQL-интерфейсом для колоночных и
+Arrow-нативных нагрузок: он проектировался специально для колоночных баз и
+передаёт результаты в виде Arrow-батчей. PostgreSQL wire остаётся путём
+совместимости с существующими PostgreSQL-инструментами.
+
 ## Аутентификация
 
 Действия `login` и заголовки `session-id` / `session-token` остаются

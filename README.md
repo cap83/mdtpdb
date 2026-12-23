@@ -23,10 +23,11 @@ patch = partially implemented functionality or bug fixes
 > **ModeTopDB is in beta, but the core analytical functionality is already
 > implemented. Feel free to try it!**
 >
-> PostgreSQL wire access, Arrow Flight ingestion, managed Parquet storage,
-> catalog and permissions, and SQL execution are usable. ModeTopDB is not a
-> drop-in PostgreSQL replacement, and some features remain limited; APIs, the
-> catalog schema, SQL behavior and on-disk formats may still change before 1.0.
+> PostgreSQL wire access, Arrow Flight SQL, Arrow Flight ingestion, managed
+> Parquet storage, catalog and permissions, and SQL execution are usable.
+> ModeTopDB is not a drop-in PostgreSQL replacement, and some features remain
+> limited; APIs, the catalog schema, SQL behavior and on-disk formats may still
+> change before 1.0.
 >
 > Feedback, bug reports and compatibility findings are welcome:
 > <https://github.com/cap83/mdtpdb/issues>.
@@ -39,8 +40,8 @@ patch = partially implemented functionality or bug fixes
 ## Keywords
 
 OLAP DBMS · analytical database · DuckDB engine · managed Parquet storage ·
-PostgreSQL wire compatibility · Arrow Flight ingestion · catalog-aware SQL
-dialect
+PostgreSQL wire compatibility · Arrow Flight SQL · Arrow Flight ingestion ·
+catalog-aware SQL dialect
 
 ## Product overview
 
@@ -67,6 +68,9 @@ MDTP mimics PostgreSQL at the wire level so existing tools can connect:
 flow. The project emulates the PostgreSQL catalog to improve compatibility.
 See the [verified compatibility list](doc/tool-compatibility.md).
 
+PostgreSQL wire is the compatibility path for existing tools. For native
+columnar access, the preferred SQL interface is Arrow Flight SQL.
+
 ### SQL dialect
 
 SELECT queries follow DuckDB SQL. DML is extended with MDTP's own partition-aware
@@ -75,14 +79,22 @@ and async semantics. The permission model and commands mirror PostgreSQL: roles,
 
 ### Arrow Flight and Flight SQL
 
-The Arrow Flight endpoint is the primary programmatic interface. It provides
-the MDTP arrow-native ingestion and query API, a typed protobuf control API
+The Arrow Flight endpoint is the primary programmatic interface. It supports
+standard **Arrow Flight SQL** as a first-class SQL interface, alongside the
+MDTP arrow-native ingestion/query API and a typed protobuf control API
 (`mdtpdb.flight`: system views, session resources, users/roles/settings and
-admin commands) and a standard Arrow Flight SQL compatibility layer: SQL
-query/update, catalog metadata, SQL info, prepared statements, bulk ingest and
-HTTP Basic/Bearer session authentication. `mdp.*` system views are queryable
-through Flight SQL. The legacy raw-SQL and JSON actions remain on the same
-listener.
+admin commands).
+
+Flight SQL is the preferred SQL path for columnar workloads. It was designed
+specifically for columnar databases: queries, metadata and bulk data travel as
+Arrow columnar batches, matching DuckDB and Parquet without row-oriented
+serialization overhead.
+
+The Flight SQL surface covers SQL query/update, catalog metadata, SQL info,
+prepared statements, temporary tables, bulk ingest and HTTP Basic/Bearer
+session authentication. `mdp.*` system views are queryable through Flight SQL
+and appear in Flight SQL metadata discovery for DBeaver. The legacy raw-SQL and
+JSON actions remain on the same listener.
 
 Bulk data enters through Flight and writes Parquet with append/overwrite modes,
 batching and compression options. DML is available for smaller changes.
