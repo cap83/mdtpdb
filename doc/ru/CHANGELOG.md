@@ -17,8 +17,8 @@
   её лицензия и запись в wheelhouse сборочных образов.
 - Вынесен протокольно-нейтральный `SqlCommandDispatcher` для catalog DDL, CTAS
   и DML. PostgreSQL и Flight SQL теперь используют этот общий слой выполнения;
-  PostgreSQL-handler оставляет себе PG-совместимость и маппинг ошибок, а не
-  вторую реализацию семантики catalog/CTAS/DML.
+  query-mixin PostgreSQL-соединения стал тонким фасадом над отдельным
+  PG-compatibility frontend, а не второй реализацией семантики catalog/CTAS/DML.
 
 ## [0.6.1] — 2026-12-23
 
