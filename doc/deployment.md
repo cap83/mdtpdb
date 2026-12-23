@@ -9,9 +9,6 @@ sources is described in [Building from source](building-from-source.md).
 Requirements: Docker Engine 24+ and at least 1 GiB of shared memory for a small
 number of concurrent sessions.
 
-> The 0.6.1 quick release did not rebuild Docker Hub images; `:latest` remains
-> at 0.6.0 until the next image build. Use the GitHub assets for 0.6.1.
-
 ### Basic run
 
 ```bash
