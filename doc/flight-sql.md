@@ -28,6 +28,13 @@ database. Standard session actions `SetSessionOptions`, `GetSessionOptions`
 and `CloseSession` are supported; `catalog` and `schema` options update the
 session query context.
 
+JDBC clients can select the initial database with the `catalog` connection
+parameter, for example
+`jdbc:arrow-flight-sql://HOST:PORT/?useEncryption=false&catalog=mydb`.
+Use `catalog`, not `database`: the Arrow Flight SQL JDBC driver treats unknown
+URL parameters as gRPC headers. DBeaver can set this in the connection URL or
+as a driver property; after changing it, reconnect.
+
 ## Supported commands
 
 Metadata (`GetFlightInfo` / `GetSchema` / `DoGet`):

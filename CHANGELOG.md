@@ -3,6 +3,23 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.6.3] — 2026-12-24
+
+- Fixed Flight SQL result isolation after an error or an abandoned result
+  stream. A stale slot/reply from a partially read or failed query could make
+  the next query in the same session return rows or an error from the previous
+  query. A new query now closes the previous result state, resets the session
+  worker channel (preserving the session/temporary DuckDB file), and drains
+  stale replies. Added regression coverage for abandoned and failed queries.
+- Added the internal node-level table-file API for ansodp (`Node*` messages in
+  `mdtpdb.flight`): list table files with sizes, row counts and partition
+  paths; sample per-column value distributions for a table or one file;
+  export a file-part as Arrow rows; and import Arrow rows into a target table
+  with append/overwrite. The API is documented separately and intentionally
+  not linked from the public documentation index.
+- Documented the Flight SQL `catalog` session option for JDBC/DBeaver so the
+  initial database can be selected through the JDBC URL or driver property.
+
 ## [0.6.2] — 2026-12-23
 
 - Added an Arrow Flight SQL compatibility layer on the existing Flight

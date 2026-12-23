@@ -14,7 +14,7 @@ workloads.
 [![Docker pulls](https://img.shields.io/docker/pulls/cap83/mdtpdb)](https://hub.docker.com/r/cap83/mdtpdb)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-Version: **0.6.2** — beta until 1.0. Versioning is
+Version: **0.6.3** — beta until 1.0. Versioning is
 `MAJOR.MINOR.PATCH`: major = large/breaking changes, minor = new functionality,
 patch = partially implemented functionality or bug fixes
 ([details](doc/versioning.md)).

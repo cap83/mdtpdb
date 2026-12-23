@@ -26,6 +26,7 @@ Examples:
 - `0.6.0` — minor: Kafka Connect and Spark Flight sinks, Superset SQLAlchemy 1.4 compatibility package and `pg_backend_pid()` support.
 - `0.6.1` — patch: automatic session resource sizing by physical cores and worker memory, `temp_root` for session/worker temporary files, type-system contract/gap documentation and a session-worker OOM-kill deadlock fix.
 - `0.6.2` — patch: Arrow Flight SQL and typed Flight APIs, Flight SQL administration and temporary tables, DBeaver system-view metadata discovery, shared SQL execution/admin layers and interface compatibility documentation.
+- `0.6.3` — patch: Flight SQL result isolation after abandoned or failed queries and the internal node table-file/statistics API.
 See [ROADMAP.md](../ROADMAP.md) for release themes.
 
 ## Catalog schema and migrations

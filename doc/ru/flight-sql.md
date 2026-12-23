@@ -28,6 +28,14 @@ Arrow-нативных нагрузок: он проектировался сп�
 `CloseSession` поддерживаются; опции `catalog` и `schema` меняют контекст
 запросов сессии.
 
+JDBC-клиенты могут выбрать стартовую базу параметром подключения `catalog`,
+например
+`jdbc:arrow-flight-sql://HOST:PORT/?useEncryption=false&catalog=mydb`.
+Используется именно `catalog`, а не `database`: Arrow Flight SQL JDBC driver
+передаёт неизвестные параметры URL как gRPC-заголовки. В DBeaver это можно
+задать в URL подключения или как driver property; после изменения нужно
+переподключиться.
+
 ## Поддерживаемые команды
 
 Метаданные (`GetFlightInfo` / `GetSchema` / `DoGet`):
