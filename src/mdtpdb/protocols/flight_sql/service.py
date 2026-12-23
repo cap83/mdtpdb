@@ -11,11 +11,14 @@ statement handles; the Flight gateway only translates the wire RPCs.
 from __future__ import annotations
 
 import contextlib
+import datetime
+import math
 import re
 import threading
 import time
 import uuid
 from dataclasses import dataclass
+from decimal import Decimal
 from pathlib import Path
 
 import duckdb
@@ -47,7 +50,7 @@ from mdtpdb.protocols.flight_sql.protocol import (
 )
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
-from mdtpdb.sql.text import strip_leading_comments
+from mdtpdb.sql.text import quote_string_literal, strip_leading_comments
 
 
 @dataclass
@@ -55,6 +58,7 @@ class _Prepared:
     session_id: str
     sql: str
     is_update: bool
+    parameters: list[list] | None = None
 
 
 def _like_pattern(value: str, pattern: str) -> bool:
@@ -114,6 +118,93 @@ def _is_query_sql(sql: str) -> bool:
     return isinstance(statement, query_types)
 
 
+def _parameter_literal(value) -> str:
+    if value is None:
+        return "NULL"
+    if isinstance(value, bool):
+        return "TRUE" if value else "FALSE"
+    if isinstance(value, int):
+        return str(value)
+    if isinstance(value, float):
+        if math.isnan(value):
+            return "CAST('nan' AS DOUBLE)"
+        if math.isinf(value):
+            return "CAST('inf' AS DOUBLE)" if value > 0 else "CAST('-inf' AS DOUBLE)"
+        return repr(value)
+    if isinstance(value, Decimal):
+        return str(value)
+    if isinstance(value, datetime.datetime):
+        literal = quote_string_literal(value.isoformat())
+        type_name = "TIMESTAMPTZ" if value.tzinfo is not None else "TIMESTAMP"
+        return f"{type_name} {literal}"
+    if isinstance(value, datetime.date):
+        return f"DATE {quote_string_literal(value.isoformat())}"
+    if isinstance(value, datetime.time):
+        return f"TIME {quote_string_literal(value.isoformat())}"
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return f"FROM_HEX({quote_string_literal(bytes(value).hex())})"
+    if isinstance(value, str):
+        return quote_string_literal(value)
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(
+            _parameter_literal(item) for item in value
+        ) + "]"
+    raise FlightSqlProtocolError(
+        f"unsupported prepared-statement parameter type: {type(value).__name__}"
+    )
+
+
+def _bind_parameters(sql: str, values: list) -> str:
+    try:
+        expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
+    except Exception as exc:
+        raise FlightSqlProtocolError(str(exc)) from exc
+    placeholders = list(expression.find_all(exp.Placeholder))
+    if not placeholders:
+        if values:
+            raise FlightSqlProtocolError(
+                "prepared statement has no bind placeholders"
+            )
+        return sql
+    positional = 0
+    used = set()
+    for placeholder in placeholders:
+        token = placeholder.this
+        if token is None:
+            index = positional
+            positional += 1
+        else:
+            try:
+                index = int(str(token)) - 1
+            except (TypeError, ValueError) as exc:
+                raise FlightSqlProtocolError(
+                    f"unsupported parameter placeholder: {token!r}"
+                ) from exc
+        if index < 0 or index >= len(values):
+            raise FlightSqlProtocolError(
+                f"prepared statement needs parameter {index + 1}, "
+                f"got {len(values)}"
+            )
+        literal = _parameter_literal(values[index])
+        try:
+            replacement = sqlglot.parse_one(
+                literal,
+                read=MdtpDuckDB,
+            )
+        except Exception as exc:
+            raise FlightSqlProtocolError(
+                f"cannot render parameter {index + 1}: {exc}"
+            ) from exc
+        placeholder.replace(replacement)
+        used.add(index)
+    if len(used) != len(values):
+        raise FlightSqlProtocolError(
+            f"prepared statement uses {len(used)} parameters, "
+            f"got {len(values)}"
+        )
+    return expression.sql(dialect=MdtpDuckDB)
+
+
 class FlightSqlService:
     """Implement Flight SQL's catalog metadata and prepared statements."""
 
@@ -161,10 +252,14 @@ class FlightSqlService:
     def _get_catalogs(self) -> pa.Table:
         metadata = self._metadata_snapshot()
         names = sorted(metadata.databases)
-        return pa.table(
-            {
-                "catalog_name": pa.array(names, type=pa.string()),
-            }
+        schema = pa.schema(
+            [
+                pa.field("catalog_name", pa.string(), nullable=False),
+            ]
+        )
+        return pa.Table.from_arrays(
+            [pa.array(names, type=pa.string())],
+            schema=schema,
         )
 
     def _get_db_schemas(self, command, worker) -> pa.Table:
@@ -184,11 +279,22 @@ class FlightSqlService:
                     continue
                 catalogs.append(db.name)
                 schemas.append(schema.name)
-        return pa.table(
-            {
-                "catalog_name": pa.array(catalogs, type=pa.string()),
-                "db_schema_name": pa.array(schemas, type=pa.string()),
-            }
+        schema = pa.schema(
+            [
+                pa.field("catalog_name", pa.string()),
+                pa.field(
+                    "db_schema_name",
+                    pa.string(),
+                    nullable=False,
+                ),
+            ]
+        )
+        return pa.Table.from_arrays(
+            [
+                pa.array(catalogs, type=pa.string()),
+                pa.array(schemas, type=pa.string()),
+            ],
+            schema=schema,
         )
 
     def _get_tables(self, command, worker) -> pa.Table:
@@ -252,29 +358,49 @@ class FlightSqlService:
         schemas = [row[1] for row in rows]
         tables = [row[2] for row in rows]
         types = [row[3] for row in rows]
-        arrays = {
-            "catalog_name": pa.array(catalogs, type=pa.string()),
-            "db_schema_name": pa.array(schemas, type=pa.string()),
-            "table_name": pa.array(tables, type=pa.string()),
-            "table_type": pa.array(types, type=pa.string()),
-        }
+        fields = [
+            pa.field("catalog_name", pa.string()),
+            pa.field("db_schema_name", pa.string()),
+            pa.field("table_name", pa.string(), nullable=False),
+            pa.field("table_type", pa.string(), nullable=False),
+        ]
+        arrays = [
+            pa.array(catalogs, type=pa.string()),
+            pa.array(schemas, type=pa.string()),
+            pa.array(tables, type=pa.string()),
+            pa.array(types, type=pa.string()),
+        ]
         if include_schema:
-            arrays["table_schema"] = pa.array(
-                [
-                    self._table_schema_bytes(item[4])
-                    for item in rows
-                ],
-                type=pa.binary(),
+            fields.append(
+                pa.field("table_schema", pa.binary(), nullable=False)
             )
-        return pa.table(arrays)
+            arrays.append(
+                pa.array(
+                    [
+                        self._table_schema_bytes(item[4])
+                        for item in rows
+                    ],
+                    type=pa.binary(),
+                )
+            )
+        return pa.Table.from_arrays(
+            arrays,
+            schema=pa.schema(fields),
+        )
 
     def _get_table_types(self) -> pa.Table:
-        return pa.table(
-            {
-                "table_type": pa.array(
+        schema = pa.schema(
+            [
+                pa.field("table_type", pa.string(), nullable=False),
+            ]
+        )
+        return pa.Table.from_arrays(
+            [
+                pa.array(
                     ["TABLE", "VIEW"], type=pa.string()
                 )
-            }
+            ],
+            schema=schema,
         )
 
     def _table_schema_bytes(self, table) -> bytes:
@@ -452,7 +578,7 @@ class FlightSqlService:
             return self._set_session_options(request, worker)
         if action_type == GET_SESSION_OPTIONS:
             request = unpack_any(body, fp.GetSessionOptionsRequest)
-            return pack_any(self._get_session_options(worker))
+            return self._get_session_options(worker).SerializeToString()
         if action_type == CLOSE_SESSION:
             request = unpack_any(body, fp.CloseSessionRequest)
             self.server.session_manager.remove(session_id)
@@ -460,11 +586,9 @@ class FlightSqlService:
                 worker.close()
             except Exception:
                 log.exception("flight: session close failed")
-            return pack_any(
-                fp.CloseSessionResult(
-                    status=fp.CloseSessionResult.Status.CLOSED
-                )
-            )
+            return fp.CloseSessionResult(
+                status=fp.CloseSessionResult.Status.CLOSED
+            ).SerializeToString()
 
         raise FlightSqlProtocolError(
             f"unsupported Flight SQL action: {action_type}"
@@ -507,9 +631,9 @@ class FlightSqlService:
                 else:
                     schema = text
         if errors:
-            return pack_any(
-                fp.SetSessionOptionsResult(errors=errors)
-            )
+            return fp.SetSessionOptionsResult(
+                errors=errors
+            ).SerializeToString()
         try:
             worker.reconfigure(database=catalog, schema=schema)
         except Exception as exc:
@@ -517,10 +641,10 @@ class FlightSqlService:
                 errors[name] = fp.SetSessionOptionsResult.Error(
                     value=fp.SetSessionOptionsResult.ERROR
                 )
-            return pack_any(
-                fp.SetSessionOptionsResult(errors=errors)
-            )
-        return pack_any(fp.SetSessionOptionsResult())
+            return fp.SetSessionOptionsResult(
+                errors=errors
+            ).SerializeToString()
+        return fp.SetSessionOptionsResult().SerializeToString()
 
     def _get_session_options(self, worker) -> object:
         result = fp.GetSessionOptionsResult()
@@ -533,12 +657,50 @@ class FlightSqlService:
         )
         return result
 
-    def prepared_sql(self, handle: bytes, worker) -> str:
+    def prepared_sqls(self, handle: bytes, worker) -> list[str]:
         with self._lock:
             record = self._prepared.get(bytes(handle))
         if record is None or record.session_id != worker.session.session_id:
             raise FlightSqlProtocolError("prepared statement not found")
-        return record.sql
+        if record.parameters is None:
+            return [record.sql]
+        return [
+            _bind_parameters(record.sql, list(values))
+            for values in record.parameters
+        ]
+
+    def prepared_sql(self, handle: bytes, worker) -> str:
+        statements = self.prepared_sqls(handle, worker)
+        if len(statements) != 1:
+            raise FlightSqlProtocolError(
+                "multiple parameter sets are only supported for updates"
+            )
+        return statements[0]
+
+    def bind_prepared(self, handle: bytes, table, worker) -> None:
+        """Bind Arrow parameter rows to a Flight SQL prepared statement."""
+
+        with self._lock:
+            record = self._prepared.get(bytes(handle))
+        if record is None or record.session_id != worker.session.session_id:
+            raise FlightSqlProtocolError("prepared statement not found")
+        if table.num_rows == 0:
+            with self._lock:
+                current = self._prepared.get(bytes(handle))
+                if current is not None:
+                    current.parameters = None
+            return
+        rows = [
+            [column[index].as_py() for column in table.columns]
+            for index in range(table.num_rows)
+        ]
+        for values in rows:
+            _bind_parameters(record.sql, values)
+        with self._lock:
+            current = self._prepared.get(bytes(handle))
+            if current is None or current.session_id != worker.session.session_id:
+                raise FlightSqlProtocolError("prepared statement not found")
+            current.parameters = rows
 
     def prepared_is_update(self, handle: bytes, worker) -> bool:
         with self._lock:

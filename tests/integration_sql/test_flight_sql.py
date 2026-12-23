@@ -299,6 +299,53 @@ def test_flight_sql_updates_prepared_and_bulk_ingest(live_server):
             created.prepared_statement_handle,
         ) == 1
 
+        parameterized_query = unpack_any(
+            next(
+                client.client.do_action(
+                    flight.Action(
+                        PREPARED_CREATE,
+                        pack_any(
+                            fs.ActionCreatePreparedStatementRequest(
+                                query="SELECT ? AS x, ? AS y"
+                            )
+                        ),
+                    )
+                )
+            ).body.to_pybytes(),
+            fs.ActionCreatePreparedStatementResult,
+        )
+        writer, reader = client.client.do_put(
+            _descriptor(
+                fs.CommandPreparedStatementQuery(
+                    prepared_statement_handle=parameterized_query.prepared_statement_handle
+                )
+            ),
+            pa.schema(
+                [
+                    pa.field("0", pa.int64()),
+                    pa.field("1", pa.string()),
+                ]
+            ),
+        )
+        writer.write_table(
+            pa.table(
+                {
+                    "0": pa.array([42], type=pa.int64()),
+                    "1": pa.array(["hello"], type=pa.string()),
+                }
+            )
+        )
+        writer.done_writing()
+        reader.read()
+        writer.close()
+        result = _table(
+            client,
+            fs.CommandPreparedStatementQuery(
+                prepared_statement_handle=parameterized_query.prepared_statement_handle
+            ),
+        )
+        assert result.to_pydict() == {"x": [42], "y": ["hello"]}
+
         assert _ingest(
             client,
             pa.table({"id": [3], "name": ["c"]}),

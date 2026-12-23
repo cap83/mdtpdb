@@ -48,17 +48,24 @@ Query and update:
 - `CommandPreparedStatementQuery` and `CommandPreparedStatementUpdate`;
 - actions `CreatePreparedStatement` and `ClosePreparedStatement`;
 - actions `SetSessionOptions`, `GetSessionOptions`, `CloseSession`;
+- `CancelFlightInfo` for in-flight queries;
 - `GetSchema` for queries and prepared statements.
 
-Prepared statements execute SQL without bind parameters. Parameter binding is
-not implemented yet; transactions and savepoints are not advertised and are
-rejected.
+Prepared statements support bind parameters through
+`CommandPreparedStatementQuery` / `CommandPreparedStatementUpdate` `DoPut`
+parameter batches. A query execution accepts one parameter set; updates accept
+multiple bound parameter sets and execute them in order. Transactions and
+savepoints are not advertised and are rejected.
 
 ## Arrow tables
 
 All metadata, query results and ingest streams use Arrow. DDL/DML results use
 the standard `DoPutUpdateResult`; Flight SQL metadata commands return the
 standard Arrow schemas.
+
+The standard Python ADBC Flight SQL driver 1.13.0 has been exercised against
+the server for connection/metadata discovery, ad-hoc queries, parameterized
+prepared queries, parameterized updates and `executemany` updates.
 
 ## Compatibility boundary
 

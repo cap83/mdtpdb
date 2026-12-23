@@ -6,6 +6,7 @@ import threading
 from types import SimpleNamespace
 
 import pyarrow as pa
+import pytest
 
 from mdtpdb.protocols.flight_sql import FlightSql_pb2 as fs
 from mdtpdb.protocols.flight_sql.protocol import (
@@ -54,6 +55,12 @@ def test_catalog_metadata_tables_and_sql_info(metadata_snapshot):
         worker,
     )
     assert catalogs.to_pydict() == {"catalog_name": ["main"]}
+    assert catalogs.schema.field("catalog_name").nullable is False
+    db_schemas = service.metadata(
+        pack_any(fs.CommandGetDbSchemas()),
+        worker,
+    )
+    assert db_schemas.schema.field("db_schema_name").nullable is False
 
     tables = service.metadata(
         pack_any(fs.CommandGetTables(include_schema=True)),
@@ -108,3 +115,50 @@ def test_prepared_statement_actions_and_handle_lifetime(metadata_snapshot):
         pass
     else:
         raise AssertionError("closed prepared statement was still found")
+
+
+def test_prepared_parameter_binding(metadata_snapshot):
+    service = _service(metadata_snapshot)
+    worker = _worker()
+    created = unpack_any(
+        service.action(
+            PREPARED_CREATE,
+            pack_any(
+                fs.ActionCreatePreparedStatementRequest(
+                    query="SELECT ? AS x, ? AS y"
+                )
+            ),
+            worker,
+        ),
+        fs.ActionCreatePreparedStatementResult,
+    )
+    handle = created.prepared_statement_handle
+    service.bind_prepared(
+        handle,
+        pa.table(
+            {
+                "0": pa.array([42], type=pa.int64()),
+                "1": pa.array(["hello"], type=pa.string()),
+            }
+        ),
+        worker,
+    )
+    assert service.prepared_sql(handle, worker) == (
+        "SELECT 42 AS x, 'hello' AS y"
+    )
+    service.bind_prepared(
+        handle,
+        pa.table(
+            {
+                "0": pa.array([1, 2], type=pa.int64()),
+                "1": pa.array(["a", "b"], type=pa.string()),
+            }
+        ),
+        worker,
+    )
+    assert service.prepared_sqls(handle, worker) == [
+        "SELECT 1 AS x, 'a' AS y",
+        "SELECT 2 AS x, 'b' AS y",
+    ]
+    with pytest.raises(RuntimeError):
+        service.prepared_sql(handle, worker)

@@ -47,16 +47,23 @@ actions; прежние raw SQL и JSON actions продолжают работ�
 - `CommandPreparedStatementQuery` и `CommandPreparedStatementUpdate`;
 - actions `CreatePreparedStatement` и `ClosePreparedStatement`;
 - actions `SetSessionOptions`, `GetSessionOptions`, `CloseSession`;
+- `CancelFlightInfo` для выполняющихся запросов;
 - `GetSchema` для запросов и prepared statements.
 
-Prepared statements выполняют SQL без bind-параметров. Привязка параметров
-пока не реализована; транзакции и savepoints не заявлены и отклоняются.
+Prepared statements поддерживают bind-параметры через `DoPut`-батчи
+`CommandPreparedStatementQuery` / `CommandPreparedStatementUpdate`. Запрос
+выполняется с одним набором параметров; update принимает несколько наборов и
+выполняет их по очереди. Транзакции и savepoints не заявлены и отклоняются.
 
 ## Arrow-таблицы
 
 Все metadata, результаты запросов и ingest-потоки используют Arrow. Результаты
 DDL/DML возвращаются через стандартный `DoPutUpdateResult`; metadata-команды
 Flight SQL возвращают стандартные Arrow-схемы.
+
+Стандартный Python ADBC Flight SQL driver 1.13.0 проверен на подключении,
+metadata discovery, ad-hoc запросах, параметризованных prepared queries,
+параметризованных update и `executemany` update.
 
 ## Граница совместимости
 

@@ -81,17 +81,20 @@ def unpack_any(raw: bytes, message_type: type) -> object:
             "type.googleapis.com/"
             + message_type.DESCRIPTOR.full_name
         )
-        if envelope.type_url != expected:
+        if envelope.type_url == expected:
+            message = message_type()
+            if not envelope.Unpack(message):
+                raise FlightSqlProtocolError(
+                    f"cannot unpack {envelope.type_url}"
+                )
+            return message
+        if envelope.type_url.startswith("type.googleapis.com/arrow.flight.protocol."):
             raise FlightSqlProtocolError(
                 f"expected {message_type.DESCRIPTOR.name}, "
                 f"got {envelope.type_url}"
             )
-        message = message_type()
-        if not envelope.Unpack(message):
-            raise FlightSqlProtocolError(
-                f"cannot unpack {envelope.type_url}"
-            )
-        return message
+        # A raw Flight session action message may accidentally parse as an Any
+        # with a garbage type_url.  Fall through to direct parsing.
 
     message = message_type()
     if raw:

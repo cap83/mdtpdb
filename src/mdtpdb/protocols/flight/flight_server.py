@@ -11,6 +11,7 @@ from pathlib import Path
 import pyarrow as pa
 from pyarrow import flight
 
+from mdtpdb.protocols.flight_sql import Flight_pb2 as flight_pb
 from mdtpdb.protocols.flight_sql import FlightSql_pb2 as flight_sql
 from mdtpdb.protocols.flight_sql.protocol import (
     CLOSE_SESSION,
@@ -22,6 +23,7 @@ from mdtpdb.protocols.flight_sql.protocol import (
     PREPARED_CREATE,
     SET_SESSION_OPTIONS,
     FlightSqlProtocolError,
+    unpack_any,
     unpack_command,
 )
 from mdtpdb.session.slots import read_slot_batch
@@ -166,6 +168,48 @@ class MdtpFlightServer(flight.FlightServerBase):
     def do_action(self, context, action):
         session_id, token = self._session_context(context)
         body_bytes = action.body.to_pybytes()
+        if action.type == "CancelFlightInfo":
+            try:
+                request = unpack_any(
+                    body_bytes,
+                    flight_pb.CancelFlightInfoRequest,
+                )
+            except FlightSqlProtocolError as exc:
+                raise flight.FlightServerError(str(exc)) from exc
+            tickets = []
+            for endpoint in request.info.endpoints:
+                try:
+                    tickets.append(endpoint.ticket.ticket.decode("utf-8"))
+                except UnicodeDecodeError:
+                    continue
+            cancelled = False
+            with self._result_lock:
+                known = [ticket for ticket in tickets if ticket in self._results]
+                for ticket in known:
+                    self._results.pop(ticket, None)
+            if known:
+                try:
+                    result = self._call(
+                        "action",
+                        "cancel",
+                        json.dumps({"session_id": session_id}),
+                        session_id,
+                        token,
+                    )
+                    cancelled = bool(result.get("cancelled"))
+                except Exception:
+                    cancelled = False
+            status = (
+                flight_pb.CancelFlightInfoResult.CANCEL_STATUS_CANCELLED
+                if cancelled
+                else flight_pb.CancelFlightInfoResult.CANCEL_STATUS_NOT_CANCELLABLE
+            )
+            yield flight.Result(
+                flight_pb.CancelFlightInfoResult(
+                    status=status
+                ).SerializeToString()
+            )
+            return
         if action.type in FLIGHT_SQL_ACTIONS or action.type in FLIGHT_SESSION_ACTIONS:
             result = self._call(
                 "flight_sql_action",
@@ -237,7 +281,28 @@ class MdtpFlightServer(flight.FlightServerBase):
                 CLOSE_SESSION,
                 "Close the Flight SQL session. Body: Any(CloseSessionRequest)",
             ),
+            flight.ActionType(
+                "CancelFlightInfo",
+                "Cancel a running Flight SQL query. Body: CancelFlightInfoRequest",
+            ),
         ]
+
+    @staticmethod
+    def _read_put_table(reader):
+        batches = []
+        for chunk in reader:
+            batch = getattr(chunk, "data", chunk)
+            if batch is not None:
+                batches.append(batch)
+        schema = getattr(reader, "schema", None)
+        if batches:
+            return pa.Table.from_batches(
+                batches,
+                schema=schema if schema is not None else None,
+            )
+        if schema is not None:
+            return pa.Table.from_batches([], schema=schema)
+        return pa.table({})
 
     def do_put(self, context, descriptor, reader, writer):
         session_id, token = self._session_context(context)
@@ -264,6 +329,15 @@ class MdtpFlightServer(flight.FlightServerBase):
                         token,
                     )
                 else:
+                    table = self._read_put_table(reader)
+                    if table.num_rows:
+                        self._call(
+                            "flight_sql_bind_prepared",
+                            bytes(message.prepared_statement_handle),
+                            table,
+                            session_id,
+                            token,
+                        )
                     count = self._call(
                         "flight_sql_prepared_update",
                         bytes(message.prepared_statement_handle),
@@ -274,6 +348,23 @@ class MdtpFlightServer(flight.FlightServerBase):
                     flight_sql.DoPutUpdateResult(
                         record_count=int(count)
                     ).SerializeToString()
+                )
+                return
+            if name == "CommandPreparedStatementQuery":
+                if getattr(message, "transaction_id", b""):
+                    raise flight.FlightServerError(
+                        "transactions are not supported"
+                    )
+                table = self._read_put_table(reader)
+                self._call(
+                    "flight_sql_bind_prepared",
+                    bytes(message.prepared_statement_handle),
+                    table,
+                    session_id,
+                    token,
+                )
+                writer.write(
+                    flight_sql.DoPutPreparedStatementResult().SerializeToString()
                 )
                 return
             if name == "CommandStatementIngest":

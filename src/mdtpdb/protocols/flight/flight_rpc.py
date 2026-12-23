@@ -13,6 +13,7 @@ class FlightRpcServer(GatewayRpcServer):
         "action",
         "flight_sql_action",
         "flight_sql_authenticate",
+        "flight_sql_bind_prepared",
         "flight_sql_metadata",
         "flight_sql_prepared_query_schema",
         "flight_sql_prepared_query_start",
@@ -58,6 +59,15 @@ class FlightRpcBackend:
             "flight_sql_authenticate",
             user,
             password,
+        )
+
+    def flight_sql_bind_prepared(self, handle, table, session_id, token):
+        return self._clients.call(
+            "flight_sql_bind_prepared",
+            handle,
+            table,
+            session_id,
+            token,
         )
 
     def flight_sql_metadata(self, command, session_id, token):

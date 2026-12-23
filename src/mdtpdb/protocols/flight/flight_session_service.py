@@ -398,6 +398,16 @@ class FlightSessionService:
                 log.debug("flight: schema probe close failed", exc_info=True)
         return result["schema"]
 
+    def flight_sql_bind_prepared(
+        self,
+        handle: bytes,
+        table,
+        session_id: str | None,
+        token: str | None,
+    ) -> None:
+        worker = self._session_worker(session_id, token)
+        self._flight_sql.bind_prepared(handle, table, worker)
+
     def flight_sql_prepared_query_start(
         self,
         handle: bytes,
@@ -434,8 +444,13 @@ class FlightSessionService:
         token: str | None,
     ) -> int:
         worker = self._session_worker(session_id, token)
-        sql = self._flight_sql.prepared_sql(handle, worker)
-        return self._flight_sql.statement_update(sql, worker)
+        statements = self._flight_sql.prepared_sqls(handle, worker)
+        affected = 0
+        for sql in statements:
+            affected += int(
+                self._flight_sql.statement_update(sql, worker)
+            )
+        return affected
 
     def query_start(
         self,

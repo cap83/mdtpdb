@@ -8,9 +8,11 @@ Notable changes in each released version. The same notes are published on the
 - Added an Arrow Flight SQL compatibility layer on the existing Flight
   listener. Standard protobuf commands now work alongside the legacy raw-SQL
   and JSON API: catalog/schema/table metadata, SQL info, query execution,
-  update/DDL/CTAS, prepared statements, bulk ingest, session options, HTTP
-  Basic/Bearer session authentication and empty key/type metadata results.
-  Transactions and prepared-statement parameter binding remain unsupported.
+  update/DDL/CTAS, prepared statements with parameter binding, bulk ingest,
+  session options, HTTP Basic/Bearer session authentication, `CancelFlightInfo`
+  and empty key/type metadata results. Transactions and Substrait remain
+  unsupported; multiple parameter sets are accepted for updates, not for query
+  execution.
 - Added the `protobuf` runtime dependency for the Flight SQL protocol
   messages, with the corresponding third-party license and build wheelhouse
   entry.

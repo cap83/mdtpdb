@@ -8,10 +8,11 @@
 - Добавлен слой совместимости Arrow Flight SQL поверх существующего Flight
   listener. Стандартные protobuf-команды работают вместе с прежним raw-SQL и
   JSON API: метаданные каталога/схем/таблиц, SQL info, выполнение запросов,
-  update/DDL/CTAS, prepared statements, bulk ingest, session options,
-  HTTP Basic/Bearer аутентификация сессии и пустые результаты metadata для
-  ключей/типов. Транзакции и bind-параметры prepared statements пока не
-  поддерживаются.
+  update/DDL/CTAS, prepared statements с bind-параметрами, bulk ingest,
+  session options, HTTP Basic/Bearer аутентификация сессии, `CancelFlightInfo`
+  и пустые результаты metadata для ключей/типов. Транзакции и Substrait пока
+  не поддерживаются; несколько наборов параметров принимаются для update, но
+  не для выполнения запросов.
 - Добавлена runtime-зависимость `protobuf` для сообщений протокола Flight SQL,
   её лицензия и запись в wheelhouse сборочных образов.
 
