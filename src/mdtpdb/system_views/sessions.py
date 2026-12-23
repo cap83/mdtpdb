@@ -21,6 +21,8 @@ import pyarrow as pa
 import sqlglot
 from sqlglot import exp
 
+from mdtpdb.runtime.compatibility_view import COMPATIBILITY_SCHEMA
+from mdtpdb.runtime.settings_view import SETTINGS_SCHEMA
 from mdtpdb.sql.dialect import MdtpDuckDB
 
 SESSIONS_SCHEMA = pa.schema(
@@ -223,6 +225,16 @@ ROLES_SCHEMA = pa.schema(
     ]
 )
 
+USERS_SCHEMA = pa.schema(
+    [
+        ("name", pa.string()),
+        ("oid", pa.int64()),
+        ("superuser", pa.bool_()),
+        ("must_change_password", pa.bool_()),
+        ("password_set", pa.bool_()),
+    ]
+)
+
 DML_QUEUE_SCHEMA = pa.schema(
     [
         ("operation_id", pa.string()),
@@ -391,6 +403,9 @@ SYSTEM_TABLES = frozenset(
         "privileges",
         "default_privileges",
         "roles",
+        "users",
+        "settings",
+        "compatibility",
         "compaction_status",
         "compaction_tables",
         "compaction_runs",
@@ -478,6 +493,18 @@ def roles_table(rows: list[dict]) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=ROLES_SCHEMA)
 
 
+def users_table(rows: list[dict]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=USERS_SCHEMA)
+
+
+def settings_table(rows: list[dict]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=SETTINGS_SCHEMA)
+
+
+def compatibility_table(rows: list[dict]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=COMPATIBILITY_SCHEMA)
+
+
 def table_partitions_table(rows: list[dict]) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=TABLE_PARTITIONS_SCHEMA)
 
@@ -529,6 +556,9 @@ def execute_system_query(
     privilege_rows: list[dict] | None = None,
     default_privilege_rows: list[dict] | None = None,
     role_rows: list[dict] | None = None,
+    user_rows: list[dict] | None = None,
+    settings_rows: list[dict] | None = None,
+    compatibility_rows: list[dict] | None = None,
     compaction_status_rows: list[dict] | None = None,
     compaction_table_rows: list[dict] | None = None,
     compaction_run_rows: list[dict] | None = None,
@@ -568,6 +598,18 @@ def execute_system_query(
         connection.register(
             "sys_roles",
             roles_table(role_rows or []),
+        )
+        connection.register(
+            "sys_users",
+            users_table(user_rows or []),
+        )
+        connection.register(
+            "sys_settings",
+            settings_table(settings_rows or []),
+        )
+        connection.register(
+            "sys_compatibility",
+            compatibility_table(compatibility_rows or []),
         )
         connection.register(
             "sys_compaction_status",
@@ -643,6 +685,18 @@ def execute_system_query(
         connection.execute(
             "CREATE OR REPLACE VIEW mdp.roles "
             "AS SELECT * FROM sys_roles"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdp.users "
+            "AS SELECT * FROM sys_users"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdp.settings "
+            "AS SELECT * FROM sys_settings"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdp.compatibility "
+            "AS SELECT * FROM sys_compatibility"
         )
         connection.execute(
             "CREATE OR REPLACE VIEW mdp.compaction_status "

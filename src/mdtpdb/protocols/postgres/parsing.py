@@ -64,7 +64,7 @@ _KILL_QUERY = re.compile(
     re.IGNORECASE,
 )
 _KILL_CALL = re.compile(
-    r"^\s*select\s+mdp_kill\s*\(\s*'([^']+)'\s*\)\s*;?\s*$",
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_kill\s*\(\s*'([^']+)'\s*\)\s*;?\s*$",
     re.IGNORECASE,
 )
 

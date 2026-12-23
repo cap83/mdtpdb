@@ -33,6 +33,11 @@ from mdtpdb.runtime.resources import (
     RESOURCE_THREADS_SETTING,
     parse_resource_setting,
 )
+from mdtpdb.sql.admin import (
+    AdminSqlExecutor,
+    parse_role_command,
+    parse_user_command,
+)
 from mdtpdb.sql.rewrite import RewriteError
 from mdtpdb.sql.text import strip_leading_comments
 
@@ -56,6 +61,7 @@ class SqlCommandDispatcher:
 
     def __init__(self, server) -> None:
         self.server = server
+        self._admin = AdminSqlExecutor(server)
 
     def execute_catalog_command(
         self,
@@ -154,6 +160,14 @@ class SqlCommandDispatcher:
         text = strip_leading_comments(sql).strip()
         if not text:
             raise RewriteError("empty update statement", "42601")
+        user_command = parse_user_command(text)
+        if user_command is not None:
+            self._admin.execute_user(user_command, user=context.user)
+            return 0
+        role_command = parse_role_command(text)
+        if role_command is not None:
+            self._admin.execute_role(role_command, user=context.user)
+            return 0
         lowered = text.lower()
         if (
             RESOURCE_MEMORY_SETTING in lowered

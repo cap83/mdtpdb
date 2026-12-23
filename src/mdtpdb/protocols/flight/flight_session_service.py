@@ -25,6 +25,7 @@ from mdtpdb.runtime.password_policy import before_password_change_allowed
 from mdtpdb.protocols.flight_sql.service import FlightSqlService
 from mdtpdb.protocols.mdtp_flight.service import MdtpFlightService
 from mdtpdb.session.sql_session_worker import SQLSessionWorker
+from mdtpdb.sql.admin import AdminSqlExecutor, parse_admin_call
 from mdtpdb.sql.info import info_value, parse_info_call
 from mdtpdb.sql.text import strip_leading_comments
 from mdtpdb.system_views.sessions import is_system_query
@@ -157,6 +158,7 @@ class FlightSessionService:
         self._ingest = {}
         self._flight_sql = FlightSqlService(server)
         self._flight_api = MdtpFlightService(server)
+        self._admin_sql = AdminSqlExecutor(server)
 
     def _json_payload(self, raw, what: str) -> dict:
         if isinstance(raw, bytes):
@@ -409,8 +411,12 @@ class FlightSessionService:
         session_id: str | None,
         token: str | None,
     ):
-        if parse_info_call(strip_leading_comments(sql).strip()) is not None:
+        cleaned_sql = strip_leading_comments(sql).strip()
+        if parse_info_call(cleaned_sql) is not None:
             return self.query_start(session_id, token, sql)["schema"]
+        admin_call = parse_admin_call(cleaned_sql)
+        if admin_call is not None:
+            return self._admin_sql.schema(admin_call)
         result = self.query_start(
             session_id,
             token,
@@ -492,7 +498,8 @@ class FlightSessionService:
                 "password change required: use ALTER USER current_user WITH PASSWORD"
             )
 
-        info_call = parse_info_call(strip_leading_comments(sql).strip())
+        cleaned_sql = strip_leading_comments(sql).strip()
+        info_call = parse_info_call(cleaned_sql)
         if info_call is not None:
             name, alias = info_call
             value = info_value(
@@ -504,6 +511,21 @@ class FlightSessionService:
                 session_id=worker.session.session_id,
             )
             table = pa.table({(alias or name): [value]})
+            return {
+                "schema": table.schema,
+                "ticket": str(uuid.uuid4()),
+                "empty": False,
+                "first_slot": None,
+                "table": table,
+            }
+
+        admin_call = parse_admin_call(cleaned_sql)
+        if admin_call is not None:
+            table = self._admin_sql.execute_call(
+                admin_call,
+                user=worker.session.user,
+                session_id=worker.session.session_id,
+            )
             return {
                 "schema": table.schema,
                 "ticket": str(uuid.uuid4()),

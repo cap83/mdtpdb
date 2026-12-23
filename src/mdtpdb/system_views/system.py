@@ -213,6 +213,19 @@ def role_rows(metadata: Metadata) -> list[dict]:
     return rows
 
 
+def user_rows(metadata: Metadata) -> list[dict]:
+    return [
+        {
+            "name": user.name,
+            "oid": int(user.oid),
+            "superuser": bool(user.is_superuser),
+            "must_change_password": bool(user.must_change_password),
+            "password_set": bool(user.password_hash),
+        }
+        for user in metadata.users
+    ]
+
+
 def default_privilege_rows(metadata: Metadata) -> list[dict]:
     database_by_oid = {db.oid: db for db in metadata.databases.values()}
     schema_by_oid = {}

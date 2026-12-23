@@ -26,7 +26,7 @@ Flight SQL и типизированный MDTPDB API `mdtpdb.flight`.
 | Kill session | ✅ | ❌ | ✅ | PG: `mdp_kill`; typed: `KillSession`. |
 | Session resources (memory/threads) | ✅ | ✅ | ✅ | `SET mdp_memory_limit`/`mdp_threads`; typed: `GetSessionResources` / `SetSessionResources`. |
 | Закрытие сессии | ✅ | ✅ | 🟡 | PG: disconnect; Flight SQL: `CloseSession`; typed API использует стандартный `CloseSession`. |
-| Server settings: чтение | 🟡 | ❌ | ✅ | PG: только compatibility `pg_settings`; typed: `GetSettings` (curated, read-only). |
+| Server settings: чтение | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp.settings` (superuser, curated); typed: `GetSettings`. |
 | Server settings: изменение | ❌ | ❌ | ❌ | Runtime SetSetting отсутствует; PG `SET` GUC — no-op. |
 
 ## SQL и данные
@@ -51,23 +51,23 @@ Flight SQL и типизированный MDTPDB API `mdtpdb.flight`.
 
 | Возможность | PostgreSQL wire | Flight SQL | Typed MDTP Flight | Комментарий |
 |---|---|---|---|---|
-| Создание/удаление пользователя, пароль | ✅ | ❌ | ✅ | Typed: `CreateUser`, `DropUser`, `SetPassword`. |
-| Список пользователей | ❌ | ❌ | ✅ | `pg_user` — PG-эмуляция и не показывает MDTP-пользователей каталога; typed: `ListUsers`, `GetUser`. |
-| Управление ролями | ✅ | ❌ | ✅ | Typed: `CreateRole`, `DropRole`, `GrantRole`, `RevokeRole`. |
+| Создание/удаление пользователя, пароль | ✅ | ✅ | ✅ | PG/Flight SQL: SQL UPDATE; typed: `CreateUser`, `DropUser`, `SetPassword`. |
+| Список пользователей | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp.users`; typed: `ListUsers`, `GetUser`. |
+| Управление ролями | ✅ | ✅ | ✅ | PG/Flight SQL: SQL UPDATE; typed: `CreateRole`, `DropRole`, `GrantRole`, `RevokeRole`. |
 | Список ролей и членство | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp.roles`; typed: `ListRoles`, `GetRole`. |
 | Объектные привилегии `GRANT`/`REVOKE` | ✅ | ✅ | ❌ | Flight SQL: стандартный `CommandStatementUpdate`; typed не дублирует. |
 | Default privileges | ✅ | ✅ | ✅ | PG: `mdp_alter_default_privileges`; Flight SQL: SQL parser; typed: `AlterDefaultPrivileges`. |
-| Compatibility info | ❌ | ❌ | ✅ | Typed: `GetCompatibilityInfo`. |
+| Compatibility info | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp.compatibility`; typed: `GetCompatibilityInfo`. |
 
 ## Администрирование и эксплуатация
 
 | Возможность | PostgreSQL wire | Flight SQL | Typed MDTP Flight | Комментарий |
 |---|---|---|---|---|
-| Backup metadata | ✅ | ❌ | ✅ | PG: `mdp_backup_metadata`; typed: `BackupMetadata`; legacy Flight JSON также доступен. |
-| Import DuckDB | ✅ | ❌ | ✅ | PG: `mdp_import_duckdb`; typed: `ImportDuckDB`. |
-| Reset DML WAL | ✅ | ❌ | ✅ | PG: `mdp_dml_wal_reset`; typed: `ResetDmlWal`. |
-| Manual compaction | ❌ | ❌ | ✅ | Typed: `Compact`; legacy Flight JSON `compact` также доступен. |
-| Cancel/kill | ✅ | 🟡 | ✅ | См. раздел «Подключение и сессия». |
+| Backup metadata | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp_backup_metadata()`; typed: `BackupMetadata`; legacy Flight JSON также доступен. |
+| Import DuckDB | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp_import_duckdb()`; typed: `ImportDuckDB`. |
+| Reset DML WAL | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp_dml_wal_reset()`; typed: `ResetDmlWal`. |
+| Manual compaction | ❌ | ✅ | ✅ | Flight SQL: `mdp_compact()`; typed: `Compact`; legacy Flight JSON также доступен. |
+| Cancel/kill | ✅ | ✅ | ✅ | PG/Flight SQL: SQL-функции; typed: `CancelQuery`, `KillSession`; Flight SQL также имеет `CancelFlightInfo`. |
 | Health/server info | ❌ | ❌ | ✅ | Typed: `GetServerInfo`; legacy Flight `health` также доступен. |
 | System views discovery | ❌ | ❌ | ✅ | Typed: `ListSystemViews`. |
 | Backup manifest | ✅ | ✅ | ❌ | Через SQL: `mdp.backup_manifest`. |
@@ -88,18 +88,20 @@ Flight SQL для SQL и `mdtpdb.flight` для typed-управления. Lega
 
 Приоритеты для работы над доступностью:
 
-1. **Пользователи в PostgreSQL**: `pg_user` не отражает пользователей
-   каталога; список MDTP-пользователей пока доступен только в typed API.
-2. **`mdp_*()` в одном SELECT**: поддержать комбинации info-функций в PG и
+1. **`mdp_*()` в одном SELECT**: поддержать комбинации info-функций в PG и
    Flight SQL, а не только одиночный вызов.
-3. **Временные таблицы через Flight SQL**: добавить поддержку `CREATE TEMP
+2. **Временные таблицы через Flight SQL**: добавить поддержку `CREATE TEMP
    TABLE` и связанных DDL в Flight SQL update path.
-4. **System views в metadata discovery**: решить, должны ли `mdp.*`
+3. **System views в metadata discovery**: решить, должны ли `mdp.*`
    появляться в `GetTables`/дереве объектов DBeaver, либо оставаться только
    SQL-доступными.
-5. **Legacy JSON actions**: мигрировать оставшиеся сценарии на typed API и
-   удалить transitional-пути после стабилизации.
-6. **Транзакции/savepoints/Substrait**: долгосрочные возможности, не
+4. **Health/server info в SQL**: вывести health/server info на стандартную
+   SQL-поверхность для DBeaver; пока это typed/legacy-only.
+5. **System view discovery в SQL**: вывести `ListSystemViews` как
+   `mdp.system_views` или эквивалент.
+6. **Legacy JSON actions**: мигрировать оставшиеся сценарии на typed/SQL API
+   и удалить transitional-пути после стабилизации.
+7. **Транзакции/savepoints/Substrait**: долгосрочные возможности, не
    заявляются стандартным Flight SQL-слоем.
 
 PG GUC compatibility (`SHOW`/`SET`, `DISCARD`, `DEALLOCATE`, command tags)

@@ -30,6 +30,10 @@ Notable changes in each released version. The same notes are published on the
   calls no longer fall through to the DuckDB session worker.
 - Documented the PostgreSQL/Flight SQL/typed Flight interface compatibility
   matrix, including available capabilities and current gaps.
+- Extended Flight SQL administration: standard SQL user/role management and
+  catalog functions `mdp_backup_metadata`, `mdp_import_duckdb`,
+  `mdp_dml_wal_reset`, `mdp_cancel`, `mdp_kill` and `mdp_compact`; added
+  `mdp.users`, `mdp.settings` and `mdp.compatibility` system views.
 - Added the `protobuf` runtime dependency for the Flight SQL protocol
   messages, with the corresponding third-party license and build wheelhouse
   entry.

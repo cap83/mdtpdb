@@ -151,6 +151,17 @@ def test_typed_read_commands_and_system_views(live_server):
             for name in settings["name"]
         )
         assert "sessions.max_sessions" in settings["name"]
+        assert _flight_sql_table(
+            client,
+            "SELECT value FROM mdp.settings "
+            "WHERE name = 'sessions.max_sessions'",
+        ).to_pydict()["value"] == ["4"]
+        compatibility_view = _flight_sql_table(
+            client,
+            "SELECT feature, status FROM mdp.compatibility",
+        ).to_pydict()
+        assert "system_views" in compatibility_view["feature"]
+        assert "unsupported" in compatibility_view["status"]
 
         # Standard Flight SQL query and GetSchema take the same system-query
         # path as PostgreSQL, without a session worker.
@@ -642,6 +653,118 @@ def test_typed_client_convenience_methods(live_server):
             force=True,
         )
         assert compacted.affected == 1
+    finally:
+        if other is not None:
+            try:
+                other.logout()
+            except Exception:
+                pass
+        try:
+            client.logout()
+        except Exception:
+            pass
+
+
+def test_admin_sql_via_flight_sql(live_server):
+    admin = live_server.connect_admin()
+    try:
+        admin.execute(
+            "CREATE TABLE public.typed_sql_compact AS "
+            "SELECT * FROM (VALUES (1), (2)) AS t(id)"
+        )
+    finally:
+        admin.close()
+
+    client = _login(live_server)
+    suffix = uuid.uuid4().hex[:10]
+    user_name = f"sql_user_{suffix}"
+    role_name = f"sql_role_{suffix}"
+    other = None
+    try:
+        assert _flight_sql_update(
+            client,
+            f"CREATE USER {user_name} WITH PASSWORD 'SqlUserPass1!'",
+        ) == 0
+        users = _flight_sql_table(
+            client,
+            f"SELECT name, superuser FROM mdp.users "
+            f"WHERE name = '{user_name}'",
+        ).to_pydict()
+        assert users == {"name": [user_name], "superuser": [False]}
+
+        assert _flight_sql_update(
+            client,
+            f"ALTER USER {user_name} WITH PASSWORD 'SqlUserPass2!'",
+        ) == 0
+        assert _flight_sql_update(
+            client,
+            f"CREATE ROLE {role_name}",
+        ) == 0
+        assert _flight_sql_update(
+            client,
+            f"GRANT {role_name} TO {user_name}",
+        ) == 0
+        assert _flight_sql_update(
+            client,
+            f"REVOKE {role_name} FROM {user_name}",
+        ) == 0
+        assert _flight_sql_update(
+            client,
+            f"DROP ROLE {role_name}",
+        ) == 0
+        assert _flight_sql_update(
+            client,
+            f"DROP USER {user_name}",
+        ) == 0
+
+        backup_path = live_server.root / "sql-backup.duckdb"
+        backup = _flight_sql_table(
+            client,
+            f"SELECT * FROM mdp_backup_metadata('{backup_path.as_posix()}')",
+        ).to_pylist()[0]
+        assert backup["path"] == str(backup_path)
+        assert backup_path.is_file()
+
+        source = live_server.root / "sql-import.duckdb"
+        source_con = duckdb.connect(str(source))
+        try:
+            source_con.execute("CREATE TABLE imported AS SELECT 7 AS id")
+        finally:
+            source_con.close()
+        import_name = f"sql_import_{suffix}"
+        imported = _flight_sql_table(
+            client,
+            "SELECT * FROM mdp_import_duckdb("
+            f"'{source.as_posix()}', '{import_name}')",
+        ).to_pylist()[0]
+        assert imported["database"] == import_name
+        assert imported["tables"] == 1
+
+        reset = _flight_sql_table(
+            client,
+            "SELECT * FROM mdp_dml_wal_reset('RESET')",
+        ).to_pylist()[0]
+        assert reset["status"] == "reset"
+
+        compacted = _flight_sql_table(
+            client,
+            "SELECT * FROM mdp_compact("
+            "'main', 'public', 'typed_sql_compact', true)",
+        ).to_pylist()[0]
+        assert compacted["database"] == "main"
+
+        other = MdtpFlightClient(live_server.flight_uri)
+        other.login(user="admin", password=ADMIN_PASSWORD)
+        cancelled = _flight_sql_table(
+            client,
+            f"SELECT * FROM mdp_cancel('{other.session_id}')",
+        ).to_pylist()[0]
+        assert cancelled["session_id"] == other.session_id
+        killed = _flight_sql_table(
+            client,
+            f"SELECT * FROM mdp_kill('{other.session_id}')",
+        ).to_pylist()[0]
+        assert killed["killed"] is True
     finally:
         if other is not None:
             try:

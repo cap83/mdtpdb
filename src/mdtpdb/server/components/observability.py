@@ -22,12 +22,15 @@ from mdtpdb.system_views.sessions import (
     is_backup_query,
     referenced_system_tables,
 )
+from mdtpdb.runtime.compatibility_view import COMPATIBILITY_ROWS
+from mdtpdb.runtime.settings_view import setting_rows
 from mdtpdb.system_views.system import (
     default_privilege_rows,
     partition_rows,
     privilege_rows,
     role_rows,
     storage_rows,
+    user_rows,
 )
 from mdtpdb.sql.rewrite import RewriteError
 
@@ -122,6 +125,8 @@ class ServerObservabilityMixin:
             "privileges",
             "default_privileges",
             "roles",
+            "users",
+            "settings",
             "compaction_status",
             "compaction_tables",
             "compaction_runs",
@@ -188,6 +193,14 @@ class ServerObservabilityMixin:
             if "table_partitions" in referenced
             else []
         )
+        settings_data = (
+            setting_rows(self.config) if "settings" in referenced else []
+        )
+        compatibility_data = (
+            list(COMPATIBILITY_ROWS)
+            if "compatibility" in referenced
+            else []
+        )
         return execute_system_query(
             sql,
             sessions,
@@ -211,6 +224,11 @@ class ServerObservabilityMixin:
             role_rows=(
                 role_rows(self.metadata) if "roles" in referenced else []
             ),
+            user_rows=(
+                user_rows(self.metadata) if "users" in referenced else []
+            ),
+            settings_rows=settings_data,
+            compatibility_rows=compatibility_data,
             compaction_status_rows=compaction_status_rows,
             compaction_table_rows=compaction_tables_data,
             compaction_run_rows=compaction_runs_data,

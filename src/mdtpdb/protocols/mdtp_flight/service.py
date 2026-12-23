@@ -18,7 +18,9 @@ from mdtpdb.protocols.mdtp_flight.protocol import (
     pack_message,
     unpack_command,
 )
+from mdtpdb.runtime.compatibility_view import COMPATIBILITY_ROWS, COMPATIBILITY_SCHEMA
 from mdtpdb.runtime.resources import ResourceRequest
+from mdtpdb.runtime.settings_view import SETTINGS_SCHEMA, setting_rows
 from mdtpdb.sql.rewrite import RewriteError
 from mdtpdb.system_views.registry import SYSTEM_VIEWS
 from mdtpdb.system_views.system import role_rows
@@ -51,17 +53,6 @@ USER_SCHEMA = pa.schema(
     ]
 )
 
-SETTINGS_SCHEMA = pa.schema(
-    [
-        ("name", pa.string()),
-        ("value", pa.string()),
-        ("category", pa.string()),
-        ("mutable", pa.bool_()),
-        ("restart_required", pa.bool_()),
-        ("source", pa.string()),
-    ]
-)
-
 SERVER_INFO_SCHEMA = pa.schema(
     [
         ("product_name", pa.string()),
@@ -86,16 +77,6 @@ SYSTEM_VIEW_SCHEMA = pa.schema(
     ]
 )
 
-COMPATIBILITY_SCHEMA = pa.schema(
-    [
-        ("feature", pa.string()),
-        ("pg_syntax", pa.string()),
-        ("flight_api", pa.string()),
-        ("status", pa.string()),
-        ("notes", pa.string()),
-    ]
-)
-
 CAPABILITIES = (
     "flight_sql",
     "mdtp_flight",
@@ -106,154 +87,6 @@ CAPABILITIES = (
     "settings",
     "pg_compatibility",
 )
-
-_SETTING_PATHS = (
-    ("server.host", ("host",), "network"),
-    ("server.pg_port", ("pg_port",), "network"),
-    ("server.flight_port", ("flight_port",), "network"),
-    ("server.default_database", ("default_db_name",), "catalog"),
-    ("server.default_database_path", ("default_db_path",), "catalog"),
-    ("server.metadata_database", ("metadata_db",), "catalog"),
-    ("server.temp_root", ("temp_root",), "storage"),
-    ("parquet.compression", ("parquet", "compression"), "storage"),
-    ("sessions.max_sessions", ("sessions", "max_sessions"), "sessions"),
-    (
-        "sessions.max_sessions_per_user",
-        ("sessions", "max_sessions_per_user"),
-        "sessions",
-    ),
-    (
-        "sessions.memory_per_session_mb",
-        ("sessions", "memory_per_session_mb"),
-        "sessions",
-    ),
-    (
-        "sessions.threads_per_session",
-        ("sessions", "threads_per_session"),
-        "sessions",
-    ),
-    (
-        "sessions.idle_timeout_seconds",
-        ("sessions", "idle_timeout_seconds"),
-        "sessions",
-    ),
-    ("dml.queue_size", ("dml", "queue_size"), "dml"),
-    ("dml.insert_batch_jobs", ("dml", "insert_batch_jobs"), "dml"),
-    ("dml.insert_batch_wait_ms", ("dml", "insert_batch_wait_ms"), "dml"),
-    ("dml.max_parallel_workers", ("dml", "max_parallel_workers"), "dml"),
-    ("dml.worker_memory_mb", ("dml", "worker_memory_mb"), "dml"),
-    ("dml.worker_threads", ("dml", "worker_threads"), "dml"),
-    ("compaction.enabled", ("compaction", "enabled"), "compaction"),
-    (
-        "compaction.interval_seconds",
-        ("compaction", "interval_seconds"),
-        "compaction",
-    ),
-    ("compaction.min_files", ("compaction", "min_files"), "compaction"),
-    (
-        "compaction.min_file_size_mb",
-        ("compaction", "min_file_size_mb"),
-        "compaction",
-    ),
-    ("workers.process_memory_mb", ("workers", "process_memory_mb"), "workers"),
-    ("workers.cgroup_memory_mb", ("workers", "cgroup_memory_mb"), "workers"),
-    ("ingestion.worker_processes", ("ingestion", "worker_processes"), "ingestion"),
-    ("metrics.enabled", ("metrics", "enabled"), "metrics"),
-    ("metrics.host", ("metrics", "host"), "metrics"),
-    ("metrics.port", ("metrics", "port"), "metrics"),
-    ("tls.enabled", ("tls", "enabled"), "tls"),
-    ("s3.enabled", ("s3", "enabled"), "storage"),
-    ("s3.region", ("s3", "region"), "storage"),
-    ("s3.endpoint", ("s3", "endpoint"), "storage"),
-)
-
-_COMPATIBILITY_ROWS = (
-    {
-        "feature": "system_views",
-        "pg_syntax": "SELECT ... FROM mdp.*",
-        "flight_api": "Flight SQL query; ListSystemViews",
-        "status": "native",
-        "notes": "Same system query engine as PostgreSQL.",
-    },
-    {
-        "feature": "session_resources",
-        "pg_syntax": "SET mdp_memory_limit / SET mdp_threads",
-        "flight_api": "GetSessionResources; SetSessionResources; Flight SQL update",
-        "status": "native",
-        "notes": "Effective and requested values are reported.",
-    },
-    {
-        "feature": "users",
-        "pg_syntax": "CREATE/ALTER/DROP USER",
-        "flight_api": "ListUsers; GetUser; CreateUser; SetPassword; DropUser",
-        "status": "native",
-        "notes": "Passwords are never returned.",
-    },
-    {
-        "feature": "roles",
-        "pg_syntax": "CREATE/DROP ROLE; GRANT/REVOKE role",
-        "flight_api": "ListRoles; GetRole; CreateRole; DropRole; GrantRole; RevokeRole",
-        "status": "native",
-        "notes": "Role operations require superuser.",
-    },
-    {
-        "feature": "object_privileges",
-        "pg_syntax": "GRANT/REVOKE ... ON ...",
-        "flight_api": "Flight SQL CommandStatementUpdate",
-        "status": "native",
-        "notes": "Catalog DDL/privileges share SqlCommandDispatcher.",
-    },
-    {
-        "feature": "default_privileges",
-        "pg_syntax": "mdp_alter_default_privileges(...)",
-        "flight_api": "AlterDefaultPrivileges",
-        "status": "native",
-        "notes": "Same catalog command as the PostgreSQL frontend.",
-    },
-    {
-        "feature": "settings",
-        "pg_syntax": "SHOW/SET PostgreSQL GUCs",
-        "flight_api": "GetSettings (read-only)",
-        "status": "compatibility_only",
-        "notes": "PostgreSQL GUC SET is a no-op compatibility shim.",
-    },
-    {
-        "feature": "pg_catalog_metadata",
-        "pg_syntax": "pg_catalog / information_schema",
-        "flight_api": "Flight SQL metadata commands",
-        "status": "compatibility_only",
-        "notes": "Flight SQL exposes standard catalog metadata.",
-    },
-    {
-        "feature": "transaction_control",
-        "pg_syntax": "BEGIN / COMMIT / ROLLBACK",
-        "flight_api": "unsupported",
-        "status": "unsupported",
-        "notes": "Flight SQL transactions are not advertised.",
-    },
-    {
-        "feature": "substrait",
-        "pg_syntax": "Substrait plan",
-        "flight_api": "unsupported",
-        "status": "unsupported",
-        "notes": "SQL is the supported query surface.",
-    },
-    {
-        "feature": "command_tags",
-        "pg_syntax": "INSERT n / UPDATE n tags",
-        "flight_api": "DoPutUpdateResult.record_count",
-        "status": "compatibility_only",
-        "notes": "Flight SQL returns structured result counts.",
-    },
-    {
-        "feature": "cancel_kill",
-        "pg_syntax": "mdp_cancel_query / mdp_kill_session",
-        "flight_api": "CancelQuery; KillSession",
-        "status": "native",
-        "notes": "Authorization remains enforced by the server.",
-    },
-)
-
 
 class MdtpFlightService:
     """Dispatch typed read commands and mutations for the Flight API."""
@@ -402,13 +235,6 @@ class MdtpFlightService:
             requested_threads=int(values.get("requested_threads") or 0),
         )
 
-    @staticmethod
-    def _config_value(config, path: tuple[str, ...]):
-        value = config
-        for part in path:
-            value = getattr(value, part)
-        return value
-
     # -- read commands -----------------------------------------------------
 
     def _get_server_info(self, request, worker) -> pa.Table:
@@ -494,25 +320,7 @@ class MdtpFlightService:
 
     def _get_settings(self, request, worker) -> pa.Table:
         self._require_superuser(worker, "GetSettings")
-        prefix = str(request.prefix or "")
-        rows = []
-        for name, path, category in _SETTING_PATHS:
-            if prefix and not name.startswith(prefix):
-                continue
-            try:
-                value = self._config_value(self.server.config, path)
-            except AttributeError:
-                continue
-            rows.append(
-                {
-                    "name": name,
-                    "value": str(value),
-                    "category": category,
-                    "mutable": False,
-                    "restart_required": True,
-                    "source": "config",
-                }
-            )
+        rows = setting_rows(self.server.config, str(request.prefix or ""))
         return pa.Table.from_pylist(rows, schema=SETTINGS_SCHEMA)
 
     def _get_session_resources(self, request, worker) -> pa.Table:
@@ -524,7 +332,7 @@ class MdtpFlightService:
 
     def _get_compatibility_info(self, request, worker) -> pa.Table:
         return pa.Table.from_pylist(
-            list(_COMPATIBILITY_ROWS),
+            list(COMPATIBILITY_ROWS),
             schema=COMPATIBILITY_SCHEMA,
         )
 

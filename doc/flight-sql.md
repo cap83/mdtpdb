@@ -68,6 +68,33 @@ Simple MDTP SQL info calls also work through Flight SQL, e.g.
 `SELECT mdp_uptime_seconds()`. They use the same protocol-neutral evaluator as
 the PostgreSQL frontend.
 
+Administrative SQL is available to DBeaver/Flight SQL clients too:
+
+```sql
+CREATE USER analyst WITH PASSWORD 'Password1!';
+ALTER USER analyst WITH PASSWORD 'Password2!';
+CREATE ROLE readers;
+GRANT readers TO analyst;
+REVOKE readers FROM analyst;
+DROP ROLE readers;
+DROP USER analyst;
+
+SELECT * FROM mdp.users;
+SELECT * FROM mdp.settings;
+SELECT * FROM mdp.compatibility;
+SELECT * FROM mdp.roles;
+
+SELECT * FROM mdp_backup_metadata('/backup/catalog.duckdb');
+SELECT * FROM mdp_import_duckdb('/import/source.duckdb', 'imported');
+SELECT * FROM mdp_dml_wal_reset('RESET');
+SELECT * FROM mdp_compact('main', 'public', 'events', true);
+SELECT * FROM mdp_cancel('<session_id>');
+SELECT * FROM mdp_kill('<session_id>');
+```
+
+The SQL surface and the typed Flight API call the same server/catalog
+operations.
+
 ## Arrow tables
 
 All metadata, query results and ingest streams use Arrow. DDL/DML results use

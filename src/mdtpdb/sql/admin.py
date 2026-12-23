@@ -1,0 +1,475 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
+"""Protocol-neutral administrative SQL parsing and execution."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+
+import pyarrow as pa
+
+from mdtpdb.catalog.api.errors import CatalogError
+from mdtpdb.sql.rewrite import RewriteError
+
+_USER_NAME = r'(?:"(?P<quoted>[^"]+)"|(?P<plain>[A-Za-z_][A-Za-z0-9_.-]*))'
+_CREATE_USER = re.compile(
+    rf"^\s*create\s+user\s+{_USER_NAME}\s+"
+    r"(?:with\s+)?password\s+'(?P<password>(?:''|[^'])*)'"
+    r"(?:\s+(?P<superuser>superuser))?\s*;?\s*$",
+    re.IGNORECASE,
+)
+_ALTER_USER = re.compile(
+    rf"^\s*alter\s+user\s+{_USER_NAME}\s+"
+    r"(?:with\s+)?password\s+'(?P<password>(?:''|[^'])*)'\s*;?\s*$",
+    re.IGNORECASE,
+)
+_ROLE_IDENT = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_.-]*)'
+_DROP_USER = re.compile(
+    rf"^\s*drop\s+user\s+(?P<if_exists>if\s+exists\s+)?"
+    rf"(?P<user>{_ROLE_IDENT})\s*;?\s*$",
+    re.IGNORECASE,
+)
+_CREATE_ROLE = re.compile(
+    rf"^\s*create\s+role\s+(?P<role>{_ROLE_IDENT})\s*;?\s*$",
+    re.IGNORECASE,
+)
+_DROP_ROLE = re.compile(
+    rf"^\s*drop\s+role\s+(?P<if_exists>if\s+exists\s+)?"
+    rf"(?P<role>{_ROLE_IDENT})\s*;?\s*$",
+    re.IGNORECASE,
+)
+_ROLE_MEMBERSHIP = re.compile(
+    rf"^\s*(?P<action>grant|revoke)\s+(?P<role>{_ROLE_IDENT})\s+"
+    rf"(?P<direction>to|from)\s+(?P<user>{_ROLE_IDENT})\s*;?\s*$",
+    re.IGNORECASE,
+)
+
+_BACKUP_CALL = re.compile(
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_backup_metadata\s*\(\s*"
+    r"'(?P<path>(?:[^']|'')*)'\s*\)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_IMPORT_CALL = re.compile(
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_import_duckdb\s*\(\s*"
+    r"'(?P<path>(?:[^']|'')*)'"
+    r"(?:\s*,\s*'(?P<name>(?:[^']|'')*)')?"
+    r"\s*\)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_DML_WAL_RESET_CALL = re.compile(
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_dml_wal_reset\s*"
+    r"\(\s*'(?P<confirm>[^']*)'\s*\)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_CANCEL_CALL = re.compile(
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_cancel\s*\(\s*'([^']+)'\s*\)\s*;?\s*$",
+    re.IGNORECASE,
+)
+_KILL_CALL = re.compile(
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_kill\s*\(\s*'([^']+)'\s*\)\s*;?\s*$",
+    re.IGNORECASE,
+)
+_COMPACT_CALL = re.compile(
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_compact\s*\(\s*"
+    r"(?:(?:'(?P<database>(?:[^']|'')*)'\s*)?"
+    r"(?:,\s*'(?P<schema>(?:[^']|'')*)'\s*)?"
+    r"(?:,\s*'(?P<table>(?:[^']|'')*)'\s*)?"
+    r"(?:,\s*(?P<force>true|false|1|0)\s*)?)"
+    r"\)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+_BACKUP_SCHEMA = pa.schema(
+    [
+        ("path", pa.string()),
+        ("size_bytes", pa.int64()),
+        ("source_database", pa.string()),
+        ("snapshot_version", pa.int64()),
+    ]
+)
+_IMPORT_SCHEMA = pa.schema(
+    [
+        ("database", pa.string()),
+        ("schemas", pa.int64()),
+        ("tables", pa.int64()),
+        ("rows", pa.int64()),
+        ("views_skipped", pa.int64()),
+        ("location", pa.string()),
+    ]
+)
+_DML_WAL_RESET_SCHEMA = pa.schema(
+    [
+        ("status", pa.string()),
+        ("archived_path", pa.string()),
+        ("canceled_jobs", pa.int64()),
+    ]
+)
+_CANCEL_SCHEMA = pa.schema(
+    [
+        ("session_id", pa.string()),
+        ("user_name", pa.string()),
+        ("cancelled", pa.bool_()),
+    ]
+)
+_KILL_SCHEMA = pa.schema(
+    [
+        ("session_id", pa.string()),
+        ("user_name", pa.string()),
+        ("killed", pa.bool_()),
+    ]
+)
+_COMPACT_SCHEMA = pa.schema(
+    [
+        ("database", pa.string()),
+        ("compacted", pa.int64()),
+        ("timeout", pa.bool_()),
+        ("tables", pa.string()),
+    ]
+)
+
+
+def _strip_comments(sql: str) -> str:
+    text = re.sub(r"/\*.*?\*/", "", sql, flags=re.DOTALL)
+    return re.sub(r"--[^\n]*", "", text)
+
+
+def _decode_literal(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return value.replace("''", "'")
+
+
+def _ident(value: str) -> str:
+    return value.strip().strip('"')
+
+
+def parse_user_command(sql: str) -> dict | None:
+    text = _strip_comments(sql).strip()
+    match = _DROP_USER.match(text)
+    if match is not None:
+        return {
+            "kind": "drop",
+            "name": _ident(match.group("user")),
+            "if_exists": bool(match.group("if_exists")),
+        }
+    match = _CREATE_USER.match(text)
+    if match is not None:
+        name = match.group("quoted") or match.group("plain")
+        return {
+            "kind": "create",
+            "name": name,
+            "password": match.group("password").replace("''", "'"),
+            "superuser": bool(match.group("superuser")),
+        }
+    match = _ALTER_USER.match(text)
+    if match is not None:
+        name = match.group("quoted") or match.group("plain")
+        return {
+            "kind": "alter",
+            "name": name,
+            "password": match.group("password").replace("''", "'"),
+        }
+    return None
+
+
+def parse_role_command(sql: str) -> dict | None:
+    text = _strip_comments(sql).strip()
+    match = _CREATE_ROLE.match(text)
+    if match is not None:
+        return {"kind": "create", "role": _ident(match.group("role"))}
+    match = _DROP_ROLE.match(text)
+    if match is not None:
+        return {
+            "kind": "drop",
+            "role": _ident(match.group("role")),
+            "if_exists": bool(match.group("if_exists")),
+        }
+    match = _ROLE_MEMBERSHIP.match(text)
+    if match is not None:
+        return {
+            "kind": match.group("action").lower(),
+            "role": _ident(match.group("role")),
+            "user": _ident(match.group("user")),
+        }
+    return None
+
+
+@dataclass(frozen=True)
+class AdminSqlCall:
+    name: str
+    args: dict
+
+
+def parse_admin_call(sql: str) -> AdminSqlCall | None:
+    text = _strip_comments(sql)
+    match = _BACKUP_CALL.match(text)
+    if match is not None:
+        return AdminSqlCall(
+            "mdp_backup_metadata",
+            {"path": _decode_literal(match.group("path"))},
+        )
+    match = _IMPORT_CALL.match(text)
+    if match is not None:
+        return AdminSqlCall(
+            "mdp_import_duckdb",
+            {
+                "path": _decode_literal(match.group("path")),
+                "name": _decode_literal(match.group("name")),
+            },
+        )
+    match = _DML_WAL_RESET_CALL.match(text)
+    if match is not None:
+        return AdminSqlCall(
+            "mdp_dml_wal_reset",
+            {"confirm": match.group("confirm")},
+        )
+    match = _CANCEL_CALL.match(text)
+    if match is not None:
+        return AdminSqlCall("mdp_cancel", {"session_id": match.group(1)})
+    match = _KILL_CALL.match(text)
+    if match is not None:
+        return AdminSqlCall("mdp_kill", {"session_id": match.group(1)})
+    match = _COMPACT_CALL.match(text)
+    if match is not None:
+        force = (match.group("force") or "true").lower()
+        return AdminSqlCall(
+            "mdp_compact",
+            {
+                "database": _decode_literal(match.group("database")),
+                "schema": _decode_literal(match.group("schema")),
+                "table": _decode_literal(match.group("table")),
+                "force": force in ("true", "1"),
+            },
+        )
+    return None
+
+
+class AdminSqlExecutor:
+    """Execute administrative SQL for protocol adapters."""
+
+    def __init__(self, server) -> None:
+        self.server = server
+
+    def _require_superuser(self, user: str | None, operation: str) -> None:
+        if self.server.users_configured() and not self.server.is_superuser(user):
+            raise RewriteError(
+                f"permission denied: {operation} requires a superuser",
+                "42501",
+            )
+
+    def execute_user(
+        self,
+        command: dict,
+        *,
+        user: str | None,
+    ) -> None:
+        if self.server.user_must_change_password(user):
+            target = command.get("name", "")
+            is_self_alter = (
+                command["kind"] == "alter"
+                and target.lower() in ("current_user", "self", (user or "").lower())
+            )
+            if not is_self_alter:
+                raise RewriteError(
+                    "password change required: "
+                    "ALTER USER current_user WITH PASSWORD '<new password>'",
+                    "28000",
+                )
+
+        kind = command["kind"]
+        if kind == "create":
+            self._require_superuser(user, "CREATE USER")
+            self.server.create_user(
+                command["name"],
+                command["password"],
+                is_superuser=command["superuser"],
+            )
+            return
+        if kind == "drop":
+            self.server.drop_user(
+                command["name"],
+                if_exists=bool(command.get("if_exists")),
+                user=user,
+            )
+            return
+        target = command["name"]
+        if target.lower() in ("current_user", "self"):
+            target = user or ""
+        self.server.change_password(
+            target,
+            command["password"],
+            user,
+        )
+
+    def execute_role(self, command: dict, *, user: str | None) -> None:
+        kind = command["kind"]
+        if kind == "create":
+            self.server.catalog.create_role(command["role"], user=user)
+        elif kind == "drop":
+            self.server.catalog.drop_role(
+                command["role"],
+                if_exists=bool(command.get("if_exists")),
+                user=user,
+            )
+        elif kind == "grant":
+            self.server.catalog.grant_role(
+                command["role"],
+                command["user"],
+                user=user,
+            )
+        else:
+            self.server.catalog.revoke_role(
+                command["role"],
+                command["user"],
+                user=user,
+            )
+
+    def execute_call(
+        self,
+        call: AdminSqlCall,
+        *,
+        user: str | None,
+        session_id: str | None,
+    ) -> pa.Table:
+        try:
+            return self._execute_call(call, user=user, session_id=session_id)
+        except PermissionError as exc:
+            raise RewriteError(str(exc), "42501") from exc
+
+    def _execute_call(
+        self,
+        call: AdminSqlCall,
+        *,
+        user: str | None,
+        session_id: str | None,
+    ) -> pa.Table:
+        if call.name == "mdp_backup_metadata":
+            result = self.server.backup_metadata(
+                str(call.args["path"] or ""),
+                user=user,
+            )
+            return pa.Table.from_pylist(
+                [
+                    {
+                        "path": result["path"],
+                        "size_bytes": int(result["size_bytes"]),
+                        "source_database": result["source_database"],
+                        "snapshot_version": int(result["snapshot_version"]),
+                    }
+                ],
+                schema=_BACKUP_SCHEMA,
+            )
+
+        if call.name == "mdp_import_duckdb":
+            result = self.server.catalog.import_duckdb(
+                str(call.args["path"] or ""),
+                call.args.get("name") or None,
+                user=user,
+            )
+            return pa.Table.from_pylist(
+                [
+                    {
+                        "database": result["database"],
+                        "schemas": int(result["schemas"]),
+                        "tables": int(result["tables"]),
+                        "rows": int(result["rows"]),
+                        "views_skipped": int(result["views_skipped"]),
+                        "location": result["location"],
+                    }
+                ],
+                schema=_IMPORT_SCHEMA,
+            )
+
+        if call.name == "mdp_dml_wal_reset":
+            if call.args.get("confirm") != "RESET":
+                raise RewriteError(
+                    "mdp_dml_wal_reset requires the literal 'RESET'",
+                    "22023",
+                )
+            result = self.server.reset_dml_wal(user=user)
+            return pa.Table.from_pylist(
+                [
+                    {
+                        "status": result["status"],
+                        "archived_path": result.get("archived_path"),
+                        "canceled_jobs": int(result.get("canceled_jobs") or 0),
+                    }
+                ],
+                schema=_DML_WAL_RESET_SCHEMA,
+            )
+
+        if call.name == "mdp_cancel":
+            result = self.server.cancel_query(
+                str(call.args["session_id"]),
+                user,
+            )
+            return pa.Table.from_pylist(
+                [
+                    {
+                        "session_id": result["session_id"],
+                        "user_name": result["user_name"],
+                        "cancelled": bool(result["cancelled"]),
+                    }
+                ],
+                schema=_CANCEL_SCHEMA,
+            )
+
+        if call.name == "mdp_kill":
+            result = self.server.kill_session(
+                str(call.args["session_id"]),
+                user,
+                caller_session_id=session_id,
+            )
+            return pa.Table.from_pylist(
+                [
+                    {
+                        "session_id": result["session_id"],
+                        "user_name": result["user_name"],
+                        "killed": bool(result["killed"]),
+                    }
+                ],
+                schema=_KILL_SCHEMA,
+            )
+
+        if call.name == "mdp_compact":
+            self._require_superuser(user, "COMPACT")
+            result = self.server.compact(
+                {
+                    "database": call.args.get("database") or None,
+                    "schema": call.args.get("schema") or None,
+                    "table": call.args.get("table") or None,
+                    "force": bool(call.args.get("force", True)),
+                }
+            )
+            return pa.Table.from_pylist(
+                [
+                    {
+                        "database": result.get("database"),
+                        "compacted": int(result.get("compacted") or 0),
+                        "timeout": bool(result.get("timeout")),
+                        "tables": json.dumps(
+                            result.get("tables") or [],
+                            default=str,
+                        ),
+                    }
+                ],
+                schema=_COMPACT_SCHEMA,
+            )
+
+        raise ValueError(f"unknown admin SQL call: {call.name}")
+
+    def schema(self, call: AdminSqlCall) -> pa.Schema:
+        return {
+            "mdp_backup_metadata": _BACKUP_SCHEMA,
+            "mdp_import_duckdb": _IMPORT_SCHEMA,
+            "mdp_dml_wal_reset": _DML_WAL_RESET_SCHEMA,
+            "mdp_cancel": _CANCEL_SCHEMA,
+            "mdp_kill": _KILL_SCHEMA,
+            "mdp_compact": _COMPACT_SCHEMA,
+        }[call.name]
+
+    def empty_table(self, call: AdminSqlCall) -> pa.Table:
+        return self.schema(call).empty_table()

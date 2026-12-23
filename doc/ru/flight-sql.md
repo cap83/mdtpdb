@@ -66,6 +66,33 @@ worker; discovery и остальные административные API о�
 `SELECT mdp_uptime_seconds()`. Они используют тот же протокольно-нейтральный
 evaluator, что и PostgreSQL frontend.
 
+Административный SQL доступен и DBeaver/Flight SQL-клиентам:
+
+```sql
+CREATE USER analyst WITH PASSWORD 'Password1!';
+ALTER USER analyst WITH PASSWORD 'Password2!';
+CREATE ROLE readers;
+GRANT readers TO analyst;
+REVOKE readers FROM analyst;
+DROP ROLE readers;
+DROP USER analyst;
+
+SELECT * FROM mdp.users;
+SELECT * FROM mdp.settings;
+SELECT * FROM mdp.compatibility;
+SELECT * FROM mdp.roles;
+
+SELECT * FROM mdp_backup_metadata('/backup/catalog.duckdb');
+SELECT * FROM mdp_import_duckdb('/import/source.duckdb', 'imported');
+SELECT * FROM mdp_dml_wal_reset('RESET');
+SELECT * FROM mdp_compact('main', 'public', 'events', true);
+SELECT * FROM mdp_cancel('<session_id>');
+SELECT * FROM mdp_kill('<session_id>');
+```
+
+SQL-поверхность и typed Flight API вызывают одни и те же серверные и
+каталожные операции.
+
 ## Arrow-таблицы
 
 Все metadata, результаты запросов и ingest-потоки используют Arrow. Результаты

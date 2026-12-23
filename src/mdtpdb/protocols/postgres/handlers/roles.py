@@ -5,104 +5,20 @@
 
 from __future__ import annotations
 
-import re
-
 import pyarrow as pa
 
 from mdtpdb.catalog.api.errors import CatalogError
-from mdtpdb.protocols.postgres.text import empty_reader, strip_sql_comments
+from mdtpdb.protocols.postgres.text import empty_reader
+from mdtpdb.sql.admin import parse_role_command, parse_user_command
 from mdtpdb.sql.rewrite import RewriteError
 
 
-_USER_NAME = r'(?:"(?P<quoted>[^"]+)"|(?P<plain>[A-Za-z_][A-Za-z0-9_.-]*))'
-_CREATE_USER = re.compile(
-    rf"^\s*create\s+user\s+{_USER_NAME}\s+"
-    r"(?:with\s+)?password\s+'(?P<password>(?:''|[^'])*)'"
-    r"(?:\s+(?P<superuser>superuser))?\s*;?\s*$",
-    re.IGNORECASE,
-)
-_ALTER_USER = re.compile(
-    rf"^\s*alter\s+user\s+{_USER_NAME}\s+"
-    r"(?:with\s+)?password\s+'(?P<password>(?:''|[^'])*)'\s*;?\s*$",
-    re.IGNORECASE,
-)
-
-_ROLE_IDENT = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_.-]*)'
-_DROP_USER = re.compile(
-    rf"^\s*drop\s+user\s+(?P<if_exists>if\s+exists\s+)?"
-    rf"(?P<user>{_ROLE_IDENT})\s*;?\s*$",
-    re.IGNORECASE,
-)
-_CREATE_ROLE = re.compile(
-    rf"^\s*create\s+role\s+(?P<role>{_ROLE_IDENT})\s*;?\s*$",
-    re.IGNORECASE,
-)
-_DROP_ROLE = re.compile(
-    rf"^\s*drop\s+role\s+(?P<if_exists>if\s+exists\s+)?"
-    rf"(?P<role>{_ROLE_IDENT})\s*;?\s*$",
-    re.IGNORECASE,
-)
-_ROLE_MEMBERSHIP = re.compile(
-    rf"^\s*(?P<action>grant|revoke)\s+(?P<role>{_ROLE_IDENT})\s+"
-    rf"(?P<direction>to|from)\s+(?P<user>{_ROLE_IDENT})\s*;?\s*$",
-    re.IGNORECASE,
-)
-
-
 def _role_command(sql: str) -> dict | None:
-    """Parse CREATE/DROP ROLE and GRANT/REVOKE role membership."""
-    sql = strip_sql_comments(sql).strip()
-    match = _CREATE_ROLE.match(sql)
-    if match is not None:
-        return {
-            "kind": "create",
-            "role": match.group("role").strip('"'),
-        }
-    match = _DROP_ROLE.match(sql)
-    if match is not None:
-        return {
-            "kind": "drop",
-            "role": match.group("role").strip('"'),
-            "if_exists": bool(match.group("if_exists")),
-        }
-    match = _ROLE_MEMBERSHIP.match(sql)
-    if match is not None:
-        return {
-            "kind": match.group("action").lower(),
-            "role": match.group("role").strip('"'),
-            "user": match.group("user").strip('"'),
-        }
-    return None
+    return parse_role_command(sql)
 
 
 def _user_command(sql: str) -> dict | None:
-    """Parse CREATE ALTER and DROP USER statements."""
-    sql = strip_sql_comments(sql).strip()
-    match = _DROP_USER.match(sql)
-    if match is not None:
-        return {
-            "kind": "drop",
-            "name": match.group("user").strip('"'),
-            "if_exists": bool(match.group("if_exists")),
-        }
-    match = _CREATE_USER.match(sql)
-    if match is not None:
-        name = match.group("quoted") or match.group("plain")
-        return {
-            "kind": "create",
-            "name": name,
-            "password": match.group("password").replace("''", "'"),
-            "superuser": bool(match.group("superuser")),
-        }
-    match = _ALTER_USER.match(sql)
-    if match is not None:
-        name = match.group("quoted") or match.group("plain")
-        return {
-            "kind": "alter",
-            "name": name,
-            "password": match.group("password").replace("''", "'"),
-        }
-    return None
+    return parse_user_command(sql)
 
 
 class RoleCommandMixin:

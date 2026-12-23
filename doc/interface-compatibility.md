@@ -26,7 +26,7 @@ a command or capability changes.
 | Kill session | ✅ | ❌ | ✅ | PG: `mdp_kill`; typed: `KillSession`. |
 | Session resources (memory/threads) | ✅ | ✅ | ✅ | `SET mdp_memory_limit`/`mdp_threads`; typed: `GetSessionResources` / `SetSessionResources`. |
 | Close session | ✅ | ✅ | 🟡 | PG: disconnect; Flight SQL: `CloseSession`; typed uses the standard `CloseSession` action. |
-| Server settings: read | 🟡 | ❌ | ✅ | PG: compatibility `pg_settings` only; typed: `GetSettings` (curated, read-only). |
+| Server settings: read | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp.settings` (superuser, curated); typed: `GetSettings`. |
 | Server settings: write | ❌ | ❌ | ❌ | No runtime SetSetting; PG `SET` GUC is a no-op. |
 
 ## SQL and data
@@ -51,23 +51,23 @@ a command or capability changes.
 
 | Capability | PostgreSQL wire | Flight SQL | Typed MDTP Flight | Notes |
 |---|---|---|---|---|
-| Create/drop user, set password | ✅ | ❌ | ✅ | Typed: `CreateUser`, `DropUser`, `SetPassword`. |
-| List users | ❌ | ❌ | ✅ | `pg_user` is PG emulation and does not show MDTP catalog users; typed: `ListUsers`, `GetUser`. |
-| Role management | ✅ | ❌ | ✅ | Typed: `CreateRole`, `DropRole`, `GrantRole`, `RevokeRole`. |
+| Create/drop user, set password | ✅ | ✅ | ✅ | PG/Flight SQL: SQL UPDATE; typed: `CreateUser`, `DropUser`, `SetPassword`. |
+| List users | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp.users`; typed: `ListUsers`, `GetUser`. |
+| Role management | ✅ | ✅ | ✅ | PG/Flight SQL: SQL UPDATE; typed: `CreateRole`, `DropRole`, `GrantRole`, `RevokeRole`. |
 | Role list and membership | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp.roles`; typed: `ListRoles`, `GetRole`. |
 | Object privileges `GRANT`/`REVOKE` | ✅ | ✅ | ❌ | Flight SQL: standard `CommandStatementUpdate`; typed does not duplicate it. |
 | Default privileges | ✅ | ✅ | ✅ | PG: `mdp_alter_default_privileges`; Flight SQL: SQL parser; typed: `AlterDefaultPrivileges`. |
-| Compatibility info | ❌ | ❌ | ✅ | Typed: `GetCompatibilityInfo`. |
+| Compatibility info | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp.compatibility`; typed: `GetCompatibilityInfo`. |
 
 ## Administration and operations
 
 | Capability | PostgreSQL wire | Flight SQL | Typed MDTP Flight | Notes |
 |---|---|---|---|---|
-| Backup metadata | ✅ | ❌ | ✅ | PG: `mdp_backup_metadata`; typed: `BackupMetadata`; legacy Flight JSON is also available. |
-| Import DuckDB | ✅ | ❌ | ✅ | PG: `mdp_import_duckdb`; typed: `ImportDuckDB`. |
-| Reset DML WAL | ✅ | ❌ | ✅ | PG: `mdp_dml_wal_reset`; typed: `ResetDmlWal`. |
-| Manual compaction | ❌ | ❌ | ✅ | Typed: `Compact`; legacy Flight JSON `compact` is also available. |
-| Cancel/kill | ✅ | 🟡 | ✅ | See “Connection and session”. |
+| Backup metadata | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp_backup_metadata()`; typed: `BackupMetadata`; legacy Flight JSON is also available. |
+| Import DuckDB | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp_import_duckdb()`; typed: `ImportDuckDB`. |
+| Reset DML WAL | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp_dml_wal_reset()`; typed: `ResetDmlWal`. |
+| Manual compaction | ❌ | ✅ | ✅ | Flight SQL: `mdp_compact()`; typed: `Compact`; legacy Flight JSON is also available. |
+| Cancel/kill | ✅ | ✅ | ✅ | PG/Flight SQL: SQL functions; typed: `CancelQuery`, `KillSession`; Flight SQL also has `CancelFlightInfo`. |
 | Health/server info | ❌ | ❌ | ✅ | Typed: `GetServerInfo`; legacy Flight `health` is also available. |
 | System view discovery | ❌ | ❌ | ✅ | Typed: `ListSystemViews`. |
 | Backup manifest | ✅ | ✅ | ❌ | Through SQL: `mdp.backup_manifest`. |
@@ -88,17 +88,19 @@ remain for compatibility and later migration.
 
 Priority list for availability work:
 
-1. **Users in PostgreSQL**: `pg_user` does not reflect catalog users; listing
-   MDTP users is currently typed-only.
-2. **`mdp_*()` in one SELECT**: support combinations of info functions in PG
+1. **`mdp_*()` in one SELECT**: support combinations of info functions in PG
    and Flight SQL, not only a single call.
-3. **Temporary tables through Flight SQL**: add `CREATE TEMP TABLE` and related
+2. **Temporary tables through Flight SQL**: add `CREATE TEMP TABLE` and related
    DDL to the Flight SQL update path.
-4. **System views in metadata discovery**: decide whether `mdp.*` should appear
+3. **System views in metadata discovery**: decide whether `mdp.*` should appear
    in `GetTables`/DBeaver's object tree or remain SQL-only.
-5. **Legacy JSON actions**: migrate remaining scenarios to the typed API and
+4. **Health/server info in SQL**: expose health/server info as a standard
+   SQL surface for DBeaver; currently it is typed/legacy-only.
+5. **System view discovery in SQL**: expose `ListSystemViews` as `mdp.system_views`
+   or equivalent.
+6. **Legacy JSON actions**: migrate remaining scenarios to typed/SQL APIs and
    remove transitional paths after stabilization.
-6. **Transactions/savepoints/Substrait**: long-term capabilities, not advertised
+7. **Transactions/savepoints/Substrait**: long-term capabilities, not advertised
    by the standard Flight SQL layer.
 
 PG GUC compatibility (`SHOW`/`SET`, `DISCARD`, `DEALLOCATE`, command tags) is

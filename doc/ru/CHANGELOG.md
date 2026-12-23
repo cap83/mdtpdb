@@ -30,6 +30,11 @@
   session worker.
 - Добавлена документация с матрицей совместимости PostgreSQL, Flight SQL и
   typed Flight API, включая доступные возможности и текущие разрывы.
+- Расширено администрирование через Flight SQL: стандартное SQL-управление
+  пользователями/ролями и функции `mdp_backup_metadata`,
+  `mdp_import_duckdb`, `mdp_dml_wal_reset`, `mdp_cancel`, `mdp_kill`,
+  `mdp_compact`; добавлены system views `mdp.users`, `mdp.settings`,
+  `mdp.compatibility`.
 - Добавлена runtime-зависимость `protobuf` для сообщений протокола Flight SQL,
   её лицензия и запись в wheelhouse сборочных образов.
 - Вынесен протокольно-нейтральный `SqlCommandDispatcher` для catalog DDL, CTAS
