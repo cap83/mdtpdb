@@ -26,7 +26,7 @@ class SQLSession:
         self.client = client
         self.memory_limit_bytes = memory_limit_bytes
         self.threads = threads
-        self.resource_mode = "share"
+        self.resource_mode = "auto"
         self.requested_memory_bytes: int | None = None
         self.requested_threads: int | None = None
 
