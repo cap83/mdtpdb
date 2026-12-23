@@ -3,7 +3,7 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## Unreleased
+## [0.6.1] — 2026-12-23
 
 - Fixed a session-worker lifecycle deadlock after the OS or cgroup OOM killer
   terminates a worker. The reused `multiprocessing.Event` cancellation flag

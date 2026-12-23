@@ -3,8 +3,27 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
-## Unreleased
+## [0.6.1] — 2026-12-23
 
+- Исправлен deadlock жизненного цикла session worker после того, как процесс
+  воркера убит OS или cgroup OOM killer. Повторно используемый
+  `multiprocessing.Event` для отмены мог оставить родителя навсегда
+  заблокированным в `set()`/`notify_all()`, если убитый child ждал на этом
+  event; аналогичный риск был у shared-счётчиков с внутренними lock. Отмена и
+  scalar shared state сессии теперь lock-free: убитый воркер можно
+  перезапустить и закрыть, не блокируя PostgreSQL gateway и новые подключения.
+- Заменена share-модель ресурсов сессий на автонастройку по доступным
+  физическим ядрам и бюджету памяти воркеров: `threads_per_session`
+  вычисляется по таблице физических ядер, а память —
+  `worker_memory * threads / physical_cores`. Бюджет воркеров —
+  `workers.process_memory_mb`, иначе `workers.cgroup_memory_mb`, иначе 80%
+  физической RAM. Удалены `sessions.resource_shares` и
+  `sessions.memory_fraction`. Добавлен `temp_root` (по умолчанию `data/tmp`)
+  для session DuckDB/spill и spill фоновых DML/compaction-воркеров; удалён
+  `sessions.storage_dir`. Лимиты остаются first-come-first-served (без
+  резервирования памяти), DuckDB OOM сохраняет worker/сессию, а развёртывания
+  без cgroup/Job Object memory-лимитов работают в документированном
+  небезопасном режиме.
 - Зафиксирован продуктовый контракт системы типов MDTPDB: поддерживаемые
   скалярные, временные и структурированные типы, гарантии по жизненному циклу
   DDL/CTAS, Flight и DML, контроль типов на CAST/функциях/CTAS/Flight, а также

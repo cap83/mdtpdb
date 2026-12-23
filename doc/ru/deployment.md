@@ -1,6 +1,6 @@
 # Развёртывание
 
-MDTPDB 0.6.0. Здесь описаны запуск опубликованного контейнера, установка
+MDTPDB 0.6.1. Здесь описаны запуск опубликованного контейнера, установка
 Linux tar под systemd и установка Windows-сборки. Сборка из исходников — в
 [Сборка из источников](building-from-source.md).
 
@@ -8,6 +8,9 @@ Linux tar под systemd и установка Windows-сборки. Сборк�
 
 Требования: Docker Engine 24+ и не менее 1 GiB разделяемой памяти для
 небольшого числа одновременных сессий.
+
+> Быстрый релиз 0.6.1 не пересобирал образы Docker Hub; `:latest` остаётся
+> на 0.6.0 до следующей сборки образа. Для 0.6.1 используйте GitHub-ассеты.
 
 ### Базовый запуск
 
@@ -158,7 +161,7 @@ Smoke-тест выполняет `health`, `login`, `select 42` и `logout`.
 
 ## 2. Linux tar (systemd)
 
-Релизный артефакт — `mdtpdb-0.6.0-linux-x86_64.tar.gz` вместе с `.sha256`.
+Релизный артефакт — `mdtpdb-0.6.1-linux-x86_64.tar.gz` вместе с `.sha256`.
 Внутри — офлайн wheelhouse с патченным `riffq`, скрипт `install.sh` и
 systemd-юнит с делегированием cgroup v2. На целевом хосте не нужны Rust и
 доступ в интернет.
@@ -203,9 +206,9 @@ spill; при необходимости вынесите его на отдел
 полного делегирования cgroup нужен systemd 254+.
 
 ```bash
-sha256sum -c mdtpdb-0.6.0-linux-x86_64.tar.gz.sha256
-tar -xzf mdtpdb-0.6.0-linux-x86_64.tar.gz
-cd mdtpdb-0.6.0
+sha256sum -c mdtpdb-0.6.1-linux-x86_64.tar.gz.sha256
+tar -xzf mdtpdb-0.6.1-linux-x86_64.tar.gz
+cd mdtpdb-0.6.1
 sudo ./install.sh
 ```
 
@@ -300,19 +303,19 @@ wheelhouse, catalog template и unit-файл обновляются. Подро
 
 ## 3. Установщик Windows
 
-> **Установщики Windows 0.6.0 подписаны самоподписываемым сертификатом.**
+> **Установщики Windows 0.6.1 подписаны самоподписываемым сертификатом.**
 > Windows покажет «Неизвестный издатель», пока публичный сертификат не добавлен
 > в доверенные. Перед запуском проверьте опубликованные SHA-256 checksums.
 
 Установщики приложены к GitHub release:
 
-- [`MDTPDB-Setup-0.6.0.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.6.0/MDTPDB-Setup-0.6.0.exe)
+- [`MDTPDB-Setup-0.6.1.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.6.1/MDTPDB-Setup-0.6.1.exe)
   — установка для пользователя, без прав администратора;
-- [`MDTPDB-AllUsers-Setup-0.6.0.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.6.0/MDTPDB-AllUsers-Setup-0.6.0.exe)
+- [`MDTPDB-AllUsers-Setup-0.6.1.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.6.1/MDTPDB-AllUsers-Setup-0.6.1.exe)
   — Program Files, ProgramData и служба `MDTPDB`; требуются права UAC.
 
 Публичный сертификат подписи:
-[`MDTPDB-SelfSigned-CodeSigning.cer`](https://github.com/cap83/mdtpdb/releases/download/v0.6.0/MDTPDB-SelfSigned-CodeSigning.cer).
+[`MDTPDB-SelfSigned-CodeSigning.cer`](https://github.com/cap83/mdtpdb/releases/download/v0.6.1/MDTPDB-SelfSigned-CodeSigning.cer).
 
 Установщики подписаны самоподписываемым код-сертификатом; Windows покажет
 предупреждение «Неизвестный издатель», пока публичный сертификат
@@ -355,7 +358,7 @@ loopback, поэтому правило firewall для них не добавл
 Тихая установка:
 
 ```powershell
-MDTPDB-AllUsers-Setup-0.6.0.exe /VERYSILENT /SUPPRESSMSGBOXES `
+MDTPDB-AllUsers-Setup-0.6.1.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /PGPORT=55432 /FLIGHTPORT=58815 /METRICSPORT=9090
 ```
 
