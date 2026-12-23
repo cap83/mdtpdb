@@ -53,6 +53,7 @@ from mdtpdb.protocols.postgres.text import empty_reader as _empty_reader
 from mdtpdb.protocols.postgres.text import first_line as _first_line
 from mdtpdb.protocols.postgres.text import redact_sql as _redact_sql
 from mdtpdb.protocols.postgres.text import split_sqlstate as _split_sqlstate
+from mdtpdb.sql.admin import AdminSqlCall
 from mdtpdb.sql.rewrite import RewriteError
 
 
@@ -153,17 +154,14 @@ def handle_pg_query(
     backup_path = _backup_metadata_call(sql)
     if backup_path is not None:
         if kwargs.get("do_describe"):
+            empty = connection._admin_sql.empty_table(
+                AdminSqlCall(
+                    "mdp_backup_metadata",
+                    {"path": backup_path},
+                )
+            )
             connection.send_reader(
-                connection._arrow_reader(
-                    pa.table(
-                        {
-                            "path": pa.array([], type=pa.string()),
-                            "size_bytes": pa.array([], type=pa.int64()),
-                            "source_database": pa.array([], type=pa.string()),
-                            "snapshot_version": pa.array([], type=pa.int64()),
-                        }
-                    )
-                ),
+                connection._arrow_reader(empty),
                 callback,
             )
             return
@@ -175,19 +173,14 @@ def handle_pg_query(
         if kwargs.get("do_describe"):
             # Prepared clients need the result shape, but must not run the
             # import during Describe.
+            empty = connection._admin_sql.empty_table(
+                AdminSqlCall(
+                    "mdp_import_duckdb",
+                    {"path": import_call[0], "name": import_call[1]},
+                )
+            )
             connection.send_reader(
-                connection._arrow_reader(
-                    pa.table(
-                        {
-                            "database": pa.array([], type=pa.string()),
-                            "schemas": pa.array([], type=pa.int64()),
-                            "tables": pa.array([], type=pa.int64()),
-                            "rows": pa.array([], type=pa.int64()),
-                            "views_skipped": pa.array([], type=pa.int64()),
-                            "location": pa.array([], type=pa.string()),
-                        }
-                    )
-                ),
+                connection._arrow_reader(empty),
                 callback,
             )
             return
@@ -202,41 +195,24 @@ def handle_pg_query(
 
     reset_confirm = _dml_wal_reset_call(sql)
     if reset_confirm is not None:
-        if reset_confirm != "RESET":
-            connection.server.record_error()
-            callback(
-                (
-                    "ERROR",
-                    "22023",
-                    "mdp_dml_wal_reset requires the literal 'RESET'",
-                ),
-                is_error=True,
-            )
-            return
-        if not connection.server.is_superuser(connection.user):
-            connection.server.record_error()
-            callback(
-                (
-                    "ERROR",
-                    "42501",
-                    "DML WAL reset requires superuser",
-                ),
-                is_error=True,
-            )
-            return
         try:
-            result = connection.server.reset_dml_wal(connection.user)
+            table = connection._admin_sql.execute_call(
+                AdminSqlCall(
+                    "mdp_dml_wal_reset",
+                    {"confirm": reset_confirm},
+                ),
+                user=connection.user,
+                session_id=connection._session_id,
+            )
         except RewriteError as exc:
             connection.server.record_error()
             callback(("ERROR", exc.code, str(exc)), is_error=True)
             return
-        table = pa.table(
-            {
-                "status": [result["status"]],
-                "archived_path": [result["archived_path"]],
-                "canceled_jobs": [result["canceled_jobs"]],
-            }
-        )
+        except Exception as exc:
+            connection.server.record_error()
+            code, message = _split_sqlstate(_first_line(exc))
+            callback(("ERROR", code, message), is_error=True)
+            return
         connection.send_reader(connection._arrow_reader(table), callback)
         return
 

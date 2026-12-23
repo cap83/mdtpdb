@@ -26,10 +26,8 @@ class RoleCommandMixin:
 
     def _handle_role_command(self, command: dict, callback) -> None:
         try:
+            result = self._admin_sql.execute_role(command, user=self.user)
             if command["kind"] == "create":
-                result = self.server.catalog.create_role(
-                    command["role"], user=self.user
-                )
                 table = pa.table(
                     {
                         "command": ["CREATE ROLE"],
@@ -39,11 +37,6 @@ class RoleCommandMixin:
                     }
                 )
             elif command["kind"] == "drop":
-                result = self.server.catalog.drop_role(
-                    command["role"],
-                    if_exists=bool(command.get("if_exists")),
-                    user=self.user,
-                )
                 table = pa.table(
                     {
                         "command": ["DROP ROLE"],
@@ -55,9 +48,6 @@ class RoleCommandMixin:
                     }
                 )
             elif command["kind"] == "grant":
-                result = self.server.catalog.grant_role(
-                    command["role"], command["user"], user=self.user
-                )
                 table = pa.table(
                     {
                         "command": ["GRANT ROLE"],
@@ -67,9 +57,6 @@ class RoleCommandMixin:
                     }
                 )
             else:
-                result = self.server.catalog.revoke_role(
-                    command["role"], command["user"], user=self.user
-                )
                 table = pa.table(
                     {
                         "command": ["REVOKE ROLE"],
@@ -101,53 +88,12 @@ class RoleCommandMixin:
         self.send_reader(self._arrow_reader(table), callback)
 
     def _handle_user_command(self, command: dict, callback) -> None:
-        if self.server.user_must_change_password(self.user):
-            target = command.get("name", "")
-            is_self_alter = (
-                command["kind"] == "alter"
-                and target.lower() in ("current_user", "self", (self.user or "").lower())
-            )
-            if not is_self_alter:
-                self.server.record_error()
-                callback(
-                    (
-                        "ERROR",
-                        "28000",
-                        "password change required: "
-                        "ALTER USER current_user WITH PASSWORD '<new password>'",
-                    ),
-                    is_error=True,
-                )
-                return
         try:
-            if command["kind"] == "create":
-                if self.server.users_configured() and not self.server.is_superuser(
-                    self.user
-                ):
-                    raise RewriteError(
-                        "permission denied: CREATE USER requires a superuser",
-                        "42501",
-                    )
-                self.server.create_user(
-                    command["name"],
-                    command["password"],
-                    is_superuser=command["superuser"],
-                )
-            elif command["kind"] == "drop":
-                self.server.drop_user(
-                    command["name"],
-                    if_exists=bool(command.get("if_exists")),
-                    user=self.user,
-                )
-            else:
+            self._admin_sql.execute_user(command, user=self.user)
+            if command["kind"] == "alter":
                 target = command["name"]
                 if target.lower() in ("current_user", "self"):
                     target = self.user or ""
-                self.server.change_password(
-                    target,
-                    command["password"],
-                    self.user,
-                )
                 if target.lower() == (self.user or "").lower():
                     # The connection may not have opened a Flight session yet
                     # (first-login password change); use the new password next.

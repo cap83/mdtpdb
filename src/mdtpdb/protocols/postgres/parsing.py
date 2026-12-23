@@ -15,6 +15,7 @@ from sqlglot import exp
 
 from mdtpdb.catalog.api.commands import AlterDefaultPrivileges, CommandError
 from mdtpdb.protocols.postgres.text import strip_sql_comments
+from mdtpdb.sql.admin import parse_admin_call
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import RewriteError, temp_table_ddl
 
@@ -52,23 +53,10 @@ _CURRENT_SCHEMA = re.compile(
     re.IGNORECASE,
 )
 
-# `SELECT mdp_cancel('<session_id>')` cancels a running query. The session
-# id is visible in mdp.sessions.
-_CANCEL_QUERY = re.compile(
-    r"^\s*select\s+(?:\*\s+from\s+)?mdp_cancel\s*\(\s*'([^']+)'\s*\)\s*;?\s*$",
-    re.IGNORECASE,
-)
-
 _KILL_QUERY = re.compile(
     r"^\s*kill\s+(?:(?:'([^']+)')|([0-9a-fA-F-]{36}))\s*;?\s*$",
     re.IGNORECASE,
 )
-_KILL_CALL = re.compile(
-    r"^\s*select\s+(?:\*\s+from\s+)?mdp_kill\s*\(\s*'([^']+)'\s*\)\s*;?\s*$",
-    re.IGNORECASE,
-)
-
-
 _INFO_FUNCTIONS = frozenset(
     {
         "mdp_version",
@@ -205,16 +193,20 @@ def unknown_catalog_relation(sql: str) -> bool:
 
 
 def _cancel_target(sql: str) -> str | None:
-    match = _CANCEL_QUERY.match(sql)
-    return match.group(1) if match else None
+    call = parse_admin_call(sql)
+    if call is not None and call.name == "mdp_cancel":
+        return str(call.args["session_id"])
+    return None
 
 
 def _kill_target(sql: str) -> str | None:
     match = _KILL_QUERY.match(sql)
     if match is not None:
         return match.group(1) or match.group(2)
-    match = _KILL_CALL.match(sql)
-    return match.group(1) if match else None
+    call = parse_admin_call(sql)
+    if call is not None and call.name == "mdp_kill":
+        return str(call.args["session_id"])
+    return None
 
 
 
@@ -251,40 +243,20 @@ def _query_call(sql: str) -> str | None:
     return match.group("sql").replace("''", "'")
 
 
-_IMPORT_CALL = re.compile(
-    r"^\s*select\s+(?:\*\s+from\s+)?mdp_import_duckdb\s*\(\s*"
-    r"'(?P<path>(?:[^']|'')*)'"
-    r"(?:\s*,\s*'(?P<name>(?:[^']|'')*)')?"
-    r"\s*\)\s*;?\s*$",
-    re.IGNORECASE | re.DOTALL,
-)
-
-
 def _import_call(sql: str):
     """Decode SELECT mdp_import_duckdb('path'[, 'database'])."""
-    match = _IMPORT_CALL.match(sql)
-    if match is None:
+    call = parse_admin_call(sql)
+    if call is None or call.name != "mdp_import_duckdb":
         return None
-    return (
-        match.group("path").replace("''", "'"),
-        (match.group("name") or "").replace("''", "'").strip() or None,
-    )
-
-
-_BACKUP_METADATA_CALL = re.compile(
-    r"^\s*select\s+(?:\*\s+from\s+)?mdp_backup_metadata\s*\(\s*"
-    r"'(?P<path>(?:[^']|'')*)'"
-    r"\s*\)\s*;?\s*$",
-    re.IGNORECASE | re.DOTALL,
-)
+    return (str(call.args["path"]), call.args.get("name"))
 
 
 def _backup_metadata_call(sql: str) -> str | None:
     """Decode SELECT mdp_backup_metadata('<server path>')."""
-    match = _BACKUP_METADATA_CALL.match(sql)
-    if match is None:
+    call = parse_admin_call(sql)
+    if call is None or call.name != "mdp_backup_metadata":
         return None
-    return match.group("path").replace("''", "'")
+    return str(call.args["path"])
 
 
 def _default_privileges_call(sql: str):
@@ -445,16 +417,11 @@ def _deallocate_tag(sql: str) -> str | None:
     return "DEALLOCATE"
 
 
-_DML_WAL_RESET_CALL = re.compile(
-    r"^\s*select\s+(?:\*\s+from\s+)?mdp_dml_wal_reset\s*"
-    r"\(\s*'([^']*)'\s*\)\s*;?\s*$",
-    re.IGNORECASE | re.DOTALL,
-)
-
-
 def _dml_wal_reset_call(sql: str) -> str | None:
-    match = _DML_WAL_RESET_CALL.match(sql)
-    return match.group(1) if match is not None else None
+    call = parse_admin_call(sql)
+    if call is None or call.name != "mdp_dml_wal_reset":
+        return None
+    return str(call.args["confirm"])
 
 
 

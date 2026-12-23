@@ -304,28 +304,30 @@ class AdminSqlExecutor:
             user,
         )
 
-    def execute_role(self, command: dict, *, user: str | None) -> None:
+    def execute_role(self, command: dict, *, user: str | None) -> dict:
         kind = command["kind"]
         if kind == "create":
-            self.server.catalog.create_role(command["role"], user=user)
-        elif kind == "drop":
-            self.server.catalog.drop_role(
+            return self.server.catalog.create_role(
+                command["role"],
+                user=user,
+            )
+        if kind == "drop":
+            return self.server.catalog.drop_role(
                 command["role"],
                 if_exists=bool(command.get("if_exists")),
                 user=user,
             )
-        elif kind == "grant":
-            self.server.catalog.grant_role(
+        if kind == "grant":
+            return self.server.catalog.grant_role(
                 command["role"],
                 command["user"],
                 user=user,
             )
-        else:
-            self.server.catalog.revoke_role(
-                command["role"],
-                command["user"],
-                user=user,
-            )
+        return self.server.catalog.revoke_role(
+            command["role"],
+            command["user"],
+            user=user,
+        )
 
     def execute_call(
         self,

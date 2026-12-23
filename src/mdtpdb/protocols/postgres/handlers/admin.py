@@ -13,6 +13,7 @@ from mdtpdb.catalog.api.errors import CatalogError
 from mdtpdb.runtime.logger import log
 from mdtpdb.runtime.resources import ResourceLimitError
 from mdtpdb.protocols.postgres.text import first_line, split_sqlstate
+from mdtpdb.sql.admin import AdminSqlCall
 from mdtpdb.sql.rewrite import RewriteError
 
 
@@ -25,19 +26,18 @@ class AdminCommandMixin:
         callback: Callable[..., None],
     ) -> None:
         try:
-            result = self.server.backup_metadata(path, user=self.user)
-            table = pa.table(
-                {
-                    "path": [result["path"]],
-                    "size_bytes": [int(result["size_bytes"])],
-                    "source_database": [result["source_database"]],
-                    "snapshot_version": [int(result["snapshot_version"])],
-                }
+            table = self._admin_sql.execute_call(
+                AdminSqlCall(
+                    "mdp_backup_metadata",
+                    {"path": path},
+                ),
+                user=self.user,
+                session_id=self._session_id,
             )
             self.send_reader(self._arrow_reader(table), callback)
-        except PermissionError as exc:
+        except RewriteError as exc:
             self.server.record_error()
-            callback(("ERROR", "42501", str(exc)), is_error=True)
+            callback(("ERROR", exc.code, str(exc)), is_error=True)
         except CatalogError as exc:
             self.server.record_error()
             callback(("ERROR", "XX000", str(exc)), is_error=True)
@@ -53,22 +53,18 @@ class AdminCommandMixin:
         callback: Callable[..., None],
     ) -> None:
         try:
-            result = self.server.catalog.import_duckdb(
-                path,
-                name,
+            table = self._admin_sql.execute_call(
+                AdminSqlCall(
+                    "mdp_import_duckdb",
+                    {"path": path, "name": name},
+                ),
                 user=self.user,
-            )
-            table = pa.table(
-                {
-                    "database": [result["database"]],
-                    "schemas": [result["schemas"]],
-                    "tables": [result["tables"]],
-                    "rows": [result["rows"]],
-                    "views_skipped": [result["views_skipped"]],
-                    "location": [result["location"]],
-                }
+                session_id=self._session_id,
             )
             self.send_reader(self._arrow_reader(table), callback)
+        except RewriteError as exc:
+            self.server.record_error()
+            callback(("ERROR", exc.code, str(exc)), is_error=True)
         except CatalogError as exc:
             self.server.record_error()
             code = (
@@ -84,59 +80,41 @@ class AdminCommandMixin:
 
     def _handle_cancel(self, session_id: str, callback) -> None:
         try:
-            result = self.server.cancel_query(session_id, self.user)
+            table = self._admin_sql.execute_call(
+                AdminSqlCall("mdp_cancel", {"session_id": session_id}),
+                user=self.user,
+                session_id=self._session_id,
+            )
+            self.send_reader(self._arrow_reader(table), callback)
         except LookupError as exc:
             self.server.record_error()
             callback(("ERROR", "42704", str(exc)), is_error=True)
-            return
         except RewriteError as exc:
             self.server.record_error()
             callback(("ERROR", exc.code, str(exc)), is_error=True)
-            return
         except Exception as exc:
             self.server.record_error()
             code, message = split_sqlstate(first_line(exc))
             callback(("ERROR", code, message), is_error=True)
-            return
-
-        table = pa.table(
-            {
-                "session_id": [result["session_id"]],
-                "user_name": [result["user_name"]],
-                "cancelled": [result["cancelled"]],
-            }
-        )
-        self.send_reader(self._arrow_reader(table), callback)
 
     def _handle_kill(self, session_id: str, callback) -> None:
         try:
-            result = self.server.kill_session(
-                session_id,
-                self.user,
-                caller_session_id=self._session_id,
+            table = self._admin_sql.execute_call(
+                AdminSqlCall("mdp_kill", {"session_id": session_id}),
+                user=self.user,
+                session_id=self._session_id,
             )
+            self.send_reader(self._arrow_reader(table), callback)
         except LookupError as exc:
             self.server.record_error()
             callback(("ERROR", "42704", str(exc)), is_error=True)
-            return
         except RewriteError as exc:
             self.server.record_error()
             callback(("ERROR", exc.code, str(exc)), is_error=True)
-            return
         except Exception as exc:
             self.server.record_error()
             code, message = split_sqlstate(first_line(exc))
             callback(("ERROR", code, message), is_error=True)
-            return
-
-        table = pa.table(
-            {
-                "session_id": [result["session_id"]],
-                "user_name": [result["user_name"]],
-                "killed": [result["killed"]],
-            }
-        )
-        self.send_reader(self._arrow_reader(table), callback)
 
     def _handle_resource_request(self, request, callback) -> None:
         try:
