@@ -28,6 +28,8 @@
   `mdp_catalog_version()`, `mdp_is_superuser()`, `mdp_uptime_seconds()` и др.)
   через общий протокольно-нейтральный evaluator; они больше не уходят в DuckDB
   session worker.
+- Добавлена документация с матрицей совместимости PostgreSQL, Flight SQL и
+  typed Flight API, включая доступные возможности и текущие разрывы.
 - Добавлена runtime-зависимость `protobuf` для сообщений протокола Flight SQL,
   её лицензия и запись в wheelhouse сборочных образов.
 - Вынесен протокольно-нейтральный `SqlCommandDispatcher` для catalog DDL, CTAS

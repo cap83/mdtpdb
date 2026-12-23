@@ -28,6 +28,8 @@ Notable changes in each released version. The same notes are published on the
   `mdp_catalog_version()`, `mdp_is_superuser()` and
   `mdp_uptime_seconds()` through the shared protocol-neutral evaluator; these
   calls no longer fall through to the DuckDB session worker.
+- Documented the PostgreSQL/Flight SQL/typed Flight interface compatibility
+  matrix, including available capabilities and current gaps.
 - Added the `protobuf` runtime dependency for the Flight SQL protocol
   messages, with the corresponding third-party license and build wheelhouse
   entry.
