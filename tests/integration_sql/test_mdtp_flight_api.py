@@ -207,6 +207,13 @@ def test_typed_read_commands_and_system_views(live_server):
         ).to_pydict()["who"] == ["admin"]
         assert _flight_sql_table(
             client,
+            "SELECT mdp_version() AS version, mdp_current_user() AS who",
+        ).to_pydict() == {
+            "version": [__version__],
+            "who": ["admin"],
+        }
+        assert _flight_sql_table(
+            client,
             "SELECT mdp_current_database() AS db",
         ).to_pydict()["db"] == ["main"]
         assert _flight_sql_table(

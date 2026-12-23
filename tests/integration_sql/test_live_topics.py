@@ -498,6 +498,11 @@ def test_system_functions(live_server):
         assert conn.execute("SELECT mdp_uptime_seconds()").fetchone()[0] >= 0
         assert conn.execute("SELECT mdp_catalog_version()").fetchone()[0] >= 1
         assert conn.execute("SELECT mdp_is_superuser()").fetchone()[0] is True
+        combined = conn.execute(
+            "SELECT mdp_version() AS version, mdp_current_user() AS who"
+        ).fetchone()
+        assert combined[0]
+        assert combined[1] == "admin"
         assert conn.execute("SELECT mdp_query('select 42')").fetchone()[0] == 42
         assert conn.execute("SELECT mdp_refresh_metadata()").fetchone()[0] >= 1
 

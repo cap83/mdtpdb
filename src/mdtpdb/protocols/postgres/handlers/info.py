@@ -15,7 +15,7 @@ from sqlglot import exp
 from mdtpdb.runtime.logger import log
 from mdtpdb.protocols.postgres.text import first_line, split_sqlstate, strip_sql_comments
 from mdtpdb.sql.dialect import MdtpDuckDB
-from mdtpdb.sql.info import info_value, parse_info_call
+from mdtpdb.sql.info import info_value, parse_info_calls
 from mdtpdb.sql.rewrite import RewriteError
 
 _PG_DATABASE_SCHEMA = pa.schema(
@@ -38,7 +38,7 @@ _PG_DATABASE_SCHEMA = pa.schema(
 )
 
 def _info_call(sql: str):
-    return parse_info_call(strip_sql_comments(sql))
+    return parse_info_calls(strip_sql_comments(sql))
 
 def _pg_database_only_query(sql: str) -> bool:
     """True for a SELECT whose only relation is pg_database.
@@ -93,7 +93,7 @@ class InfoCommandMixin:
 
     def _handle_info_call(self, info_call, callback) -> None:
         try:
-            table = self._info_table(*info_call)
+            table = self._info_table(info_call)
         except RewriteError as exc:
             self.server.record_error()
             callback(("ERROR", exc.code, str(exc)), is_error=True)
@@ -119,9 +119,11 @@ class InfoCommandMixin:
             session_id=self._session_id,
         )
 
-    def _info_table(self, name: str, alias: str | None = None):
-        value = self._info_value(name)
-        return pa.table({(alias or name): [value]})
+    def _info_table(self, calls):
+        columns = {}
+        for name, alias in calls:
+            columns[alias or name] = [self._info_value(name)]
+        return pa.table(columns)
 
     def _handle_pg_database(self, sql: str, callback) -> None:
         metadata = self.server.snapshot()

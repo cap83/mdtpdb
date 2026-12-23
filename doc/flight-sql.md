@@ -65,8 +65,9 @@ discovery and the other administrative APIs.
 Simple MDTP SQL info calls also work through Flight SQL, e.g.
 `SELECT mdp_version()`, `SELECT mdp_current_user()`, `SELECT mdp_session_id()`,
 `SELECT mdp_catalog_version()`, `SELECT mdp_is_superuser()` and
-`SELECT mdp_uptime_seconds()`. They use the same protocol-neutral evaluator as
-the PostgreSQL frontend.
+`SELECT mdp_uptime_seconds()`. Simple lists of such calls can be combined in
+one SELECT, e.g. `SELECT mdp_version() AS version, mdp_current_user() AS who`.
+They use the same protocol-neutral evaluator as the PostgreSQL frontend.
 
 Administrative SQL is available to DBeaver/Flight SQL clients too:
 

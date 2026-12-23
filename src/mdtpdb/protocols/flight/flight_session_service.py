@@ -26,7 +26,7 @@ from mdtpdb.protocols.flight_sql.service import FlightSqlService
 from mdtpdb.protocols.mdtp_flight.service import MdtpFlightService
 from mdtpdb.session.sql_session_worker import SQLSessionWorker
 from mdtpdb.sql.admin import AdminSqlExecutor, parse_admin_call
-from mdtpdb.sql.info import info_value, parse_info_call
+from mdtpdb.sql.info import info_value, parse_info_calls
 from mdtpdb.sql.text import strip_leading_comments
 from mdtpdb.system_views.sessions import is_system_query
 
@@ -412,7 +412,7 @@ class FlightSessionService:
         token: str | None,
     ):
         cleaned_sql = strip_leading_comments(sql).strip()
-        if parse_info_call(cleaned_sql) is not None:
+        if parse_info_calls(cleaned_sql) is not None:
             return self.query_start(session_id, token, sql)["schema"]
         admin_call = parse_admin_call(cleaned_sql)
         if admin_call is not None:
@@ -499,18 +499,20 @@ class FlightSessionService:
             )
 
         cleaned_sql = strip_leading_comments(sql).strip()
-        info_call = parse_info_call(cleaned_sql)
-        if info_call is not None:
-            name, alias = info_call
-            value = info_value(
-                self.server,
-                name,
-                user=worker.session.user,
-                database=worker.session.current_db,
-                schema=worker.session.current_schema,
-                session_id=worker.session.session_id,
-            )
-            table = pa.table({(alias or name): [value]})
+        info_calls = parse_info_calls(cleaned_sql)
+        if info_calls is not None:
+            columns = {}
+            for name, alias in info_calls:
+                value = info_value(
+                    self.server,
+                    name,
+                    user=worker.session.user,
+                    database=worker.session.current_db,
+                    schema=worker.session.current_schema,
+                    session_id=worker.session.session_id,
+                )
+                columns[alias or name] = [value]
+            table = pa.table(columns)
             return {
                 "schema": table.schema,
                 "ticket": str(uuid.uuid4()),

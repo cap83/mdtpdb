@@ -105,7 +105,7 @@ class DescribeCommandMixin:
         info_call = _info_call(sql)
         if info_call is not None:
             try:
-                table = self._info_table(*info_call)
+                table = self._info_table(info_call)
             except Exception as exc:
                 self.server.record_error()
                 code, message = split_sqlstate(first_line(exc))

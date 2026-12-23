@@ -10,22 +10,52 @@ import re
 from mdtpdb import __version__
 from mdtpdb.sql.rewrite import RewriteError
 
-_INFO_CALL = re.compile(
-    r"^\s*select\s+(?P<name>mdp_(?:version|session_id|current_user|"
+_INFO_SELECT = re.compile(
+    r"^\s*select\s+(?P<items>.+?)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_INFO_ITEM = re.compile(
+    r"^\s*(?P<name>mdp_(?:version|session_id|current_user|"
     r"current_database|current_schema|uptime_seconds|catalog_version|"
     r"refresh_metadata|is_superuser)|pg_backend_pid)\s*\(\s*\)\s*"
-    r"(?:as\s+(?P<alias>[a-z_][a-z0-9_$]*))?\s*;?\s*$",
+    r"(?:as\s+(?P<alias>[a-z_][a-z0-9_$]*))?\s*$",
     re.IGNORECASE,
 )
 
 
-def parse_info_call(sql: str) -> tuple[str, str | None] | None:
-    """Return ``(function_name, alias)`` for a simple info-function select."""
+def parse_info_calls(sql: str) -> list[tuple[str, str | None]] | None:
+    """Return info-function calls for a simple SELECT list.
 
-    match = _INFO_CALL.match(sql)
+    Supports both one function and several functions in one statement, for
+    example ``SELECT mdp_version(), mdp_current_user()``. Only bare function
+    calls with optional aliases are accepted; arbitrary SQL expressions are
+    left to the normal worker path.
+    """
+
+    match = _INFO_SELECT.match(sql)
     if match is None:
         return None
-    return match.group("name").lower(), match.group("alias")
+    calls = []
+    for item in match.group("items").split(","):
+        item_match = _INFO_ITEM.match(item)
+        if item_match is None:
+            return None
+        calls.append(
+            (
+                item_match.group("name").lower(),
+                item_match.group("alias"),
+            )
+        )
+    return calls or None
+
+
+def parse_info_call(sql: str) -> tuple[str, str | None] | None:
+    """Return ``(function_name, alias)`` for a single info-function select."""
+
+    calls = parse_info_calls(sql)
+    if calls is None or len(calls) != 1:
+        return None
+    return calls[0]
 
 
 def info_value(

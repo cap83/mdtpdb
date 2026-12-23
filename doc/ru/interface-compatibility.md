@@ -41,7 +41,7 @@ Flight SQL и типизированный MDTPDB API `mdtpdb.flight`.
 | Prepared statements и bind-параметры | ✅ | ✅ | ❌ | Flight SQL: query — один набор параметров; update — несколько. |
 | Транзакции | 🟡 | ❌ | ❌ | PG принимает BEGIN/COMMIT как compatibility-теги; реальных транзакций нет. Savepoints отсутствуют. |
 | PostgreSQL compatibility SQL | ✅ | ❌ | ❌ | `SHOW`/`SET` GUC, `DISCARD`, `DEALLOCATE`, command tags, `pg_catalog`/`information_schema`. |
-| `mdp_*()` SQL info functions | ✅ | ✅ | 🟡 | Поддержан только одиночный `SELECT func()` / `SELECT func() AS alias`; несколько функций в одном SELECT пока нет. |
+| `mdp_*()` SQL info functions | ✅ | ✅ | 🟡 | Простой `SELECT func() [AS alias]`; несколько info-функций в одном SELECT list поддержаны. |
 | `mdp.*` system views через SQL | ✅ | ✅ | 🟡 | Typed: `ListSystemViews` + отдельные typed-команды, не произвольный SQL. |
 | Catalog/schema/table metadata | ✅ | ✅ | ❌ | PG: pg_catalog/information_schema; Flight SQL: `GetCatalogs`, `GetDbSchemas`, `GetTables`, `GetTableTypes`. |
 | SQL info / capabilities | 🟡 | ✅ | ✅ | PG: `mdp_*()`; Flight SQL: `GetSqlInfo`; typed: `GetServerInfo`, `GetCompatibilityInfo`. |
@@ -88,16 +88,14 @@ Flight SQL для SQL и `mdtpdb.flight` для typed-управления. Lega
 
 Приоритеты для работы над доступностью:
 
-1. **`mdp_*()` в одном SELECT**: поддержать комбинации info-функций в PG и
-   Flight SQL, а не только одиночный вызов.
-2. **Временные таблицы через Flight SQL**: добавить поддержку `CREATE TEMP
+1. **Временные таблицы через Flight SQL**: добавить поддержку `CREATE TEMP
    TABLE` и связанных DDL в Flight SQL update path.
-3. **System views в metadata discovery**: решить, должны ли `mdp.*`
+2. **System views в metadata discovery**: решить, должны ли `mdp.*`
    появляться в `GetTables`/дереве объектов DBeaver, либо оставаться только
    SQL-доступными.
-4. **Legacy JSON actions**: мигрировать оставшиеся сценарии на typed/SQL API
+3. **Legacy JSON actions**: мигрировать оставшиеся сценарии на typed/SQL API
    и удалить transitional-пути после стабилизации.
-5. **Транзакции/savepoints/Substrait**: долгосрочные возможности, не
+4. **Транзакции/savepoints/Substrait**: долгосрочные возможности, не
    заявляются стандартным Flight SQL-слоем.
 
 PG GUC compatibility (`SHOW`/`SET`, `DISCARD`, `DEALLOCATE`, command tags)

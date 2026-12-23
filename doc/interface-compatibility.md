@@ -41,7 +41,7 @@ a command or capability changes.
 | Prepared statements and bind parameters | ✅ | ✅ | ❌ | Flight SQL: one parameter set for query; multiple for update. |
 | Transactions | 🟡 | ❌ | ❌ | PG accepts BEGIN/COMMIT as compatibility tags; there are no real transactions. Savepoints are absent. |
 | PostgreSQL compatibility SQL | ✅ | ❌ | ❌ | `SHOW`/`SET` GUC, `DISCARD`, `DEALLOCATE`, command tags, `pg_catalog`/`information_schema`. |
-| `mdp_*()` SQL info functions | ✅ | ✅ | 🟡 | Only a single `SELECT func()` / `SELECT func() AS alias` is supported; multiple functions in one SELECT are not yet supported. |
+| `mdp_*()` SQL info functions | ✅ | ✅ | 🟡 | Simple `SELECT func() [AS alias]`; multiple info functions in one SELECT list are supported. |
 | `mdp.*` system views through SQL | ✅ | ✅ | 🟡 | Typed: `ListSystemViews` plus specific typed commands, not arbitrary SQL. |
 | Catalog/schema/table metadata | ✅ | ✅ | ❌ | PG: pg_catalog/information_schema; Flight SQL: `GetCatalogs`, `GetDbSchemas`, `GetTables`, `GetTableTypes`. |
 | SQL info / capabilities | 🟡 | ✅ | ✅ | PG: `mdp_*()`; Flight SQL: `GetSqlInfo`; typed: `GetServerInfo`, `GetCompatibilityInfo`. |
@@ -88,15 +88,13 @@ remain for compatibility and later migration.
 
 Priority list for availability work:
 
-1. **`mdp_*()` in one SELECT**: support combinations of info functions in PG
-   and Flight SQL, not only a single call.
-2. **Temporary tables through Flight SQL**: add `CREATE TEMP TABLE` and related
+1. **Temporary tables through Flight SQL**: add `CREATE TEMP TABLE` and related
    DDL to the Flight SQL update path.
-3. **System views in metadata discovery**: decide whether `mdp.*` should appear
+2. **System views in metadata discovery**: decide whether `mdp.*` should appear
    in `GetTables`/DBeaver's object tree or remain SQL-only.
-4. **Legacy JSON actions**: migrate remaining scenarios to typed/SQL APIs and
+3. **Legacy JSON actions**: migrate remaining scenarios to typed/SQL APIs and
    remove transitional paths after stabilization.
-5. **Transactions/savepoints/Substrait**: long-term capabilities, not advertised
+4. **Transactions/savepoints/Substrait**: long-term capabilities, not advertised
    by the standard Flight SQL layer.
 
 PG GUC compatibility (`SHOW`/`SET`, `DISCARD`, `DEALLOCATE`, command tags) is

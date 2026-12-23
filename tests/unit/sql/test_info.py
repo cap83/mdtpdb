@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from mdtpdb import __version__
-from mdtpdb.sql.info import info_value, parse_info_call
+from mdtpdb.sql.info import info_value, parse_info_call, parse_info_calls
 from mdtpdb.sql.rewrite import RewriteError
 
 
@@ -36,6 +36,16 @@ def test_parse_info_call():
     ) == ("mdp_current_user", "who")
     assert parse_info_call("SELECT 1") is None
     assert parse_info_call("SELECT mdp_version(), 1") is None
+
+
+def test_parse_multiple_info_calls():
+    assert parse_info_calls(
+        "SELECT mdp_version(), mdp_current_user() AS who"
+    ) == [("mdp_version", None), ("mdp_current_user", "who")]
+    assert parse_info_calls("SELECT 1, mdp_version()") is None
+    assert parse_info_call(
+        "SELECT mdp_version(), mdp_current_user()"
+    ) is None
 
 
 def test_info_values_from_session_and_server():

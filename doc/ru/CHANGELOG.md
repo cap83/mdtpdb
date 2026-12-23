@@ -35,6 +35,9 @@
   `mdp_import_duckdb`, `mdp_dml_wal_reset`, `mdp_cancel`, `mdp_kill`,
   `mdp_compact`; добавлены system views `mdp.users`, `mdp.settings`,
   `mdp.compatibility`, `mdp.server_info` и `mdp.system_views`.
+- Простые комбинации MDTP SQL info-функций теперь работают в одном SELECT и в
+  PostgreSQL, и в Flight SQL, например
+  `SELECT mdp_version(), mdp_current_user()`.
 - Добавлена runtime-зависимость `protobuf` для сообщений протокола Flight SQL,
   её лицензия и запись в wheelhouse сборочных образов.
 - Вынесен протокольно-нейтральный `SqlCommandDispatcher` для catalog DDL, CTAS

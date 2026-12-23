@@ -63,8 +63,10 @@ worker; discovery и остальные административные API о�
 Простые MDTP SQL info-вызовы также работают через Flight SQL, например
 `SELECT mdp_version()`, `SELECT mdp_current_user()`, `SELECT mdp_session_id()`,
 `SELECT mdp_catalog_version()`, `SELECT mdp_is_superuser()` и
-`SELECT mdp_uptime_seconds()`. Они используют тот же протокольно-нейтральный
-evaluator, что и PostgreSQL frontend.
+`SELECT mdp_uptime_seconds()`. Простые списки таких вызовов можно объединять
+в одном SELECT, например
+`SELECT mdp_version() AS version, mdp_current_user() AS who`. Они используют
+тот же протокольно-нейтральный evaluator, что и PostgreSQL frontend.
 
 Административный SQL доступен и DBeaver/Flight SQL-клиентам:
 

@@ -4,31 +4,31 @@ from mdtpdb.protocols.postgres.parsing import _is_comment_only, _kill_target
 
 
 def test_info_call_names():
-    assert _info_call("SELECT mdp_version()") == ("mdp_version", None)
-    assert _info_call("select mdp_session_id();") == (
-        "mdp_session_id",
-        None,
-    )
-    assert _info_call("SELECT MDP_CURRENT_USER() AS user") == (
-        "mdp_current_user",
-        "user",
-    )
-    assert _info_call("SELECT mdp_uptime_seconds(); -- 14.035") == (
-        "mdp_uptime_seconds",
-        None,
-    )
-    assert _info_call("SELECT mdp_refresh_metadata()") == (
-        "mdp_refresh_metadata",
-        None,
-    )
-    assert _info_call("SELECT mdp_version() /* note */") == (
-        "mdp_version",
-        None,
-    )
-    assert _info_call("SELECT pg_backend_pid()") == (
-        "pg_backend_pid",
-        None,
-    )
+    assert _info_call("SELECT mdp_version()") == [("mdp_version", None)]
+    assert _info_call("select mdp_session_id();") == [
+        ("mdp_session_id", None)
+    ]
+    assert _info_call("SELECT MDP_CURRENT_USER() AS user") == [
+        ("mdp_current_user", "user")
+    ]
+    assert _info_call("SELECT mdp_uptime_seconds(); -- 14.035") == [
+        ("mdp_uptime_seconds", None)
+    ]
+    assert _info_call("SELECT mdp_refresh_metadata()") == [
+        ("mdp_refresh_metadata", None)
+    ]
+    assert _info_call("SELECT mdp_version() /* note */") == [
+        ("mdp_version", None)
+    ]
+    assert _info_call("SELECT pg_backend_pid()") == [
+        ("pg_backend_pid", None)
+    ]
+    assert _info_call(
+        "SELECT mdp_version(), mdp_current_user() AS who"
+    ) == [
+        ("mdp_version", None),
+        ("mdp_current_user", "who"),
+    ]
 
 
 def test_comment_only_statement():

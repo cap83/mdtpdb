@@ -35,6 +35,8 @@ Notable changes in each released version. The same notes are published on the
   `mdp_dml_wal_reset`, `mdp_cancel`, `mdp_kill` and `mdp_compact`; added
   `mdp.users`, `mdp.settings`, `mdp.compatibility`, `mdp.server_info` and
   `mdp.system_views` system views.
+- Simple combinations of MDTP SQL info functions now work in one SELECT in both
+  PostgreSQL and Flight SQL, e.g. `SELECT mdp_version(), mdp_current_user()`.
 - Added the `protobuf` runtime dependency for the Flight SQL protocol
   messages, with the corresponding third-party license and build wheelhouse
   entry.
