@@ -12,6 +12,8 @@ import pyarrow as pa
 import pyarrow.flight as flight
 import pyarrow.ipc as ipc
 
+from .typed_api import TypedFlightApi
+
 if TYPE_CHECKING:
     import pandas as pd
 
@@ -73,6 +75,14 @@ class MdtpFlightClient:
         self._user: str | None = None
         self._database: str | None = None
         self._schema: str | None = None
+        self._typed_api: TypedFlightApi | None = None
+
+    @property
+    def typed(self) -> TypedFlightApi:
+        """Typed MDTP Flight API bound to this client/session."""
+        if self._typed_api is None:
+            self._typed_api = TypedFlightApi(self)
+        return self._typed_api
 
     @property
     def session_id(self) -> str | None:

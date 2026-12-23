@@ -19,6 +19,10 @@ Notable changes in each released version. The same notes are published on the
   compatibility info, backup/import, DML WAL reset, cancel/kill and manual
   compaction. `mdp.*` system views are now queryable through standard Flight
   SQL and the legacy query path. Existing JSON actions remain available.
+- Added typed `mdtpdb.flight` helpers to `mdtpdb-client`: generated protobuf
+  messages are exported and `MdtpFlightClient.typed` offers read/get/set/admin
+  methods plus raw typed `read()`/`command()` calls. The client now depends on
+  the same `protobuf` runtime as the server.
 - Added the `protobuf` runtime dependency for the Flight SQL protocol
   messages, with the corresponding third-party license and build wheelhouse
   entry.

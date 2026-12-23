@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import sys
+from types import SimpleNamespace
 
 import pyarrow as pa
 import pytest
 
-from mdtpdb_client import MdtpFlightClient
+from mdtpdb_client import (
+    MdtpFlight_pb2 as api,
+    MdtpFlightClient,
+    TypedFlightApi,
+)
+from mdtpdb_client.typed_protocol import pack_message
 
 
 def test_client_exposes_flight_methods():
@@ -124,3 +130,91 @@ def test_execute_can_use_pandas(monkeypatch):
     )
     result = client.execute("select 42 as answer")
     assert result.to_dict("records") == [{"answer": 42}]
+
+
+def test_typed_api_is_exposed():
+    client = MdtpFlightClient("grpc://localhost:8815")
+    assert isinstance(client.typed, TypedFlightApi)
+    assert client.typed is client.typed
+    assert callable(client.typed.get_session_resources)
+    assert callable(client.typed.set_session_resources)
+    assert callable(client.typed.get_server_info)
+    assert callable(client.typed.create_user)
+
+
+def test_typed_read_returns_arrow_table():
+    client = MdtpFlightClient("grpc://localhost:8815")
+    table = pa.table({"answer": [42]})
+    seen = []
+
+    class FakeFlightClient:
+        def get_flight_info(self, descriptor):
+            seen.append(descriptor)
+            return SimpleNamespace(
+                endpoints=[SimpleNamespace(ticket=object())]
+            )
+
+        def do_get(self, ticket):
+            return SimpleNamespace(read_all=lambda: table)
+
+    client.client = FakeFlightClient()
+    result = client.typed.read(api.GetServerInfoRequest())
+
+    assert result is table
+    assert len(seen) == 1
+
+
+def test_typed_command_unpacks_command_result():
+    client = MdtpFlightClient("grpc://localhost:8815")
+    result_message = api.CommandResult(message="updated", affected=1)
+    actions = []
+
+    class FakeBody:
+        def to_pybytes(self):
+            return pack_message(result_message)
+
+    class FakeFlightClient:
+        def do_action(self, action):
+            actions.append(action)
+            return iter([SimpleNamespace(body=FakeBody())])
+
+    client.client = FakeFlightClient()
+    result = client.typed.command(
+        api.SetSessionResourcesRequest(threads=2)
+    )
+
+    assert result.message == "updated"
+    assert result.affected == 1
+    assert actions[0].type == "mdtpdb.flight.Command"
+
+
+def test_typed_set_session_resources_unpacks_detail(monkeypatch):
+    client = MdtpFlightClient("grpc://localhost:8815")
+    detail = api.SetSessionResourcesResult(
+        resources=api.SessionResources(
+            memory_limit_bytes=128 * 1024**2,
+            threads=2,
+            resource_mode="requested",
+            requested_memory_bytes=128 * 1024**2,
+            requested_threads=2,
+        )
+    )
+    result = api.CommandResult(message="updated", affected=1)
+    result.detail.Pack(detail)
+    requests = []
+
+    def fake_command(request):
+        requests.append(request)
+        return result
+
+    monkeypatch.setattr(client.typed, "command", fake_command)
+    state = client.typed.set_session_resources(
+        memory_limit_bytes=128 * 1024**2,
+        threads=2,
+    )
+
+    assert state["threads"] == 2
+    assert state["requested_threads"] == 2
+    assert state["requested_memory_bytes"] == 128 * 1024**2
+    assert requests[0].HasField("threads")
+    assert requests[0].threads == 2

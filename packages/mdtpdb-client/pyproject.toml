@@ -17,6 +17,7 @@ classifiers = [
 ]
 dependencies = [
     "pyarrow>=24.0.0",
+    "protobuf==7.36.2",
 ]
 
 [project.optional-dependencies]

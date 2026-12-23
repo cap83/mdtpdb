@@ -167,6 +167,31 @@ result = unpack_result(raw, api.CommandResult)
 `GetSessionResourcesRequest` для чтения effective/requested состояния.
 SQL-вариант также работает через Flight SQL client.
 
+Python-клиент предоставляет те же команды через `client.typed`:
+
+```python
+from mdtpdb_client import MdtpFlightClient
+
+with MdtpFlightClient("grpc://127.0.0.1:8815") as client:
+    client.login(user="admin", password="secret", database="main")
+
+    print(client.typed.get_server_info()["api_version"])
+    print(client.typed.get_session_resources())
+    client.typed.set_session_resources(threads=2)
+    print(client.typed.get_session_resources())
+```
+
+`MdtpFlightClient.typed` содержит read-хелперы (`get_server_info`,
+`list_system_views`, `list_users`, `get_user`, `list_roles`, `get_role`,
+`get_settings`, `get_session_resources`, `get_compatibility_info`) и typed
+mutations (`set_session_resources`, `create_user`, `drop_user`,
+`set_password`, `create_role`, `drop_role`, `grant_role`, `revoke_role`,
+`alter_default_privileges`, `backup_metadata`, `import_duckdb`,
+`reset_dml_wal`, `cancel_query`, `kill_session`, `compact`). Для произвольных
+запросов используйте `client.typed.read(request)` /
+`client.typed.command(request)`. Сгенерированные сообщения экспортируются как
+`mdtpdb_client.MdtpFlight_pb2`.
+
 ## Legacy actions
 
 Прежние custom Flight actions (`login`, `logout`, `health`, raw JSON

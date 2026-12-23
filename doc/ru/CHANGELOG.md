@@ -19,6 +19,10 @@
   compatibility info, backup/import, DML WAL reset, cancel/kill и ручного
   compaction. `mdp.*` system views теперь доступны и через стандартный Flight
   SQL, и через прежний query-путь. Старые JSON actions сохранены.
+- Добавлены typed-хелперы `mdtpdb.flight` в `mdtpdb-client`: экспортируются
+  сгенерированные protobuf-сообщения, а `MdtpFlightClient.typed` предоставляет
+  read/get/set/admin методы и низкоуровневые typed `read()`/`command()`.
+  Клиент теперь зависит от того же `protobuf`, что и сервер.
 - Добавлена runtime-зависимость `protobuf` для сообщений протокола Flight SQL,
   её лицензия и запись в wheelhouse сборочных образов.
 - Вынесен протокольно-нейтральный `SqlCommandDispatcher` для catalog DDL, CTAS

@@ -2,8 +2,8 @@
 
 Lightweight Python client for the MDTPDB Arrow Flight API.
 
-It contains only the Flight client and depends on `pyarrow`; it does not
-install the MDTPDB server (`duckdb`, `riffq`, etc.).
+It contains only the Flight client and its protocol dependencies (`pyarrow`,
+`protobuf`); it does not install the MDTPDB server (`duckdb`, `riffq`, etc.).
 
 ## Install
 
@@ -52,6 +52,55 @@ with MdtpFlightClient("grpc://127.0.0.1:8815") as client:
 The context manager calls `logout()`/`close()` automatically. `session_id`,
 `is_authenticated`, `user`, `database` and `schema` expose the current session
 state.
+
+## Typed MDTP Flight API
+
+The typed `mdtpdb.flight` commands are available through `client.typed`:
+
+```python
+from mdtpdb_client import MdtpFlightClient
+
+with MdtpFlightClient("grpc://127.0.0.1:8815") as client:
+    client.login(user="admin", password="secret", database="demo")
+
+    info = client.typed.get_server_info()
+    print(info["api_version"])
+
+    views = client.typed.list_system_views()
+    resources = client.typed.get_session_resources()
+    client.typed.set_session_resources(threads=2)
+    print(client.typed.get_session_resources())
+
+    result = client.typed.create_user("alice", "Password1!", superuser=False)
+    print(result.message, result.affected)
+    user = client.typed.get_user("alice")
+    client.typed.set_password("alice", "Password2!")
+    client.typed.drop_user("alice")
+```
+
+The full convenience surface includes:
+
+- `get_server_info`, `list_system_views`, `get_session_resources`,
+  `set_session_resources`, `get_compatibility_info`;
+- `list_users`, `get_user`, `create_user`, `drop_user`, `set_password`;
+- `list_roles`, `get_role`, `create_role`, `drop_role`, `grant_role`,
+  `revoke_role`, `alter_default_privileges`;
+- `get_settings`;
+- `backup_metadata`, `import_duckdb`, `reset_dml_wal`, `cancel_query`,
+  `kill_session`, `compact`.
+
+For raw typed requests and results use `client.typed.read(request)` and
+`client.typed.command(request)` with the generated messages:
+
+```python
+from mdtpdb_client import MdtpFlight_pb2 as api
+
+table = client.typed.read(api.ListUsersRequest())
+result = client.typed.command(api.CompactRequest(force=True))
+```
+
+The package exports `MdtpFlight_pb2` and `TypedFlightApi`. Protobuf message
+definitions are kept in `proto/MdtpFlight.proto` in the MDTPDB repository.
 
 ### Compressed uploads
 
@@ -112,6 +161,8 @@ Trusted Publisher for the `mdtpdb-client` project with environment `pypi`.
 ## Links
 
 - [MDTPDB repository](https://github.com/cap83/mdtpdb)
+- [Typed MDTP Flight API](https://github.com/cap83/mdtpdb/blob/main/doc/flight-api.md)
+- [Arrow Flight SQL](https://github.com/cap83/mdtpdb/blob/main/doc/flight-sql.md)
 - [Data loading guide](https://github.com/cap83/mdtpdb/blob/main/doc/data-loading.md)
 - [User guide](https://github.com/cap83/mdtpdb/blob/main/doc/user-guide.md)
 

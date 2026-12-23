@@ -487,3 +487,118 @@ def test_admin_commands(live_server):
             client.logout()
         except Exception:
             pass
+
+
+def test_typed_client_convenience_methods(live_server):
+    admin = live_server.connect_admin()
+    try:
+        admin.execute(
+            "CREATE TABLE public.typed_client_compact AS "
+            "SELECT * FROM (VALUES (1), (2)) AS t(id)"
+        )
+    finally:
+        admin.close()
+
+    client = _login(live_server)
+    suffix = uuid.uuid4().hex[:10]
+    user_name = f"typed_client_user_{suffix}"
+    role_name = f"typed_client_role_{suffix}"
+    other = None
+    try:
+        info = client.typed.get_server_info()
+        assert info["api_version"] == __version__
+        views = client.typed.list_system_views()
+        assert "sessions" in views.to_pydict()["name"]
+
+        initial = client.typed.get_session_resources()
+        assert initial["memory_limit_bytes"] > 0
+        updated = client.typed.set_session_resources(threads=1)
+        assert updated["requested_threads"] == 1
+        assert (
+            client.typed.get_session_resources()["requested_threads"] == 1
+        )
+        reset = client.typed.set_session_resources(
+            reset_threads=True,
+            reset_memory=True,
+        )
+        assert reset["requested_threads"] is None
+
+        settings = client.typed.get_settings(prefix="sessions.")
+        assert settings.num_rows > 0
+        compatibility = client.typed.get_compatibility_info()
+        assert "feature" in compatibility.column_names
+        assert client.typed.list_users().num_rows >= 0
+
+        assert client.typed.create_user(
+            user_name,
+            "TypedClientPass1!",
+            superuser=False,
+        ).affected == 1
+        assert client.typed.get_user(user_name)["name"] == user_name
+        assert client.typed.set_password(
+            user_name,
+            "TypedClientPass2!",
+        ).affected == 1
+        assert client.typed.list_roles().num_rows >= 0
+        assert client.typed.create_role(role_name).affected == 1
+        assert client.typed.get_role(role_name)["role_name"] == role_name
+        assert client.typed.grant_role(
+            role_name,
+            user_name,
+        ).affected == 1
+        assert client.typed.revoke_role(
+            role_name,
+            user_name,
+        ).affected == 1
+        assert client.typed.alter_default_privileges(
+            privileges=["SELECT"],
+            object_kind="table",
+            grantees=[user_name],
+        ).affected == 1
+        assert client.typed.drop_role(role_name).affected == 1
+        assert client.typed.drop_user(user_name).affected == 1
+
+        backup_path = live_server.root / "typed-client-backup.duckdb"
+        backup = client.typed.backup_metadata(str(backup_path))
+        assert backup["snapshot_version"] >= 0
+        assert backup_path.is_file()
+
+        source = live_server.root / "typed-client-import.duckdb"
+        source_con = duckdb.connect(str(source))
+        try:
+            source_con.execute("CREATE TABLE imported AS SELECT 7 AS id")
+        finally:
+            source_con.close()
+        import_name = f"typed_client_import_{suffix}"
+        imported = client.typed.import_duckdb(str(source), import_name)
+        assert imported["database"] == import_name
+        assert imported["tables"] == 1
+
+        reset_wal = client.typed.reset_dml_wal()
+        assert reset_wal["status"] == "reset"
+
+        cancelled = client.typed.cancel_query()
+        assert "query" in cancelled.message
+
+        other = MdtpFlightClient(live_server.flight_uri)
+        other.login(user="admin", password=ADMIN_PASSWORD)
+        killed = client.typed.kill_session(other.session_id)
+        assert killed.affected == 1
+
+        compacted = client.typed.compact(
+            database="main",
+            schema="public",
+            table="typed_client_compact",
+            force=True,
+        )
+        assert compacted.affected == 1
+    finally:
+        if other is not None:
+            try:
+                other.logout()
+            except Exception:
+                pass
+        try:
+            client.logout()
+        except Exception:
+            pass
