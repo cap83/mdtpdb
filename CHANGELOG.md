@@ -23,6 +23,11 @@ Notable changes in each released version. The same notes are published on the
   messages are exported and `MdtpFlightClient.typed` offers read/get/set/admin
   methods plus raw typed `read()`/`command()` calls. The client now depends on
   the same `protobuf` runtime as the server.
+- Flight SQL now evaluates simple MDTP SQL info functions such as
+  `mdp_version()`, `mdp_current_user()`, `mdp_session_id()`,
+  `mdp_catalog_version()`, `mdp_is_superuser()` and
+  `mdp_uptime_seconds()` through the shared protocol-neutral evaluator; these
+  calls no longer fall through to the DuckDB session worker.
 - Added the `protobuf` runtime dependency for the Flight SQL protocol
   messages, with the corresponding third-party license and build wheelhouse
   entry.

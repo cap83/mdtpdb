@@ -60,6 +60,12 @@ query path). Они направляются в coordinator system-query engine 
 worker; discovery и остальные административные API описаны в
 [Типизированный MDTP Flight API](flight-api.md).
 
+Простые MDTP SQL info-вызовы также работают через Flight SQL, например
+`SELECT mdp_version()`, `SELECT mdp_current_user()`, `SELECT mdp_session_id()`,
+`SELECT mdp_catalog_version()`, `SELECT mdp_is_superuser()` и
+`SELECT mdp_uptime_seconds()`. Они используют тот же протокольно-нейтральный
+evaluator, что и PostgreSQL frontend.
+
 ## Arrow-таблицы
 
 Все metadata, результаты запросов и ingest-потоки используют Arrow. Результаты

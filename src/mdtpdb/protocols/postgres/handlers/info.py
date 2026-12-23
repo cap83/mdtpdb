@@ -12,19 +12,11 @@ import pyarrow as pa
 import sqlglot
 from sqlglot import exp
 
-from mdtpdb import __version__
 from mdtpdb.runtime.logger import log
 from mdtpdb.protocols.postgres.text import first_line, split_sqlstate, strip_sql_comments
 from mdtpdb.sql.dialect import MdtpDuckDB
+from mdtpdb.sql.info import info_value, parse_info_call
 from mdtpdb.sql.rewrite import RewriteError
-
-_INFO_CALL = re.compile(
-    r"^\s*select\s+(?P<name>mdp_(?:version|session_id|current_user|"
-    r"current_database|current_schema|uptime_seconds|catalog_version|"
-    r"refresh_metadata|is_superuser)|pg_backend_pid)\s*\(\s*\)\s*"
-    r"(?:as\s+(?P<alias>[a-z_][a-z0-9_$]*))?\s*;?\s*$",
-    re.IGNORECASE,
-)
 
 _PG_DATABASE_SCHEMA = pa.schema(
     [
@@ -46,10 +38,7 @@ _PG_DATABASE_SCHEMA = pa.schema(
 )
 
 def _info_call(sql: str):
-    match = _INFO_CALL.match(strip_sql_comments(sql))
-    if match is None:
-        return None
-    return match.group("name").lower(), match.group("alias")
+    return parse_info_call(strip_sql_comments(sql))
 
 def _pg_database_only_query(sql: str) -> bool:
     """True for a SELECT whose only relation is pg_database.
@@ -118,33 +107,17 @@ class InfoCommandMixin:
         self.send_reader(self._arrow_reader(table), callback)
 
     def _info_value(self, name: str):
-        if name == "mdp_version":
-            return __version__
         if name in ("mdp_session_id", "pg_backend_pid"):
             with self._lock:
                 self._login()
-                return self._session_id
-        if name == "mdp_current_user":
-            return self.user or ""
-        if name == "mdp_current_database":
-            return self.database or self.server.config.default_db_name
-        if name == "mdp_current_schema":
-            return "public"
-        if name == "mdp_uptime_seconds":
-            return float(self.server.health()["uptime_seconds"])
-        if name == "mdp_catalog_version":
-            return int(self.server.metadata_store.version)
-        if name == "mdp_refresh_metadata":
-            if not self.server.is_superuser(self.user):
-                raise RewriteError(
-                    "permission denied to refresh metadata",
-                    "42501",
-                )
-            self.server.refresh_metadata()
-            return int(self.server.metadata_store.version)
-        if name == "mdp_is_superuser":
-            return bool(self.server.is_superuser(self.user))
-        raise ValueError(f"unknown mdtpdb info function: {name}")
+        return info_value(
+            self.server,
+            name,
+            user=self.user,
+            database=self.database,
+            schema="public",
+            session_id=self._session_id,
+        )
 
     def _info_table(self, name: str, alias: str | None = None):
         value = self._info_value(name)

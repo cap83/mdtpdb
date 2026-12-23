@@ -174,6 +174,56 @@ def test_typed_read_commands_and_system_views(live_server):
             "SELECT count(*) AS count FROM mdp.sessions"
         )
         assert legacy.to_pydict()["count"][0] >= 1
+
+        assert _flight_sql_table(
+            client,
+            "SELECT mdp_version() AS version",
+        ).to_pydict()["version"] == [__version__]
+        assert _flight_sql_table(
+            client,
+            "SELECT mdp_current_user() AS who",
+        ).to_pydict()["who"] == ["admin"]
+        assert _flight_sql_table(
+            client,
+            "SELECT mdp_current_database() AS db",
+        ).to_pydict()["db"] == ["main"]
+        assert _flight_sql_table(
+            client,
+            "SELECT mdp_current_schema() AS schema",
+        ).to_pydict()["schema"] == ["public"]
+        assert _flight_sql_table(
+            client,
+            "SELECT mdp_session_id() AS session_id",
+        ).to_pydict()["session_id"] == [client.session_id]
+        assert _flight_sql_table(
+            client,
+            "SELECT pg_backend_pid() AS pid",
+        ).to_pydict()["pid"] == [client.session_id]
+        assert _flight_sql_table(
+            client,
+            "SELECT mdp_is_superuser() AS is_superuser",
+        ).to_pydict()["is_superuser"] == [True]
+        uptime = _flight_sql_table(
+            client,
+            "SELECT mdp_uptime_seconds() AS uptime",
+        ).to_pydict()["uptime"][0]
+        assert uptime >= 0
+        assert _flight_sql_table(
+            client,
+            "SELECT mdp_catalog_version() AS version",
+        ).to_pydict()["version"][0] >= 0
+        assert client.query(
+            "SELECT mdp_version() AS version"
+        ).to_pydict()["version"] == [__version__]
+
+        info_schema = client.client.get_schema(
+            _flight_sql_descriptor(
+                fs.CommandStatementQuery(
+                    query="SELECT mdp_version() AS version"
+                )
+            )
+        )
+        assert info_schema.schema.names == ["version"]
     finally:
         try:
             client.logout()

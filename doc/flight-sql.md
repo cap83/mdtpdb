@@ -62,6 +62,12 @@ legacy raw query path). They are routed to the coordinator system-query engine
 instead of a session worker; see [Typed MDTP Flight API](flight-api.md) for
 discovery and the other administrative APIs.
 
+Simple MDTP SQL info calls also work through Flight SQL, e.g.
+`SELECT mdp_version()`, `SELECT mdp_current_user()`, `SELECT mdp_session_id()`,
+`SELECT mdp_catalog_version()`, `SELECT mdp_is_superuser()` and
+`SELECT mdp_uptime_seconds()`. They use the same protocol-neutral evaluator as
+the PostgreSQL frontend.
+
 ## Arrow tables
 
 All metadata, query results and ingest streams use Arrow. DDL/DML results use
