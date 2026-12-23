@@ -57,6 +57,11 @@ parameter batches. A query execution accepts one parameter set; updates accept
 multiple bound parameter sets and execute them in order. Transactions and
 savepoints are not advertised and are rejected.
 
+`mdp.*` system views are queryable through `CommandStatementQuery` (and the
+legacy raw query path). They are routed to the coordinator system-query engine
+instead of a session worker; see [Typed MDTP Flight API](flight-api.md) for
+discovery and the other administrative APIs.
+
 ## Arrow tables
 
 All metadata, query results and ingest streams use Arrow. DDL/DML results use

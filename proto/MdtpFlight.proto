@@ -1,0 +1,161 @@
+// Copyright 2026 Anton Kocherin
+// SPDX-License-Identifier: Apache-2.0
+//
+// Typed MDTP Flight API. Read requests are packed into FlightDescriptor.command
+// and return Arrow tables. Mutation requests are packed into the Action body
+// of "mdtpdb.flight.Command" and return an Any-wrapped CommandResult.
+//
+// The API version is the MDTPDB server version; there is no independent
+// protocol version before 1.0.
+
+syntax = "proto3";
+
+package mdtpdb.flight;
+
+import "google/protobuf/any.proto";
+
+message GetServerInfoRequest {}
+
+message ListSystemViewsRequest {}
+
+message ListUsersRequest {}
+
+message GetUserRequest {
+  string name = 1;
+}
+
+message ListRolesRequest {}
+
+message GetRoleRequest {
+  string name = 1;
+}
+
+message GetSettingsRequest {
+  // Optional dotted prefix, e.g. "sessions.".
+  string prefix = 1;
+}
+
+message GetSessionResourcesRequest {}
+
+message GetCompatibilityInfoRequest {}
+
+message SessionResources {
+  int64 memory_limit_bytes = 1;
+  int32 threads = 2;
+  string resource_mode = 3;
+  int64 requested_memory_bytes = 4;
+  int32 requested_threads = 5;
+}
+
+message SetSessionResourcesRequest {
+  optional int64 memory_limit_bytes = 1;
+  optional int32 threads = 2;
+  bool reset_memory = 3;
+  bool reset_threads = 4;
+}
+
+message SetSessionResourcesResult {
+  SessionResources resources = 1;
+}
+
+message CreateUserRequest {
+  string name = 1;
+  string password = 2;
+  bool superuser = 3;
+}
+
+message DropUserRequest {
+  string name = 1;
+  bool if_exists = 2;
+}
+
+message SetPasswordRequest {
+  string name = 1;
+  string password = 2;
+}
+
+message CreateRoleRequest {
+  string name = 1;
+}
+
+message DropRoleRequest {
+  string name = 1;
+  bool if_exists = 2;
+}
+
+message GrantRoleRequest {
+  string role = 1;
+  string user = 2;
+}
+
+message RevokeRoleRequest {
+  string role = 1;
+  string user = 2;
+}
+
+message AlterDefaultPrivilegesRequest {
+  string owner = 1;
+  repeated string schemas = 2;
+  repeated string privileges = 3;
+  // "table" or "schema".
+  string object_kind = 4;
+  repeated string grantees = 5;
+  bool revoke = 6;
+  bool grantable = 7;
+}
+
+message BackupMetadataRequest {
+  string path = 1;
+}
+
+message BackupMetadataResult {
+  string path = 1;
+  int64 size_bytes = 2;
+  string source_database = 3;
+  int64 snapshot_version = 4;
+}
+
+message ImportDuckDBRequest {
+  string path = 1;
+  string name = 2;
+}
+
+message ImportDuckDBResult {
+  string database = 1;
+  int64 schemas = 2;
+  int64 tables = 3;
+  int64 rows = 4;
+  int64 views_skipped = 5;
+  string location = 6;
+}
+
+message ResetDmlWalRequest {}
+
+message ResetDmlWalResult {
+  string status = 1;
+  string archived_path = 2;
+  int64 canceled_jobs = 3;
+}
+
+message CancelQueryRequest {
+  // Empty means the current session.
+  string session_id = 1;
+}
+
+message KillSessionRequest {
+  // Empty means the current session.
+  string session_id = 1;
+}
+
+message CompactRequest {
+  string database = 1;
+  string schema = 2;
+  string table = 3;
+  bool force = 4;
+}
+
+message CommandResult {
+  string message = 1;
+  int64 affected = 2;
+  google.protobuf.Any detail = 3;
+}

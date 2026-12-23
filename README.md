@@ -76,10 +76,13 @@ and async semantics. The permission model and commands mirror PostgreSQL: roles,
 ### Arrow Flight and Flight SQL
 
 The Arrow Flight endpoint is the primary programmatic interface. It provides
-the MDTP arrow-native ingestion and query API and a standard Arrow Flight SQL
-compatibility layer: SQL query/update, catalog metadata, SQL info, prepared
-statements, bulk ingest and HTTP Basic/Bearer session authentication. The
-legacy raw-SQL and JSON actions remain on the same listener.
+the MDTP arrow-native ingestion and query API, a typed protobuf control API
+(`mdtpdb.flight`: system views, session resources, users/roles/settings and
+admin commands) and a standard Arrow Flight SQL compatibility layer: SQL
+query/update, catalog metadata, SQL info, prepared statements, bulk ingest and
+HTTP Basic/Bearer session authentication. `mdp.*` system views are queryable
+through Flight SQL. The legacy raw-SQL and JSON actions remain on the same
+listener.
 
 Bulk data enters through Flight and writes Parquet with append/overwrite modes,
 batching and compression options. DML is available for smaller changes.

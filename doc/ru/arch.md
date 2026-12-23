@@ -366,6 +366,12 @@ Catalog DDL, CTAS и permanent DML из PostgreSQL и Flight SQL проходя�
 (PostgreSQL system views, роли, настройки и command tags). Транзакции/savepoints
 и Substrait в Flight SQL не поддерживаются.
 
+Типизированный `mdtpdb.flight` API предоставляет Arrow-команды discovery и
+состояния сессий, а также typed mutations для session resources, пользователей,
+ролей, настроек, compatibility info и административных операций. `mdp.*`
+system views направляются в coordinator system-query engine и для Flight SQL,
+и для прежнего Flight query path.
+
 ### 4.3 Переписывание SQL и права
 
 SQL, который получает session worker, — это обычный DuckDB SQL. Перед

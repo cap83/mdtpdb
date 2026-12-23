@@ -23,8 +23,10 @@ from mdtpdb.runtime.logger import log
 from mdtpdb.runtime.idempotency import normalize_request_id
 from mdtpdb.runtime.password_policy import before_password_change_allowed
 from mdtpdb.protocols.flight_sql.service import FlightSqlService
+from mdtpdb.protocols.mdtp_flight.service import MdtpFlightService
 from mdtpdb.session.sql_session_worker import SQLSessionWorker
 from mdtpdb.sql.text import strip_leading_comments
+from mdtpdb.system_views.sessions import is_system_query
 
 
 class _ReaderLease:
@@ -153,6 +155,7 @@ class FlightSessionService:
         self._lock = threading.Lock()
         self._ingest = {}
         self._flight_sql = FlightSqlService(server)
+        self._flight_api = MdtpFlightService(server)
 
     def _json_payload(self, raw, what: str) -> dict:
         if isinstance(raw, bytes):
@@ -349,6 +352,25 @@ class FlightSessionService:
             return None
         return None
 
+    def flight_api_query(
+        self,
+        command: bytes,
+        session_id: str | None,
+        token: str | None,
+    ):
+        worker = self._session_worker(session_id, token)
+        return self._flight_api.read(command, worker)
+
+    def flight_api_command(
+        self,
+        action_type: str,
+        body: bytes,
+        session_id: str | None,
+        token: str | None,
+    ) -> bytes:
+        worker = self._session_worker(session_id, token)
+        return self._flight_api.action(action_type, body, worker)
+
     def flight_sql_metadata(
         self,
         command: bytes,
@@ -466,6 +488,16 @@ class FlightSessionService:
             raise RuntimeError(
                 "password change required: use ALTER USER current_user WITH PASSWORD"
             )
+
+        if is_system_query(sql):
+            table = self.server.system_query(sql, worker.session.user)
+            return {
+                "schema": table.schema,
+                "ticket": str(uuid.uuid4()),
+                "empty": False,
+                "first_slot": None,
+                "table": table,
+            }
 
         self.server.assign_session_resources(worker)
 

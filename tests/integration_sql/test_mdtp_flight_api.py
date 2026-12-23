@@ -1,0 +1,447 @@
+"""Live contract tests for the typed MDTP Flight API and system views."""
+
+from __future__ import annotations
+
+import os
+import uuid
+
+import duckdb
+import pyarrow as pa
+import pytest
+from pyarrow import flight
+
+from mdtpdb import __version__
+from mdtpdb.protocols.flight.flight_client import MdtpFlightClient
+from mdtpdb.protocols.flight_sql import FlightSql_pb2 as fs
+from mdtpdb.protocols.flight_sql.protocol import pack_any
+from mdtpdb.protocols.mdtp_flight import MdtpFlight_pb2 as api
+from mdtpdb.protocols.mdtp_flight.protocol import (
+    COMMAND_ACTION,
+    pack_message,
+    unpack_result,
+)
+
+from live_server import ADMIN_PASSWORD, LiveServer
+
+pytestmark = pytest.mark.integration
+
+
+@pytest.fixture
+def live_server():
+    if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
+        pytest.skip("self-started live server disabled for external-only CI")
+    server = LiveServer(max_sessions=4)
+    try:
+        server.start()
+        admin = server.connect_admin()
+        admin.close()
+        yield server
+    finally:
+        server.close()
+
+
+def _login(server, database: str | None = None):
+    client = MdtpFlightClient(server.flight_uri)
+    client.login(
+        user="admin",
+        password=ADMIN_PASSWORD,
+        database=database,
+    )
+    return client
+
+
+def _read(client, request):
+    info = client.client.get_flight_info(
+        flight.FlightDescriptor.for_command(pack_message(request))
+    )
+    return client.client.do_get(info.endpoints[0].ticket).read_all()
+
+
+def _command(client, request):
+    action = flight.Action(COMMAND_ACTION, pack_message(request))
+    raw = next(client.client.do_action(action)).body.to_pybytes()
+    return unpack_result(raw, api.CommandResult)
+
+
+def _detail(result, message_type):
+    detail = message_type()
+    assert result.detail.Unpack(detail)
+    return detail
+
+
+def _flight_sql_descriptor(command):
+    return flight.FlightDescriptor.for_command(pack_any(command))
+
+
+def _flight_sql_table(client, sql: str):
+    info = client.client.get_flight_info(
+        _flight_sql_descriptor(fs.CommandStatementQuery(query=sql))
+    )
+    return client.client.do_get(info.endpoints[0].ticket).read_all()
+
+
+def _flight_sql_update(client, sql: str) -> int:
+    writer, reader = client.client.do_put(
+        _flight_sql_descriptor(fs.CommandStatementUpdate(query=sql)),
+        pa.schema([]),
+    )
+    writer.done_writing()
+    metadata = reader.read()
+    writer.close()
+    result = fs.DoPutUpdateResult()
+    if metadata is not None:
+        result.ParseFromString(metadata.to_pybytes())
+    return result.record_count
+
+
+def test_typed_read_commands_and_system_views(live_server):
+    client = _login(live_server)
+    try:
+        info = _read(client, api.GetServerInfoRequest()).to_pylist()[0]
+        assert info["product_name"] == "ModeTopDB"
+        assert info["server_version"] == __version__
+        assert info["api_version"] == __version__
+        assert info["wire_protocol"] == "mdtpdb.flight"
+        assert info["flight_sql"] is True
+        assert info["system_views"] is True
+        assert info["transactions_supported"] is False
+        assert info["substrait_supported"] is False
+        assert "mdtp_flight" in info["capabilities"]
+        assert "system_views" in info["capabilities"]
+
+        views = _read(client, api.ListSystemViewsRequest()).to_pydict()
+        assert "sessions" in views["name"]
+        assert "active_queries" in views["name"]
+        assert "dml_queue" in views["name"]
+        assert "table_partitions" in views["name"]
+        assert "SELECT * FROM mdp.sessions" in views["example_sql"]
+
+        compatibility = _read(
+            client,
+            api.GetCompatibilityInfoRequest(),
+        ).to_pydict()
+        by_feature = {
+            feature: status
+            for feature, status in zip(
+                compatibility["feature"],
+                compatibility["status"],
+            )
+        }
+        assert by_feature["system_views"] == "native"
+        assert by_feature["session_resources"] == "native"
+        assert by_feature["transaction_control"] == "unsupported"
+        assert by_feature["settings"] == "compatibility_only"
+
+        settings = _read(
+            client,
+            api.GetSettingsRequest(prefix="sessions."),
+        ).to_pydict()
+        assert settings["name"]
+        assert all(
+            name.startswith("sessions.")
+            for name in settings["name"]
+        )
+        assert "sessions.max_sessions" in settings["name"]
+
+        # Standard Flight SQL query and GetSchema take the same system-query
+        # path as PostgreSQL, without a session worker.
+        sessions = _flight_sql_table(
+            client,
+            "SELECT session_id, user_name FROM mdp.sessions",
+        )
+        assert sessions.num_rows >= 1
+        assert "session_id" in sessions.column_names
+
+        schema = client.client.get_schema(
+            _flight_sql_descriptor(
+                fs.CommandStatementQuery(
+                    query="SELECT * FROM mdp.sessions"
+                )
+            )
+        )
+        assert "session_id" in schema.schema.names
+
+        legacy = client.query(
+            "SELECT count(*) AS count FROM mdp.sessions"
+        )
+        assert legacy.to_pydict()["count"][0] >= 1
+    finally:
+        try:
+            client.logout()
+        except Exception:
+            pass
+
+
+def test_session_resources_get_set_and_sql_update(live_server):
+    client = _login(live_server)
+    try:
+        before = _read(
+            client,
+            api.GetSessionResourcesRequest(),
+        ).to_pylist()[0]
+        assert before["memory_limit_bytes"] >= 64 * 1024**2
+        assert before["threads"] >= 1
+
+        memory = 128 * 1024**2
+        result = _command(
+            client,
+            api.SetSessionResourcesRequest(
+                memory_limit_bytes=memory,
+                threads=1,
+            ),
+        )
+        detail = _detail(result, api.SetSessionResourcesResult)
+        assert detail.resources.memory_limit_bytes > 0
+        assert detail.resources.threads >= 1
+        assert detail.resources.requested_memory_bytes == memory
+        assert detail.resources.requested_threads == 1
+
+        after = _read(
+            client,
+            api.GetSessionResourcesRequest(),
+        ).to_pylist()[0]
+        assert after["requested_memory_bytes"] == memory
+        assert after["requested_threads"] == 1
+
+        reset = _command(
+            client,
+            api.SetSessionResourcesRequest(
+                reset_memory=True,
+                reset_threads=True,
+            ),
+        )
+        assert reset.affected == 1
+        reset_state = _read(
+            client,
+            api.GetSessionResourcesRequest(),
+        ).to_pylist()[0]
+        assert reset_state["requested_memory_bytes"] is None
+        assert reset_state["requested_threads"] is None
+
+        assert _flight_sql_update(client, "SET mdp_threads = 1") == 0
+        sql_state = _read(
+            client,
+            api.GetSessionResourcesRequest(),
+        ).to_pylist()[0]
+        assert sql_state["requested_threads"] == 1
+
+        assert _flight_sql_update(client, "SET mdp_memory_limit = '128MB'") == 0
+        sql_state = _read(
+            client,
+            api.GetSessionResourcesRequest(),
+        ).to_pylist()[0]
+        # parse_size treats the 'MB' suffix as decimal megabytes.
+        assert sql_state["requested_memory_bytes"] == 128_000_000
+
+        assert _flight_sql_update(client, "SET mdp_threads = 0") == 0
+        assert _flight_sql_update(
+            client,
+            "SET mdp_memory_limit = 'auto'",
+        ) == 0
+    finally:
+        try:
+            client.logout()
+        except Exception:
+            pass
+
+
+def test_users_roles_and_default_privileges(live_server):
+    client = _login(live_server)
+    suffix = uuid.uuid4().hex[:10]
+    user_name = f"typed_user_{suffix}"
+    role_name = f"typed_role_{suffix}"
+    try:
+        created = _command(
+            client,
+            api.CreateUserRequest(
+                name=user_name,
+                password="TypedUserPass1!",
+                superuser=False,
+            ),
+        )
+        assert created.affected == 1
+
+        user = _read(
+            client,
+            api.GetUserRequest(name=user_name),
+        ).to_pylist()[0]
+        assert user["name"] == user_name
+        assert user["superuser"] is False
+        assert user["must_change_password"] is True
+        assert user["password_set"] is True
+
+        users = _read(client, api.ListUsersRequest()).to_pydict()
+        assert user_name in users["name"]
+
+        changed = _command(
+            client,
+            api.SetPasswordRequest(
+                name=user_name,
+                password="TypedUserPass2!",
+            ),
+        )
+        assert changed.affected == 1
+        user = _read(
+            client,
+            api.GetUserRequest(name=user_name),
+        ).to_pylist()[0]
+        assert user["must_change_password"] is False
+
+        assert _command(
+            client,
+            api.CreateRoleRequest(name=role_name),
+        ).affected == 1
+        roles = _read(client, api.ListRolesRequest()).to_pydict()
+        assert role_name in roles["role_name"]
+        role = _read(
+            client,
+            api.GetRoleRequest(name=role_name),
+        ).to_pylist()[0]
+        assert role["role_name"] == role_name
+        assert role["member_name"] is None
+
+        assert _command(
+            client,
+            api.GrantRoleRequest(role=role_name, user=user_name),
+        ).affected == 1
+        role = _read(
+            client,
+            api.GetRoleRequest(name=role_name),
+        ).to_pylist()[0]
+        assert role["member_name"] == user_name
+
+        assert _command(
+            client,
+            api.RevokeRoleRequest(role=role_name, user=user_name),
+        ).affected == 1
+        role = _read(
+            client,
+            api.GetRoleRequest(name=role_name),
+        ).to_pylist()[0]
+        assert role["member_name"] is None
+
+        assert _command(
+            client,
+            api.AlterDefaultPrivilegesRequest(
+                privileges=["SELECT"],
+                object_kind="table",
+                grantees=[user_name],
+            ),
+        ).affected == 1
+        defaults = _flight_sql_table(
+            client,
+            "SELECT grantee, privilege FROM mdp.default_privileges "
+            f"WHERE grantee = '{user_name}'",
+        )
+        assert defaults.to_pydict()["grantee"] == [user_name]
+        assert defaults.to_pydict()["privilege"] == ["SELECT"]
+
+        assert _command(
+            client,
+            api.RevokeRoleRequest(role=role_name, user=user_name),
+        ).affected == 0
+        assert _command(
+            client,
+            api.DropRoleRequest(name=role_name),
+        ).affected == 1
+        assert _command(
+            client,
+            api.DropUserRequest(name=user_name),
+        ).affected == 1
+        users = _read(client, api.ListUsersRequest()).to_pydict()
+        assert user_name not in users["name"]
+    finally:
+        try:
+            client.logout()
+        except Exception:
+            pass
+
+
+def test_admin_commands(live_server):
+    admin = live_server.connect_admin()
+    try:
+        admin.execute(
+            "CREATE TABLE public.typed_compact AS "
+            "SELECT * FROM (VALUES (1), (2)) AS t(id)"
+        )
+    finally:
+        admin.close()
+
+    client = _login(live_server)
+    other = None
+    try:
+        backup_path = live_server.root / "typed-backup.duckdb"
+        backup = _command(
+            client,
+            api.BackupMetadataRequest(path=str(backup_path)),
+        )
+        backup_detail = _detail(backup, api.BackupMetadataResult)
+        assert backup_detail.snapshot_version >= 0
+        assert backup_path.is_file()
+
+        source = live_server.root / "typed-import.duckdb"
+        con = duckdb.connect(str(source))
+        try:
+            con.execute("CREATE TABLE imported AS SELECT 7 AS id")
+        finally:
+            con.close()
+        import_name = f"typed_import_{uuid.uuid4().hex[:8]}"
+        imported = _command(
+            client,
+            api.ImportDuckDBRequest(path=str(source), name=import_name),
+        )
+        import_detail = _detail(imported, api.ImportDuckDBResult)
+        assert import_detail.database == import_name
+        assert import_detail.tables == 1
+        assert import_detail.rows == 1
+        imported_conn = live_server.connect(database=import_name)
+        try:
+            assert imported_conn.execute(
+                "SELECT count(*) FROM public.imported"
+            ).fetchone()[0] == 1
+        finally:
+            imported_conn.close()
+
+        reset = _command(client, api.ResetDmlWalRequest())
+        reset_detail = _detail(reset, api.ResetDmlWalResult)
+        assert reset_detail.status == "reset"
+
+        other = MdtpFlightClient(live_server.flight_uri)
+        other.login(user="admin", password=ADMIN_PASSWORD)
+        cancel = _command(
+            client,
+            api.CancelQueryRequest(session_id=other.session_id),
+        )
+        assert "query" in cancel.message
+        kill = _command(
+            client,
+            api.KillSessionRequest(session_id=other.session_id),
+        )
+        assert kill.affected == 1
+        remaining = _flight_sql_table(
+            client,
+            "SELECT count(*) AS count FROM mdp.sessions "
+            f"WHERE session_id = '{other.session_id}'",
+        )
+        assert remaining.to_pydict()["count"] == [0]
+
+        compact = _command(
+            client,
+            api.CompactRequest(
+                database="main",
+                schema="public",
+                table="typed_compact",
+                force=True,
+            ),
+        )
+        assert compact.affected == 1
+    finally:
+        if other is not None:
+            try:
+                other.logout()
+            except Exception:
+                pass
+        try:
+            client.logout()
+        except Exception:
+            pass

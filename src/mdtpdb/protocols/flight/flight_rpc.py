@@ -11,6 +11,8 @@ from mdtpdb.protocols.control.gateway_rpc import GatewayRpcServer, RpcClientPool
 class FlightRpcServer(GatewayRpcServer):
     _ALLOWED = {
         "action",
+        "flight_api_command",
+        "flight_api_query",
         "flight_sql_action",
         "flight_sql_authenticate",
         "flight_sql_bind_prepared",
@@ -45,6 +47,23 @@ class FlightRpcBackend:
     def action(self, action_type, body, session_id, token):
         return self._clients.call(
             "action",
+            action_type,
+            body,
+            session_id,
+            token,
+        )
+
+    def flight_api_query(self, command, session_id, token):
+        return self._clients.call(
+            "flight_api_query",
+            command,
+            session_id,
+            token,
+        )
+
+    def flight_api_command(self, action_type, body, session_id, token):
+        return self._clients.call(
+            "flight_api_command",
             action_type,
             body,
             session_id,

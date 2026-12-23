@@ -365,6 +365,12 @@ only their wire format, error mapping and protocol-specific compatibility
 (PostgreSQL system views, roles, settings and command tags). Flight SQL
 transactions/savepoints and Substrait plans are not supported.
 
+The typed `mdtpdb.flight` API exposes Arrow-returning discovery and session
+state plus typed mutations for session resources, users, roles, settings,
+compatibility info and administrative operations. `mdp.*` system views are
+routed to the coordinator system-query engine for both Flight SQL and the
+legacy Flight query path.
+
 ### 4.3 SQL rewriting and authorization
 
 The SQL received by a session worker is ordinary DuckDB SQL. Before execution,

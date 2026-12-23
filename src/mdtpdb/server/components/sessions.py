@@ -278,6 +278,30 @@ class ServerSessionMixin:
             "active_queries": active,
         }
 
+    def session_resources(self, session_id: str) -> dict:
+        """Return effective and requested resource state for one session."""
+
+        manager = getattr(self, "session_manager", None) or getattr(
+            self,
+            "flight_server",
+            None,
+        )
+        worker = None
+        if manager is not None:
+            with manager.lock:
+                worker = manager.workers.get(session_id)
+        if worker is None:
+            raise LookupError(f"session '{session_id}' not found")
+
+        status = worker.status()
+        return {
+            "memory_limit_bytes": status["memory_limit_bytes"],
+            "threads": status["threads"],
+            "resource_mode": status["resource_mode"],
+            "requested_memory_bytes": status["requested_memory_bytes"],
+            "requested_threads": status["requested_threads"],
+        }
+
     def apply_session_resources(
         self,
         session_id: str,

@@ -13,6 +13,12 @@
   и пустые результаты metadata для ключей/типов. Транзакции и Substrait пока
   не поддерживаются; несколько наборов параметров принимаются для update, но
   не для выполнения запросов.
+- Добавлен типизированный `mdtpdb.flight` control API на Flight listener:
+  Arrow-команды чтения system views/сессий/ресурсов и типизированные mutations
+  для симметричных session resources, пользователей, ролей, настроек,
+  compatibility info, backup/import, DML WAL reset, cancel/kill и ручного
+  compaction. `mdp.*` system views теперь доступны и через стандартный Flight
+  SQL, и через прежний query-путь. Старые JSON actions сохранены.
 - Добавлена runtime-зависимость `protobuf` для сообщений протокола Flight SQL,
   её лицензия и запись в wheelhouse сборочных образов.
 - Вынесен протокольно-нейтральный `SqlCommandDispatcher` для catalog DDL, CTAS

@@ -13,6 +13,12 @@ Notable changes in each released version. The same notes are published on the
   and empty key/type metadata results. Transactions and Substrait remain
   unsupported; multiple parameter sets are accepted for updates, not for query
   execution.
+- Added the typed `mdtpdb.flight` control API on the Flight listener:
+  Arrow-returning discovery/system-view/session-resource reads and typed
+  mutations for symmetric session resources, users, roles, settings,
+  compatibility info, backup/import, DML WAL reset, cancel/kill and manual
+  compaction. `mdp.*` system views are now queryable through standard Flight
+  SQL and the legacy query path. Existing JSON actions remain available.
 - Added the `protobuf` runtime dependency for the Flight SQL protocol
   messages, with the corresponding third-party license and build wheelhouse
   entry.

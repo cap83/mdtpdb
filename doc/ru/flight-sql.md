@@ -55,6 +55,11 @@ Prepared statements поддерживают bind-параметры через 
 выполняется с одним набором параметров; update принимает несколько наборов и
 выполняет их по очереди. Транзакции и savepoints не заявлены и отклоняются.
 
+`mdp.*` system views доступны через `CommandStatementQuery` (и прежний raw
+query path). Они направляются в coordinator system-query engine вместо session
+worker; discovery и остальные административные API описаны в
+[Типизированный MDTP Flight API](flight-api.md).
+
 ## Arrow-таблицы
 
 Все metadata, результаты запросов и ingest-потоки используют Arrow. Результаты

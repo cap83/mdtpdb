@@ -13,6 +13,12 @@ from pyarrow import flight
 
 from mdtpdb.protocols.flight_sql import Flight_pb2 as flight_pb
 from mdtpdb.protocols.flight_sql import FlightSql_pb2 as flight_sql
+from mdtpdb.protocols.mdtp_flight.protocol import (
+    COMMAND_ACTION,
+    READ_COMMANDS,
+    MdtpFlightProtocolError,
+    unpack_command as unpack_mdtp_command,
+)
 from mdtpdb.protocols.flight_sql.protocol import (
     CLOSE_SESSION,
     FLIGHT_SESSION_ACTIONS,
@@ -168,6 +174,16 @@ class MdtpFlightServer(flight.FlightServerBase):
     def do_action(self, context, action):
         session_id, token = self._session_context(context)
         body_bytes = action.body.to_pybytes()
+        if action.type == COMMAND_ACTION:
+            result = self._call(
+                "flight_api_command",
+                action.type,
+                body_bytes,
+                session_id,
+                token,
+            )
+            yield flight.Result(result or b"")
+            return
         if action.type == "CancelFlightInfo":
             try:
                 request = unpack_any(
@@ -284,6 +300,10 @@ class MdtpFlightServer(flight.FlightServerBase):
             flight.ActionType(
                 "CancelFlightInfo",
                 "Cancel a running Flight SQL query. Body: CancelFlightInfoRequest",
+            ),
+            flight.ActionType(
+                COMMAND_ACTION,
+                "Typed MDTP Flight command. Body: Any(mdtpdb.flight.*Request)",
             ),
         ]
 
@@ -585,6 +605,37 @@ class MdtpFlightServer(flight.FlightServerBase):
                 f"unsupported Flight SQL command: {name}"
             )
 
+        try:
+            custom = unpack_mdtp_command(
+                descriptor.command,
+                allowed=READ_COMMANDS,
+                description="read command",
+            )
+        except MdtpFlightProtocolError as exc:
+            raise flight.FlightServerError(str(exc)) from exc
+        if custom is not None:
+            table = self._call(
+                "flight_api_query",
+                descriptor.command,
+                session_id,
+                token,
+            )
+            ticket = "mdtpmeta:" + uuid.uuid4().hex
+            with self._result_lock:
+                self._results[ticket] = {"table": table}
+            return flight.FlightInfo(
+                table.schema,
+                descriptor,
+                [
+                    flight.FlightEndpoint(
+                        flight.Ticket(ticket.encode()),
+                        [],
+                    )
+                ],
+                -1,
+                -1,
+            )
+
         sql = descriptor.command.decode()
         result = self._call(
             "query_start",
@@ -603,6 +654,8 @@ class MdtpFlightServer(flight.FlightServerBase):
                 "first_slot": result.get("first_slot"),
                 "empty": bool(result.get("empty")),
             }
+            if result.get("table") is not None:
+                self._results[ticket]["table"] = result["table"]
         return flight.FlightInfo(
             schema,
             descriptor,
@@ -623,8 +676,24 @@ class MdtpFlightServer(flight.FlightServerBase):
         except FlightSqlProtocolError as exc:
             raise flight.FlightServerError(str(exc)) from exc
         if parsed is None:
+            try:
+                custom = unpack_mdtp_command(
+                    descriptor.command,
+                    allowed=READ_COMMANDS,
+                    description="read command",
+                )
+            except MdtpFlightProtocolError as exc:
+                raise flight.FlightServerError(str(exc)) from exc
+            if custom is not None:
+                table = self._call(
+                    "flight_api_query",
+                    descriptor.command,
+                    session_id,
+                    token,
+                )
+                return flight.SchemaResult(table.schema)
             raise flight.FlightServerError(
-                "GetSchema is only supported for Flight SQL commands"
+                "GetSchema is only supported for typed MDTP or Flight SQL commands"
             )
         name, message = parsed
         if name == "CommandStatementQuery":

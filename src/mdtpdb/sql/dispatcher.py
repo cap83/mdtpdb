@@ -28,6 +28,11 @@ from mdtpdb.catalog.api.commands import (
 from mdtpdb.catalog.api.errors import CatalogError
 from mdtpdb.runtime.idempotency import normalize_request_id, operation_token
 from mdtpdb.runtime.logger import log
+from mdtpdb.runtime.resources import (
+    RESOURCE_MEMORY_SETTING,
+    RESOURCE_THREADS_SETTING,
+    parse_resource_setting,
+)
 from mdtpdb.sql.rewrite import RewriteError
 from mdtpdb.sql.text import strip_leading_comments
 
@@ -134,12 +139,30 @@ class SqlCommandDispatcher:
             if not success and state is not None:
                 self._cleanup_promotion(state)
 
+    def apply_session_resources(self, request, context: SqlCommandContext) -> dict:
+        if not context.session_id:
+            raise RuntimeError("session is not available for resource settings")
+        return self.server.apply_session_resources(
+            context.session_id,
+            context.user,
+            request,
+        )
+
     def execute_update(self, sql: str, context: SqlCommandContext) -> int:
         """Execute one Flight-SQL update statement synchronously."""
 
         text = strip_leading_comments(sql).strip()
         if not text:
             raise RewriteError("empty update statement", "42601")
+        lowered = text.lower()
+        if (
+            RESOURCE_MEMORY_SETTING in lowered
+            or RESOURCE_THREADS_SETTING in lowered
+        ):
+            request = parse_resource_setting(text)
+            if request is not None:
+                self.apply_session_resources(request, context)
+                return 0
         try:
             command = parse_command(text)
         except CommandError as exc:
