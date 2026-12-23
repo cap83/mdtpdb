@@ -33,7 +33,8 @@ Notable changes in each released version. The same notes are published on the
 - Extended Flight SQL administration: standard SQL user/role management and
   catalog functions `mdp_backup_metadata`, `mdp_import_duckdb`,
   `mdp_dml_wal_reset`, `mdp_cancel`, `mdp_kill` and `mdp_compact`; added
-  `mdp.users`, `mdp.settings` and `mdp.compatibility` system views.
+  `mdp.users`, `mdp.settings`, `mdp.compatibility`, `mdp.server_info` and
+  `mdp.system_views` system views.
 - Added the `protobuf` runtime dependency for the Flight SQL protocol
   messages, with the corresponding third-party license and build wheelhouse
   entry.

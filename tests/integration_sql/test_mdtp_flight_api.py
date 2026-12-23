@@ -162,6 +162,17 @@ def test_typed_read_commands_and_system_views(live_server):
         ).to_pydict()
         assert "system_views" in compatibility_view["feature"]
         assert "unsupported" in compatibility_view["status"]
+        server_info_view = _flight_sql_table(
+            client,
+            "SELECT server_version FROM mdp.server_info",
+        ).to_pydict()
+        assert server_info_view == {"server_version": [__version__]}
+        system_views_view = _flight_sql_table(
+            client,
+            "SELECT name FROM mdp.system_views",
+        ).to_pydict()
+        assert "users" in system_views_view["name"]
+        assert "system_views" in system_views_view["name"]
 
         # Standard Flight SQL query and GetSchema take the same system-query
         # path as PostgreSQL, without a session worker.

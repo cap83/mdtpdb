@@ -1,0 +1,54 @@
+# Copyright 2026 Anton Kocherin
+# SPDX-License-Identifier: Apache-2.0
+
+"""Server information exposed to typed and SQL clients."""
+
+from __future__ import annotations
+
+import pyarrow as pa
+
+from mdtpdb import __version__
+
+CAPABILITIES = (
+    "flight_sql",
+    "mdtp_flight",
+    "system_views",
+    "session_resources",
+    "users",
+    "roles",
+    "settings",
+    "pg_compatibility",
+)
+
+SERVER_INFO_SCHEMA = pa.schema(
+    [
+        ("product_name", pa.string()),
+        ("server_version", pa.string()),
+        ("api_version", pa.string()),
+        ("wire_protocol", pa.string()),
+        ("capabilities", pa.list_(pa.string())),
+        ("flight_sql", pa.bool_()),
+        ("system_views", pa.bool_()),
+        ("transactions_supported", pa.bool_()),
+        ("substrait_supported", pa.bool_()),
+        ("active_sessions", pa.int64()),
+        ("catalog_snapshot", pa.int64()),
+    ]
+)
+
+
+def server_info_row(server) -> dict:
+    health = server.health()
+    return {
+        "product_name": "ModeTopDB",
+        "server_version": __version__,
+        "api_version": __version__,
+        "wire_protocol": "mdtpdb.flight",
+        "capabilities": list(CAPABILITIES),
+        "flight_sql": True,
+        "system_views": True,
+        "transactions_supported": False,
+        "substrait_supported": False,
+        "active_sessions": int(health.get("sessions") or 0),
+        "catalog_snapshot": int(health.get("catalog_snapshot") or 0),
+    }

@@ -34,7 +34,7 @@
   пользователями/ролями и функции `mdp_backup_metadata`,
   `mdp_import_duckdb`, `mdp_dml_wal_reset`, `mdp_cancel`, `mdp_kill`,
   `mdp_compact`; добавлены system views `mdp.users`, `mdp.settings`,
-  `mdp.compatibility`.
+  `mdp.compatibility`, `mdp.server_info` и `mdp.system_views`.
 - Добавлена runtime-зависимость `protobuf` для сообщений протокола Flight SQL,
   её лицензия и запись в wheelhouse сборочных образов.
 - Вынесен протокольно-нейтральный `SqlCommandDispatcher` для catalog DDL, CTAS

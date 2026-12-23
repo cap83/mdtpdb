@@ -23,7 +23,9 @@ from mdtpdb.system_views.sessions import (
     referenced_system_tables,
 )
 from mdtpdb.runtime.compatibility_view import COMPATIBILITY_ROWS
+from mdtpdb.runtime.server_view import server_info_row
 from mdtpdb.runtime.settings_view import setting_rows
+from mdtpdb.system_views.registry import system_view_rows
 from mdtpdb.system_views.system import (
     default_privilege_rows,
     partition_rows,
@@ -201,6 +203,12 @@ class ServerObservabilityMixin:
             if "compatibility" in referenced
             else []
         )
+        server_info_data = (
+            [server_info_row(self)] if "server_info" in referenced else []
+        )
+        system_view_list_data = (
+            system_view_rows() if "system_views" in referenced else []
+        )
         return execute_system_query(
             sql,
             sessions,
@@ -229,6 +237,8 @@ class ServerObservabilityMixin:
             ),
             settings_rows=settings_data,
             compatibility_rows=compatibility_data,
+            server_info_rows=server_info_data,
+            system_view_list_rows=system_view_list_data,
             compaction_status_rows=compaction_status_rows,
             compaction_table_rows=compaction_tables_data,
             compaction_run_rows=compaction_runs_data,

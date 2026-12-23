@@ -68,8 +68,8 @@ a command or capability changes.
 | Reset DML WAL | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp_dml_wal_reset()`; typed: `ResetDmlWal`. |
 | Manual compaction | ❌ | ✅ | ✅ | Flight SQL: `mdp_compact()`; typed: `Compact`; legacy Flight JSON is also available. |
 | Cancel/kill | ✅ | ✅ | ✅ | PG/Flight SQL: SQL functions; typed: `CancelQuery`, `KillSession`; Flight SQL also has `CancelFlightInfo`. |
-| Health/server info | ❌ | ❌ | ✅ | Typed: `GetServerInfo`; legacy Flight `health` is also available. |
-| System view discovery | ❌ | ❌ | ✅ | Typed: `ListSystemViews`. |
+| Health/server info | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp.server_info`; typed: `GetServerInfo`; legacy Flight `health` is also available. |
+| System view discovery | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp.system_views`; typed: `ListSystemViews`. |
 | Backup manifest | ✅ | ✅ | ❌ | Through SQL: `mdp.backup_manifest`. |
 
 ## Legacy Flight API
@@ -94,13 +94,9 @@ Priority list for availability work:
    DDL to the Flight SQL update path.
 3. **System views in metadata discovery**: decide whether `mdp.*` should appear
    in `GetTables`/DBeaver's object tree or remain SQL-only.
-4. **Health/server info in SQL**: expose health/server info as a standard
-   SQL surface for DBeaver; currently it is typed/legacy-only.
-5. **System view discovery in SQL**: expose `ListSystemViews` as `mdp.system_views`
-   or equivalent.
-6. **Legacy JSON actions**: migrate remaining scenarios to typed/SQL APIs and
+4. **Legacy JSON actions**: migrate remaining scenarios to typed/SQL APIs and
    remove transitional paths after stabilization.
-7. **Transactions/savepoints/Substrait**: long-term capabilities, not advertised
+5. **Transactions/savepoints/Substrait**: long-term capabilities, not advertised
    by the standard Flight SQL layer.
 
 PG GUC compatibility (`SHOW`/`SET`, `DISCARD`, `DEALLOCATE`, command tags) is

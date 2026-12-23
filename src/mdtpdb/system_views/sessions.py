@@ -22,8 +22,10 @@ import sqlglot
 from sqlglot import exp
 
 from mdtpdb.runtime.compatibility_view import COMPATIBILITY_SCHEMA
+from mdtpdb.runtime.server_view import SERVER_INFO_SCHEMA
 from mdtpdb.runtime.settings_view import SETTINGS_SCHEMA
 from mdtpdb.sql.dialect import MdtpDuckDB
+from mdtpdb.system_views.registry import SYSTEM_VIEW_SCHEMA
 
 SESSIONS_SCHEMA = pa.schema(
     [
@@ -406,6 +408,8 @@ SYSTEM_TABLES = frozenset(
         "users",
         "settings",
         "compatibility",
+        "server_info",
+        "system_views",
         "compaction_status",
         "compaction_tables",
         "compaction_runs",
@@ -505,6 +509,14 @@ def compatibility_table(rows: list[dict]) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=COMPATIBILITY_SCHEMA)
 
 
+def server_info_table(rows: list[dict]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=SERVER_INFO_SCHEMA)
+
+
+def system_views_table(rows: list[dict]) -> pa.Table:
+    return pa.Table.from_pylist(rows, schema=SYSTEM_VIEW_SCHEMA)
+
+
 def table_partitions_table(rows: list[dict]) -> pa.Table:
     return pa.Table.from_pylist(rows, schema=TABLE_PARTITIONS_SCHEMA)
 
@@ -559,6 +571,8 @@ def execute_system_query(
     user_rows: list[dict] | None = None,
     settings_rows: list[dict] | None = None,
     compatibility_rows: list[dict] | None = None,
+    server_info_rows: list[dict] | None = None,
+    system_view_list_rows: list[dict] | None = None,
     compaction_status_rows: list[dict] | None = None,
     compaction_table_rows: list[dict] | None = None,
     compaction_run_rows: list[dict] | None = None,
@@ -610,6 +624,14 @@ def execute_system_query(
         connection.register(
             "sys_compatibility",
             compatibility_table(compatibility_rows or []),
+        )
+        connection.register(
+            "sys_server_info",
+            server_info_table(server_info_rows or []),
+        )
+        connection.register(
+            "sys_system_views",
+            system_views_table(system_view_list_rows or []),
         )
         connection.register(
             "sys_compaction_status",
@@ -697,6 +719,14 @@ def execute_system_query(
         connection.execute(
             "CREATE OR REPLACE VIEW mdp.compatibility "
             "AS SELECT * FROM sys_compatibility"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdp.server_info "
+            "AS SELECT * FROM sys_server_info"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdp.system_views "
+            "AS SELECT * FROM sys_system_views"
         )
         connection.execute(
             "CREATE OR REPLACE VIEW mdp.compaction_status "

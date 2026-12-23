@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import pyarrow as pa
 
-from mdtpdb import __version__
 from mdtpdb.catalog.api.commands import AlterDefaultPrivileges
 from mdtpdb.protocols.mdtp_flight import MdtpFlight_pb2 as api
 from mdtpdb.protocols.mdtp_flight.protocol import (
@@ -20,9 +19,13 @@ from mdtpdb.protocols.mdtp_flight.protocol import (
 )
 from mdtpdb.runtime.compatibility_view import COMPATIBILITY_ROWS, COMPATIBILITY_SCHEMA
 from mdtpdb.runtime.resources import ResourceRequest
+from mdtpdb.runtime.server_view import SERVER_INFO_SCHEMA, server_info_row
 from mdtpdb.runtime.settings_view import SETTINGS_SCHEMA, setting_rows
 from mdtpdb.sql.rewrite import RewriteError
-from mdtpdb.system_views.registry import SYSTEM_VIEWS
+from mdtpdb.system_views.registry import (
+    SYSTEM_VIEW_SCHEMA,
+    system_view_rows,
+)
 from mdtpdb.system_views.system import role_rows
 
 
@@ -51,41 +54,6 @@ USER_SCHEMA = pa.schema(
         ("must_change_password", pa.bool_()),
         ("password_set", pa.bool_()),
     ]
-)
-
-SERVER_INFO_SCHEMA = pa.schema(
-    [
-        ("product_name", pa.string()),
-        ("server_version", pa.string()),
-        ("api_version", pa.string()),
-        ("wire_protocol", pa.string()),
-        ("capabilities", pa.list_(pa.string())),
-        ("flight_sql", pa.bool_()),
-        ("system_views", pa.bool_()),
-        ("transactions_supported", pa.bool_()),
-        ("substrait_supported", pa.bool_()),
-        ("active_sessions", pa.int64()),
-        ("catalog_snapshot", pa.int64()),
-    ]
-)
-
-SYSTEM_VIEW_SCHEMA = pa.schema(
-    [
-        ("name", pa.string()),
-        ("description", pa.string()),
-        ("example_sql", pa.string()),
-    ]
-)
-
-CAPABILITIES = (
-    "flight_sql",
-    "mdtp_flight",
-    "system_views",
-    "session_resources",
-    "users",
-    "roles",
-    "settings",
-    "pg_compatibility",
 )
 
 class MdtpFlightService:
@@ -238,32 +206,16 @@ class MdtpFlightService:
     # -- read commands -----------------------------------------------------
 
     def _get_server_info(self, request, worker) -> pa.Table:
-        health = self.server.health()
-        row = {
-            "product_name": "ModeTopDB",
-            "server_version": __version__,
-            "api_version": __version__,
-            "wire_protocol": "mdtpdb.flight",
-            "capabilities": list(CAPABILITIES),
-            "flight_sql": True,
-            "system_views": True,
-            "transactions_supported": False,
-            "substrait_supported": False,
-            "active_sessions": int(health.get("sessions") or 0),
-            "catalog_snapshot": int(health.get("catalog_snapshot") or 0),
-        }
-        return pa.Table.from_pylist([row], schema=SERVER_INFO_SCHEMA)
+        return pa.Table.from_pylist(
+            [server_info_row(self.server)],
+            schema=SERVER_INFO_SCHEMA,
+        )
 
     def _list_system_views(self, request, worker) -> pa.Table:
-        rows = [
-            {
-                "name": view.name,
-                "description": view.description,
-                "example_sql": f"SELECT * FROM mdp.{view.name}",
-            }
-            for view in SYSTEM_VIEWS
-        ]
-        return pa.Table.from_pylist(rows, schema=SYSTEM_VIEW_SCHEMA)
+        return pa.Table.from_pylist(
+            system_view_rows(),
+            schema=SYSTEM_VIEW_SCHEMA,
+        )
 
     def _list_users(self, request, worker) -> pa.Table:
         self._require_superuser(worker, "ListUsers")

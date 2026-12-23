@@ -68,8 +68,8 @@ Flight SQL и типизированный MDTPDB API `mdtpdb.flight`.
 | Reset DML WAL | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp_dml_wal_reset()`; typed: `ResetDmlWal`. |
 | Manual compaction | ❌ | ✅ | ✅ | Flight SQL: `mdp_compact()`; typed: `Compact`; legacy Flight JSON также доступен. |
 | Cancel/kill | ✅ | ✅ | ✅ | PG/Flight SQL: SQL-функции; typed: `CancelQuery`, `KillSession`; Flight SQL также имеет `CancelFlightInfo`. |
-| Health/server info | ❌ | ❌ | ✅ | Typed: `GetServerInfo`; legacy Flight `health` также доступен. |
-| System views discovery | ❌ | ❌ | ✅ | Typed: `ListSystemViews`. |
+| Health/server info | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp.server_info`; typed: `GetServerInfo`; legacy Flight `health` также доступен. |
+| System views discovery | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp.system_views`; typed: `ListSystemViews`. |
 | Backup manifest | ✅ | ✅ | ❌ | Через SQL: `mdp.backup_manifest`. |
 
 ## Legacy Flight API
@@ -95,13 +95,9 @@ Flight SQL для SQL и `mdtpdb.flight` для typed-управления. Lega
 3. **System views в metadata discovery**: решить, должны ли `mdp.*`
    появляться в `GetTables`/дереве объектов DBeaver, либо оставаться только
    SQL-доступными.
-4. **Health/server info в SQL**: вывести health/server info на стандартную
-   SQL-поверхность для DBeaver; пока это typed/legacy-only.
-5. **System view discovery в SQL**: вывести `ListSystemViews` как
-   `mdp.system_views` или эквивалент.
-6. **Legacy JSON actions**: мигрировать оставшиеся сценарии на typed/SQL API
+4. **Legacy JSON actions**: мигрировать оставшиеся сценарии на typed/SQL API
    и удалить transitional-пути после стабилизации.
-7. **Транзакции/savepoints/Substrait**: долгосрочные возможности, не
+5. **Транзакции/savepoints/Substrait**: долгосрочные возможности, не
    заявляются стандартным Flight SQL-слоем.
 
 PG GUC compatibility (`SHOW`/`SET`, `DISCARD`, `DEALLOCATE`, command tags)

@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import pyarrow as pa
+
 
 @dataclass(frozen=True)
 class SystemViewInfo:
@@ -29,6 +31,8 @@ SYSTEM_VIEWS: tuple[SystemViewInfo, ...] = (
     SystemViewInfo("users", "Catalog users and their authentication flags."),
     SystemViewInfo("settings", "Curated non-secret server configuration and resource settings."),
     SystemViewInfo("compatibility", "PostgreSQL/Flight interface compatibility matrix."),
+    SystemViewInfo("server_info", "Server version, capabilities and session information."),
+    SystemViewInfo("system_views", "Registry of available mdp.* system views."),
     SystemViewInfo("compaction_status", "Compaction worker status and controls."),
     SystemViewInfo("compaction_tables", "Tables eligible for compaction and their state."),
     SystemViewInfo("compaction_runs", "Recent compaction runs."),
@@ -41,3 +45,22 @@ SYSTEM_VIEWS: tuple[SystemViewInfo, ...] = (
 
 
 SYSTEM_VIEW_NAMES = frozenset(view.name for view in SYSTEM_VIEWS)
+
+SYSTEM_VIEW_SCHEMA = pa.schema(
+    [
+        ("name", pa.string()),
+        ("description", pa.string()),
+        ("example_sql", pa.string()),
+    ]
+)
+
+
+def system_view_rows() -> list[dict]:
+    return [
+        {
+            "name": view.name,
+            "description": view.description,
+            "example_sql": f"SELECT * FROM mdp.{view.name}",
+        }
+        for view in SYSTEM_VIEWS
+    ]
