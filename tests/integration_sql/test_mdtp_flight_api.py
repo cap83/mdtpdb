@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import threading
+import time
 import uuid
 
 import duckdb
@@ -115,6 +117,13 @@ def test_typed_read_commands_and_system_views(live_server):
         assert "dml_queue" in views["name"]
         assert "table_partitions" in views["name"]
         assert "SELECT * FROM mdp.sessions" in views["example_sql"]
+        typed_schema = client.client.get_schema(
+            flight.FlightDescriptor.for_command(
+                pack_message(api.ListSystemViewsRequest())
+            )
+        )
+        assert "name" in typed_schema.schema.names
+        assert "example_sql" in typed_schema.schema.names
 
         compatibility = _read(
             client,
@@ -408,11 +417,44 @@ def test_admin_commands(live_server):
 
         other = MdtpFlightClient(live_server.flight_uri)
         other.login(user="admin", password=ADMIN_PASSWORD)
+        outcome = {}
+
+        def run_long_query():
+            try:
+                other.query("SELECT count(*) FROM range(20000000000)")
+            except Exception as exc:  # noqa: BLE001 - assert on the driver error
+                outcome["error"] = exc
+
+        worker = threading.Thread(target=run_long_query, daemon=True)
+        worker.start()
+        active = False
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            rows = _flight_sql_table(
+                client,
+                "SELECT session_id FROM mdp.active_queries "
+                f"WHERE session_id = '{other.session_id}'",
+            )
+            if rows.num_rows:
+                active = True
+                break
+            if not worker.is_alive():
+                break
+            time.sleep(0.05)
+        assert active, "long query did not become active"
+        assert worker.is_alive(), "long query finished before cancel"
+
         cancel = _command(
             client,
             api.CancelQueryRequest(session_id=other.session_id),
         )
-        assert "query" in cancel.message
+        assert cancel.affected == 1
+        assert "cancelled" in cancel.message
+        worker.join(timeout=15)
+        assert not worker.is_alive(), "CancelQuery did not stop the query"
+        assert "error" in outcome, "cancelled query unexpectedly succeeded"
+        assert other.query("SELECT 1 AS x").to_pydict()["x"] == [1]
+
         kill = _command(
             client,
             api.KillSessionRequest(session_id=other.session_id),
