@@ -113,6 +113,49 @@ def _ingest(
     return result.record_count
 
 
+def test_flight_sql_abandoned_result_does_not_leak_to_next_query(live_server):
+    pg = live_server.connect_admin()
+    pg.close()
+
+    client = MdtpFlightClient(live_server.flight_uri)
+    try:
+        client.login(user="admin", password=ADMIN_PASSWORD, database="main")
+
+        # A client may obtain a ticket and abandon the stream before DoGet.
+        # The next query in the same session must not receive stale slots.
+        info = client.client.get_flight_info(
+            _descriptor(
+                fs.CommandStatementQuery(
+                    query="SELECT range AS x FROM range(20000)"
+                )
+            )
+        )
+        assert info.endpoints
+
+        assert _table(
+            client,
+            fs.CommandStatementQuery(query="SELECT 42 AS answer"),
+        ).to_pydict() == {"answer": [42]}
+
+        # A SQL error followed by a new query must also stay isolated.
+        with pytest.raises(Exception):
+            _table(
+                client,
+                fs.CommandStatementQuery(
+                    query="SELECT * FROM missing_table_after_error"
+                ),
+            )
+        assert _table(
+            client,
+            fs.CommandStatementQuery(query="SELECT 43 AS answer"),
+        ).to_pydict() == {"answer": [43]}
+    finally:
+        try:
+            client.logout()
+        except Exception:
+            pass
+
+
 def test_flight_sql_discovery_query_and_schema(live_server):
     pg = live_server.connect_admin()
     pg.execute(

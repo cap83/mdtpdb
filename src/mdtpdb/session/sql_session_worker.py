@@ -519,6 +519,32 @@ class SQLSessionWorker:
                 self.current_query_started_at = None
                 self.last_activity = time.monotonic()
 
+    def abort_query(self) -> None:
+        """Discard an active/unconsumed result and reset the worker channel.
+
+        The session DuckDB file (including temporary tables) stays intact; the
+        next query starts a fresh child process on the same session file. Used
+        when a client abandons a Flight SQL result stream or starts a new query
+        after an error.
+        """
+        with self._lifecycle_lock:
+            if self.worker is not None and self.worker.is_alive():
+                self._stop_process()
+            fallback = getattr(self, "_fallback_replies", None)
+            if fallback is not None:
+                while True:
+                    try:
+                        fallback.get_nowait()
+                    except queue.Empty:
+                        break
+            reply_socket = getattr(self, "_reply_socket", None)
+            if reply_socket is not None:
+                with self._reply_lock:
+                    while reply_socket.poll(0, zmq.POLLIN):
+                        reply_socket.recv()
+            self.cancel_event.clear()
+            self.end_query()
+
     def export_parquet(
         self,
         select_sql: str,

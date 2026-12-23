@@ -73,6 +73,21 @@ class SessionManager:
         with self.lock:
             self.pending.pop(ticket, None)
 
+    def take_pending(self, session_id: str) -> list:
+        """Remove and return all pending result states for one session."""
+        with self.lock:
+            tickets = [
+                ticket
+                for ticket, entry in self.pending.items()
+                if entry[0] == session_id
+            ]
+            states = []
+            for ticket in tickets:
+                entry = self.pending.pop(ticket, None)
+                if entry is not None:
+                    states.append(entry[1])
+            return states
+
     def pending_states(self) -> list:
         with self.lock:
             return [entry[1] for entry in self.pending.values()]

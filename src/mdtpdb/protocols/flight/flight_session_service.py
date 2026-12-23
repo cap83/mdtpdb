@@ -178,6 +178,36 @@ class FlightSessionService:
     def _session_worker(self, session_id: str | None, token: str | None):
         return self.manager.validate(session_id, token)
 
+    def _clear_active_queries(self, worker) -> None:
+        """Abandon an old result stream before starting a new SQL query.
+
+        A Flight SQL client may close a result set without reading every batch
+        (or fail while reading a batch). The old child would otherwise keep its
+        slot/reply stream alive and the next query could receive stale rows or
+        a stale error. There is one worker per session, so a new query replaces
+        the previous result.
+        """
+        session_id = worker.session.session_id
+        states = self.manager.take_pending(session_id)
+        active = bool(states) or getattr(worker, "state", None) == "running"
+        if not active:
+            return
+        for state in states:
+            try:
+                state.close()
+            except Exception:
+                log.debug(
+                    "flight: failed to close abandoned query state",
+                    exc_info=True,
+                )
+        try:
+            worker.abort_query()
+        except Exception:
+            log.debug(
+                "flight: failed to reset session worker for new query",
+                exc_info=True,
+            )
+
     def _request_id(self, payload: dict) -> str | None:
         try:
             return normalize_request_id(payload.get("request_id"))
@@ -551,6 +581,7 @@ class FlightSessionService:
         admission = getattr(self.server, "admission", None)
         if admission is not None:
             admission.acquire()
+        self._clear_active_queries(worker)
         reader_lease = _ReaderLease(
             getattr(self.server, "catalog", None),
             owner=worker.session.session_id,
@@ -617,7 +648,7 @@ class FlightSessionService:
         token: str | None,
         ticket: str,
     ) -> dict:
-        self._session_worker(session_id, token)
+        worker = self._session_worker(session_id, token)
         state = self.manager.get_pending(session_id, ticket)
         if state is None:
             raise RuntimeError("result ticket not found")
@@ -625,6 +656,13 @@ class FlightSessionService:
             slot = state.next_slot()
         except Exception:
             self.manager.drop_pending(ticket)
+            try:
+                worker.abort_query()
+            except Exception:
+                log.debug(
+                    "flight: failed to reset worker after result error",
+                    exc_info=True,
+                )
             raise
         if slot is None:
             self.manager.drop_pending(ticket)
@@ -650,12 +688,21 @@ class FlightSessionService:
         token: str | None,
         ticket: str,
     ) -> dict:
-        self._session_worker(session_id, token)
+        worker = self._session_worker(session_id, token)
         state = self.manager.get_pending(session_id, ticket)
         if state is None:
             return {"closed": False}
         self.manager.drop_pending(ticket)
+        active = getattr(worker, "state", None) == "running"
         state.close()
+        if active:
+            try:
+                worker.abort_query()
+            except Exception:
+                log.debug(
+                    "flight: failed to reset worker after ticket close",
+                    exc_info=True,
+                )
         return {"closed": True}
 
     def ingest_begin(
