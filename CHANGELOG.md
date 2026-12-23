@@ -5,6 +5,13 @@ Notable changes in each released version. The same notes are published on the
 
 ## Unreleased
 
+- Fixed a session-worker lifecycle deadlock after the OS or cgroup OOM killer
+  terminates a worker. The reused `multiprocessing.Event` cancellation flag
+  could leave the parent blocked in `set()`/`notify_all()` after a killed child
+  was waiting on the event; the same risk existed for locked shared counters.
+  Session cancellation and scalar shared state are now lock-free, so a killed
+  worker can be restarted and closed without wedging the PostgreSQL gateway or
+  blocking new connections.
 - Replaced the share-based session resource model with automatic sizing from
   usable physical cores and a worker-memory budget:
   `threads_per_session` uses the physical-core table and memory is

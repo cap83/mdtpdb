@@ -47,6 +47,42 @@ from mdtpdb.protocols.postgres.pg_types import (
     materialize_dictionaries,
 )
 
+
+class _SharedCancelFlag:
+    """Lock-free cancellation flag for a killable session worker.
+
+    ``multiprocessing.Event`` stores sleeper/wakeup counters in semaphores.
+    If the child is killed by the OS while sleeping in ``Event.wait()``, that
+    child never takes its wakeup bookkeeping, and a later ``Event.set()`` can
+    block forever waiting for the dead sleeper.  A single shared integer has
+    no such state and is safe to reuse after a worker is killed and restarted.
+    """
+
+    def __init__(self, ctx) -> None:
+        self._value = ctx.Value("i", 0, lock=False)
+
+    def set(self) -> None:
+        self._value.value = 1
+
+    def clear(self) -> None:
+        self._value.value = 0
+
+    def is_set(self) -> bool:
+        return bool(self._value.value)
+
+    def wait(self, timeout: float | None = None) -> bool:
+        deadline = (
+            None
+            if timeout is None
+            else time.monotonic() + max(0.0, float(timeout))
+        )
+        while not self.is_set():
+            if deadline is not None and time.monotonic() >= deadline:
+                return False
+            time.sleep(0.01)
+        return True
+
+
 # Kill switch for rollout/benchmarking: when disabled, JSON remains text OID 25.
 _JSON_OID_ENABLED = os.environ.get(
     "MDTPDB_JSON_OID", "1"
@@ -181,20 +217,23 @@ class SQLSessionWorker:
         self._job = None
 
         # Session process I/O counters (updated by the child process).
-        self.io_read = self.ctx.Value("Q", 0)
-        self.io_write = self.ctx.Value("Q", 0)
-        self.io_read_ops = self.ctx.Value("Q", 0)
-        self.io_write_ops = self.ctx.Value("Q", 0)
+        # These shared scalars deliberately use no internal lock: a worker can
+        # be SIGKILLed while updating one, and a leaked lock would wedge the
+        # parent's status/limit path on the next process generation.
+        self.io_read = self.ctx.Value("Q", 0, lock=False)
+        self.io_write = self.ctx.Value("Q", 0, lock=False)
+        self.io_read_ops = self.ctx.Value("Q", 0, lock=False)
+        self.io_write_ops = self.ctx.Value("Q", 0, lock=False)
 
         # Effective limits (the parent changes them, the child applies them).
-        self.limit_memory = self.ctx.Value("Q", 0)
-        self.limit_threads = self.ctx.Value("I", 0)
+        self.limit_memory = self.ctx.Value("Q", 0, lock=False)
+        self.limit_threads = self.ctx.Value("I", 0, lock=False)
 
-        # Cancellation: the parent sets the event, the child interrupts DuckDB.
-        self.cancel_event = self.ctx.Event()
-        self.query_running = self.ctx.Value("i", 0)
+        # Cancellation: the parent sets the flag, the child interrupts DuckDB.
+        self.cancel_event = _SharedCancelFlag(self.ctx)
+        self.query_running = self.ctx.Value("i", 0, lock=False)
         # DuckDB reports -1 when it has no progress estimate; 0..100 otherwise.
-        self.query_progress = self.ctx.Value("d", -1.0)
+        self.query_progress = self.ctx.Value("d", -1.0, lock=False)
 
         self._status_lock = threading.Lock()
         self._lifecycle_lock = threading.RLock()
