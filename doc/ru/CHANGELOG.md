@@ -3,7 +3,7 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
-## Unreleased
+## [0.6.2] — 2026-12-23
 
 - Добавлен слой совместимости Arrow Flight SQL поверх существующего Flight
   listener. Стандартные protobuf-команды работают вместе с прежним raw-SQL и
@@ -50,6 +50,11 @@
   и DML. PostgreSQL и Flight SQL теперь используют этот общий слой выполнения;
   query-mixin PostgreSQL-соединения стал тонким фасадом над отдельным
   PG-compatibility frontend, а не второй реализацией семантики catalog/CTAS/DML.
+- Убрано дублирование в PostgreSQL-администрировании: разбор и выполнение
+  пользователей/ролей/admin-вызовов теперь делегируются общему сервису
+  `mdtpdb.sql.admin`, включая backup/import, DML WAL reset, cancel/kill,
+  temp DDL и info-функции. В PostgreSQL gateway остались только
+  протокольные result-таблицы, SQLSTATE-маппинг и GUC compatibility.
 
 ## [0.6.1] — 2026-12-23
 

@@ -3,7 +3,7 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## Unreleased
+## [0.6.2] — 2026-12-23
 
 - Added an Arrow Flight SQL compatibility layer on the existing Flight
   listener. Standard protobuf commands now work alongside the legacy raw-SQL
@@ -51,6 +51,11 @@ Notable changes in each released version. The same notes are published on the
   the PostgreSQL connection's query mixin is a thin facade over a dedicated
   PG compatibility frontend, not a second implementation of catalog/CTAS/DML
   semantics.
+- Deduplicated PostgreSQL administration: user/role/admin call parsing and
+  execution now delegate to the shared `mdtpdb.sql.admin` service, including
+  backup/import, DML WAL reset, cancel/kill, temp DDL and info functions. The
+  PostgreSQL gateway keeps only protocol-specific result tables, SQLSTATE
+  mapping and GUC compatibility.
 
 ## [0.6.1] — 2026-12-23
 
