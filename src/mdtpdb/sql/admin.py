@@ -12,6 +12,10 @@ from dataclasses import dataclass
 import pyarrow as pa
 
 from mdtpdb.catalog.api.errors import CatalogError
+from mdtpdb.runtime.session_settings import (
+    SessionSettingError,
+    canonical_session_setting,
+)
 from mdtpdb.sql.rewrite import RewriteError
 
 _USER_NAME = r'(?:"(?P<quoted>[^"]+)"|(?P<plain>[A-Za-z_][A-Za-z0-9_.-]*))'
@@ -81,6 +85,17 @@ _COMPACT_CALL = re.compile(
     r"\)\s*;?\s*$",
     re.IGNORECASE | re.DOTALL,
 )
+_SET_SETTING_CALL = re.compile(
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_set_setting\s*\(\s*"
+    r"'(?P<name>(?:[^']|'')*)'\s*,\s*"
+    r"'(?P<value>(?:[^']|'')*)'\s*\)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_GET_SETTING_CALL = re.compile(
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_get_setting\s*\(\s*"
+    r"'(?P<name>(?:[^']|'')*)'\s*\)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
 
 _BACKUP_SCHEMA = pa.schema(
     [
@@ -127,6 +142,19 @@ _COMPACT_SCHEMA = pa.schema(
         ("compacted", pa.int64()),
         ("timeout", pa.bool_()),
         ("tables", pa.string()),
+    ]
+)
+_SET_SETTING_SCHEMA = pa.schema(
+    [
+        ("name", pa.string()),
+        ("previous", pa.string()),
+        ("value", pa.string()),
+    ]
+)
+_GET_SETTING_SCHEMA = pa.schema(
+    [
+        ("name", pa.string()),
+        ("value", pa.string()),
     ]
 )
 
@@ -244,6 +272,21 @@ def parse_admin_call(sql: str) -> AdminSqlCall | None:
                 "force": force in ("true", "1"),
             },
         )
+    match = _SET_SETTING_CALL.match(text)
+    if match is not None:
+        return AdminSqlCall(
+            "mdp_set_setting",
+            {
+                "name": _decode_literal(match.group("name")),
+                "value": _decode_literal(match.group("value")),
+            },
+        )
+    match = _GET_SETTING_CALL.match(text)
+    if match is not None:
+        return AdminSqlCall(
+            "mdp_get_setting",
+            {"name": _decode_literal(match.group("name"))},
+        )
     return None
 
 
@@ -348,6 +391,53 @@ class AdminSqlExecutor:
         user: str | None,
         session_id: str | None,
     ) -> pa.Table:
+        if call.name == "mdp_set_setting":
+            try:
+                name = canonical_session_setting(call.args.get("name"))
+            except SessionSettingError as exc:
+                raise RewriteError(str(exc), "0A000") from exc
+            value = call.args.get("value")
+            if not isinstance(value, str):
+                raise RewriteError(
+                    "mdp_set_setting value must be a string",
+                    "22023",
+                )
+            if not session_id:
+                raise RewriteError(
+                    "session is not available for session settings",
+                    "08003",
+                )
+            result = self.server.set_session_setting(
+                session_id,
+                name,
+                value,
+                requester=user,
+            )
+            return pa.Table.from_pylist(
+                [result],
+                schema=_SET_SETTING_SCHEMA,
+            )
+
+        if call.name == "mdp_get_setting":
+            try:
+                name = canonical_session_setting(call.args.get("name"))
+            except SessionSettingError as exc:
+                raise RewriteError(str(exc), "0A000") from exc
+            if not session_id:
+                raise RewriteError(
+                    "session is not available for session settings",
+                    "08003",
+                )
+            result = self.server.get_session_setting(
+                session_id,
+                name,
+                requester=user,
+            )
+            return pa.Table.from_pylist(
+                [result],
+                schema=_GET_SETTING_SCHEMA,
+            )
+
         if call.name == "mdp_backup_metadata":
             result = self.server.backup_metadata(
                 str(call.args["path"] or ""),
@@ -465,6 +555,8 @@ class AdminSqlExecutor:
 
     def schema(self, call: AdminSqlCall) -> pa.Schema:
         return {
+            "mdp_set_setting": _SET_SETTING_SCHEMA,
+            "mdp_get_setting": _GET_SETTING_SCHEMA,
             "mdp_backup_metadata": _BACKUP_SCHEMA,
             "mdp_import_duckdb": _IMPORT_SCHEMA,
             "mdp_dml_wal_reset": _DML_WAL_RESET_SCHEMA,

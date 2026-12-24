@@ -63,7 +63,7 @@ SCHEMA`, `CREATE VIEW`, `CREATE EXTERNAL TABLE`, `REGISTER TABLE`,
 | `INSERT` / `UPDATE` / `DELETE` on a managed table | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Async permanent DML; basic subset only; see below |
 | `... WAIT [seconds]` | `DELETE FROM sales.orders WHERE id = 1 WAIT 30` | Permanent DML only; temp DML runs synchronously |
 | `DESCRIBE` | `DESCRIBE sales;` | Rewritten like a query |
-| `SET` | `SET threads = 2;` / `SET mdp_memory_limit = '2GB';` | Session setting; `mdp_*` is handled by the server |
+| `SET` | `SET threads = 2;` / `SET mdp_memory_limit = '2GB';` | Low-level DuckDB setting; use `mdp_set_setting()` for durable allowlisted session settings |
 | `KILL '<session_id>'` | `KILL '8be7128d-...';` | Terminates a session you own, or any session as superuser |
 
 One statement per request. Transactions (`BEGIN`/`COMMIT`/`ROLLBACK`) are
@@ -344,6 +344,34 @@ These functions are served by MDTPDB, not by DuckDB:
 | `mdp_query('<sql>')` | execute inner SQL with rewrite and privileges still applied |
 | `mdp_cancel('<session_id>')` | cancel a running query |
 | `mdp_kill('<session_id>')` | terminate a session and its DuckDB child |
+| `mdp_set_setting('<name>', '<value>')` | set an allowlisted DuckDB session setting; returns `name`, `previous`, `value` |
+| `mdp_get_setting('<name>')` | read an allowlisted DuckDB session setting; returns `name`, `value` |
+
+### Session settings
+
+`mdp_set_setting` is the supported way to set DuckDB session options. It
+works through both PostgreSQL and Flight SQL, is session-local, and is
+reapplied if the session's DuckDB child is reopened. Use `mdp_get_setting` to
+read the actual worker value across protocols; `current_setting` is a
+DuckDB-level function and its PostgreSQL compatibility view may differ.
+
+```sql
+SELECT mdp_set_setting('TimeZone', 'Europe/Moscow');
+SELECT mdp_set_setting('default_collation', 'ru');
+SELECT mdp_set_setting('default_order', 'DESC');
+
+SELECT mdp_get_setting('TimeZone');
+-- name = TimeZone, value = Europe/Moscow
+```
+
+Allowed names (case-insensitive):
+
+`TimeZone`, `Calendar`, `default_collation`, `default_null_order`,
+`default_order`, `preserve_insertion_order`, `integer_division`,
+`ieee_floating_point_ops`, `binary_as_string`, `old_implicit_casting`.
+
+Memory/thread limits remain the separate resource API (`SET mdp_memory_limit`,
+`SET mdp_threads`). Extension-policy settings cannot be changed by users.
 
 > **0.4.1:** the old `mdtpdb_*` SQL names and `mdtpdb.*` schema were removed; the Python package and `MDTPDB_*` environment variables are unchanged.
 

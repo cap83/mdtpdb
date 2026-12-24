@@ -62,7 +62,7 @@
 | `INSERT` / `UPDATE` / `DELETE` по managed-таблице | `UPDATE sales.orders SET status = 'paid' WHERE id = 1` | Асинхронный permanent DML; только базовый subset; см. ниже |
 | `... WAIT [seconds]` | `DELETE FROM sales.orders WHERE id = 1 WAIT 30` | Только для permanent DML; temp DML выполняется синхронно |
 | `DESCRIBE` | `DESCRIBE sales;` | Переписывается как запрос |
-| `SET` | `SET threads = 2;` / `SET mdp_memory_limit = '2GB';` | Настройка сессии; `mdp_*` обрабатывает сервер |
+| `SET` | `SET threads = 2;` / `SET mdp_memory_limit = '2GB';` | Низкоуровневая настройка DuckDB; для сохраняемых allowlisted-настроек используйте `mdp_set_setting()` |
 | `KILL '<session_id>'` | `KILL '8be7128d-...';` | Завершает свою сессию или любую под суперпользователем |
 
 Один оператор на запрос. Транзакции (`BEGIN`/`COMMIT`/`ROLLBACK`) принимаются
@@ -348,6 +348,35 @@ SELECT mdp_alter_default_privileges(
 | `mdp_query('<sql>')` | исполнение внутреннего SQL с rewrite и проверкой прав |
 | `mdp_cancel('<session_id>')` | отмена выполняющегося запроса |
 | `mdp_kill('<session_id>')` | завершение сессии и её DuckDB-процесса |
+| `mdp_set_setting('<name>', '<value>')` | установка allowlisted-настройки DuckDB для сессии; возвращает `name`, `previous`, `value` |
+| `mdp_get_setting('<name>')` | чтение allowlisted-настройки DuckDB для сессии; возвращает `name`, `value` |
+
+### Настройки сессии
+
+`mdp_set_setting` — поддерживаемый способ задать DuckDB session options.
+Работает через PostgreSQL и Flight SQL, действует в пределах сессии и
+повторно применяется, если DuckDB-процесс сессии перезапускается. Для чтения
+фактического значения используйте `mdp_get_setting`; `current_setting` —
+функция уровня DuckDB, и её совместимое представление через PostgreSQL может
+отличаться.
+
+```sql
+SELECT mdp_set_setting('TimeZone', 'Europe/Moscow');
+SELECT mdp_set_setting('default_collation', 'ru');
+SELECT mdp_set_setting('default_order', 'DESC');
+
+SELECT mdp_get_setting('TimeZone');
+-- name = TimeZone, value = Europe/Moscow
+```
+
+Разрешённые имена (без учёта регистра):
+
+`TimeZone`, `Calendar`, `default_collation`, `default_null_order`,
+`default_order`, `preserve_insertion_order`, `integer_division`,
+`ieee_floating_point_ops`, `binary_as_string`, `old_implicit_casting`.
+
+Лимиты памяти/потоков остаются отдельным resource API (`SET mdp_memory_limit`,
+`SET mdp_threads`). Настройки политики расширений пользователи менять не могут.
 
 > **0.4.1:** старые SQL-имена `mdtpdb_*` и схема `mdtpdb.*` удалены; Python-пакет и переменные окружения `MDTPDB_*` не менялись.
 

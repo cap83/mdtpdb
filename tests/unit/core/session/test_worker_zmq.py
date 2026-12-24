@@ -162,3 +162,26 @@ def test_recv_reply_fails_fast_when_child_dies():
     with pytest.raises(RuntimeError, match="session worker exited unexpectedly"):
         worker._recv_reply()
     assert time.monotonic() - started < 1
+
+def test_worker_session_setting_persists_across_resume(worker):
+    result = worker.set_session_setting("TimeZone", "UTC")
+    assert result["name"] == "TimeZone"
+    assert result["value"] == "UTC"
+    assert worker.session.session_settings["TimeZone"] == "UTC"
+
+    assert worker.suspend() is True
+    worker.ensure_started()
+    assert worker.get_session_setting("TimeZone") == {
+        "name": "TimeZone",
+        "value": "UTC",
+    }
+
+    temp_path = worker.session_dir / "setting.tmp.parquet"
+    final_path = worker.session_dir / "setting.parquet"
+    rows, _columns = worker.export_parquet(
+        "SELECT current_setting('TimeZone') AS tz",
+        str(temp_path),
+        str(final_path),
+    )
+    assert rows == 1
+    assert pq.read_table(final_path).to_pylist() == [{"tz": "UTC"}]

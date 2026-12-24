@@ -391,6 +391,65 @@ class ServerSessionMixin:
 
         return worker.export_parquet(select_sql, temp_path, final_path)
 
+    def set_session_setting(
+        self,
+        session_id: str,
+        name: str,
+        value: str,
+        requester: str | None = None,
+    ) -> dict:
+        """Apply an allowlisted DuckDB setting to the caller's session."""
+        manager = getattr(self, "session_manager", None) or getattr(
+            self, "flight_server", None
+        )
+        worker = None
+        if manager is not None:
+            with manager.lock:
+                worker = manager.workers.get(session_id)
+        if worker is None:
+            raise LookupError(f"session '{session_id}' not found")
+
+        if self.users_configured() and requester:
+            if (
+                not self.is_superuser(requester)
+                and (worker.session.user or "").lower()
+                != requester.lower()
+            ):
+                raise RewriteError(
+                    "permission denied to change session settings",
+                    "42501",
+                )
+        return worker.set_session_setting(name, value)
+
+    def get_session_setting(
+        self,
+        session_id: str,
+        name: str,
+        requester: str | None = None,
+    ) -> dict:
+        """Read an allowlisted DuckDB setting from the caller's session."""
+        manager = getattr(self, "session_manager", None) or getattr(
+            self, "flight_server", None
+        )
+        worker = None
+        if manager is not None:
+            with manager.lock:
+                worker = manager.workers.get(session_id)
+        if worker is None:
+            raise LookupError(f"session '{session_id}' not found")
+
+        if self.users_configured() and requester:
+            if (
+                not self.is_superuser(requester)
+                and (worker.session.user or "").lower()
+                != requester.lower()
+            ):
+                raise RewriteError(
+                    "permission denied to read session settings",
+                    "42501",
+                )
+        return worker.get_session_setting(name)
+
     def cancel_query(
         self,
         session_id: str,

@@ -29,6 +29,7 @@ class SQLSession:
         self.resource_mode = "auto"
         self.requested_memory_bytes: int | None = None
         self.requested_threads: int | None = None
+        self.session_settings: dict[str, str] = {}
 
         self.started_at = datetime.now()
 

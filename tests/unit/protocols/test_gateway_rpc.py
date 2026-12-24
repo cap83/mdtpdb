@@ -68,6 +68,18 @@ class _FakeServer:
             "cancelled": True,
         }
 
+    def set_session_setting(
+        self, session_id, name, value, requester=None
+    ):
+        return {
+            "name": name,
+            "previous": "old",
+            "value": value,
+        }
+
+    def get_session_setting(self, session_id, name, requester=None):
+        return {"name": name, "value": "old"}
+
 
 def _proxy(server):
     rpc = GatewayRpcServer(server, endpoint_count=2)
@@ -92,6 +104,19 @@ def test_gateway_rpc_round_trips_control_operations():
             "session_id": "session-1",
             "user": "admin",
             "threads": 2,
+        }
+        assert proxy.set_session_setting(
+            "session-1", "TimeZone", "UTC", requester="admin"
+        ) == {
+            "name": "TimeZone",
+            "previous": "old",
+            "value": "UTC",
+        }
+        assert proxy.get_session_setting(
+            "session-1", "TimeZone", requester="admin"
+        ) == {
+            "name": "TimeZone",
+            "value": "old",
         }
         job = proxy.submit_dml(
             "INSERT INTO t VALUES (1)",

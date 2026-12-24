@@ -53,7 +53,7 @@ from mdtpdb.protocols.postgres.text import empty_reader as _empty_reader
 from mdtpdb.protocols.postgres.text import first_line as _first_line
 from mdtpdb.protocols.postgres.text import redact_sql as _redact_sql
 from mdtpdb.protocols.postgres.text import split_sqlstate as _split_sqlstate
-from mdtpdb.sql.admin import AdminSqlCall
+from mdtpdb.sql.admin import AdminSqlCall, parse_admin_call
 from mdtpdb.sql.rewrite import RewriteError
 
 
@@ -185,6 +185,45 @@ def handle_pg_query(
             )
             return
         connection._handle_import_duckdb(*import_call, callback)
+        return
+
+    admin_call = parse_admin_call(sql)
+    if admin_call is not None and admin_call.name in {
+        "mdp_set_setting",
+        "mdp_get_setting",
+    }:
+        if kwargs.get("do_describe"):
+            empty = connection._admin_sql.empty_table(admin_call)
+            connection.send_reader(
+                connection._arrow_reader(empty),
+                callback,
+            )
+            return
+        try:
+            connection._cancel_active_reader()
+            connection._login()
+            table = connection._admin_sql.execute_call(
+                admin_call,
+                user=connection.user,
+                session_id=connection._session_id,
+            )
+        except LookupError as exc:
+            connection.server.record_error()
+            callback(("ERROR", "42704", str(exc)), is_error=True)
+            return
+        except RewriteError as exc:
+            connection.server.record_error()
+            callback(("ERROR", exc.code, str(exc)), is_error=True)
+            return
+        except Exception as exc:
+            connection.server.record_error()
+            code, message = _split_sqlstate(_first_line(exc))
+            callback(("ERROR", code, message), is_error=True)
+            return
+        connection.send_reader(
+            connection._arrow_reader(table),
+            callback,
+        )
         return
 
     if kwargs.get("do_describe"):

@@ -156,6 +156,63 @@ def test_flight_sql_abandoned_result_does_not_leak_to_next_query(live_server):
             pass
 
 
+def test_flight_sql_session_setting_function(live_server):
+    pg = live_server.connect_admin()
+    pg.close()
+
+    client = MdtpFlightClient(live_server.flight_uri)
+    try:
+        client.login(
+            user="admin",
+            password=ADMIN_PASSWORD,
+            database="main",
+        )
+        result = _table(
+            client,
+            fs.CommandStatementQuery(
+                query="SELECT mdp_set_setting('TimeZone', 'UTC')"
+            ),
+        ).to_pylist()[0]
+        assert result["name"] == "TimeZone"
+        assert result["value"] == "UTC"
+
+        assert _table(
+            client,
+            fs.CommandStatementQuery(
+                query="SELECT mdp_get_setting('TimeZone')"
+            ),
+        ).to_pylist() == [{"name": "TimeZone", "value": "UTC"}]
+
+        with pytest.raises(Exception):
+            _table(
+                client,
+                fs.CommandStatementQuery(
+                    query=(
+                        "SELECT mdp_set_setting("
+                        "'autoload_known_extensions', 'true')"
+                    )
+                ),
+            )
+    finally:
+        try:
+            client.logout()
+        except Exception:
+            pass
+
+    pg = live_server.connect()
+    try:
+        row = pg.execute(
+            "SELECT mdp_set_setting('default_order', 'DESC')"
+        ).fetchone()
+        assert row[0] == "default_order"
+        assert row[2] == "DESC"
+        assert pg.execute(
+            "SELECT mdp_get_setting('default_order')"
+        ).fetchone() == ("default_order", "DESC")
+    finally:
+        pg.close()
+
+
 def test_flight_sql_discovery_query_and_schema(live_server):
     pg = live_server.connect_admin()
     pg.execute(

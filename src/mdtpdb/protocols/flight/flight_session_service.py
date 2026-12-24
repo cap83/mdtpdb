@@ -556,6 +556,8 @@ class FlightSessionService:
 
         admin_call = parse_admin_call(cleaned_sql)
         if admin_call is not None:
+            if admin_call.name in {"mdp_set_setting", "mdp_get_setting"}:
+                self._clear_active_queries(worker)
             table = self._admin_sql.execute_call(
                 admin_call,
                 user=worker.session.user,

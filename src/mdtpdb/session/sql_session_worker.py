@@ -35,6 +35,10 @@ from mdtpdb.session.slots import (
     read_slot_schema,
 )
 from mdtpdb.runtime.duckdb_extensions import configure_duckdb_extensions
+from mdtpdb.runtime.session_settings import (
+    canonical_session_setting,
+    session_setting_sql,
+)
 from mdtpdb.metadata_service import MetadataServiceClient, MetadataServiceError
 from mdtpdb.protocols.postgres.pg_types import (
     annotate_bit_batch,
@@ -151,6 +155,7 @@ def _storage_export_sql(sql: str, columns: list[dict]) -> str:
 from mdtpdb.runtime.proc_io import process_io
 from mdtpdb.runtime.proc_stats import process_stats
 from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
+from mdtpdb.sql.text import quote_string_literal
 from mdtpdb.storage.files.store import fsync_directory, fsync_file
 from mdtpdb.storage.files.s3 import configure_duckdb_s3
 
@@ -338,6 +343,7 @@ class SQLSessionWorker:
                 self.s3_config,
                 self.parquet_compression,
                 self.extensions_config,
+                dict(self.session.session_settings),
             ),
         )
 
@@ -638,6 +644,81 @@ class SQLSessionWorker:
             elif threads is not None:
                 self.session.requested_threads = int(threads)
 
+    def set_session_setting(self, name: str, value: str) -> dict:
+        """Apply one allowlisted DuckDB setting to this session.
+
+        The normalized current value is retained on the session and reapplied
+        when the DuckDB child is reopened after suspend/reconfigure/crash.
+        """
+        canonical = canonical_session_setting(name)
+        if not isinstance(value, str):
+            raise ValueError("session setting value must be a string")
+        with self._lifecycle_lock:
+            if self.worker is None or not self.worker.is_alive():
+                self._start_process()
+            with self._status_lock:
+                if self.state == "running":
+                    raise RuntimeError(
+                        "cannot change session setting while a query is "
+                        "running"
+                    )
+            self.begin_query(session_setting_sql(canonical, value))
+            try:
+                self._send_command(("set_setting", canonical, value))
+                reply = self._recv_reply()
+            except Exception:
+                self.end_query()
+                raise
+            if isinstance(reply, (list, tuple)) and reply:
+                if reply[0] == "error":
+                    self.end_query()
+                    raise RuntimeError(reply[1])
+                if reply[0] == "setting":
+                    previous = reply[2] if len(reply) > 2 else None
+                    current = reply[3] if len(reply) > 3 else value
+                    self.session.session_settings[canonical] = str(current)
+                    self.end_query()
+                    return {
+                        "name": canonical,
+                        "previous": None if previous is None else str(previous),
+                        "value": str(current),
+                    }
+            self.end_query()
+            raise RuntimeError("unexpected session setting reply")
+
+    def get_session_setting(self, name: str) -> dict:
+        """Read one allowlisted DuckDB setting from this session."""
+        canonical = canonical_session_setting(name)
+        with self._lifecycle_lock:
+            if self.worker is None or not self.worker.is_alive():
+                self._start_process()
+            with self._status_lock:
+                if self.state == "running":
+                    raise RuntimeError(
+                        "cannot read session setting while a query is "
+                        "running"
+                    )
+            self.begin_query(f"SHOW {canonical}")
+            try:
+                self._send_command(("get_setting", canonical))
+                reply = self._recv_reply()
+            except Exception:
+                self.end_query()
+                raise
+            if isinstance(reply, (list, tuple)) and reply:
+                if reply[0] == "error":
+                    self.end_query()
+                    raise RuntimeError(reply[1])
+                if reply[0] == "setting_value":
+                    value = reply[2] if len(reply) > 2 else None
+                    self.end_query()
+                    return {
+                        "name": canonical,
+                        "value": None if value is None else str(value),
+                    }
+            self.end_query()
+            raise RuntimeError("unexpected session setting reply")
+
     def _io_snapshot(self) -> dict:
         return {
             "read_bytes": int(self.io_read.value),
@@ -882,6 +963,7 @@ class SQLSessionWorker:
         s3_config=None,
         parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
         extensions_config=None,
+        session_settings=None,
     ):
         start_parent_watchdog()
         context = SessionContext(user=user, database=database, schema=schema)
@@ -932,6 +1014,13 @@ class SQLSessionWorker:
         )
         if s3_config is not None and getattr(s3_config, "enabled", False):
             configure_duckdb_s3(conn, s3_config, install=False)
+        for setting_name, setting_value in (session_settings or {}).items():
+            try:
+                conn.execute(session_setting_sql(setting_name, setting_value))
+            except Exception as exc:
+                raise RuntimeError(
+                    f"cannot restore session setting '{setting_name}': {exc}"
+                ) from exc
 
         applied_memory = -1
         applied_threads = -1
@@ -1013,6 +1102,49 @@ class SQLSessionWorker:
                 ready_queue.put(
                     ("temp_tables", sorted(self._temp_tables(conn)))
                 )
+                self._publish_io()
+                continue
+
+            if (
+                isinstance(command, (list, tuple))
+                and command[0] == "set_setting"
+            ):
+                _, setting_name, setting_value = command
+                apply_limits()
+                try:
+                    query = (
+                        "SELECT current_setting("
+                        + quote_string_literal(setting_name)
+                        + ")"
+                    )
+                    previous = conn.execute(query).fetchone()[0]
+                    conn.execute(session_setting_sql(setting_name, setting_value))
+                    current = conn.execute(query).fetchone()[0]
+                except Exception as exc:
+                    ready_queue.put(("error", f"XX000: {exc}"))
+                else:
+                    ready_queue.put(
+                        ("setting", setting_name, previous, current)
+                    )
+                self._publish_io()
+                continue
+
+            if (
+                isinstance(command, (list, tuple))
+                and command[0] == "get_setting"
+            ):
+                _, setting_name = command
+                apply_limits()
+                try:
+                    value = conn.execute(
+                        "SELECT current_setting("
+                        + quote_string_literal(setting_name)
+                        + ")"
+                    ).fetchone()[0]
+                except Exception as exc:
+                    ready_queue.put(("error", f"XX000: {exc}"))
+                else:
+                    ready_queue.put(("setting_value", setting_name, value))
                 self._publish_io()
                 continue
 
