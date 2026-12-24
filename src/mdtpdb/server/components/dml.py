@@ -22,6 +22,7 @@ from mdtpdb.storage.json_types import (
     json_schema_column_names,
     prepare_json_input,
 )
+from mdtpdb.storage.list_types import validate_list_columns
 
 
 class ServerDmlMixin:
@@ -169,6 +170,9 @@ class ServerDmlMixin:
             json_columns,
             validate=True,
         )
+        list_types = prepared.get("list_types") or {}
+        if list_types:
+            validate_list_columns(data, list_types)
         try:
             FileStore.write_parquet_atomic(
                 data,
@@ -234,6 +238,7 @@ class ServerDmlMixin:
             "partitioned": bool(prepared.get("partitioned")),
             "request_id": request_id,
             "json_columns": json_columns,
+            "list_types": dict(prepared.get("list_types") or {}),
         }
         if state["partitioned"]:
             operation_id = operation_id or uuid4().hex[:12]

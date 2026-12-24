@@ -49,8 +49,10 @@ def test_actual_postgres_array_oids(
     assert actual.element_oid == element_oid
 
 
-def test_array_mapping_skips_nested_lists():
-    assert array_type_for_duckdb("INTEGER[][]") is None
+def test_array_mapping_handles_nested_and_fixed_lists():
+    assert array_type_for_duckdb("INTEGER[][]").array_oid == 1007
+    assert array_type_for_duckdb("INTEGER[3]").array_oid == 1007
+    assert array_type_for_duckdb("VARCHAR[2][]").array_oid == 1009
     assert array_type_for_duckdb("INTEGER") is None
 
 
@@ -75,6 +77,12 @@ def test_array_mapping_from_arrow_elements():
     assert (
         array_type_from_arrow_element(pa.json_()).array_oid
         == 199
+    )
+    assert (
+        array_type_from_arrow_element(
+            pa.list_(pa.list_(pa.int32()))
+        ).array_oid
+        == 1007
     )
 
 

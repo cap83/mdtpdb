@@ -795,7 +795,9 @@ converted and validated against the target column.
 `real[]` 1021, `double precision[]` 1022, `numeric[]` 1231, `timestamp[]` 1115,
 `date[]` 1182, `time[]` 1183, `timestamptz[]` 1185, `uuid[]` 2951 and `json[]`
 199. PostgreSQL receives the original list element type, not a `text[]`
-stringified array. Nested lists still fall back to `text[]`.
+stringified array. Nested lists use the base array OID and a multidimensional
+PostgreSQL array literal. Managed `UUID[]`/`JSON[]` columns validate values on
+SQL DML and Flight ingest and keep their logical type in the catalog.
 
 MDTPDB has one string type: unbounded UTF-8 `VARCHAR`. `VARCHAR(n)`, `CHAR`,
 `BPCHAR` and `NCHAR` are rejected rather than silently ignoring length or

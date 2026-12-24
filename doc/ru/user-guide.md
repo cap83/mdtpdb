@@ -740,7 +740,10 @@ SELECT arr[1], len(arr), st.a, mp['k'], json_extract(doc, '$.a') FROM ...;
 `bigint[]` 1016, `real[]` 1021, `double precision[]` 1022, `numeric[]` 1231,
 `timestamp[]` 1115, `date[]` 1182, `time[]` 1183, `timestamptz[]` 1185,
 `uuid[]` 2951 и `json[]` 199. PostgreSQL получает исходный тип элементов, а не
-превращённый в строки `text[]`. Вложенные списки пока откатываются к `text[]`.
+превращённый в строки `text[]`. Вложенные списки используют array OID базового
+элемента и многомерный литерал PostgreSQL. Managed-колонки `UUID[]`/`JSON[]`
+проверяют значения при SQL DML и Flight ingest и сохраняют логический тип в
+каталоге.
 
 Строковый тип у нас один — неограниченный UTF-8 `VARCHAR`. `VARCHAR(n)`,
 `CHAR`, `BPCHAR` и `NCHAR` отклоняются, а не молча игнорируют длину/padding;

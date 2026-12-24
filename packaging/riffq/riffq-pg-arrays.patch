@@ -85,7 +85,34 @@ diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
 diff --git a/src/lib.rs b/src/lib.rs
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -117,7 +117,7 @@
+@@ -37,7 +37,7 @@
+ /// first real client.
+ static CONNECTION_COUNTER: AtomicU64 = AtomicU64::new(1);
+ 
+-use bytes::Bytes;
++use bytes::{Bytes, BytesMut};
+ use futures::stream;
+ use std::pin::Pin;
+ 
+@@ -67,7 +67,7 @@
+     RelationDef, RelationKind, SchemaDef, SetStatementDisposition, SettingDef,
+     classify_set_statement, dispatch_query, get_base_session_context_with_lazy_catalog,
+ };
+-use postgres_types::FromSql;
++use postgres_types::{FromSql, IsNull, ToSql};
+ use pg_interval::Interval;
+ 
+ use arrow::datatypes::TimeUnit;
+@@ -92,6 +92,8 @@
+ use pgwire::messages::startup::{Authentication, PasswordMessageFamily, Startup};
+ use pgwire::messages::{PgWireBackendMessage, PgWireFrontendMessage};
+ use pgwire::tokio::process_socket;
++use pgwire::types::ToSqlText;
++use pgwire::types::format::FormatOptions;
+ 
+ mod helpers;
+ pub mod pg;
+@@ -117,7 +119,7 @@
      }
  }
  use helpers::_debug_parameters;
@@ -94,7 +121,7 @@ diff --git a/src/lib.rs b/src/lib.rs
  use sqlparser::ast::Statement;
  use sqlparser::parser::Parser;
  
-@@ -512,7 +512,12 @@
+@@ -512,7 +514,12 @@
              .iter()
              .enumerate()
              .map(|(idx, f)| {
@@ -108,7 +135,7 @@ diff --git a/src/lib.rs b/src/lib.rs
                  FieldInfo::new(
                      f.name().clone(),
                      None,
-@@ -576,7 +581,12 @@
+@@ -576,7 +583,12 @@
              .iter()
              .enumerate()
              .map(|(idx, f)| {
@@ -122,7 +149,113 @@ diff --git a/src/lib.rs b/src/lib.rs
                  FieldInfo::new(f.name().clone(), None, None, field_to_pgwire(f), format)
              })
              .collect(),
-@@ -3618,7 +3628,12 @@
+@@ -973,6 +985,56 @@
+ /// so a type that stops being handled - and would silently become NULL on the
+ /// wire - is still visible here; each arm hands the cell to the encoder for
+ /// its group of types.
++#[derive(Debug)]
++struct RawArrayText(String);
++
++impl ToSql for RawArrayText {
++    fn to_sql(
++        &self,
++        _ty: &Type,
++        out: &mut BytesMut,
++    ) -> Result<IsNull, Box<dyn std::error::Error + Sync + Send>> {
++        out.extend_from_slice(self.0.as_bytes());
++        Ok(IsNull::No)
++    }
++
++    fn accepts(_ty: &Type) -> bool {
++        true
++    }
++
++    fn to_sql_checked(
++        &self,
++        ty: &Type,
++        out: &mut BytesMut,
++    ) -> Result<IsNull, Box<dyn std::error::Error + Sync + Send>> {
++        self.to_sql(ty, out)
++    }
++}
++
++impl ToSqlText for RawArrayText {
++    fn to_sql_text(
++        &self,
++        _ty: &Type,
++        out: &mut BytesMut,
++        _format_options: &FormatOptions,
++    ) -> Result<IsNull, Box<dyn std::error::Error + Sync + Send>> {
++        out.extend_from_slice(self.0.as_bytes());
++        Ok(IsNull::No)
++    }
++}
++
++fn list_element_is_list(array: &dyn Array) -> bool {
++    match array.data_type() {
++        DataType::List(field) | DataType::LargeList(field) | DataType::FixedSizeList(field, _) => {
++            matches!(
++                field.data_type(),
++                DataType::List(_) | DataType::LargeList(_) | DataType::FixedSizeList(_, _)
++            )
++        }
++        _ => false,
++    }
++}
++
+ fn encode_arrow_value(
+     encoder: &mut DataRowEncoder,
+     array: &dyn Array,
+@@ -1013,8 +1075,13 @@
+             encode_date_or_timestamp_field(encoder, array, row)
+         }
+         DataType::List(_) | DataType::LargeList(_) | DataType::FixedSizeList(_, _) => {
+-            let vec = arrow_list_to_vec(array, row);
+-            encoder.encode_field(&vec)
++            if list_element_is_list(array) {
++                let literal = render_list_as_braced_text(array, row).unwrap_or_default();
++                encoder.encode_field(&Some(RawArrayText(literal)))
++            } else {
++                let vec = arrow_list_to_vec(array, row);
++                encoder.encode_field(&vec)
++            }
+         }
+         _ => encoder.encode_field(&Option::<&str>::None),
+     }
+@@ -1419,6 +1486,32 @@
+ #[cfg(test)]
+ mod encode_tests {
+     use super::*;
++
++    /// Nested Arrow lists are rendered as PostgreSQL multidimensional array
++    /// literals, not as one quoted text value per inner list.
++    #[test]
++    fn test_nested_array_literal() {
++        use arrow::buffer::OffsetBuffer;
++        use arrow::array::Int32Array;
++
++        let inner_values = Int32Array::from(vec![1, 2, 3]);
++        let inner = ListArray::new(
++            Arc::new(Field::new("item", DataType::Int32, true)),
++            OffsetBuffer::new(vec![0, 2, 3].into()),
++            Arc::new(inner_values) as ArrayRef,
++            None,
++        );
++        let outer = ListArray::new(
++            Arc::new(Field::new("item", inner.data_type().clone(), true)),
++            OffsetBuffer::new(vec![0, 2].into()),
++            Arc::new(inner) as ArrayRef,
++            None,
++        );
++        assert_eq!(
++            render_list_as_braced_text(&outer, 0).as_deref(),
++            Some("{{1,2},{3}}")
++        );
++    }
+ 
+     /// A Decimal128 column renders with its point placed by the column scale,
+     /// keeps the sign in front, and reports a NULL cell as None.
+@@ -3618,7 +3711,12 @@
              .iter()
              .enumerate()
              .map(|(idx, f)| {

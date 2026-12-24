@@ -24,6 +24,18 @@ _WAIT_SUFFIX = re.compile(r"\bwait(?:\s+\d+)?\s*;?\s*$", re.IGNORECASE)
 _DML_PREFIX = re.compile(
     r"^\s*(?:insert|update|delete|merge)\b", re.IGNORECASE
 )
+_ARRAY_ELEMENT_NAMES = {
+    "bool": "boolean",
+    "char": "char",
+    "bpchar": "char",
+    "int2": "smallint",
+    "int4": "integer",
+    "int8": "bigint",
+    "float4": "real",
+    "float8": "double precision",
+    "timestamptz": "timestamp",
+    "timetz": "time",
+}
 
 
 def _with_wait(statement: str) -> str:
@@ -137,8 +149,29 @@ class MDTPDBDialect(PGDialect_psycopg):
 
     # -- columns --------------------------------------------------------------
 
-    def _column_type(self, data_type: str | None):
+    def _column_type(self, data_type: str | None, udt_name: str | None = None):
         name = (data_type or "").lower()
+        if name == "array":
+            element_name = (udt_name or "").lower()
+            if element_name.startswith("_"):
+                element_name = element_name[1:]
+            original_name = element_name
+            element_name = _ARRAY_ELEMENT_NAMES.get(
+                element_name, element_name
+            )
+            if element_name == "char":
+                element_type = sqltypes.CHAR()
+            elif original_name == "timestamptz":
+                element_type = sqltypes.TIMESTAMP(timezone=True)
+            elif original_name == "timetz":
+                element_type = sqltypes.TIME(timezone=True)
+            else:
+                element_cls = self.ischema_names.get(element_name)
+                element_type = (
+                    element_cls() if element_cls is not None
+                    else sqltypes.NullType()
+                )
+            return sqltypes.ARRAY(element_type)
         type_cls = self.ischema_names.get(name)
         if type_cls is None:
             return sqltypes.NullType()
@@ -150,8 +183,8 @@ class MDTPDBDialect(PGDialect_psycopg):
         schema_name = schema or self.default_schema_name
         rows = connection.execute(
             text(
-                "SELECT table_name, column_name, data_type, is_nullable, "
-                "column_default "
+                "SELECT table_name, column_name, data_type, udt_name, "
+                "is_nullable, column_default "
                 "FROM information_schema.columns "
                 "WHERE table_schema = :schema "
                 "ORDER BY table_name, ordinal_position"
@@ -168,7 +201,9 @@ class MDTPDBDialect(PGDialect_psycopg):
             result.setdefault(key, []).append(
                 {
                     "name": row["column_name"],
-                    "type": self._column_type(row["data_type"]),
+                    "type": self._column_type(
+                        row["data_type"], row["udt_name"]
+                    ),
                     "nullable": row["is_nullable"] == "YES",
                     "default": row["column_default"],
                     "autoincrement": False,

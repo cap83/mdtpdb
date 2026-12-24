@@ -77,9 +77,14 @@ PostgreSQL wire. Таблица описывает фактический Postgr
 - Строки — неограниченный UTF-8 `VARCHAR`; wire-маппинг в PostgreSQL —
   `text`/`text[]`. `VARCHAR(n)`, `CHAR`, `BPCHAR` и `NCHAR` отклоняются
   SQL-frontend'ами, а не молча игнорируют длину/padding.
-- Вложенные списки пока откатываются к `text[]`, а внутренние списки
-  передаются строками; многомерное кодирование PostgreSQL array ещё не
-  реализовано.
+- Вложенные списки отдаются как многомерные PostgreSQL-массивы с array OID
+  базового элемента (например, `INTEGER[][]` использует 1007). Литерал
+  массива сохраняет NULL и экранирование строк на каждом уровне.
+- Managed-колонки `UUID[]` и `JSON[]` сохраняют логический тип элемента в
+  каталоге; SQL DDL/DML и Flight ingest проверяют значения, а чтение приводит
+  физический список к типу каталога. В Flight-схеме `UUID[]`/`JSON[]` внутри
+  списка всё ещё используются Arrow-строки: у Arrow/PyArrow нет вложенного
+  extension-вектора UUID/JSON.
 - `BIT` отдаётся как PostgreSQL `varbit` OID 1562 через marker `mdtpdb.bit`.
 - `JSON` использует PostgreSQL JSON OID 114 через стандартный Arrow extension
   marker; `UUID` использует OID 2950.

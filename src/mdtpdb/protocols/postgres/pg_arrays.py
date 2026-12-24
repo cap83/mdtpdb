@@ -92,18 +92,28 @@ def _base_name(value: str) -> str:
     return aliases.get(name, name)
 
 
+_ARRAY_SUFFIX = re.compile(r"\s*\[\s*\d*\s*\]\s*$")
+
+
+def _array_element_type(data_type: object) -> str | None:
+    text = str(data_type or "").strip()
+    element = text
+    found = False
+    while _ARRAY_SUFFIX.search(element):
+        element = _ARRAY_SUFFIX.sub("", element).strip()
+        found = True
+    return element if found else None
+
+
 def array_type_for_duckdb(data_type: object) -> PgArrayType | None:
     """Translate a DuckDB LIST type description into PG array metadata.
 
-    Only one-dimensional lists of product scalar types are mapped.  Nested
-    lists stay on the text[] fallback until multidimensional encoding is
-    implemented.
+    PostgreSQL uses the same array OID for one- and multi-dimensional arrays,
+    so nested lists map to the base element's array type.  Fixed-length array
+    syntax (`T[N]`) maps the same way.
     """
-    text = str(data_type or "").strip()
-    if not text.endswith("[]"):
-        return None
-    element = text[:-2].strip()
-    if element.endswith("[]"):
+    element = _array_element_type(data_type)
+    if element is None:
         return None
     base = _base_name(element)
     marker = {
@@ -131,6 +141,13 @@ def array_type_for_duckdb(data_type: object) -> PgArrayType | None:
 
 def array_type_from_arrow_element(data_type) -> PgArrayType | None:
     """Fallback array metadata derived from an Arrow element type."""
+    if (
+        pa.types.is_list(data_type)
+        or pa.types.is_large_list(data_type)
+        or pa.types.is_fixed_size_list(data_type)
+    ):
+        return array_type_from_arrow_element(data_type.value_type)
+
     if isinstance(data_type, pa.BaseExtensionType):
         name = getattr(data_type, "extension_name", "")
         if name == "arrow.json":

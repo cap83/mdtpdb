@@ -78,8 +78,14 @@ Legend:
 - Strings are unbounded UTF-8 `VARCHAR`; PostgreSQL `text`/`text[]` is the
   wire mapping. `VARCHAR(n)`, `CHAR`, `BPCHAR` and `NCHAR` are rejected by the
   SQL frontends rather than silently ignoring the length/padding.
-- Nested lists currently fall back to `text[]` with inner list values as
-  strings; multidimensional PostgreSQL array encoding is not implemented yet.
+- Nested lists are rendered as PostgreSQL multidimensional arrays with the
+  base element's array OID (for example `INTEGER[][]` uses 1007). The
+  PostgreSQL array literal preserves NULLs and string quoting at every level.
+- Managed `UUID[]` and `JSON[]` columns keep their logical element type in the
+  catalog; SQL DDL/DML and Flight ingest validate element values, and reads
+  cast the physical list back to the catalog type. Flight schemas for
+  `UUID[]`/`JSON[]` still use Arrow strings inside the list because
+  Arrow/PyArrow has no nested UUID/JSON extension vector.
 - `TIMESTAMPTZ` preserves the instant but renders it in UTC; the original
   session offset is not stored on the wire.
 - `ENUM` values are materialized from Arrow dictionaries in the session worker.

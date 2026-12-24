@@ -106,6 +106,24 @@ def test_integer_list_becomes_text_array():
     assert result["nums"][0].as_py() == ["1", "2"]
 
 
+def test_nested_integer_list_keeps_shape_and_array_marker():
+    table = pa.table(
+        {
+            "matrix": pa.array(
+                [[[1, 2], [3]]],
+                type=pa.list_(pa.list_(pa.int32())),
+            )
+        }
+    )
+
+    result = normalize_for_pg(table)
+
+    field = result.schema.field("matrix")
+    assert field.type == pa.list_(pa.list_(pa.int32()))
+    assert field.metadata[b"mdtpdb.pg_array"] == b"int4"
+    assert result["matrix"][0].as_py() == [[1, 2], [3]]
+
+
 def test_dictionary_enum_becomes_string():
     table = pa.table(
         {

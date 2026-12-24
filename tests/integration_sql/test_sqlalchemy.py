@@ -216,10 +216,10 @@ def test_sqlalchemy_extended_type_reflection(live_server):
             "s": "SMALLINT",
             "i": "INTEGER",
             "big": "BIGINT",
-            "r": "DOUBLE PRECISION",
+            "r": "REAL",
             "d": "DOUBLE PRECISION",
             "dec": "NUMERIC",
-            "v": "VARCHAR",
+            "v": "TEXT",
             "dt": "DATE",
             "tm": "TIME",
             "ts": "TIMESTAMP",
@@ -227,10 +227,11 @@ def test_sqlalchemy_extended_type_reflection(live_server):
             "iv": "INTERVAL",
             "u": "UUID",
             "j": "JSON",
-            "arr": "TEXT",
+            "arr": "ARRAY",
             "bit": "BIT",
             "bl": "BYTEA",
         }
+        assert isinstance(columns["arr"]["type"].item_type, Integer)
 
         table = Table(
             "sa_types", MetaData(), schema="public", autoload_with=engine
@@ -258,13 +259,13 @@ def test_sqlalchemy_extended_type_reflection(live_server):
                 "00000000-0000-0000-0000-000000000001"
             )
             assert row["j"] == {"a": 1}
-            assert row["arr"] == ["1", "2", "3"]
+            assert row["arr"] == [1, 2, 3]
             assert str(row["bit"]) == "1010"
             assert row["bl"] == b"x"
 
             array_value = conn.execute(
                 text("SELECT [1, NULL, 3]::INTEGER[] AS arr")
             ).scalar_one()
-            assert array_value == ["1", None, "3"]
+            assert array_value == [1, None, 3]
     finally:
         engine.dispose()

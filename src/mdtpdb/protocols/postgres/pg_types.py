@@ -62,12 +62,23 @@ def _needs_json(data_type) -> bool:
     return False
 
 
+def _has_nested_list(data_type) -> bool:
+    if not _is_list(data_type):
+        return False
+    value_type = data_type.value_type
+    return _is_list(value_type) or _has_nested_list(value_type)
+
+
 def _needs_text_array(data_type) -> bool:
-    """Primitive lists become text[]: riffq only maps string lists to arrays."""
+    """Convert one-dimensional primitive lists to string elements for riffq.
+
+    Nested lists keep their Arrow shape: the PG encoder renders the complete
+    multidimensional array literal (including element quoting and NULLs).
+    """
     if not _is_list(data_type):
         return False
 
-    if _needs_json(data_type):
+    if _needs_json(data_type) or _has_nested_list(data_type):
         return False
 
     return not (
@@ -359,7 +370,10 @@ def normalize_batch_for_pg(batch: pa.RecordBatch) -> pa.RecordBatch:
             new_field = _with_array_marker(field, marker)
             arrays.append(column)
             fields.append(new_field)
-            if new_field != field:
+            if (
+                new_field.type != field.type
+                or (new_field.metadata or {}) != (field.metadata or {})
+            ):
                 changed = True
 
     if not changed:
@@ -416,7 +430,10 @@ def normalize_for_pg(table: pa.Table) -> pa.Table:
             new_field = _with_array_marker(field, marker)
             arrays.append(column.combine_chunks())
             fields.append(new_field)
-            if new_field != field:
+            if (
+                new_field.type != field.type
+                or (new_field.metadata or {}) != (field.metadata or {})
+            ):
                 changed = True
 
     if not changed:

@@ -38,6 +38,7 @@ from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
 from mdtpdb.storage.files.folder_parquet import ParquetFolderError, describe_parquet
 from mdtpdb.storage.files.s3 import is_s3_uri
 from mdtpdb.storage.json_types import is_json_data_type, with_json_columns
+from mdtpdb.storage.list_types import is_list_data_type
 
 if TYPE_CHECKING:
     from mdtpdb.catalog.operations.service import CatalogService
@@ -239,6 +240,31 @@ class CatalogDDLService:
             user=user,
             mode="append",
         )
+        # Arrow has no nested UUID/JSON list annotation, so an empty parquet
+        # file loses those element types. The list element type is still known
+        # from DuckDB's DESCRIBE; preserve it in the catalog and let table reads
+        # cast the physical list back to it.
+        described_types = {
+            row[0].lower(): str(row[1]) for row in described_columns
+        }
+        _, schema_after, name_after = self.catalog._table_scope(
+            command.parts, database_hint
+        )
+        table = lookup_name(schema_after.tables, name_after)
+        changed = False
+        if table is not None:
+            for column in table.columns:
+                data_type = described_types.get(column.name.lower())
+                if (
+                    data_type
+                    and is_list_data_type(data_type)
+                    and column.data_type != data_type
+                ):
+                    column.data_type = data_type
+                    changed = True
+        if changed:
+            self.catalog._touch(table)
+            self.catalog._persist()
         return None
     def _register_table(
         self,

@@ -39,6 +39,10 @@ from mdtpdb.storage.json_types import (
     json_column_names,
     prepare_json_input,
 )
+from mdtpdb.storage.list_types import (
+    list_column_types,
+    validate_list_columns,
+)
 from mdtpdb.storage.ingestion.partitioned_staging import (
     begin_partitioned_staging,
     close_partitioned_staging,
@@ -154,6 +158,15 @@ def _write_ingest_batch(state: dict, batch: pa.RecordBatch) -> dict:
             validate=True,
             connection=state["json_connection"],
         )
+    list_types = state.get("list_types") or {}
+    if list_types:
+        if state.get("list_connection") is None:
+            state["list_connection"] = duckdb.connect(":memory:")
+        validate_list_columns(
+            batch,
+            list_types,
+            connection=state["list_connection"],
+        )
     if state["mode"] == "partitioned":
         write_partitioned_batch(state, batch)
         return {"rows": state["rows"]}
@@ -190,6 +203,11 @@ def _begin_partitioned_state(
         json_columns = json_column_names(state["table"].columns)
     state["json_columns"] = json_columns
     state["json_connection"] = None
+    list_types = dict(payload.get("list_types") or {})
+    if not list_types:
+        list_types = list_column_types(state["table"].columns)
+    state["list_types"] = list_types
+    state["list_connection"] = None
     return state
 
 
@@ -249,6 +267,10 @@ def _worker_main(
                                 envelope.payload.get("json_columns") or []
                             ),
                             "json_connection": None,
+                            "list_types": dict(
+                                envelope.payload.get("list_types") or {}
+                            ),
+                            "list_connection": None,
                         }
                         batch_shm, batch_shm_name, batch_shm_size = (
                             _ensure_worker_shm(
@@ -399,6 +421,13 @@ def _close_state(state: dict, *, commit: bool) -> None:
         except Exception:
             pass
         state["json_connection"] = None
+    list_connection = state.get("list_connection")
+    if list_connection is not None:
+        try:
+            list_connection.close()
+        except Exception:
+            pass
+        state["list_connection"] = None
     if state.get("mode") == "partitioned":
         if not commit:
             close_partitioned_staging(state)
@@ -476,6 +505,7 @@ class IngestionWorkerClient:
         file_path: str,
         *,
         json_columns=None,
+        list_types=None,
         shm_bytes: int = 0,
     ) -> dict:
         response = self._request(
@@ -483,6 +513,7 @@ class IngestionWorkerClient:
             {
                 "file_path": str(file_path),
                 "json_columns": list(json_columns or []),
+                "list_types": dict(list_types or {}),
                 "shm_bytes": int(shm_bytes or 0),
             },
         )
@@ -499,6 +530,7 @@ class IngestionWorkerClient:
         staging_dir: str,
         operation_id: str,
         json_columns=None,
+        list_types=None,
         shm_bytes: int = 0,
     ) -> dict:
         response = self._request(
@@ -511,6 +543,7 @@ class IngestionWorkerClient:
                 "staging_dir": str(staging_dir),
                 "operation_id": str(operation_id),
                 "json_columns": list(json_columns or []),
+                "list_types": dict(list_types or {}),
                 "shm_bytes": int(shm_bytes or 0),
             },
         )

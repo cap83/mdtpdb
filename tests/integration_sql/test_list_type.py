@@ -155,6 +155,202 @@ def test_list_ddl_dml_and_native_array_oids(live_server):
         admin.close()
 
 
+def test_managed_uuid_json_and_nested_lists(live_server):
+    admin = live_server.connect_admin()
+    name = f"list_nested_{uuid.uuid4().hex[:8]}"
+    qualified = f"public.{name}"
+    try:
+        admin.execute(
+            f"CREATE TABLE {qualified} ("
+            "u UUID[], "
+            "j JSON[], "
+            "ints INTEGER[][], "
+            "tags VARCHAR[][]"
+            ")"
+        )
+        columns = admin.execute(
+            "SELECT column_name, data_type, udt_name "
+            "FROM information_schema.columns "
+            "WHERE table_name = %s ORDER BY ordinal_position",
+            (name,),
+        ).fetchall()
+        assert columns == [
+            ("u", "ARRAY", "_uuid"),
+            ("j", "ARRAY", "_json"),
+            ("ints", "ARRAY", "_int4"),
+            ("tags", "ARRAY", "_text"),
+        ]
+
+        admin.execute(
+            f"INSERT INTO {qualified} VALUES ("
+            "[UUID '00000000-0000-0000-0000-000000000001', NULL], "
+            "['{\"a\": 1}'::JSON, NULL], "
+            "[[1, 2], [3, 4]], "
+            "[['a,b', NULL], ['x\"y', 'z']]"
+            ") WAIT 10"
+        )
+        cursor = admin.execute(
+            f"SELECT u, j, ints, tags FROM {qualified}"
+        )
+        assert [column.type_code for column in cursor.description] == [
+            2951,
+            199,
+            1007,
+            1009,
+        ]
+        row = cursor.fetchone()
+        assert row[0][0] == uuid.UUID(
+            "00000000-0000-0000-0000-000000000001"
+        )
+        assert row[0][1] is None
+        assert row[1][0] == {"a": 1}
+        assert row[1][1] is None
+        assert row[2] == [[1, 2], [3, 4]]
+        assert row[3] == [["a,b", None], ['x"y', "z"]]
+
+        admin.execute(
+            f"UPDATE {qualified} SET "
+            "u = [UUID '00000000-0000-0000-0000-000000000002'], "
+            "j = ['{\"b\": 2}'::JSON], "
+            "ints = [[5, 6]], "
+            "tags = [['q']] WAIT 10"
+        )
+        cursor = admin.execute(
+            f"SELECT u, j, ints, tags FROM {qualified}"
+        )
+        assert [column.type_code for column in cursor.description] == [
+            2951,
+            199,
+            1007,
+            1009,
+        ]
+        row = cursor.fetchone()
+        assert row[0] == [
+            uuid.UUID("00000000-0000-0000-0000-000000000002")
+        ]
+        assert row[1] == [{"b": 2}]
+        assert row[2] == [[5, 6]]
+        assert row[3] == [["q"]]
+
+        admin.execute(f"DELETE FROM {qualified} WAIT 10")
+        assert admin.execute(f"SELECT * FROM {qualified}").fetchall() == []
+    finally:
+        try:
+            admin.execute(f"DROP TABLE {qualified}")
+        except Exception:
+            pass
+        admin.close()
+
+
+def test_nested_list_expression_oid_and_values(live_server):
+    admin = live_server.connect_admin()
+    try:
+        cursor = admin.execute(
+            "SELECT [[1, 2], [3, 4]]::INTEGER[][] AS ints, "
+            "[['a,b', NULL], ['x\"y', 'z']]::VARCHAR[][] AS tags"
+        )
+        assert [column.type_code for column in cursor.description] == [
+            1007,
+            1009,
+        ]
+        assert cursor.fetchone() == (
+            [[1, 2], [3, 4]],
+            [["a,b", None], ['x"y', "z"]],
+        )
+    finally:
+        admin.close()
+
+
+def test_flight_ingest_validates_extension_lists(live_server):
+    admin = live_server.connect_admin()
+    table = f"list_ext_flight_{uuid.uuid4().hex[:8]}"
+    try:
+        admin.execute(
+            f"CREATE TABLE public.{table} "
+            "(u UUID[], j JSON[], m INTEGER[][])"
+        )
+        client = MdtpFlightClient(live_server.flight_uri)
+        try:
+            client.login(
+                user="admin",
+                password="secret124",
+                database="main",
+            )
+            client.put(
+                pa.table(
+                    {
+                        "u": pa.array(
+                            [["00000000-0000-0000-0000-000000000001", None]],
+                            type=pa.list_(pa.string()),
+                        ),
+                        "j": pa.array(
+                            [['{"a": 1}', None]],
+                            type=pa.list_(pa.string()),
+                        ),
+                        "m": pa.array(
+                            [[[1, 2], [3, 4]]],
+                            type=pa.list_(pa.list_(pa.int32())),
+                        ),
+                    }
+                ),
+                table,
+                database="main",
+                schema="public",
+                mode="append",
+            )
+            cursor = admin.execute(
+                f"SELECT u, j, m FROM public.{table}"
+            )
+            assert [column.type_code for column in cursor.description] == [
+                2951,
+                199,
+                1007,
+            ]
+            assert cursor.fetchall() == [
+                (
+                    [uuid.UUID("00000000-0000-0000-0000-000000000001"), None],
+                    [{"a": 1}, None],
+                    [[1, 2], [3, 4]],
+                )
+            ]
+
+            with pytest.raises(Exception, match="list column"):
+                client.put(
+                    pa.table(
+                        {
+                            "u": pa.array(
+                                [["bad"]], type=pa.list_(pa.string())
+                            ),
+                            "j": pa.array(
+                                [["not json"]], type=pa.list_(pa.string())
+                            ),
+                            "m": pa.array(
+                                [[[1], [2, 3]]],
+                                type=pa.list_(pa.list_(pa.int32())),
+                            ),
+                        }
+                    ),
+                    table,
+                    database="main",
+                    schema="public",
+                    mode="append",
+                )
+            assert admin.execute(
+                f"SELECT count(*) FROM public.{table}"
+            ).fetchone()[0] == 1
+        finally:
+            try:
+                client.logout()
+            except Exception:
+                pass
+    finally:
+        try:
+            admin.execute(f"DROP TABLE public.{table}")
+        except Exception:
+            pass
+        admin.close()
+
+
 def test_list_flight_ingest_and_string_type_gate(live_server):
     admin = live_server.connect_admin()
     table = f"list_api_{uuid.uuid4().hex[:8]}"

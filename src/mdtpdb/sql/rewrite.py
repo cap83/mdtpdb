@@ -324,11 +324,28 @@ STORAGE_TEXT_TYPES = {
     "UUID",
     "TIMESTAMP_NS",
 }
+_ARRAY_TYPE_RE = re.compile(r"\[(?:\d+)?\]$")
 
 
 def _storage_text_type(data_type: str) -> str | None:
     name = (data_type or "").strip().upper()
     return name if name in STORAGE_TEXT_TYPES else None
+
+
+def _read_cast_type(data_type: str) -> str | None:
+    """Logical types whose physical Parquet column may have lost fidelity.
+
+    Managed DDL/DML writes can store list elements as text (Arrow cannot carry
+    every nested DuckDB type). Casting back to the catalog type on read keeps
+    the logical list element type authoritative.
+    """
+    storage = _storage_text_type(data_type)
+    if storage is not None:
+        return storage
+    name = (data_type or "").strip()
+    if _ARRAY_TYPE_RE.search(name.upper()):
+        return name.upper()
+    return None
 
 
 class TableResolver:
@@ -481,9 +498,9 @@ class TableResolver:
         )
 
         safe_columns = [
-            (column.name, _storage_text_type(column.data_type))
+            (column.name, _read_cast_type(column.data_type))
             for column in table_meta.columns
-            if _storage_text_type(column.data_type) is not None
+            if _read_cast_type(column.data_type) is not None
         ]
         alias = table.args.get("alias")
         if alias is None and self.implicit_alias:

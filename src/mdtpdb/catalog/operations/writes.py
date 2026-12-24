@@ -19,6 +19,10 @@ from mdtpdb.sql.text import lookup_name
 from mdtpdb.storage.files.store import FileStore, fsync_directory
 from mdtpdb.storage.files.s3 import is_s3_uri
 from mdtpdb.storage.json_types import json_column_names, with_json_columns
+from mdtpdb.storage.list_types import (
+    list_column_types,
+    validate_list_columns,
+)
 
 if TYPE_CHECKING:
     from mdtpdb.catalog.operations.service import CatalogService
@@ -309,6 +313,7 @@ class CatalogWriteService:
                     "location": str(folder),
                     "mode": mode,
                     "json_columns": json_column_names(existing.columns),
+                    "list_types": list_column_types(existing.columns),
                 }
 
             try:
@@ -340,6 +345,11 @@ class CatalogWriteService:
                     json_column_names(existing.columns)
                     if existing is not None
                     else []
+                ),
+                "list_types": (
+                    list_column_types(existing.columns)
+                    if existing is not None
+                    else {}
                 ),
             }
 
@@ -489,6 +499,11 @@ class CatalogWriteService:
             database, schema, table_name = self.catalog._table_scope(parts, database_hint)
 
             existing = lookup_name(schema.tables, table_name)
+            target_list_types = (
+                list_column_types(existing.columns)
+                if existing is not None
+                else {}
+            )
             if existing is None:
                 self.catalog._authorize(user, ("CREATE",), database, schema)
             else:
@@ -535,6 +550,9 @@ class CatalogWriteService:
             if operation_id
             else folder / f"part-{token}.parquet"
         )
+        if target_list_types:
+            validate_list_columns(data, target_list_types)
+
         # Write to a temporary file and rename: readers and registration
         # never see a partially written parquet file.
         try:
@@ -652,6 +670,9 @@ class CatalogWriteService:
                 data,
                 json_column_names(table.columns),
             )
+            target_list_types = list_column_types(table.columns)
+            if target_list_types:
+                validate_list_columns(data, target_list_types)
             try:
                 FileStore.write_parquet_atomic(
                     data,
