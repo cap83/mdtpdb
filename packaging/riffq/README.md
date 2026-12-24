@@ -42,6 +42,9 @@ the Arrow-to-PG cases that are unambiguously wrong:
 - `UUID` — `mdtpdb.uuid` marker -> PostgreSQL UUID OID `2950`;
 - `BIT` — `mdtpdb.bit` marker -> PostgreSQL `varbit` OID `1562`;
 - `LIST` — NULL elements are now encoded as PostgreSQL array NULLs;
+- `LIST` — element-aware PostgreSQL array OIDs (`bool[]`, `int2[]`, `int4[]`,
+  `text[]`, `uuid[]`, `json[]`, etc.) from the `mdtpdb.pg_array` marker;
+  array rows are always sent in PG text format;
 - `TIMETZ` — `mdtpdb.timetz` marker -> PostgreSQL `timetz` OID `1266`; the
   worker supplies the value as text with its offset. Queries with this type
   may be slower because the worker wraps the result to cast `TIMETZ` to text.
@@ -76,6 +79,7 @@ git apply /path/to/riffq-streaming.patch
 git apply /path/to/riffq-comment-passthrough.patch
 git apply /path/to/riffq-param-wait.patch
 git apply /path/to/riffq-bind-placeholder.patch
+git apply /path/to/riffq-pg-arrays.patch
 git apply /path/to/riffq-mdtpdb-notice.patch
 
 # pgwire is vendored and patched by the Docker build as well:

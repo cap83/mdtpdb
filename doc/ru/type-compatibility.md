@@ -49,8 +49,8 @@ PostgreSQL wire. Таблица описывает фактический Postgr
 | `UUID` | `string` + extension `mdtpdb.uuid` | 2950 | `uuid.UUID` | exact |
 | `JSON` | `string` + extension `arrow.json` | 114 | `dict` / JSON | точный тип и значение |
 | `ENUM` | dictionary → string | 25 | `str` | значение точное, нативный enum теряется |
-| `LIST` / array | `list` | 1015 | `list[str]` | значение точное; тип элемента `text[]`, не нативный PostgreSQL array |
-| `LIST` с NULL | `list` | 1015 | `list[str/None]` | значение точное; NULL сохраняется; тип элемента `text[]` |
+| `LIST` / array | `list` | array OID по элементу, например 1007 для `integer[]`, 1009 для `text[]` | native list | значение точное; тип элемента PostgreSQL сохраняется |
+| `LIST` с NULL | `list` | array OID по элементу | native list | значение точное; NULL сохраняется |
 | `STRUCT` | `struct` | 25 | JSON `str` | lossy: JSON-текст |
 | `MAP` | `map` | 25 | JSON `str` | lossy: JSON-текст |
 | `BIT` | приведение к text + extension `mdtpdb.bit` | 1562 | `str` | exact как PostgreSQL `varbit` |
@@ -69,8 +69,17 @@ PostgreSQL wire. Таблица описывает фактический Postgr
   сессии не хранится на wire.
 - Значения `ENUM` материализуются из Arrow dictionary в session worker.
   Нативный enum-тип в PostgreSQL не выставляется — приходит строка.
-- NULL внутри `LIST` сохраняется; тип массива остаётся `text[]`, native `int4[]`
-  пока не отдаётся.
+- NULL внутри `LIST` сохраняется. Списки используют PostgreSQL array OID с
+  нативным типом элемента: `boolean[]` 1000, `smallint[]` 1005, `integer[]` 1007,
+  `text[]` 1009, `bigint[]` 1016, `real[]` 1021, `double precision[]` 1022,
+  `numeric[]` 1231, `timestamp[]` 1115, `date[]` 1182, `time[]` 1183,
+  `timestamptz[]` 1185, `uuid[]` 2951 и `json[]` 199.
+- Строки — неограниченный UTF-8 `VARCHAR`; wire-маппинг в PostgreSQL —
+  `text`/`text[]`. `VARCHAR(n)`, `CHAR`, `BPCHAR` и `NCHAR` отклоняются
+  SQL-frontend'ами, а не молча игнорируют длину/padding.
+- Вложенные списки пока откатываются к `text[]`, а внутренние списки
+  передаются строками; многомерное кодирование PostgreSQL array ещё не
+  реализовано.
 - `BIT` отдаётся как PostgreSQL `varbit` OID 1562 через marker `mdtpdb.bit`.
 - `JSON` использует PostgreSQL JSON OID 114 через стандартный Arrow extension
   marker; `UUID` использует OID 2950.

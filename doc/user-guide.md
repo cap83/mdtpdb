@@ -762,7 +762,7 @@ contain UTC-normalized values. The conversion may slow `TIMETZ` queries; see
 
 | DuckDB type | PG port | Flight |
 |---|---|---|
-| `LIST` / `T[]` | `text[]` (1015): elements as strings, NULLs preserved; nested as JSON strings | native `list` |
+| `LIST` / `T[]` | native PostgreSQL array OID by element, e.g. `integer[]` 1007, `text[]` 1009; NULLs preserved; nested lists still `text[]` | native `list` |
 | `UUID` | UUID OID **2950** | `string` |
 | `BIT` | `varbit` OID **1562** | `binary` |
 | `TIMESTAMP_NS` | text with nanoseconds by default; `timestamp` (lossy) when `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` | `timestamp[ns]` |
@@ -789,6 +789,18 @@ catalog and Parquet; SQL INSERT/UPDATE validate values as JSON. For Flight
 `ARROW:extension:name = arrow.json`) to become JSON; a plain Arrow string
 creates `VARCHAR`. Appending plain JSON strings to an existing JSON table is
 converted and validated against the target column.
+
+`LIST`/`T[]` columns are returned over PostgreSQL as typed arrays: `boolean[]`
+1000, `smallint[]` 1005, `integer[]` 1007, `text[]` 1009, `bigint[]` 1016,
+`real[]` 1021, `double precision[]` 1022, `numeric[]` 1231, `timestamp[]` 1115,
+`date[]` 1182, `time[]` 1183, `timestamptz[]` 1185, `uuid[]` 2951 and `json[]`
+199. PostgreSQL receives the original list element type, not a `text[]`
+stringified array. Nested lists still fall back to `text[]`.
+
+MDTPDB has one string type: unbounded UTF-8 `VARCHAR`. `VARCHAR(n)`, `CHAR`,
+`BPCHAR` and `NCHAR` are rejected rather than silently ignoring length or
+padding; use `VARCHAR`/`TEXT`/`STRING` for unrestricted strings. `VARCHAR`
+maps to PostgreSQL `text` (25) and `text[]` (1009).
 
 ## 14. Limitations
 

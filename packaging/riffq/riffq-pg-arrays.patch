@@ -1,0 +1,138 @@
+diff --git a/src/pg/arrow_map.rs b/src/pg/arrow_map.rs
+--- a/src/pg/arrow_map.rs
++++ b/src/pg/arrow_map.rs
+@@ -22,6 +22,26 @@
+ /// JSON extension marker set by the MDTPDB session worker.
+ #[must_use]
+ pub fn field_to_pgwire(field: &Field) -> Type {
++    if let Some(marker) = field.metadata().get("mdtpdb.pg_array") {
++        match marker.as_str() {
++            "bool" => return Type::BOOL_ARRAY,
++            "bytea" => return Type::BYTEA_ARRAY,
++            "int2" => return Type::INT2_ARRAY,
++            "int4" => return Type::INT4_ARRAY,
++            "text" => return Type::TEXT_ARRAY,
++            "int8" => return Type::INT8_ARRAY,
++            "float4" => return Type::FLOAT4_ARRAY,
++            "float8" => return Type::FLOAT8_ARRAY,
++            "timestamp" => return Type::TIMESTAMP_ARRAY,
++            "date" => return Type::DATE_ARRAY,
++            "time" => return Type::TIME_ARRAY,
++            "timestamptz" => return Type::TIMESTAMPTZ_ARRAY,
++            "numeric" => return Type::NUMERIC_ARRAY,
++            "uuid" => return Type::UUID_ARRAY,
++            "json" => return Type::JSON_ARRAY,
++            _ => {}
++        }
++    }
+     if let Some(marker) = field.metadata().get("ARROW:extension:name") {
+         if marker == "arrow.json" {
+             return Type::JSON;
+@@ -37,6 +57,20 @@
+         }
+     }
+     arrow_type_to_pgwire(field.data_type())
++}
++
++/// Return whether a field carries an MDTPDB PostgreSQL array marker or is an
++/// Arrow list. Array rows are always sent in PostgreSQL text format because
++/// the shared encoder formats array elements as text.
++#[must_use]
++pub fn field_has_pg_array(field: &Field) -> bool {
++    field.metadata().contains_key("mdtpdb.pg_array")
++        || matches!(
++            field.data_type(),
++            DataType::List(_)
++                | DataType::LargeList(_)
++                | DataType::FixedSizeList(_, _)
++        )
+ }
+ 
+ /// Translate an Arrow `DataType` into a pgwire `Type` (`PostgreSQL` OID).
+@@ -130,7 +164,7 @@
+ 
+         /* -- arrays ------------------------------ */
+         List(field) | LargeList(field) | FixedSizeList(field, _) => match field.data_type() {
+-            DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => Type::VARCHAR_ARRAY,
++            DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View => Type::TEXT_ARRAY,
+             _ => Type::VARCHAR,
+         },
+ 
+@@ -209,6 +243,23 @@
+     }
+ 
+     #[test]
++    fn test_pg_array_markers_map_to_array_oids() {
++        let field = Field::new("nums", DataType::List(Field::new("item", DataType::Int32, true).into()), true)
++            .with_metadata(std::collections::HashMap::from([(
++                "mdtpdb.pg_array".to_string(),
++                "int4".to_string(),
++            )]));
++        assert_eq!(field_to_pgwire(&field), Type::INT4_ARRAY);
++        assert!(field_has_pg_array(&field));
++    }
++
++    #[test]
++    fn test_string_list_defaults_to_text_array() {
++        let field = Field::new("tags", DataType::List(Field::new("item", DataType::Utf8, true).into()), true);
++        assert_eq!(field_to_pgwire(&field), Type::TEXT_ARRAY);
++    }
++
++    #[test]
+     fn test_json_field_extension_maps_to_json() {
+         let field = Field::new("doc", DataType::Utf8, true).with_metadata(
+             std::collections::HashMap::from([(
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -117,7 +117,7 @@
+     }
+ }
+ use helpers::_debug_parameters;
+-use pg::arrow_map::field_to_pgwire;
++use pg::arrow_map::{field_has_pg_array, field_to_pgwire};
+ use sqlparser::ast::Statement;
+ use sqlparser::parser::Parser;
+ 
+@@ -512,7 +512,12 @@
+             .iter()
+             .enumerate()
+             .map(|(idx, f)| {
+-                let format = formats.get(idx).copied().unwrap_or(FieldFormat::Text);
++                let requested = formats.get(idx).copied().unwrap_or(FieldFormat::Text);
++                let format = if field_has_pg_array(f) {
++                    FieldFormat::Text
++                } else {
++                    requested
++                };
+                 FieldInfo::new(
+                     f.name().clone(),
+                     None,
+@@ -576,7 +581,12 @@
+             .iter()
+             .enumerate()
+             .map(|(idx, f)| {
+-                let format = formats.get(idx).copied().unwrap_or(FieldFormat::Text);
++                let requested = formats.get(idx).copied().unwrap_or(FieldFormat::Text);
++                let format = if field_has_pg_array(f) {
++                    FieldFormat::Text
++                } else {
++                    requested
++                };
+                 FieldInfo::new(f.name().clone(), None, None, field_to_pgwire(f), format)
+             })
+             .collect(),
+@@ -3618,7 +3628,12 @@
+             .iter()
+             .enumerate()
+             .map(|(idx, f)| {
+-                let format = portal.result_column_format.format_for(idx);
++                let requested = portal.result_column_format.format_for(idx);
++                let format = if field_has_pg_array(f) {
++                    FieldFormat::Text
++                } else {
++                    requested
++                };
+                 FieldInfo::new(
+                     f.name().clone(),
+                     None,

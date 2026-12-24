@@ -13,6 +13,10 @@ from sqlglot import exp
 
 from mdtpdb.sql.text import lookup_name
 from mdtpdb.sql.dialect import MdtpDuckDB
+from mdtpdb.protocols.postgres.pg_arrays import (
+    PG_ARRAY_TYPE_NAMES,
+    array_type_for_duckdb,
+)
 
 _PG_TYPE_OIDS = {
     "BOOLEAN": 16,
@@ -26,12 +30,13 @@ _PG_TYPE_OIDS = {
     "UINTEGER": 20,
     "UBIGINT": 20,
     "REAL": 700,
-    "FLOAT": 701,
+    "FLOAT": 700,
     "DOUBLE": 701,
     "DECIMAL": 1700,
     "NUMERIC": 1700,
-    "VARCHAR": 1043,
+    "VARCHAR": 25,
     "TEXT": 25,
+    "STRING": 25,
     "BLOB": 17,
     "DATE": 1082,
     "TIME": 1083,
@@ -63,6 +68,7 @@ _PG_TYPE_NAMES = {
     1700: "numeric",
     2950: "uuid",
 }
+_PG_TYPE_NAMES.update(PG_ARRAY_TYPE_NAMES)
 
 _VIEWDEF_CALL = re.compile(
     r"^\s*select\s+(?:pg_catalog\.)?pg_get_viewdef\s*\(\s*"
@@ -74,7 +80,13 @@ _VIEWDEF_CALL = re.compile(
 )
 
 def _pg_type_oid(data_type: str) -> int:
-    name = (data_type or "").strip().upper().split("(")[0].strip()
+    array_type = array_type_for_duckdb(data_type)
+    if array_type is not None:
+        return array_type.array_oid
+    raw = (data_type or "").strip()
+    if raw.endswith("[]"):
+        return 1009
+    name = raw.upper().split("(")[0].strip()
 
     for suffix in (" WITH TIME ZONE", " WITHOUT TIME ZONE"):
         if name.endswith(suffix):

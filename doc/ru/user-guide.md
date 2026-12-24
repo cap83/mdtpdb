@@ -735,6 +735,18 @@ SELECT arr[1], len(arr), st.a, mp['k'], json_extract(doc, '$.a') FROM ...;
 обычная Arrow-строка создаёт `VARCHAR`. При дозаписи обычных JSON-строк в уже
 существующую JSON-колонку сервер приводит и проверяет их по целевому типу.
 
+Колонки `LIST`/`T[]` возвращаются через PostgreSQL как типизированные массивы:
+`boolean[]` 1000, `smallint[]` 1005, `integer[]` 1007, `text[]` 1009,
+`bigint[]` 1016, `real[]` 1021, `double precision[]` 1022, `numeric[]` 1231,
+`timestamp[]` 1115, `date[]` 1182, `time[]` 1183, `timestamptz[]` 1185,
+`uuid[]` 2951 и `json[]` 199. PostgreSQL получает исходный тип элементов, а не
+превращённый в строки `text[]`. Вложенные списки пока откатываются к `text[]`.
+
+Строковый тип у нас один — неограниченный UTF-8 `VARCHAR`. `VARCHAR(n)`,
+`CHAR`, `BPCHAR` и `NCHAR` отклоняются, а не молча игнорируют длину/padding;
+для неограниченных строк используйте `VARCHAR`/`TEXT`/`STRING`. `VARCHAR`
+мапится в PostgreSQL `text` (25) и `text[]` (1009).
+
 ## 14. Ограничения
 
 - нет транзакций: `BEGIN`/`COMMIT`/`ROLLBACK` принимаются, но ничего не делают;

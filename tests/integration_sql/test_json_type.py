@@ -243,10 +243,7 @@ def test_json_flight_ingest_and_type_identity(live_server):
                 schema="public",
                 mode="append",
             )
-            assert _type(admin, plain_table, "payload").lower() in (
-                "character varying",
-                "varchar",
-            )
+            assert _type(admin, plain_table, "payload").lower() == "text"
 
             # Flight SQL prepared INSERT must also advertise and bind the JSON
             # parameter column (as Arrow string) and preserve the target type.

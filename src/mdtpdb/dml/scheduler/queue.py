@@ -38,6 +38,10 @@ from mdtpdb.runtime.logger import log
 from mdtpdb.sql.text import lookup_name, strip_leading_comments
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
+from mdtpdb.sql.string_type_gate import (
+    StringTypeGateError,
+    validate_unbounded_string_types,
+)
 
 
 @dataclass
@@ -421,6 +425,11 @@ def parse_dml(
         seconds = wait_match.group("seconds")
         wait_timeout = float(seconds) if seconds is not None else None
         text = text[: wait_match.start()].rstrip()
+
+    try:
+        validate_unbounded_string_types(text)
+    except StringTypeGateError as exc:
+        raise RewriteError(str(exc), "0A000") from exc
 
     if _ALTER_REORDER.match(text) is not None:
         if metadata_lock is not None and metadata_getter is not None:

@@ -35,6 +35,10 @@ from sqlglot.errors import SqlglotError
 from mdtpdb.runtime.idempotency import extract_request_id
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.dialect import RegisterTable as RegisterTableExpression
+from mdtpdb.sql.string_type_gate import (
+    StringTypeGateError,
+    validate_unbounded_string_types,
+)
 from mdtpdb.sql.text import strip_leading_comments
 
 
@@ -232,6 +236,10 @@ CatalogCommand = Union[
 
 _REGISTER = re.compile(r"^register\b", re.IGNORECASE)
 _CATALOG_CREATE = re.compile(r"^create\s+(database|schema)\b", re.IGNORECASE)
+_CREATE_TABLE = re.compile(
+    r"^create\s+(?:or\s+replace\s+)?(?:temp(?:orary)?\s+)?table\b",
+    re.IGNORECASE,
+)
 _DEFAULT_PRIVILEGES = re.compile(
     r"^\s*alter\s+default\s+privileges\b",
     re.IGNORECASE,
@@ -700,6 +708,14 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
     text = strip_leading_comments(sql.strip().rstrip(";").strip())
     if not text:
         return None
+
+    try:
+        validate_unbounded_string_types(
+            text,
+            ddl=bool(_CREATE_TABLE.match(text)),
+        )
+    except StringTypeGateError as exc:
+        raise CommandError(str(exc)) from exc
 
     move = _ALTER_SET_SCHEMA.match(text)
     if move is not None:

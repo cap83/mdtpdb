@@ -355,7 +355,7 @@ def test_dbeaver_view_definition_and_columns(live_server):
         assert [row[0] for row in columns] == ["id", "name"]
         assert [row[1].lower() for row in columns] == [
             "integer",
-            "character varying",
+            "text",
         ]
 
         attributes = conn.execute(

@@ -40,11 +40,14 @@ from mdtpdb.runtime.session_settings import (
     session_setting_sql,
 )
 from mdtpdb.metadata_service import MetadataServiceClient, MetadataServiceError
+from mdtpdb.protocols.postgres.pg_arrays import array_type_for_duckdb
 from mdtpdb.protocols.postgres.pg_types import (
     annotate_bit_batch,
     annotate_bit_schema,
     annotate_json_batch,
     annotate_json_schema,
+    annotate_pg_array_batch,
+    annotate_pg_array_schema,
     annotate_timetz_batch,
     annotate_timetz_schema,
     annotate_uuid_batch,
@@ -1319,6 +1322,14 @@ class SQLSessionWorker:
                         )
                         if str(data_type).strip().upper() == "BIT"
                     }
+                    pg_array_markers = {}
+                    if getattr(self.session, "protocol", "flight") == "pg":
+                        for index, (_, data_type, *_rest) in enumerate(
+                            description
+                        ):
+                            array_type = array_type_for_duckdb(data_type)
+                            if array_type is not None:
+                                pg_array_markers[index] = array_type.marker
                     ts_ns_indices = set()
                     if _TIMESTAMP_NS_AS_TEXT:
                         ts_ns_indices = {
@@ -1390,6 +1401,9 @@ class SQLSessionWorker:
                     empty_schema = annotate_bit_schema(
                         empty_schema, bit_indices
                     )
+                    empty_schema = annotate_pg_array_schema(
+                        empty_schema, pg_array_markers
+                    )
 
                     for batch in reader:
                         produced = True
@@ -1398,6 +1412,9 @@ class SQLSessionWorker:
                         batch = annotate_timetz_batch(batch, timetz_indices)
                         batch = annotate_uuid_batch(batch, uuid_indices)
                         batch = annotate_bit_batch(batch, bit_indices)
+                        batch = annotate_pg_array_batch(
+                            batch, pg_array_markers
+                        )
                         self.write_slot(slot, batch)
                         ready_queue.put(slot)
                 finally:

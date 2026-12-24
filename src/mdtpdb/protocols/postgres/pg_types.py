@@ -14,6 +14,35 @@ import json
 
 import pyarrow as pa
 
+from mdtpdb.protocols.postgres.pg_arrays import (
+    PG_ARRAY_METADATA_KEY,
+    array_type_from_arrow_element,
+)
+
+
+def _array_marker(field: pa.Field) -> str | None:
+    raw = (field.metadata or {}).get(PG_ARRAY_METADATA_KEY)
+    if isinstance(raw, bytes):
+        return raw.decode("ascii", errors="ignore")
+    if raw is not None:
+        return str(raw)
+    if _is_list(field.type):
+        array = array_type_from_arrow_element(field.type.value_type)
+        if array is not None:
+            return array.marker
+    return None
+
+
+def _with_array_marker(field: pa.Field, marker: str | None) -> pa.Field:
+    if not marker:
+        return field
+    encoded = marker.encode("ascii")
+    metadata = dict(field.metadata or {})
+    if metadata.get(PG_ARRAY_METADATA_KEY) == encoded:
+        return field
+    metadata[PG_ARRAY_METADATA_KEY] = encoded
+    return field.with_metadata(metadata)
+
 
 def _is_list(data_type) -> bool:
     return (
@@ -52,6 +81,8 @@ def _string_value(value, data_type):
         return None
     if pa.types.is_boolean(data_type):
         return "true" if value else "false"
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return "\\x" + bytes(value).hex()
     return str(value)
 
 
@@ -235,6 +266,34 @@ def annotate_bit_batch(
     )
 
 
+def annotate_pg_array_schema(
+    schema: pa.Schema,
+    markers: dict[int, str],
+) -> pa.Schema:
+    """Attach the PG array marker to selected top-level fields."""
+    if not markers:
+        return schema
+    fields = []
+    for index, field in enumerate(schema):
+        marker = markers.get(index)
+        fields.append(
+            _with_array_marker(field, marker) if marker else field
+        )
+    return pa.schema(fields, metadata=schema.metadata)
+
+
+def annotate_pg_array_batch(
+    batch: pa.RecordBatch,
+    markers: dict[int, str],
+) -> pa.RecordBatch:
+    if not markers:
+        return batch
+    return pa.RecordBatch.from_arrays(
+        batch.columns,
+        schema=annotate_pg_array_schema(batch.schema, markers),
+    )
+
+
 def normalize_schema_for_pg(schema: pa.Schema) -> pa.Schema:
     """Return the PG-facing schema after nested/dictionary normalization."""
     fields = []
@@ -244,9 +303,16 @@ def normalize_schema_for_pg(schema: pa.Schema) -> pa.Schema:
         elif _needs_json(field.type):
             fields.append(field.with_type(pa.string()))
         elif _needs_text_array(field.type):
-            fields.append(field.with_type(pa.list_(pa.string())))
+            marker = _array_marker(field)
+            fields.append(
+                _with_array_marker(
+                    field.with_type(pa.list_(pa.string())),
+                    marker,
+                )
+            )
         else:
-            fields.append(field)
+            marker = _array_marker(field) if _is_list(field.type) else None
+            fields.append(_with_array_marker(field, marker))
     return pa.schema(fields)
 
 
@@ -281,15 +347,24 @@ def normalize_batch_for_pg(batch: pa.RecordBatch) -> pa.RecordBatch:
                 for value in column.to_pylist()
             ]
             arrays.append(pa.array(values, pa.list_(pa.string())))
-            fields.append(field.with_type(pa.list_(pa.string())))
+            fields.append(
+                _with_array_marker(
+                    field.with_type(pa.list_(pa.string())),
+                    _array_marker(field),
+                )
+            )
             changed = True
         else:
+            marker = _array_marker(field) if _is_list(field.type) else None
+            new_field = _with_array_marker(field, marker)
             arrays.append(column)
-            fields.append(field)
+            fields.append(new_field)
+            if new_field != field:
+                changed = True
 
     if not changed:
         return batch
-    return pa.RecordBatch.from_arrays(arrays, schema=pa.schema(fields))
+    return pa.RecordBatch.from_arrays(arrays, schema=pa.schema(fields, metadata=batch.schema.metadata))
 
 
 def normalize_for_pg(table: pa.Table) -> pa.Table:
@@ -329,13 +404,22 @@ def normalize_for_pg(table: pa.Table) -> pa.Table:
                 for value in column.to_pylist()
             ]
             arrays.append(pa.array(values, pa.list_(pa.string())))
-            fields.append(field.with_type(pa.list_(pa.string())))
+            fields.append(
+                _with_array_marker(
+                    field.with_type(pa.list_(pa.string())),
+                    _array_marker(field),
+                )
+            )
             changed = True
         else:
+            marker = _array_marker(field) if _is_list(field.type) else None
+            new_field = _with_array_marker(field, marker)
             arrays.append(column.combine_chunks())
-            fields.append(field)
+            fields.append(new_field)
+            if new_field != field:
+                changed = True
 
     if not changed:
         return table
 
-    return pa.table(arrays, schema=pa.schema(fields))
+    return pa.table(arrays, schema=pa.schema(fields, metadata=table.schema.metadata))

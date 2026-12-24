@@ -16,6 +16,8 @@ The patched files are identified by the patch files in `packaging/riffq/`:
 - `riffq-streaming.patch`
 - `riffq-comment-passthrough.patch`
 - `riffq-param-wait.patch`
+- `riffq-bind-placeholder.patch`
+- `riffq-pg-arrays.patch`
 - `riffq-mdtpdb-notice.patch`
 
 The last patch adds the MDTPDB modification notice to the modified riffq source

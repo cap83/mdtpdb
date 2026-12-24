@@ -49,8 +49,8 @@ Legend:
 | `UUID` | `string` + `mdtpdb.uuid` extension | 2950 | `uuid.UUID` | exact |
 | `JSON` | `string` + `arrow.json` extension | 114 | `dict` / JSON | exact type and value |
 | `ENUM` | dictionary, materialized to string | 25 | `str` | value exact, native enum type lost |
-| `LIST` / array | `list` | 1015 | `list[str]` | value exact; element type is `text[]`, not the native PostgreSQL array |
-| `LIST` with NULL element | `list` | 1015 | `list[str/None]` | value exact; NULL preserved; element type is `text[]` |
+| `LIST` / array | `list` | array OID by element, e.g. 1007 for `integer[]`, 1009 for `text[]` | native list | value exact; PostgreSQL element type preserved |
+| `LIST` with NULL element | `list` | array OID by element | native list | value exact; NULL preserved |
 | `STRUCT` | `struct` | 25 | JSON `str` | lossy: JSON text |
 | `MAP` | `map` | 25 | JSON `str` | lossy: JSON text |
 | `BIT` | cast to text + `mdtpdb.bit` extension | 1562 | `str` | exact value as PostgreSQL `varbit` |
@@ -70,8 +70,16 @@ Legend:
   which truncates to microseconds for compatibility.
 - `UUID` uses PostgreSQL UUID OID `2950` via the `mdtpdb.uuid` marker.
 - `BIT` uses PostgreSQL `varbit` OID `1562` via the `mdtpdb.bit` marker.
-- `LIST` NULL elements are preserved. Array OID remains `1015` (`text[]`);
-  native PostgreSQL element types such as `int4[]` are not emitted yet.
+- `LIST` NULL elements are preserved. Lists use PostgreSQL array OIDs with
+  native element types: `boolean[]` 1000, `smallint[]` 1005, `integer[]` 1007,
+  `text[]` 1009, `bigint[]` 1016, `real[]` 1021, `double precision[]` 1022,
+  `numeric[]` 1231, `timestamp[]` 1115, `date[]` 1182, `time[]` 1183,
+  `timestamptz[]` 1185, `uuid[]` 2951 and `json[]` 199.
+- Strings are unbounded UTF-8 `VARCHAR`; PostgreSQL `text`/`text[]` is the
+  wire mapping. `VARCHAR(n)`, `CHAR`, `BPCHAR` and `NCHAR` are rejected by the
+  SQL frontends rather than silently ignoring the length/padding.
+- Nested lists currently fall back to `text[]` with inner list values as
+  strings; multidimensional PostgreSQL array encoding is not implemented yet.
 - `TIMESTAMPTZ` preserves the instant but renders it in UTC; the original
   session offset is not stored on the wire.
 - `ENUM` values are materialized from Arrow dictionaries in the session worker.

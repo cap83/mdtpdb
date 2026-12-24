@@ -15,6 +15,14 @@ JSON logical type in the catalog and Parquet. CTAS, SQL DML and Flight
 and Flight appends. The JSON rows in P0-2/P0-3 below are retained as historical
 baseline observations; the other gaps remain current.
 
+**Partial update after baseline — strings and lists:** the product string type
+is unbounded `VARCHAR` (PG `text`/`text[]`); length-qualified and CHAR-family
+declarations are rejected. One-dimensional `LIST` wire results use native
+PostgreSQL array OIDs and element types, and NULL elements are preserved.
+Nested lists still fall back to `text[]`; managed DDL preservation for
+extension-element lists such as `UUID[]`/`JSON[]` remains part of the general
+DDL type-preservation gap.
+
 ## Priority summary
 
 ### P0 — the contract does not hold without these

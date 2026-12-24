@@ -96,7 +96,7 @@ EXACT_CASES = [
     ("json", """'{"a": 1}'::JSON""", 114, '{"a": 1}'),
     ("struct", "CAST({'a': 1} AS STRUCT(a INTEGER))", 25, '{"a": 1}'),
     ("map", "MAP {'k': 1}", 25, '{"k": 1}'),
-    ("list", "[1, 2, 3]::INTEGER[]", 1015, ["1", "2", "3"]),
+    ("list", "[1, 2, 3]::INTEGER[]", 1007, [1, 2, 3]),
 ]
 
 
@@ -164,8 +164,8 @@ def test_array_null_and_quoting(live_server):
 
     with live_server.connect() as conn:
         cursor = conn.execute("SELECT [1, NULL, 3]::INTEGER[] AS nums")
-        assert cursor.description[0].type_code == 1015
-        assert cursor.fetchone()[0] == ["1", None, "3"]
+        assert cursor.description[0].type_code == 1007
+        assert cursor.fetchone()[0] == [1, None, 3]
 
         cursor = conn.execute(
             "SELECT ['a,b', NULL, 'x\"y']::VARCHAR[] AS vals"
@@ -194,7 +194,7 @@ def test_managed_ctas_roundtrip(live_server):
             )
             cursor = conn.execute(f"SELECT * FROM {qualified}")
             assert [column.type_code for column in cursor.description] == [
-                1266, 1186, 1562, 2950, 25, 1015
+                1266, 1186, 1562, 2950, 25, 1007
             ]
             row = cursor.fetchone()
             assert row[0].utcoffset() == datetime.timedelta(hours=3)
@@ -204,7 +204,7 @@ def test_managed_ctas_roundtrip(live_server):
             assert row[2] == "1010"
             assert str(row[3]) == "00000000-0000-0000-0000-000000000001"
             assert row[4] == "2026-01-02 12:34:56.123456789"
-            assert row[5] == ["1", None, "3"]
+            assert row[5] == [1, None, 3]
         finally:
             try:
                 conn.execute(f"DROP TABLE {qualified}")

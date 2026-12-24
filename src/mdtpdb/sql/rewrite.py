@@ -995,6 +995,16 @@ def rewrite_sql(
     if not text:
         raise RewriteError("empty statement", "42601")
 
+    from mdtpdb.sql.string_type_gate import (
+        StringTypeGateError,
+        validate_unbounded_string_types,
+    )
+
+    try:
+        validate_unbounded_string_types(text)
+    except StringTypeGateError as exc:
+        raise RewriteError(str(exc), "0A000") from exc
+
     # sqlglot's DuckDB dialect reports EXPLAIN as an opaque Command, so rewrite
     # the explained statement first and put the prefix back. This keeps table
     # resolution, permission checks and the temp-table rules intact, including
