@@ -15,6 +15,7 @@ from __future__ import annotations
 import datetime
 import os
 import shutil
+import socket
 import threading
 import time
 import uuid
@@ -662,17 +663,19 @@ def test_plaintext_cancel_request_stops_psycopg_query(live_server):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             row = admin.execute(
-                "SELECT session_id FROM mdp.active_queries "
+                "SELECT session_id, host, client_ip FROM mdp.active_queries "
                 "WHERE query LIKE 'SELECT count(*) FROM range(20000000000)%' "
                 "AND state = 'running'"
             ).fetchone()
             if row:
-                session_id = row[0]
+                session_id, active_host, active_client_ip = row
                 break
             if not worker.is_alive():
                 break
             time.sleep(0.05)
         assert session_id is not None, "query did not become visible"
+        assert active_host == socket.gethostname()
+        assert active_client_ip == "127.0.0.1"
         assert worker.is_alive(), "query finished before cancel"
 
         conn.cancel()

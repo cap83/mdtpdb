@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import socket
 import time
 import uuid
 
@@ -57,19 +58,33 @@ def test_pg_and_flight_queries_are_logged_once(live_server):
 
         rows = _wait_rows(
             conn,
-            "SELECT protocol, status, sqlstate, sql FROM mdp.query_log "
+            "SELECT host, protocol, client_ip, status, sqlstate, sql "
+            "FROM mdp.query_log "
             f"WHERE sql = '{pg_sql}' OR sql = '{missing}' "
             f"OR sql LIKE 'CREATE USER {user}%' "
             f"OR sql LIKE 'DROP USER {user}%'",
         )
-        by_sql = {row[3]: row for row in rows}
-        assert by_sql[pg_sql] == ("pg", "ok", "", pg_sql)
-        assert by_sql[missing][:3] == ("pg", "error", "42P01")
-        password_row = next(
-            row for row in rows if row[3].startswith(f"CREATE USER {user} ")
+        by_sql = {row[5]: row for row in rows}
+        assert by_sql[pg_sql] == (
+            socket.gethostname(),
+            "pg",
+            "127.0.0.1",
+            "ok",
+            "",
+            pg_sql,
         )
-        assert password not in password_row[3]
-        assert "'***'" in password_row[3]
+        assert by_sql[missing][:5] == (
+            socket.gethostname(),
+            "pg",
+            "127.0.0.1",
+            "error",
+            "42P01",
+        )
+        password_row = next(
+            row for row in rows if row[5].startswith(f"CREATE USER {user} ")
+        )
+        assert password not in password_row[5]
+        assert "'***'" in password_row[5]
 
         # The PG statement is logged once by the PG gateway, not again by the
         # internal Flight session used to execute it.
@@ -99,7 +114,15 @@ def test_pg_and_flight_queries_are_logged_once(live_server):
     with live_server.connect() as admin:
         rows = _wait_rows(
             admin,
-            "SELECT protocol, status, sql FROM mdp.query_log "
+            "SELECT host, protocol, client_ip, status, sql FROM mdp.query_log "
             f"WHERE sql = '{flight_sql}'",
         )
-        assert rows == [("flight", "ok", flight_sql)]
+        assert rows == [
+            (
+                socket.gethostname(),
+                "flight",
+                "127.0.0.1",
+                "ok",
+                flight_sql,
+            )
+        ]

@@ -1,5 +1,6 @@
 import json
 import os
+import socket
 import time
 
 from mdtpdb.runtime.config import QueryLogConfig
@@ -30,6 +31,7 @@ def test_query_log_writer_redacts_and_flushes(tmp_path):
             database="main",
             schema="public",
             session_id="s-1",
+            client_ip="203.0.113.7",
             status="ok",
             code=None,
             error=None,
@@ -48,6 +50,8 @@ def test_query_log_writer_redacts_and_flushes(tmp_path):
     ]
     assert rows[0]["sql"] == "ALTER USER current_user WITH PASSWORD '***'"
     assert rows[0]["protocol"] == "pg"
+    assert rows[0]["host"] == socket.gethostname()
+    assert rows[0]["client_ip"] == "203.0.113.7"
     assert rows[0]["user_name"] == "admin"
     assert rows[0]["status"] == "ok"
     assert rows[0]["duration_ms"] == 125.0

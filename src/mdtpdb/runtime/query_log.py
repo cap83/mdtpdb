@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 import queue
+import socket
 import threading
 import time
 from datetime import datetime, timezone
@@ -62,6 +63,7 @@ class QueryLogWriter:
         self._recorded = 0
         self._dropped = 0
         self._last_prune = 0.0
+        self.host = socket.gethostname()
 
     # --- public API ------------------------------------------------------
     def start(self) -> None:
@@ -88,6 +90,7 @@ class QueryLogWriter:
         schema: str | None,
         session_id: str | None,
         status: str,
+        client_ip: str | None = None,
         code: str | None = None,
         error: str | None = None,
         started_at: float | None = None,
@@ -103,6 +106,7 @@ class QueryLogWriter:
             database=database,
             schema=schema,
             session_id=session_id,
+            client_ip=client_ip,
             status=status,
             code=code,
             error=error,
@@ -152,6 +156,7 @@ class QueryLogWriter:
         database: str | None,
         schema: str | None,
         session_id: str | None,
+        client_ip: str | None,
         status: str,
         code: str | None,
         error: str | None,
@@ -180,10 +185,12 @@ class QueryLogWriter:
             )
         return {
             "started_at": started,
+            "host": self.host,
             "protocol": self.protocol,
             "user_name": str(user or ""),
             "database_name": str(database or ""),
             "schema_name": str(schema or ""),
+            "client_ip": str(client_ip or ""),
             "session_id": str(session_id or ""),
             "status": status_text,
             "sqlstate": code_text,

@@ -78,8 +78,14 @@ class FlightRpcBackend:
             token,
         )
 
-    def query_start(self, session_id, token, sql):
-        return self._clients.call("query_start", session_id, token, sql)
+    def query_start(self, session_id, token, sql, peer=None):
+        return self._clients.call(
+            "query_start",
+            session_id,
+            token,
+            sql,
+            peer,
+        )
 
     def flight_sql_authenticate(self, user, password):
         return self._clients.call(
@@ -114,44 +120,57 @@ class FlightRpcBackend:
             token,
         )
 
-    def flight_sql_query_schema(self, sql, session_id, token):
+    def flight_sql_query_schema(
+        self, sql, session_id, token, peer=None
+    ):
         return self._clients.call(
             "flight_sql_query_schema",
             sql,
             session_id,
             token,
+            peer,
         )
 
-    def flight_sql_prepared_query_start(self, handle, session_id, token):
+    def flight_sql_prepared_query_start(
+        self, handle, session_id, token, peer=None
+    ):
         return self._clients.call(
             "flight_sql_prepared_query_start",
             handle,
             session_id,
             token,
+            peer,
         )
 
-    def flight_sql_prepared_query_schema(self, handle, session_id, token):
+    def flight_sql_prepared_query_schema(
+        self, handle, session_id, token, peer=None
+    ):
         return self._clients.call(
             "flight_sql_prepared_query_schema",
             handle,
             session_id,
             token,
+            peer,
         )
 
-    def flight_sql_update(self, sql, session_id, token):
+    def flight_sql_update(self, sql, session_id, token, peer=None):
         return self._clients.call(
             "flight_sql_update",
             sql,
             session_id,
             token,
+            peer,
         )
 
-    def flight_sql_prepared_update(self, handle, session_id, token):
+    def flight_sql_prepared_update(
+        self, handle, session_id, token, peer=None
+    ):
         return self._clients.call(
             "flight_sql_prepared_update",
             handle,
             session_id,
             token,
+            peer,
         )
 
     def query_next(self, session_id, token, ticket):

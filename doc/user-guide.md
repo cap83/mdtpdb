@@ -654,11 +654,13 @@ SELECT * FROM mdp.privileges;
 SELECT * FROM mdp.default_privileges;
 ```
 
-`active_queries` shows only queries whose `state` is `running`. Its
-`cpu_seconds` and I/O counters are measured from the start of the current
-query; `cpu_percent` can exceed 100 because a session may use several threads.
-`progress_percent` is DuckDB's progress estimate (0–100); it is `NULL` when
-DuckDB cannot estimate progress for that operator or the query is too short.
+`active_queries` shows only queries whose `state` is `running`. It includes
+`host` (server hostname), `client_ip` (client IP when available), and the legacy
+`client` address/worker label. Its `cpu_seconds` and I/O counters are measured
+from the start of the current query; `cpu_percent` can exceed 100 because a
+session may use several threads. `progress_percent` is DuckDB's progress
+estimate (0–100); it is `NULL` when DuckDB cannot estimate progress for that
+operator or the query is too short.
 `database_sizes` and `table_sizes` scan managed parquet folders; external S3
 tables have `size_bytes = NULL`. `system_metrics` returns one current row;
 rates are calculated from consecutive samples and unsupported host counters are

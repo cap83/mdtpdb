@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import socket
 import time
 
 from mdtpdb.catalog.metadata.model import Metadata
@@ -74,6 +75,7 @@ class ServerSessionMixin:
                     "database_name": status["database_name"],
                     "schema_name": status["schema_name"],
                     "client": status["client"],
+                    "client_ip": status.get("client_ip") or "",
                     "started_at": status["started_at"],
                     "state": status["state"],
                     "current_query": status["current_query"],
@@ -115,6 +117,7 @@ class ServerSessionMixin:
         """Rows for mdp.active_queries (running queries only)."""
         sessions, _ = self.sessions_snapshot(user)
         now = time.time()
+        host = socket.gethostname()
         rows = []
         for session in sessions:
             if session.get("state") != "running":
@@ -137,6 +140,8 @@ class ServerSessionMixin:
                     "user_name": session.get("user_name"),
                     "database_name": session.get("database_name"),
                     "schema_name": session.get("schema_name"),
+                    "host": host,
+                    "client_ip": session.get("client_ip") or "",
                     "client": session.get("client"),
                     "query": session.get("current_query"),
                     "started_at": started,
@@ -189,6 +194,8 @@ class ServerSessionMixin:
                         "user_name": job_user,
                         "database_name": job.get("database"),
                         "schema_name": job.get("schema"),
+                        "host": host,
+                        "client_ip": str(job.get("client_ip") or ""),
                         "client": "dml-worker",
                         "query": job.get("sql"),
                         "started_at": started,

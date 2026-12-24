@@ -19,6 +19,7 @@ import uuid
 import pyarrow as pa
 
 from mdtpdb.catalog.metadata.model import DEFAULT_SCHEMA
+from mdtpdb.runtime.client_address import normalize_client_ip
 from mdtpdb.runtime.logger import log
 from mdtpdb.runtime.idempotency import normalize_request_id
 from mdtpdb.runtime.password_policy import before_password_change_allowed
@@ -290,9 +291,13 @@ class FlightSessionService:
 
         client = payload.get("client")
         protocol = "flight"
+        client_ip = normalize_client_ip(payload.get("client_ip"))
         if isinstance(client, str) and client.startswith("mdtpdb-pg:"):
             protocol = "pg"
             client = client[len("mdtpdb-pg:") :]
+            # The PG gateway connects to Flight from loopback; the actual
+            # PostgreSQL peer is carried in the prefixed client field.
+            client_ip = normalize_client_ip(client)
         worker = SQLSessionWorker(
             self.server.metadata_service.endpoint,
             user=user,
@@ -302,6 +307,7 @@ class FlightSessionService:
             memory_limit_bytes=plan.memory_per_session_bytes,
             threads=plan.threads_per_session,
             protocol=protocol,
+            client_ip=client_ip,
             sessions_dir=str(self.server.sessions_dir),
             s3_config=self.server.config.s3,
             extensions_config=getattr(
@@ -451,10 +457,11 @@ class FlightSessionService:
         sql: str,
         session_id: str | None,
         token: str | None,
+        peer: str | None = None,
     ):
         cleaned_sql = strip_leading_comments(sql).strip()
         if parse_info_calls(cleaned_sql) is not None:
-            return self.query_start(session_id, token, sql)["schema"]
+            return self.query_start(session_id, token, sql, peer=peer)["schema"]
         admin_call = parse_admin_call(cleaned_sql)
         if admin_call is not None:
             return self._admin_sql.schema(admin_call)
@@ -462,6 +469,7 @@ class FlightSessionService:
             session_id,
             token,
             self._schema_sql(sql),
+            peer=peer,
         )
         if not result.get("empty"):
             try:
@@ -485,20 +493,27 @@ class FlightSessionService:
         handle: bytes,
         session_id: str | None,
         token: str | None,
+        peer: str | None = None,
     ) -> dict:
         worker = self._session_worker(session_id, token)
         sql = self._flight_sql.prepared_sql(handle, worker)
-        return self.query_start(session_id, token, sql)
+        return self.query_start(session_id, token, sql, peer=peer)
 
     def flight_sql_prepared_query_schema(
         self,
         handle: bytes,
         session_id: str | None,
         token: str | None,
+        peer: str | None = None,
     ):
         worker = self._session_worker(session_id, token)
         sql = self._flight_sql.prepared_sql(handle, worker)
-        return self.flight_sql_query_schema(sql, session_id, token)
+        return self.flight_sql_query_schema(
+            sql,
+            session_id,
+            token,
+            peer=peer,
+        )
 
     def _record_query_log(
         self,
@@ -524,6 +539,7 @@ class FlightSessionService:
             database=worker.session.current_db,
             schema=worker.session.current_schema,
             session_id=worker.session.session_id,
+            client_ip=worker.session.client_ip,
             status=status,
             code=code,
             error=error,
@@ -531,7 +547,24 @@ class FlightSessionService:
             duration_seconds=time.perf_counter() - started_perf,
         )
 
-    def _run_logged_update(self, worker, sql: str, action):
+    def _update_client_ip(self, worker, peer: str | None) -> None:
+        if not peer:
+            return
+        if getattr(worker.session, "protocol", "flight") == "pg":
+            return
+        client_ip = normalize_client_ip(peer)
+        if client_ip:
+            worker.session.client_ip = client_ip
+
+    def _run_logged_update(
+        self,
+        worker,
+        sql: str,
+        action,
+        *,
+        peer: str | None = None,
+    ):
+        self._update_client_ip(worker, peer)
         if getattr(worker.session, "protocol", "flight") == "pg":
             return action()
         started_perf = time.perf_counter()
@@ -562,12 +595,14 @@ class FlightSessionService:
         sql: str,
         session_id: str | None,
         token: str | None,
+        peer: str | None = None,
     ) -> int:
         worker = self._session_worker(session_id, token)
         return self._run_logged_update(
             worker,
             sql,
             lambda: self._flight_sql.statement_update(sql, worker),
+            peer=peer,
         )
 
     def flight_sql_prepared_update(
@@ -575,6 +610,7 @@ class FlightSessionService:
         handle: bytes,
         session_id: str | None,
         token: str | None,
+        peer: str | None = None,
     ) -> int:
         worker = self._session_worker(session_id, token)
         statements = self._flight_sql.prepared_sqls(handle, worker)
@@ -591,6 +627,7 @@ class FlightSessionService:
             worker,
             "; ".join(statements) or "<prepared update>",
             action,
+            peer=peer,
         )
 
     def query_start(
@@ -598,8 +635,10 @@ class FlightSessionService:
         session_id: str | None,
         token: str | None,
         sql: str,
+        peer: str | None = None,
     ) -> dict:
         worker = self._session_worker(session_id, token)
+        self._update_client_ip(worker, peer)
         started_perf = time.perf_counter()
         started_at = time.time()
         status = "ok"

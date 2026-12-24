@@ -35,6 +35,7 @@ from mdtpdb.protocols.flight_sql.protocol import (
     unpack_any,
     unpack_command,
 )
+from mdtpdb.runtime.client_address import normalize_client_ip
 from mdtpdb.session.slots import read_slot_batch
 from mdtpdb.storage.ingestion.ingest_worker import (
     SHM_BATCH_OVERHEAD_BYTES,
@@ -177,6 +178,20 @@ class MdtpFlightServer(flight.FlightServerBase):
     def do_action(self, context, action):
         session_id, token = self._session_context(context)
         body_bytes = action.body.to_pybytes()
+        if action.type == "login":
+            try:
+                payload = (
+                    json.loads(body_bytes.decode("utf-8"))
+                    if body_bytes
+                    else {}
+                )
+            except Exception:
+                payload = None
+            if isinstance(payload, dict):
+                payload["client_ip"] = normalize_client_ip(
+                    context.peer()
+                )
+                body_bytes = json.dumps(payload).encode("utf-8")
         if action.type == COMMAND_ACTION:
             result = self._call(
                 "flight_api_command",
@@ -329,6 +344,7 @@ class MdtpFlightServer(flight.FlightServerBase):
 
     def do_put(self, context, descriptor, reader, writer):
         session_id, token = self._session_context(context)
+        peer = context.peer()
         flight_sql_ingest = False
         node_import_ingest = False
         try:
@@ -351,6 +367,7 @@ class MdtpFlightServer(flight.FlightServerBase):
                         message.query,
                         session_id,
                         token,
+                        peer,
                     )
                 else:
                     table = self._read_put_table(reader)
@@ -367,6 +384,7 @@ class MdtpFlightServer(flight.FlightServerBase):
                         bytes(message.prepared_statement_handle),
                         session_id,
                         token,
+                        peer,
                     )
                 writer.write(
                     flight_sql.DoPutUpdateResult(
@@ -596,6 +614,7 @@ class MdtpFlightServer(flight.FlightServerBase):
 
     def get_flight_info(self, context, descriptor):
         session_id, token = self._session_context(context)
+        peer = context.peer()
         try:
             parsed = unpack_command(descriptor.command)
         except FlightSqlProtocolError as exc:
@@ -612,6 +631,7 @@ class MdtpFlightServer(flight.FlightServerBase):
                     session_id,
                     token,
                     message.query,
+                    peer,
                 )
                 return self._query_flight_info(descriptor, result)
             if name == "CommandPreparedStatementQuery":
@@ -620,6 +640,7 @@ class MdtpFlightServer(flight.FlightServerBase):
                     bytes(message.prepared_statement_handle),
                     session_id,
                     token,
+                    peer,
                 )
                 return self._query_flight_info(descriptor, result)
             if name in FLIGHT_SQL_METADATA_COMMANDS:
@@ -685,6 +706,7 @@ class MdtpFlightServer(flight.FlightServerBase):
             session_id,
             token,
             sql,
+            peer,
         )
         return self._query_flight_info(descriptor, result)
 
@@ -714,6 +736,7 @@ class MdtpFlightServer(flight.FlightServerBase):
 
     def get_schema(self, context, descriptor):
         session_id, token = self._session_context(context)
+        peer = context.peer()
         try:
             parsed = unpack_command(descriptor.command)
         except FlightSqlProtocolError as exc:
@@ -745,6 +768,7 @@ class MdtpFlightServer(flight.FlightServerBase):
                 message.query,
                 session_id,
                 token,
+                peer,
             )
             return flight.SchemaResult(schema)
         if name == "CommandPreparedStatementQuery":
@@ -753,6 +777,7 @@ class MdtpFlightServer(flight.FlightServerBase):
                 bytes(message.prepared_statement_handle),
                 session_id,
                 token,
+                peer,
             )
             return flight.SchemaResult(schema)
         if name in {

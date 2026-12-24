@@ -115,6 +115,8 @@ ACTIVE_QUERIES_SCHEMA = pa.schema(
         ("user_name", pa.string()),
         ("database_name", pa.string()),
         ("schema_name", pa.string()),
+        ("host", pa.string()),
+        ("client_ip", pa.string()),
         ("client", pa.string()),
         ("query", pa.string()),
         ("started_at", pa.timestamp("us")),
@@ -271,10 +273,12 @@ DML_WAL_SCHEMA = pa.schema(
 QUERY_LOG_SCHEMA = pa.schema(
     [
         ("started_at", pa.timestamp("us")),
+        ("host", pa.string()),
         ("protocol", pa.string()),
         ("user_name", pa.string()),
         ("database_name", pa.string()),
         ("schema_name", pa.string()),
+        ("client_ip", pa.string()),
         ("session_id", pa.string()),
         ("status", pa.string()),
         ("sqlstate", pa.string()),

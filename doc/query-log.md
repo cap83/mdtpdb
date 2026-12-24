@@ -54,10 +54,12 @@ and is not copied by metadata-only catalog backups.
 | Field | Meaning |
 |---|---|
 | `started_at` | UTC timestamp when the statement was received. |
+| `host` | Server hostname. |
 | `protocol` | `pg` or `flight`. |
 | `user_name` | Authenticated user, when available. |
 | `database_name` | Selected database, when available. |
 | `schema_name` | Selected schema, when available (Flight sessions carry it; PG compatibility queries may leave it empty). |
+| `client_ip` | Client IP address from the PostgreSQL connection or Flight peer, when available. |
 | `session_id` | Session UUID, when a session was available. |
 | `status` | `ok`, `error`, or `canceled`. SQLSTATE `57014` is normalized to `canceled`. |
 | `sqlstate` | SQLSTATE error code, if the statement failed. |

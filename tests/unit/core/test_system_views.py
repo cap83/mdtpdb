@@ -85,10 +85,12 @@ def test_query_log_view_is_empty_without_files():
     assert table.num_rows == 0
     assert table.schema.names == [
         "started_at",
+        "host",
         "protocol",
         "user_name",
         "database_name",
         "schema_name",
+        "client_ip",
         "session_id",
         "status",
         "sqlstate",

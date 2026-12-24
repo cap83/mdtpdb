@@ -9,6 +9,7 @@ import time
 from typing import Callable, Optional
 
 from mdtpdb.catalog.api.lock import metadata_actor
+from mdtpdb.runtime.client_address import normalize_client_ip
 from mdtpdb.runtime.logger import log
 from mdtpdb.protocols.postgres.text import redact_sql
 
@@ -130,6 +131,7 @@ class ConnectionLifecycleMixin:
                     database=self.database,
                     schema=None,
                     session_id=self._session_id,
+                    client_ip=normalize_client_ip(self.client_addr),
                     status=status,
                     code=code,
                     error=error,

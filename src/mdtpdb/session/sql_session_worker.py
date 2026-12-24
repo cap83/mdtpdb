@@ -205,6 +205,7 @@ class SQLSessionWorker:
         process_memory_mb: int = 0,
         parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
         protocol: str = "flight",
+        client_ip: str | None = None,
     ):
         self.process_memory_mb = int(process_memory_mb or 0)
         self.parquet_compression = normalize_parquet_compression(
@@ -218,6 +219,7 @@ class SQLSessionWorker:
             memory_limit_bytes=memory_limit_bytes,
             threads=threads,
             protocol=protocol,
+            client_ip=client_ip,
         )
         self.pending = {}
         self.metadata_endpoint = metadata_endpoint
@@ -767,6 +769,7 @@ class SQLSessionWorker:
             "database_name": self.session.current_db,
             "schema_name": self.session.current_schema,
             "client": self.session.client,
+            "client_ip": self.session.client_ip,
             "started_at": self.session.started_at,
             "state": state,
             "current_query": current_query,
