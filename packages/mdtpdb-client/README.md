@@ -17,8 +17,8 @@ For `MdtpFlightClient.execute()` (pandas result):
 pip install "mdtpdb-client[pandas]"
 ```
 
-The client is versioned in step with the MDTPDB server series: client `0.5.x`
-targets MDTPDB `0.5.x`.
+The client is versioned in step with the MDTPDB server series: client `0.7.x`
+targets MDTPDB `0.7.x`.
 
 ## Usage
 

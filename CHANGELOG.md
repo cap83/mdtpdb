@@ -3,6 +3,33 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.7.0] — 2026-12-24
+
+Minor release focused on query observability and table-layout maintenance.
+MDTPDB remains beta until 1.0.
+
+- Added the structured SQL query log with retention (`query_log`), written
+  asynchronously as JSON Lines by the PostgreSQL gateway and the
+  coordinator/Flight service. Files rotate by UTC day and size, are pruned by
+  age (default 30 days), mask passwords, truncate long SQL and are exposed
+  through the superuser-only `mdp.query_log` system view. PostgreSQL and Flight
+  SQL statements are covered without duplicating internal PG→Flight entries.
+- Added `host` and `client_ip` to `mdp.query_log` and `mdp.active_queries` for
+  SQL sessions. PostgreSQL now receives the real client peer through `PgProxy`
+  instead of loopback; Flight uses the gRPC peer for login, Basic-auth and SQL
+  paths.
+- Added `ALTER TABLE <name> REORDER BY (...)` as a durable DML operation that
+  rewrites sorted data one active partition at a time, with optional `WAIT`
+  through PostgreSQL and asynchronous Flight SQL updates.
+- Aligned DML scheduler and Flight gateway control-plane RPC deadlines with
+  `dml.worker_timeout_seconds`. Long-running DML jobs are no longer falsely
+  reported as failed after 600 seconds while their workers keep running; added
+  startup cleanup for stale `.reorder-staging` directories.
+- Updated `mdtpdb-client` to 0.7.0 in step with the server version series. The
+  release includes the typed Flight API helpers and Node table-file/statistics
+  protobuf messages added since client 0.5.2; the Airflow provider minimum is
+  now `mdtpdb-client>=0.7.0`.
+
 ## [0.6.4] — 2026-12-24
 
 - Added administrator-controlled DuckDB extension loading through the

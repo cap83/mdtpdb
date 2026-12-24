@@ -17,7 +17,7 @@ classifiers = [
 ]
 dependencies = [
     "apache-airflow>=3.0,<4",
-    "mdtpdb-client>=0.5.2",
+    "mdtpdb-client>=0.7.0",
 ]
 
 [project.optional-dependencies]

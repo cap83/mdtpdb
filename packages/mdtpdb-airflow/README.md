@@ -14,7 +14,7 @@ data over Flight and MDTPDB writes the parquet part and catalog update itself.
 ## Install
 
 ```bash
-python -m pip install "apache-airflow==3.4.1" "mdtpdb-client>=0.5.2"
+python -m pip install "apache-airflow==3.4.1" "mdtpdb-client>=0.7.0"
 python -m pip install ./packages/mdtpdb-airflow
 ```
 

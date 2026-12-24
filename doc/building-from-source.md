@@ -121,8 +121,8 @@ The script produces:
 
 ```text
 dist\mdtpdb\mdtpdb.exe
-dist\installer\MDTPDB-Setup-0.6.4.exe
-dist\installer\MDTPDB-AllUsers-Setup-0.6.4.exe
+dist\installer\MDTPDB-Setup-0.7.0.exe
+dist\installer\MDTPDB-AllUsers-Setup-0.7.0.exe
 ```
 
 The portable bundle is the `dist\mdtpdb` directory. Installer layout, service
@@ -179,8 +179,8 @@ sh packaging/linux/build.sh
 The script produces:
 
 ```text
-dist/linux/mdtpdb-0.6.4-linux-x86_64.tar.gz
-dist/linux/mdtpdb-0.6.4-linux-x86_64.tar.gz.sha256
+dist/linux/mdtpdb-0.7.0-linux-x86_64.tar.gz
+dist/linux/mdtpdb-0.7.0-linux-x86_64.tar.gz.sha256
 ```
 
 The tarball contains `install.sh`, `README-INSTALL.md`, `config/server.yaml`,
@@ -189,8 +189,8 @@ tools and the offline `wheels/` directory. Install it as root on the target
 Linux host:
 
 ```bash
-tar -xzf mdtpdb-0.6.4-linux-x86_64.tar.gz
-cd mdtpdb-0.6.4
+tar -xzf mdtpdb-0.7.0-linux-x86_64.tar.gz
+cd mdtpdb-0.7.0
 sudo ./install.sh
 ```
 
