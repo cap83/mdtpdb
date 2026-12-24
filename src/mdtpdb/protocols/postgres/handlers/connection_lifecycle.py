@@ -25,7 +25,17 @@ class ConnectionLifecycleMixin:
         metadata=None,
         callback: Callable[..., None] = lambda *a, **k: None,
     ) -> None:
-        self.client_addr = f"{ip}:{port}"
+        lookup = getattr(self.server, "pg_client_peer", None)
+        peer = None
+        if lookup is not None:
+            try:
+                peer = lookup(port)
+            except Exception:
+                log.exception("pg: client peer lookup failed")
+        if peer is not None:
+            self.client_addr = f"{peer[0]}:{peer[1]}"
+        else:
+            self.client_addr = f"{ip}:{port}"
         self.client_metadata = metadata or {}
         register = getattr(self.server, "register_pg_connection", None)
         if register is not None:

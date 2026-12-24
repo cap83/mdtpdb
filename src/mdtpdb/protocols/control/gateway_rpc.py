@@ -404,6 +404,7 @@ class GatewayServerProxy:
         self._metadata_version = -1
         self._pg_connections: dict[tuple[str, int], object] = {}
         self._pg_connections_lock = threading.Lock()
+        self._pg_client_peers: dict[int, tuple[str, int]] = {}
         for endpoint in endpoints:
             self._clients.put(RpcClient(endpoint, timeout_ms))
 
@@ -574,6 +575,26 @@ class GatewayServerProxy:
     def register_pg_connection(self, ip: str, port: int, connection) -> None:
         with self._pg_connections_lock:
             self._pg_connections[(str(ip), int(port))] = connection
+
+    def register_pg_client(
+        self,
+        backend_port: int,
+        client_ip: str,
+        client_port: int,
+    ) -> None:
+        with self._pg_connections_lock:
+            self._pg_client_peers[int(backend_port)] = (
+                str(client_ip),
+                int(client_port),
+            )
+
+    def pg_client_peer(self, backend_port: int) -> tuple[str, int] | None:
+        with self._pg_connections_lock:
+            return self._pg_client_peers.get(int(backend_port))
+
+    def unregister_pg_client(self, backend_port: int) -> None:
+        with self._pg_connections_lock:
+            self._pg_client_peers.pop(int(backend_port), None)
 
     def unregister_pg_connection(self, ip: str, port: int) -> None:
         with self._pg_connections_lock:

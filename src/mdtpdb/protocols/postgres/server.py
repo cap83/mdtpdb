@@ -43,6 +43,8 @@ class MdtpPostgresServer:
         backend_port = _free_loopback_port()
         backend_address = f"127.0.0.1:{backend_port}"
         self._server = riffq.RiffqServer(backend_address, connection_cls)
+        on_client = getattr(server, "register_pg_client", None)
+        on_client_closed = getattr(server, "unregister_pg_client", None)
         if server.config.tls.enabled:
             self._proxy = PgProxy(
                 host,
@@ -52,6 +54,8 @@ class MdtpPostgresServer:
                 server.config.tls.cert_file,
                 server.config.tls.key_file,
                 on_cancel=self._cancel_by_peer,
+                on_client=on_client,
+                on_client_closed=on_client_closed,
             )
         else:
             self._proxy = PgProxy(
@@ -60,6 +64,8 @@ class MdtpPostgresServer:
                 "127.0.0.1",
                 backend_port,
                 on_cancel=self._cancel_by_peer,
+                on_client=on_client,
+                on_client_closed=on_client_closed,
             )
 
         # psql/BI clients read pg_catalog and information_schema, we serve them

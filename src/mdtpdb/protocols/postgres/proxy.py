@@ -112,10 +112,14 @@ class PgProxy:
         cert_file: str | None = None,
         key_file: str | None = None,
         on_cancel=None,
+        on_client=None,
+        on_client_closed=None,
     ) -> None:
         self.backend_host = backend_host
         self.backend_port = backend_port
         self.address = f"{host}:{port}"
+        self._on_client = on_client
+        self._on_client_closed = on_client_closed
         self._tls_enabled = cert_file is not None or key_file is not None
 
         self._context = None
@@ -191,6 +195,8 @@ class PgProxy:
         tls = None
         frontend = client
         backend = None
+        backend_local_port = None
+        client_registered = False
         cancel_key = None
 
         def register_key(pid: int, secret: int):
@@ -212,6 +218,7 @@ class PgProxy:
 
         try:
             client.settimeout(10)
+            real_ip, real_port = client.getpeername()[:2]
             header = _read_exact(client, 8)
             if len(header) != 8:
                 return
@@ -256,9 +263,21 @@ class PgProxy:
             else:
                 return
 
-            backend = socket.create_connection(
-                (self.backend_host, self.backend_port), timeout=10
-            )
+            backend = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            backend.settimeout(10)
+            backend.bind((self.backend_host, 0))
+            backend_local_port = backend.getsockname()[1]
+            if self._on_client is not None:
+                try:
+                    self._on_client(
+                        backend_local_port,
+                        real_ip,
+                        real_port,
+                    )
+                    client_registered = True
+                except Exception:
+                    log.exception("pg: client peer registration failed")
+            backend.connect((self.backend_host, self.backend_port))
             if startup is not None:
                 backend.sendall(startup)
             backend.settimeout(None)
@@ -276,6 +295,14 @@ class PgProxy:
         except (OSError, ssl.SSLError):
             return
         finally:
+            if client_registered and backend_local_port is not None:
+                if self._on_client_closed is not None:
+                    try:
+                        self._on_client_closed(backend_local_port)
+                    except Exception:
+                        log.exception(
+                            "pg: client peer cleanup failed"
+                        )
             if cancel_key is not None:
                 with self._cancel_lock:
                     current = self._cancel_keys.get(cancel_key)
