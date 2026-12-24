@@ -61,10 +61,88 @@ Catalog-сервис проверяет настроенные расширен�
 session worker загружает тот же список. Отсутствующий или несовместимый
 бинарник приводит к явной ошибке старта/логина, без тихого продолжения.
 
-### Предустановка в offline-образе
+## Доступ в интернет и offline-установка
 
-Используйте ту же версию DuckDB и платформу, что и сервер, и заполните
-`directory`:
+`LOAD` никогда не требует сети. Сеть нужна только для `INSTALL`: если включён
+`install: true` или если бинарника расширения нет в каталоге расширений. Для
+offline/air-gapped сервера установите `install: false` и заранее положите
+бинарники `.duckdb_extension`.
+
+MDTPDB 0.6.3 использует **DuckDB 1.5.4**. Официальные пакеты MDTPDB
+предназначены для `linux_amd64` (Docker и Linux tar) и `windows_amd64`
+(Windows installers/portable). DuckDB ожидает такое дерево внутри
+`duckdb_extensions.directory`:
+
+```text
+/opt/mdtpdb/extensions/
+└── v1.5.4/
+    ├── linux_amd64/
+    │   ├── excel.duckdb_extension
+    │   └── fts.duckdb_extension
+    └── windows_amd64/
+        ├── excel.duckdb_extension
+        └── fts.duckdb_extension
+```
+
+Официальные файлы расширений отдаются как gzip-сжатые бинарники:
+
+```text
+https://extensions.duckdb.org/v1.5.4/<platform>/<name>.duckdb_extension.gz
+```
+
+Распакуйте каждый файл и уберите суффикс `.gz`; sidecar
+`.duckdb_extension.info` для явного `LOAD` не требуется. Каталог должен быть
+читаемым для сервисного пользователя и желательно read-only.
+
+### Скачивание на Linux-хосте с интернетом
+
+Подготовьте каталог для целевого Linux-сервера (не обязательно для машины,
+с которой идёт скачивание, главное — тот же platform):
+
+```bash
+VERSION=1.5.4
+PLATFORM=linux_amd64
+DEST=/opt/mdtpdb/extensions/v1.5.4/$PLATFORM
+
+mkdir -p "$DEST"
+for name in excel encodings fts avro; do
+  curl -fLo "$DEST/$name.duckdb_extension.gz" \
+    "https://extensions.duckdb.org/$VERSION/$PLATFORM/$name.duckdb_extension.gz"
+  gzip -f -d "$DEST/$name.duckdb_extension.gz"
+done
+```
+
+### Скачивание в Windows
+
+Для цели `windows_amd64` выполните в PowerShell. `Invoke-WebRequest` скачает
+gzip, .NET распакует его напрямую:
+
+```powershell
+$Version  = '1.5.4'
+$Platform = 'windows_amd64'
+$Dest     = "C:\ProgramData\MDTPDB\extensions\$Version\$Platform"
+New-Item -ItemType Directory -Force $Dest | Out-Null
+
+foreach ($Name in 'excel', 'encodings', 'fts', 'avro') {
+    $Gz  = Join-Path $Dest "$Name.duckdb_extension.gz"
+    $Out = Join-Path $Dest "$Name.duckdb_extension"
+    Invoke-WebRequest `
+        "https://extensions.duckdb.org/$Version/$Platform/$Name.duckdb_extension.gz" `
+        -OutFile $Gz
+    $input = [IO.File]::OpenRead($Gz)
+    $output = [IO.File]::Create($Out)
+    $gzip = [IO.Compression.GZipStream]::new(
+        $input, [IO.Compression.CompressionMode]::Decompress)
+    $gzip.CopyTo($output)
+    $gzip.Dispose(); $output.Dispose(); $input.Dispose()
+    Remove-Item $Gz
+}
+```
+
+### Альтернатива: скачивание подходящим DuckDB
+
+Если на машине с интернетом уже есть DuckDB 1.5.4 для **целевой платформы**,
+можно позволить DuckDB самому заполнить дерево:
 
 ```python
 import duckdb
@@ -75,8 +153,41 @@ for name in ("excel", "encodings", "fts", "avro"):
     connection.execute(f"INSTALL {name}")
 ```
 
-Поставьте этот каталог в образ/пакет и держите его read-only. Укажите тот же
-путь в `directory` в `server.yaml` и оставьте `install: false`.
+Это только этап подготовки перед offline-развёртыванием; скопируйте полученный
+каталог на сервер и не включайте `install` там.
+
+### Включение на offline-сервере
+
+```yaml
+duckdb_extensions:
+  enabled: [excel, encodings, fts, avro]
+  install: false
+  directory: /opt/mdtpdb/extensions
+```
+
+В Windows используйте абсолютный путь вроде
+`C:\ProgramData\MDTPDB\extensions`. Для Docker смонтируйте каталог read-only
+в контейнер и укажите путь монтирования в `directory`. Перезапустите MDTPDB:
+catalog-сервис проверит бинарники через `LOAD`; отсутствующий или
+несовместимый файл остановит старт с явной ошибкой. Интернет на сервере не
+нужен. Проверка из сессии:
+
+```sql
+SELECT extension_name, loaded, installed
+FROM duckdb_extensions()
+WHERE extension_name = 'excel';
+
+SELECT excel_text(1234.5, '#,##0.00');
+```
+
+### S3/httpfs в offline-образе
+
+`httpfs` управляется секцией `s3`, а не `duckdb_extensions.enabled`. Для S3
+без интернета скачайте `httpfs.duckdb_extension` той же версии DuckDB и
+платформы в тот же каталог расширений, укажите этот каталог в
+`duckdb_extensions.directory` и поставьте `s3.install_extension: false`.
+Catalog и session worker’ы будут использовать предустановленный `httpfs` без
+сетевой установки.
 
 ### Что загрузка не открывает
 

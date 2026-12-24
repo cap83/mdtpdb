@@ -105,8 +105,8 @@ s3:
 # Optional DuckDB extensions loaded into every session. SQL INSTALL/LOAD is
 # intentionally disabled for users; only this administrator allowlist applies.
 # Extensions are version-locked to DuckDB: preinstall them for the exact
-# DuckDB build (air-gapped) or set install: true to let server startup fetch
-# them from DuckDB's official repository.
+# DuckDB build (air-gapped; no internet needed) or set install: true to let
+# server startup fetch them from DuckDB's official repository.
 duckdb_extensions:
   enabled: []               # e.g. [excel, encodings, fts, avro]
   install: false            # allow INSTALL at server startup; false = preinstalled

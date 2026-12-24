@@ -264,8 +264,9 @@ Optional DuckDB extensions are administrator-controlled. SQL users cannot run
 `INSTALL` or `LOAD`; only the names in `enabled` are loaded into every session.
 Binaries must match the DuckDB build (1.5.4): preinstall them for air-gapped
 deployments or set `install: true` to let server startup fetch them from
-DuckDB's official extension repository. See
-[DuckDB extensions](duckdb-extensions.md).
+DuckDB's official extension repository. Network access is required only for
+`INSTALL`; `LOAD` of a preinstalled binary and the `install: false` mode are
+fully offline. See [DuckDB extensions](duckdb-extensions.md).
 
 | Key | Type | Default | Constraints | Purpose |
 |---|---|---|---:|---|
