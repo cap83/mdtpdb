@@ -19,6 +19,7 @@ from multiprocessing import shared_memory
 from pathlib import Path
 from uuid import uuid4
 
+import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 import zmq
@@ -34,6 +35,10 @@ from mdtpdb.storage.parquet import (
 from mdtpdb.runtime.process_job import ProcessJob
 from mdtpdb.runtime.process_watchdog import start_parent_watchdog
 from mdtpdb.storage.files.store import fsync_directory, fsync_file
+from mdtpdb.storage.json_types import (
+    json_column_names,
+    prepare_json_input,
+)
 from mdtpdb.storage.ingestion.partitioned_staging import (
     begin_partitioned_staging,
     close_partitioned_staging,
@@ -139,6 +144,16 @@ def _ensure_worker_shm(
 
 
 def _write_ingest_batch(state: dict, batch: pa.RecordBatch) -> dict:
+    json_columns = state.get("json_columns") or []
+    if json_columns:
+        if state.get("json_connection") is None:
+            state["json_connection"] = duckdb.connect(":memory:")
+        batch = prepare_json_input(
+            batch,
+            json_columns,
+            validate=True,
+            connection=state["json_connection"],
+        )
     if state["mode"] == "partitioned":
         write_partitioned_batch(state, batch)
         return {"rows": state["rows"]}
@@ -161,7 +176,7 @@ def _begin_partitioned_state(
     parquet_compression: str,
 ) -> dict:
     metadata = decode_metadata(payload.get("metadata"))
-    return begin_partitioned_staging(
+    state = begin_partitioned_staging(
         metadata,
         database=str(payload.get("database") or ""),
         schema=str(payload.get("schema") or ""),
@@ -170,6 +185,12 @@ def _begin_partitioned_state(
         operation_id=str(payload.get("operation_id") or ""),
         parquet_compression=parquet_compression,
     )
+    json_columns = list(payload.get("json_columns") or [])
+    if not json_columns:
+        json_columns = json_column_names(state["table"].columns)
+    state["json_columns"] = json_columns
+    state["json_connection"] = None
+    return state
 
 
 def _worker_main(
@@ -224,6 +245,10 @@ def _worker_main(
                             "parquet_compression": parquet_compression,
                             "rows": 0,
                             "bytes": 0,
+                            "json_columns": list(
+                                envelope.payload.get("json_columns") or []
+                            ),
+                            "json_connection": None,
                         }
                         batch_shm, batch_shm_name, batch_shm_size = (
                             _ensure_worker_shm(
@@ -367,6 +392,13 @@ def _worker_main(
 
 
 def _close_state(state: dict, *, commit: bool) -> None:
+    json_connection = state.get("json_connection")
+    if json_connection is not None:
+        try:
+            json_connection.close()
+        except Exception:
+            pass
+        state["json_connection"] = None
     if state.get("mode") == "partitioned":
         if not commit:
             close_partitioned_staging(state)
@@ -439,11 +471,18 @@ class IngestionWorkerClient:
         self._shm = shm
         self._shm_size = size
 
-    def begin_file(self, file_path: str, *, shm_bytes: int = 0) -> dict:
+    def begin_file(
+        self,
+        file_path: str,
+        *,
+        json_columns=None,
+        shm_bytes: int = 0,
+    ) -> dict:
         response = self._request(
             "begin",
             {
                 "file_path": str(file_path),
+                "json_columns": list(json_columns or []),
                 "shm_bytes": int(shm_bytes or 0),
             },
         )
@@ -459,6 +498,7 @@ class IngestionWorkerClient:
         table: str,
         staging_dir: str,
         operation_id: str,
+        json_columns=None,
         shm_bytes: int = 0,
     ) -> dict:
         response = self._request(
@@ -470,6 +510,7 @@ class IngestionWorkerClient:
                 "table": table,
                 "staging_dir": str(staging_dir),
                 "operation_id": str(operation_id),
+                "json_columns": list(json_columns or []),
                 "shm_bytes": int(shm_bytes or 0),
             },
         )

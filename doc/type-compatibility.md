@@ -82,6 +82,11 @@ Legend:
   normalized by parquet.
 - `JSON` now uses PostgreSQL JSON OID 114 through the standard Arrow JSON
   extension marker. UUID uses its own OID 2950.
+- Managed JSON columns preserve the JSON logical type in Parquet
+  (`JsonType`/`JSON`): `CREATE TABLE`, CTAS, SQL DML and Flight
+  `arrow.json` loads all round-trip as JSON. A plain Arrow string creates
+  `VARCHAR` for a new table; appending it to an existing JSON table is
+  converted and validated against the target column.
 - See [JSON OID performance](#json-oid-performance).
 - `STRUCT` and `MAP` are JSON text by design; Flight returns the native Arrow
   value.

@@ -18,6 +18,7 @@ from mdtpdb.catalog.metadata.model import ColumnMetadata, Metadata
 from mdtpdb.sql.text import lookup_name
 from mdtpdb.storage.files.store import FileStore, fsync_directory
 from mdtpdb.storage.files.s3 import is_s3_uri
+from mdtpdb.storage.json_types import json_column_names, with_json_columns
 
 if TYPE_CHECKING:
     from mdtpdb.catalog.operations.service import CatalogService
@@ -307,6 +308,7 @@ class CatalogWriteService:
                     "table": table_name,
                     "location": str(folder),
                     "mode": mode,
+                    "json_columns": json_column_names(existing.columns),
                 }
 
             try:
@@ -334,6 +336,11 @@ class CatalogWriteService:
                 "mode": mode,
                 "operation_id": operation_id,
                 "registered": existing is None,
+                "json_columns": (
+                    json_column_names(existing.columns)
+                    if existing is not None
+                    else []
+                ),
             }
 
     def commit_ingest(
@@ -641,6 +648,10 @@ class CatalogWriteService:
                 raise CatalogError(f"cannot create table folder '{folder}': {exc}") from exc
 
             final_path = folder / file_name
+            data = with_json_columns(
+                data,
+                json_column_names(table.columns),
+            )
             try:
                 FileStore.write_parquet_atomic(
                     data,

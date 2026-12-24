@@ -30,6 +30,7 @@ from mdtpdb.storage.parquet import (
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import SessionContext, rewrite_sql
 from mdtpdb.storage.files.store import FileStore
+from mdtpdb.storage.json_types import json_column_names, with_json_columns
 
 
 class LocalDmlExecutor:
@@ -59,6 +60,10 @@ class LocalDmlExecutor:
     def _q(name: str) -> str:
         return '"' + name.replace('"', '""') + '"'
 
+    @staticmethod
+    def _json_ready(data: pa.Table, table) -> pa.Table:
+        return with_json_columns(data, json_column_names(table.columns))
+
     def _insert_rows(self, connection, job: DmlJob, table) -> pa.Table:
         spec = job.spec
         definitions = ", ".join(
@@ -83,9 +88,10 @@ class LocalDmlExecutor:
         connection.execute(
             f"INSERT INTO __dmp_insert ({column_sql}) {source_sql}"
         )
-        return connection.execute(
+        data = connection.execute(
             "SELECT * FROM __dmp_insert"
         ).fetch_arrow_table()
+        return self._json_ready(data, table)
 
     def _dml_expression(self, spec, job):
         modified = spec.expression.copy()
@@ -291,9 +297,12 @@ class LocalDmlExecutor:
                         deleted += len(affected)
                         if remaining == 0:
                             continue
-                    data = connection.execute(
-                        "SELECT * FROM __dmp_file"
-                    ).fetch_arrow_table()
+                    data = self._json_ready(
+                        connection.execute(
+                            "SELECT * FROM __dmp_file"
+                        ).fetch_arrow_table(),
+                        table,
+                    )
                     new_name = f"{prefix}{partition.name}-{index:06d}.parquet"
                     staged_path = staging / new_name
                     FileStore.write_parquet_atomic(
@@ -387,9 +396,12 @@ class LocalDmlExecutor:
                     ).fetchone()[0]
                     if remaining == 0:
                         continue
-                data = connection.execute(
-                    "SELECT * FROM __dmp_file"
-                ).fetch_arrow_table()
+                data = self._json_ready(
+                    connection.execute(
+                        "SELECT * FROM __dmp_file"
+                    ).fetch_arrow_table(),
+                    table,
+                )
                 new_name = f"{prefix}{index:06d}.parquet"
                 staged_path = staging / new_name
                 FileStore.write_parquet_atomic(
@@ -407,9 +419,12 @@ class LocalDmlExecutor:
                 connection.execute(
                     f"CREATE OR REPLACE TABLE __dmp_file ({definitions})"
                 )
-                data = connection.execute(
-                    "SELECT * FROM __dmp_file"
-                ).fetch_arrow_table()
+                data = self._json_ready(
+                    connection.execute(
+                        "SELECT * FROM __dmp_file"
+                    ).fetch_arrow_table(),
+                    table,
+                )
                 new_name = f"{prefix}empty.parquet"
                 staged_path = staging / new_name
                 FileStore.write_parquet_atomic(

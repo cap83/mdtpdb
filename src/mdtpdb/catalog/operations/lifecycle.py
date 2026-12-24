@@ -23,6 +23,7 @@ from mdtpdb.runtime.logger import log
 from mdtpdb.sql.text import lookup_name, quote_identifier
 from mdtpdb.storage.files.store import FileStore
 from mdtpdb.storage.files.s3 import is_s3_uri
+from mdtpdb.storage.json_types import json_column_names, with_json_columns
 
 if TYPE_CHECKING:
     from mdtpdb.catalog.operations.service import CatalogService
@@ -115,6 +116,7 @@ class CatalogLifecycleService:
             data = connection.execute(
                 "SELECT * FROM __truncate WHERE FALSE"
             ).fetch_arrow_table()
+            data = with_json_columns(data, json_column_names(table.columns))
             FileStore.write_parquet_atomic(
                 data,
                 staged_path,

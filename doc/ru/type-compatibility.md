@@ -74,6 +74,11 @@ PostgreSQL wire. Таблица описывает фактический Postgr
 - `BIT` отдаётся как PostgreSQL `varbit` OID 1562 через marker `mdtpdb.bit`.
 - `JSON` использует PostgreSQL JSON OID 114 через стандартный Arrow extension
   marker; `UUID` использует OID 2950.
+- Managed JSON-колонки сохраняют логический тип JSON в Parquet
+  (`JsonType`/`JSON`): `CREATE TABLE`, CTAS, SQL DML и загрузки Flight с
+  `arrow.json` проходят round-trip как JSON. Обычная Arrow-строка создаёт
+  `VARCHAR` для новой таблицы; при дозаписи в существующую JSON-колонку она
+  приводится и проверяется по целевому типу.
 - `STRUCT`/`MAP` намеренно отдаются JSON-текстом; Flight возвращает нативный
   Arrow-тип.
 - Managed CTAS-таблицы сохраняют `TIMETZ`, `INTERVAL`, `BIT`, `UUID` и

@@ -572,11 +572,13 @@ class MdtpFlightServer(flight.FlightServerBase):
                     table=info["table"],
                     staging_dir=info["staging_dir"],
                     operation_id=info["operation_id"],
+                    json_columns=info.get("json_columns") or [],
                     shm_bytes=shm_bytes,
                 )
             else:
                 client.begin_file(
                     info["file_path"],
+                    json_columns=info.get("json_columns") or [],
                     shm_bytes=shm_bytes,
                 )
             client.send_batch(first_batch)

@@ -18,6 +18,10 @@ from mdtpdb.runtime.idempotency import normalize_request_id, operation_token
 from mdtpdb.runtime.logger import log
 from mdtpdb.sql.rewrite import RewriteError
 from mdtpdb.storage.files.store import FileStore
+from mdtpdb.storage.json_types import (
+    json_schema_column_names,
+    prepare_json_input,
+)
 
 
 class ServerDmlMixin:
@@ -157,6 +161,14 @@ class ServerDmlMixin:
         user: str | None,
         mode: str,
     ) -> dict:
+        json_columns = list(prepared.get("json_columns") or [])
+        if prepared.get("registered") and not json_columns:
+            json_columns = json_schema_column_names(data.schema)
+        data = prepare_json_input(
+            data,
+            json_columns,
+            validate=True,
+        )
         try:
             FileStore.write_parquet_atomic(
                 data,
@@ -206,6 +218,9 @@ class ServerDmlMixin:
             operation_id=operation_id,
             reject_applied=True,
         )
+        json_columns = list(prepared.get("json_columns") or [])
+        if prepared.get("registered") and not json_columns:
+            json_columns = json_schema_column_names(schema)
         state = {
             "user": user,
             "parts": list(parts),
@@ -218,6 +233,7 @@ class ServerDmlMixin:
             "prepared": prepared,
             "partitioned": bool(prepared.get("partitioned")),
             "request_id": request_id,
+            "json_columns": json_columns,
         }
         if state["partitioned"]:
             operation_id = operation_id or uuid4().hex[:12]
@@ -312,6 +328,12 @@ class ServerDmlMixin:
             # Partition routing still needs a data-plane worker; keep the
             # legacy single-call path until the partitioned job protocol is
             # implemented.
+            json_columns = list(prepared.get("json_columns") or [])
+            data = prepare_json_input(
+                data,
+                json_columns,
+                validate=True,
+            )
             result = self.catalog.ingest(
                 parts,
                 data,

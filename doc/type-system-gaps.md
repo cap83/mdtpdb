@@ -9,6 +9,12 @@ contract and current behaviour, grouped by priority and area. The checks were
 run in a temporary database, which was removed afterwards; no new tests have
 been added yet.
 
+**Resolved after baseline — JSON:** `CREATE TABLE ... JSON` now preserves the
+JSON logical type in the catalog and Parquet. CTAS, SQL DML and Flight
+`arrow.json` loads preserve it as well, and invalid JSON is rejected on SQL DML
+and Flight appends. The JSON rows in P0-2/P0-3 below are retained as historical
+baseline observations; the other gaps remain current.
+
 ## Priority summary
 
 ### P0 — the contract does not hold without these

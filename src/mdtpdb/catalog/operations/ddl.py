@@ -37,6 +37,7 @@ from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
 from mdtpdb.storage.files.folder_parquet import ParquetFolderError, describe_parquet
 from mdtpdb.storage.files.s3 import is_s3_uri
+from mdtpdb.storage.json_types import is_json_data_type, with_json_columns
 
 if TYPE_CHECKING:
     from mdtpdb.catalog.operations.service import CatalogService
@@ -160,6 +161,17 @@ class CatalogDDLService:
             raise CatalogError(f"cannot parse CREATE TABLE columns: {exc}") from exc
         finally:
             connection.close()
+
+        # Arrow has no native JSON type: fetch_arrow_table() turns DuckDB JSON
+        # into a plain string.  Restore the arrow.json extension before the
+        # empty parquet is written, otherwise the catalog would register
+        # VARCHAR and lose the logical type.
+        json_columns = [
+            row[0]
+            for row in described_columns
+            if is_json_data_type(row[1])
+        ]
+        data = with_json_columns(data, json_columns)
 
         if command.partition_strategy:
             strategy = command.partition_strategy.lower()

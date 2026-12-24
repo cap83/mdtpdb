@@ -783,6 +783,13 @@ SELECT arr[1], len(arr), st.a, mp['k'], json_extract(doc, '$.a') FROM ...;
 `JSON`). The PG parser rejects `{'a': 1}` and `MAP {'k': 1}` literals — use
 `struct_pack()`/`map()` or load data over Flight.
 
+Managed `CREATE TABLE ... JSON` and CTAS preserve the JSON logical type in the
+catalog and Parquet; SQL INSERT/UPDATE validate values as JSON. For Flight
+`do_put`, a new table needs the Arrow `arrow.json` extension (`pa.json_()` or
+`ARROW:extension:name = arrow.json`) to become JSON; a plain Arrow string
+creates `VARCHAR`. Appending plain JSON strings to an existing JSON table is
+converted and validated against the target column.
+
 ## 14. Limitations
 
 - no transactions: `BEGIN`/`COMMIT`/`ROLLBACK` are accepted but do nothing;

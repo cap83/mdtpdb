@@ -905,6 +905,7 @@ class FlightSessionService:
             "stream_id": stream_id,
             "worker_endpoint": lease.endpoint,
             "mode": "partitioned" if state["partitioned"] else "file",
+            "json_columns": list(state.get("json_columns") or []),
         }
         if state["partitioned"]:
             info.update(

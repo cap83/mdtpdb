@@ -728,6 +728,13 @@ SELECT arr[1], len(arr), st.a, mp['k'], json_extract(doc, '$.a') FROM ...;
 `MAP(...)`, `JSON`). Литералы `{'a': 1}` и `MAP {'k': 1}` PG-парсер не
 принимает — используйте `struct_pack()`/`map()` или загружайте через Flight.
 
+Управляемые `CREATE TABLE ... JSON` и CTAS сохраняют логический тип JSON в
+каталоге и Parquet; SQL INSERT/UPDATE проверяют значения как JSON. Для Flight
+`do_put` новая таблица получает JSON только при Arrow-расширении
+`arrow.json` (`pa.json_()` или `ARROW:extension:name = arrow.json`);
+обычная Arrow-строка создаёт `VARCHAR`. При дозаписи обычных JSON-строк в уже
+существующую JSON-колонку сервер приводит и проверяет их по целевому типу.
+
 ## 14. Ограничения
 
 - нет транзакций: `BEGIN`/`COMMIT`/`ROLLBACK` принимаются, но ничего не делают;
