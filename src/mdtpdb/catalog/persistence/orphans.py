@@ -45,7 +45,11 @@ def _remove_staging(folder: Path, stats: dict) -> None:
         if not child.is_dir():
             continue
         if not (
-            child.name in (".dml-staging", ".ingest-staging")
+            child.name in (
+                ".dml-staging",
+                ".ingest-staging",
+                ".reorder-staging",
+            )
             or child.name.startswith(".repartition-")
         ):
             continue

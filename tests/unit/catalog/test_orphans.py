@@ -18,6 +18,9 @@ def test_sweep_removes_only_unreferenced_managed_files_and_staging(workdir):
     repartition = table_dir / ".repartition-123"
     repartition.mkdir()
     (repartition / "staged.parquet").write_bytes(b"staged")
+    reorder = table_dir / ".reorder-staging" / "op"
+    reorder.mkdir(parents=True)
+    (reorder / "sorted.parquet").write_bytes(b"sorted")
 
     external_dir = workdir / "external"
     external_dir.mkdir()
@@ -47,9 +50,10 @@ def test_sweep_removes_only_unreferenced_managed_files_and_staging(workdir):
     assert not staging.parent.exists()
     assert not ingest.parent.exists()
     assert not repartition.exists()
+    assert not reorder.parent.exists()
     assert (external_dir / "external.parquet").exists()
     assert stats["files_removed"] == 2
-    assert stats["directories_removed"] == 3
+    assert stats["directories_removed"] == 4
 
 
 def test_sweep_partitioned_table_keeps_referenced_partition_files(workdir):
@@ -59,6 +63,7 @@ def test_sweep_partitioned_table_keeps_referenced_partition_files(workdir):
     (partition_dir / "keep.parquet").write_bytes(b"keep")
     (partition_dir / "orphan.parquet").write_bytes(b"orphan")
     (base / ".dml-staging" / "op").mkdir(parents=True)
+    (base / ".reorder-staging" / "op").mkdir(parents=True)
 
     partition = SimpleNamespace(
         name="p1",
@@ -80,5 +85,6 @@ def test_sweep_partitioned_table_keeps_referenced_partition_files(workdir):
     assert (partition_dir / "keep.parquet").exists()
     assert not (partition_dir / "orphan.parquet").exists()
     assert not (base / ".dml-staging").exists()
+    assert not (base / ".reorder-staging").exists()
     assert stats["files_removed"] == 1
-    assert stats["directories_removed"] == 1
+    assert stats["directories_removed"] == 2

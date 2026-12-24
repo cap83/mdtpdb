@@ -11,6 +11,7 @@ calls into coordinator session-service RPCs.
 from __future__ import annotations
 
 from mdtpdb.runtime.process_watchdog import start_parent_watchdog
+from mdtpdb.runtime.rpc_timeouts import dml_rpc_timeout_ms
 from mdtpdb.runtime.supervised_gateway import SupervisedGatewayProcess
 from mdtpdb.protocols.flight.flight_rpc import FlightRpcBackend
 from mdtpdb.protocols.flight.flight_server import MdtpFlightServer
@@ -25,7 +26,10 @@ def _gateway_main(
     backend = None
     listener = None
     try:
-        backend = FlightRpcBackend(endpoints)
+        backend = FlightRpcBackend(
+            endpoints,
+            timeout_ms=dml_rpc_timeout_ms(getattr(config, "dml", None)),
+        )
         listener = MdtpFlightServer(
             backend,
             config.flight_location,

@@ -16,6 +16,7 @@ from types import SimpleNamespace
 
 from mdtpdb.dml.scheduler.queue import DmlQueue, DmlWal, parse_dml
 from mdtpdb.runtime.logger import log
+from mdtpdb.runtime.rpc_timeouts import dml_rpc_timeout_ms
 from mdtpdb.protocols.control.gateway_rpc import GatewayRpcServer, RpcClientPool
 from mdtpdb.sql.rewrite import RewriteError
 
@@ -101,7 +102,10 @@ class DmlWriteScheduler:
         self._metadata_getter = metadata_getter
         self._metadata_lock = metadata_lock
         self._dml_settings = dml_settings
-        self._coordinator = RpcClientPool(list(coordinator_endpoints))
+        self._coordinator = RpcClientPool(
+            list(coordinator_endpoints),
+            timeout_ms=dml_rpc_timeout_ms(dml_settings),
+        )
         self._started = False
         self._closed = False
         wal = DmlWal(

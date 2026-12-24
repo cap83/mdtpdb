@@ -41,8 +41,16 @@ class FlightRpcServer(GatewayRpcServer):
 class FlightRpcBackend:
     """Gateway-side implementation of the FlightSessionService contract."""
 
-    def __init__(self, endpoints: list[str]) -> None:
-        self._clients = RpcClientPool(list(endpoints))
+    def __init__(
+        self,
+        endpoints: list[str],
+        *,
+        timeout_ms: int = 600_000,
+    ) -> None:
+        self._clients = RpcClientPool(
+            list(endpoints),
+            timeout_ms=timeout_ms,
+        )
 
     def action(self, action_type, body, session_id, token):
         return self._clients.call(

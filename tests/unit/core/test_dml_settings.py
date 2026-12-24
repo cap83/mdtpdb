@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 from mdtpdb.dml.scheduler.settings import read_dml_runtime_settings
+from mdtpdb.runtime.rpc_timeouts import dml_rpc_timeout_ms
 
 
 def _config():
@@ -66,6 +67,18 @@ def test_environment_overrides_config():
     assert settings.worker_threads == 2
     assert settings.worker_timeout_seconds == 3600
     assert settings.file_prefilter is False
+
+
+def test_dml_rpc_timeout_tracks_worker_deadline():
+    assert dml_rpc_timeout_ms(
+        SimpleNamespace(worker_timeout_seconds=86400)
+    ) == (86400 + 60) * 1000
+    assert dml_rpc_timeout_ms(
+        SimpleNamespace(worker_timeout_seconds=3600)
+    ) == 3660 * 1000
+    assert dml_rpc_timeout_ms(
+        SimpleNamespace(worker_timeout_seconds=0)
+    ) == -1
 
 
 def test_invalid_numeric_values_fall_back_to_config():
