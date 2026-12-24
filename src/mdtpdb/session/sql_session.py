@@ -18,12 +18,14 @@ class SQLSession:
         client: str | None = None,
         memory_limit_bytes: int = 0,
         threads: int = 0,
+        protocol: str = "flight",
     ) -> None:
         self.session_id = str(uuid.uuid4())
         self.user = user
         self.current_db = database
         self.current_schema = schema
         self.client = client
+        self.protocol = protocol
         self.memory_limit_bytes = memory_limit_bytes
         self.threads = threads
         self.resource_mode = "auto"

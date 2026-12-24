@@ -25,6 +25,7 @@ from mdtpdb.runtime.compatibility_view import COMPATIBILITY_SCHEMA
 from mdtpdb.runtime.server_view import SERVER_INFO_SCHEMA
 from mdtpdb.runtime.settings_view import SETTINGS_SCHEMA
 from mdtpdb.sql.dialect import MdtpDuckDB
+from mdtpdb.sql.text import quote_string_literal
 from mdtpdb.system_views.registry import SYSTEM_VIEW_SCHEMA
 
 SESSIONS_SCHEMA = pa.schema(
@@ -267,6 +268,22 @@ DML_WAL_SCHEMA = pa.schema(
     ]
 )
 
+QUERY_LOG_SCHEMA = pa.schema(
+    [
+        ("started_at", pa.timestamp("us")),
+        ("protocol", pa.string()),
+        ("user_name", pa.string()),
+        ("database_name", pa.string()),
+        ("schema_name", pa.string()),
+        ("session_id", pa.string()),
+        ("status", pa.string()),
+        ("sqlstate", pa.string()),
+        ("duration_ms", pa.float64()),
+        ("error", pa.string()),
+        ("sql", pa.string()),
+    ]
+)
+
 TABLE_PARTITIONS_SCHEMA = pa.schema(
     [
         ("database_name", pa.string()),
@@ -418,6 +435,7 @@ SYSTEM_TABLES = frozenset(
         "dml_queue",
         "dml_wal",
         "table_partitions",
+        "query_log",
     }
 )
 
@@ -608,6 +626,7 @@ def execute_system_query(
     dml_queue_rows: list[dict] | None = None,
     dml_wal_rows: list[dict] | None = None,
     table_partition_rows: list[dict] | None = None,
+    query_log_files: list[str] | None = None,
 ) -> pa.Table:
     """Execute a user query against the session snapshot."""
     connection = duckdb.connect(":memory:")
@@ -690,6 +709,21 @@ def execute_system_query(
             "sys_table_partitions",
             table_partitions_table(table_partition_rows or []),
         )
+        if query_log_files:
+            files = ", ".join(
+                quote_string_literal(str(path))
+                for path in query_log_files
+            )
+            connection.execute(
+                "CREATE OR REPLACE VIEW sys_query_log AS "
+                f"SELECT * FROM read_json_auto([{files}], "
+                "union_by_name = true)"
+            )
+        else:
+            connection.register(
+                "sys_query_log",
+                pa.Table.from_pylist([], schema=QUERY_LOG_SCHEMA),
+            )
 
         connection.execute("CREATE SCHEMA IF NOT EXISTS mdp")
         connection.execute(
@@ -786,6 +820,10 @@ def execute_system_query(
         connection.execute(
             "CREATE OR REPLACE VIEW mdp.table_partitions "
             "AS SELECT * FROM sys_table_partitions"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdp.query_log "
+            "AS SELECT * FROM sys_query_log"
         )
 
         return connection.execute(

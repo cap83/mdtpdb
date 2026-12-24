@@ -76,14 +76,16 @@ class ConnectionLifecycleMixin:
     ) -> None:
         metrics = getattr(self.server, "metrics", None)
         started = time.perf_counter()
+        started_at = time.time()
         status = "ok"
         code: str | None = None
+        error: str | None = None
 
         if metrics is not None:
             metrics.query_started("pg")
 
         def observed(*args, **kwargs):
-            nonlocal status, code
+            nonlocal status, code, error
             payload = args[0] if args else None
             if kwargs.get("is_error") or (
                 isinstance(payload, tuple) and payload and payload[0] == "ERROR"
@@ -91,6 +93,8 @@ class ConnectionLifecycleMixin:
                 status = "error"
                 if isinstance(payload, tuple) and len(payload) > 1:
                     code = str(payload[1])
+                if isinstance(payload, tuple) and len(payload) > 2:
+                    error = str(payload[2])
             return callback(*args, **kwargs)
 
         try:
@@ -100,21 +104,37 @@ class ConnectionLifecycleMixin:
                 query=redact_sql(sql),
             ):
                 self._handle_query(sql, observed, **kwargs)
-        except Exception:
+        except Exception as exc:
             status = "error"
             code = code or "XX000"
+            error = str(exc)
             log.exception("pg: unhandled query error")
             try:
                 observed(("ERROR", "XX000", "internal error"), is_error=True)
             except Exception:
                 log.exception("pg: failed to report error")
         finally:
+            elapsed = time.perf_counter() - started
             if metrics is not None:
                 metrics.query_finished(
                     "pg",
                     status,
-                    time.perf_counter() - started,
+                    elapsed,
                     code,
+                )
+            query_log = getattr(self.server, "query_log", None)
+            if query_log is not None:
+                query_log.record(
+                    sql=sql,
+                    user=self.user,
+                    database=self.database,
+                    schema=None,
+                    session_id=self._session_id,
+                    status=status,
+                    code=code,
+                    error=error,
+                    started_at=started_at,
+                    duration_seconds=elapsed,
                 )
 
     def handle_disconnect(

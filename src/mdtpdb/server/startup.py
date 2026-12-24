@@ -28,6 +28,7 @@ from mdtpdb.runtime.logger import log
 from mdtpdb.runtime.metrics import Metrics, MetricsServer
 from mdtpdb.runtime.paths import ensure_writable_dir
 from mdtpdb.runtime.process_job import configure_cgroup_root
+from mdtpdb.runtime.query_log import QueryLogWriter
 from mdtpdb.runtime.resources import ResourceManager
 from mdtpdb.session.manager import SessionManager
 from mdtpdb.session.reaper import cleanup_session_storage
@@ -89,6 +90,17 @@ def initialize_server(server, config: ServerConfig) -> None:
     removed_workers = cleanup_session_storage(server.workers_temp_dir)
     if removed_workers:
         log.info("workers: removed %d stale temp entry(ies)", removed_workers)
+
+    if config.query_log.enabled:
+        ensure_writable_dir(
+            Path(config.query_log.directory),
+            "query log directory",
+        )
+    server.query_log = QueryLogWriter(
+        config.query_log,
+        protocol="flight",
+    )
+    server.query_log.start()
 
     try:
         server.metadata_service = MetadataServiceProcess(

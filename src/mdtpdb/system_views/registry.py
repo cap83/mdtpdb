@@ -41,6 +41,7 @@ SYSTEM_VIEWS: tuple[SystemViewInfo, ...] = (
     SystemViewInfo("dml_queue", "Permanent DML queue and job state."),
     SystemViewInfo("dml_wal", "DML write-ahead log status."),
     SystemViewInfo("table_partitions", "Catalog-managed table partitions and their files."),
+    SystemViewInfo("query_log", "Retained SQL query log (superuser only)."),
 )
 
 

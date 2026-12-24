@@ -89,6 +89,18 @@ metrics:
   # Optional bearer token. Leave empty to rely on loopback/firewall only.
   token: ""
 
+# Structured SQL query log (one JSON object per line) with age-based retention.
+# Files are written asynchronously and exposed as the superuser-only
+# `mdp.query_log` system view. Passwords in SQL are redacted; SQL is truncated.
+query_log:
+  enabled: true
+  directory: data/query_log
+  retention_days: 30        # files older than this are pruned; 0 = keep forever
+  max_query_chars: 65536
+  max_file_mb: 64
+  queue_size: 10000
+  flush_interval_seconds: 1.0
+
 # Read-only S3 external tables. Managed tables still use local parquet folders.
 # Prefer environment/IAM credentials over secrets in this file.
 s3:

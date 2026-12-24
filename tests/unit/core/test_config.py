@@ -477,6 +477,57 @@ def test_duckdb_extensions_reject_invalid_name(workdir):
         )
 
 
+def test_query_log_defaults(workdir):
+    cfg = ServerConfig.load(str(workdir / "missing.yaml"))
+
+    assert cfg.query_log.enabled is True
+    assert cfg.query_log.directory == "data/query_log"
+    assert cfg.query_log.retention_days == 30
+    assert cfg.query_log.max_query_chars == 65536
+    assert cfg.query_log.max_file_mb == 64
+    assert cfg.query_log.queue_size == 10000
+    assert cfg.query_log.flush_interval_seconds == 1.0
+
+
+def test_query_log_is_parsed(workdir):
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "query_log:\n"
+            "  enabled: false\n"
+            "  directory: logs/query\n"
+            "  retention_days: 7\n"
+            "  max_query_chars: 4096\n"
+            "  max_file_mb: 8\n"
+            "  queue_size: 200\n"
+            "  flush_interval_seconds: 0.25\n",
+        )
+    )
+
+    assert cfg.query_log.enabled is False
+    assert cfg.query_log.directory == "logs/query"
+    assert cfg.query_log.retention_days == 7
+    assert cfg.query_log.max_query_chars == 4096
+    assert cfg.query_log.max_file_mb == 8
+    assert cfg.query_log.queue_size == 200
+    assert cfg.query_log.flush_interval_seconds == 0.25
+
+
+def test_query_log_rejects_invalid_values(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(
+                workdir,
+                "query_log:\n  flush_interval_seconds: 0\n",
+            )
+        )
+
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(workdir, "query_log:\n  retention_days: -1\n")
+        )
+
+
 def test_duckdb_extensions_must_be_mapping(workdir):
     with pytest.raises(StartupError):
         ServerConfig.load(

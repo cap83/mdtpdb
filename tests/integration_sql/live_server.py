@@ -87,6 +87,14 @@ metrics:
   host: 127.0.0.1
   port: {_free_port()}
   token: ""
+query_log:
+  enabled: true
+  directory: {self.root / 'query_log'}
+  retention_days: 30
+  max_query_chars: 65536
+  max_file_mb: 64
+  queue_size: 10000
+  flush_interval_seconds: 0.1
 s3:
   enabled: false
 tls:

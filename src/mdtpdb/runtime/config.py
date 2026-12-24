@@ -89,6 +89,14 @@ DEFAULT_DUCKDB_EXTENSIONS_ENABLED = ()
 DEFAULT_DUCKDB_EXTENSIONS_INSTALL = False
 DEFAULT_DUCKDB_EXTENSIONS_DIRECTORY = ""
 
+DEFAULT_QUERY_LOG_ENABLED = True
+DEFAULT_QUERY_LOG_DIRECTORY = "data/query_log"
+DEFAULT_QUERY_LOG_RETENTION_DAYS = 30
+DEFAULT_QUERY_LOG_MAX_QUERY_CHARS = 65536
+DEFAULT_QUERY_LOG_MAX_FILE_MB = 64
+DEFAULT_QUERY_LOG_QUEUE_SIZE = 10000
+DEFAULT_QUERY_LOG_FLUSH_INTERVAL_SECONDS = 1.0
+
 
 @dataclass
 class SessionsConfig:
@@ -531,6 +539,102 @@ class S3Config:
 
 
 @dataclass
+class QueryLogConfig:
+    """Structured SQL query log with age-based retention."""
+
+    enabled: bool = DEFAULT_QUERY_LOG_ENABLED
+    directory: str = DEFAULT_QUERY_LOG_DIRECTORY
+    retention_days: int = DEFAULT_QUERY_LOG_RETENTION_DAYS
+    max_query_chars: int = DEFAULT_QUERY_LOG_MAX_QUERY_CHARS
+    max_file_mb: int = DEFAULT_QUERY_LOG_MAX_FILE_MB
+    queue_size: int = DEFAULT_QUERY_LOG_QUEUE_SIZE
+    flush_interval_seconds: float = DEFAULT_QUERY_LOG_FLUSH_INTERVAL_SECONDS
+
+
+def _query_log_config(data: dict, config_path) -> QueryLogConfig:
+    raw = data.get("query_log")
+    if raw is None:
+        return QueryLogConfig()
+    if not isinstance(raw, dict):
+        raise StartupError(
+            f"Config file '{config_path}': 'query_log' must be a mapping"
+        )
+
+    def _int(key: str, default: int, minimum: int) -> int:
+        try:
+            value = int(raw.get(key, default))
+        except (TypeError, ValueError) as exc:
+            raise StartupError(
+                f"Config file '{config_path}': "
+                f"'query_log.{key}' must be an integer"
+            ) from exc
+        if value < minimum:
+            raise StartupError(
+                f"Config file '{config_path}': "
+                f"'query_log.{key}' must be >= {minimum}"
+            )
+        return value
+
+    enabled = raw.get("enabled", DEFAULT_QUERY_LOG_ENABLED)
+    if not isinstance(enabled, bool):
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'query_log.enabled' must be a boolean"
+        )
+
+    directory = raw.get("directory", DEFAULT_QUERY_LOG_DIRECTORY)
+    if not isinstance(directory, str) or not directory.strip():
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'query_log.directory' must be a non-empty string"
+        )
+
+    try:
+        flush_interval = float(
+            raw.get(
+                "flush_interval_seconds",
+                DEFAULT_QUERY_LOG_FLUSH_INTERVAL_SECONDS,
+            )
+        )
+    except (TypeError, ValueError) as exc:
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'query_log.flush_interval_seconds' must be a number"
+        ) from exc
+    if flush_interval <= 0:
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'query_log.flush_interval_seconds' must be > 0"
+        )
+
+    return QueryLogConfig(
+        enabled=enabled,
+        directory=directory,
+        retention_days=_int(
+            "retention_days",
+            DEFAULT_QUERY_LOG_RETENTION_DAYS,
+            0,
+        ),
+        max_query_chars=_int(
+            "max_query_chars",
+            DEFAULT_QUERY_LOG_MAX_QUERY_CHARS,
+            1,
+        ),
+        max_file_mb=_int(
+            "max_file_mb",
+            DEFAULT_QUERY_LOG_MAX_FILE_MB,
+            1,
+        ),
+        queue_size=_int(
+            "queue_size",
+            DEFAULT_QUERY_LOG_QUEUE_SIZE,
+            1,
+        ),
+        flush_interval_seconds=flush_interval,
+    )
+
+
+@dataclass
 class DuckDbExtensionsConfig:
     """Administrator-selected DuckDB extensions loaded into every session.
 
@@ -786,6 +890,7 @@ class ServerConfig:
     duckdb_extensions: DuckDbExtensionsConfig = field(
         default_factory=DuckDbExtensionsConfig
     )
+    query_log: QueryLogConfig = field(default_factory=QueryLogConfig)
 
     @property
     def flight_location(self) -> str:
@@ -879,4 +984,5 @@ class ServerConfig:
             tls=_tls_config(data),
             s3=_s3_config(data),
             duckdb_extensions=_duckdb_extensions_config(data, config_path),
+            query_log=_query_log_config(data, config_path),
         )

@@ -24,6 +24,8 @@ from mdtpdb.runtime.idempotency import normalize_request_id
 from mdtpdb.runtime.password_policy import before_password_change_allowed
 from mdtpdb.protocols.flight_sql.service import FlightSqlService
 from mdtpdb.protocols.mdtp_flight.service import MdtpFlightService
+from mdtpdb.protocols.postgres.text import first_line as _first_line
+from mdtpdb.protocols.postgres.text import split_sqlstate as _split_sqlstate
 from mdtpdb.session.sql_session_worker import SQLSessionWorker
 from mdtpdb.sql.admin import AdminSqlExecutor, parse_admin_call
 from mdtpdb.sql.info import info_value, parse_info_calls
@@ -286,14 +288,20 @@ class FlightSessionService:
                 f"(max {plan.max_sessions_per_user})"
             )
 
+        client = payload.get("client")
+        protocol = "flight"
+        if isinstance(client, str) and client.startswith("mdtpdb-pg:"):
+            protocol = "pg"
+            client = client[len("mdtpdb-pg:") :]
         worker = SQLSessionWorker(
             self.server.metadata_service.endpoint,
             user=user,
             database=payload.get("database"),
             schema=payload.get("schema") or DEFAULT_SCHEMA,
-            client=payload.get("client"),
+            client=client,
             memory_limit_bytes=plan.memory_per_session_bytes,
             threads=plan.threads_per_session,
+            protocol=protocol,
             sessions_dir=str(self.server.sessions_dir),
             s3_config=self.server.config.s3,
             extensions_config=getattr(
@@ -492,6 +500,63 @@ class FlightSessionService:
         sql = self._flight_sql.prepared_sql(handle, worker)
         return self.flight_sql_query_schema(sql, session_id, token)
 
+    def _record_query_log(
+        self,
+        worker,
+        sql: str,
+        *,
+        started_at: float,
+        started_perf: float,
+        status: str,
+        code: str | None = None,
+        error: str | None = None,
+    ) -> None:
+        query_log = getattr(self.server, "query_log", None)
+        if query_log is None:
+            return
+        if getattr(worker.session, "protocol", "flight") == "pg":
+            # The PostgreSQL gateway records every PG statement (including
+            # statements handled locally without reaching this service).
+            return
+        query_log.record(
+            sql=sql,
+            user=worker.session.user,
+            database=worker.session.current_db,
+            schema=worker.session.current_schema,
+            session_id=worker.session.session_id,
+            status=status,
+            code=code,
+            error=error,
+            started_at=started_at,
+            duration_seconds=time.perf_counter() - started_perf,
+        )
+
+    def _run_logged_update(self, worker, sql: str, action):
+        if getattr(worker.session, "protocol", "flight") == "pg":
+            return action()
+        started_perf = time.perf_counter()
+        started_at = time.time()
+        status = "ok"
+        code = None
+        error = None
+        try:
+            return action()
+        except Exception as exc:
+            status = "error"
+            code, message = _split_sqlstate(_first_line(exc))
+            error = message
+            raise
+        finally:
+            self._record_query_log(
+                worker,
+                sql,
+                started_at=started_at,
+                started_perf=started_perf,
+                status=status,
+                code=code,
+                error=error,
+            )
+
     def flight_sql_update(
         self,
         sql: str,
@@ -499,7 +564,11 @@ class FlightSessionService:
         token: str | None,
     ) -> int:
         worker = self._session_worker(session_id, token)
-        return self._flight_sql.statement_update(sql, worker)
+        return self._run_logged_update(
+            worker,
+            sql,
+            lambda: self._flight_sql.statement_update(sql, worker),
+        )
 
     def flight_sql_prepared_update(
         self,
@@ -509,12 +578,20 @@ class FlightSessionService:
     ) -> int:
         worker = self._session_worker(session_id, token)
         statements = self._flight_sql.prepared_sqls(handle, worker)
-        affected = 0
-        for sql in statements:
-            affected += int(
-                self._flight_sql.statement_update(sql, worker)
-            )
-        return affected
+
+        def action() -> int:
+            affected = 0
+            for sql in statements:
+                affected += int(
+                    self._flight_sql.statement_update(sql, worker)
+                )
+            return affected
+
+        return self._run_logged_update(
+            worker,
+            "; ".join(statements) or "<prepared update>",
+            action,
+        )
 
     def query_start(
         self,
@@ -523,6 +600,30 @@ class FlightSessionService:
         sql: str,
     ) -> dict:
         worker = self._session_worker(session_id, token)
+        started_perf = time.perf_counter()
+        started_at = time.time()
+        status = "ok"
+        code = None
+        error = None
+        try:
+            return self._query_start_worker(worker, sql)
+        except Exception as exc:
+            status = "error"
+            code, message = _split_sqlstate(_first_line(exc))
+            error = message
+            raise
+        finally:
+            self._record_query_log(
+                worker,
+                sql,
+                started_at=started_at,
+                started_perf=started_perf,
+                status=status,
+                code=code,
+                error=error,
+            )
+
+    def _query_start_worker(self, worker, sql: str) -> dict:
         if (
             self.server.user_must_change_password(worker.session.user)
             and not before_password_change_allowed(sql)

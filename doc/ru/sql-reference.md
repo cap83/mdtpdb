@@ -463,12 +463,15 @@ SELECT mdp_get_setting('TimeZone');
 sessions, session_metrics, resources, backup_manifest, active_queries,
 database_sizes, table_sizes, system_metrics, privileges,
 default_privileges, roles, compaction_status, compaction_tables,
-compaction_runs, compaction_errors, compaction_files, dml_queue, dml_wal
+compaction_runs, compaction_errors, compaction_files, dml_queue, dml_wal,
+query_log
 ```
 
-`privileges`, `default_privileges`, `roles`, storage, compaction, `dml_queue` и
-`dml_wal` доступны только суперпользователю. `mdp.dml_wal` показывает счётчик
-ошибок `append_done`/`compact`, последнюю ошибку, фазу и operation_id.
+`privileges`, `default_privileges`, `roles`, storage, compaction, `dml_queue`,
+`dml_wal` и `query_log` доступны только суперпользователю. `mdp.dml_wal`
+показывает счётчик ошибок `append_done`/`compact`, последнюю ошибку, фазу и
+operation_id. `mdp.query_log` показывает retained SQL query log; см.
+[Query log](query-log.md).
 
 ## 5. Диалект DuckDB
 
@@ -528,5 +531,6 @@ JOIN, CTE, оконные функции, агрегаты, scalar-функци�
 - [Руководство пользователя](user-guide.md) — подключение, каталог, загрузка;
 - [Архитектура](arch.md#путь-запроса) — путь запроса, rewrite и права;
 - [Руководство администратора](admin-guide.md#роли) — роли и эксплуатация;
+- [Query log](query-log.md) — SQL-история, retention и редакция;
 - [Загрузка данных](data-loading.md#импорт-базы-duckdb) — импорт DuckDB;
 - [DuckDB 1.5 documentation](https://duckdb.org/docs/1.5/).

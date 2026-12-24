@@ -33,6 +33,7 @@
 - [Deployment](deployment.md)
 - [Building from source](building-from-source.md)
 - [Metrics](metrics.md)
+- [Query log](query-log.md)
 - [S3 external tables](s3.md)
 - [DuckDB extensions](duckdb-extensions.md)
 - [Backup manifest](backup.md)

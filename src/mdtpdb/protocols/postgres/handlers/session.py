@@ -119,7 +119,7 @@ class SessionCommandMixin:
             user=self.user,
             password=self.password,
             database=self.database,
-            client=self.client_addr,
+            client=f"mdtpdb-pg:{self.client_addr or ''}",
         )
         with self._lock:
             self._client = new_client
@@ -187,7 +187,7 @@ class SessionCommandMixin:
                 user=self.user,
                 password=self.password,
                 database=self.database,
-                client=self.client_addr,
+                client=f"mdtpdb-pg:{self.client_addr or ''}",
             )
         except Exception as exc:
             # A failed login must not leave a "half-open"

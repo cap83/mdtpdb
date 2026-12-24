@@ -185,6 +185,12 @@ class ServerLifecycleMixin:
             except Exception:
                 log.exception("gateway RPC: shutdown failed")
 
+        if getattr(self, "query_log", None) is not None:
+            try:
+                self.query_log.close()
+            except Exception:
+                log.exception("query log: shutdown failed")
+
         if getattr(self, "metrics_server", None) is not None:
             self.metrics_server.stop()
 

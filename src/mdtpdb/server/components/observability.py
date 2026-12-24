@@ -23,6 +23,7 @@ from mdtpdb.system_views.sessions import (
     referenced_system_tables,
 )
 from mdtpdb.runtime.compatibility_view import COMPATIBILITY_ROWS
+from mdtpdb.runtime.query_log import query_log_files
 from mdtpdb.runtime.server_view import server_info_row
 from mdtpdb.runtime.settings_view import setting_rows
 from mdtpdb.system_views.registry import system_view_rows
@@ -137,6 +138,7 @@ class ServerObservabilityMixin:
             "dml_queue",
             "dml_wal",
             "table_partitions",
+            "query_log",
         }
         if privileged and not self.is_superuser(user):
             raise RewriteError(
@@ -195,6 +197,16 @@ class ServerObservabilityMixin:
             if "table_partitions" in referenced
             else []
         )
+        query_log_file_paths = (
+            [
+                str(path)
+                for path in query_log_files(
+                    self.config.query_log.directory
+                )
+            ]
+            if "query_log" in referenced
+            else []
+        )
         settings_data = (
             setting_rows(self.config) if "settings" in referenced else []
         )
@@ -247,4 +259,5 @@ class ServerObservabilityMixin:
             dml_queue_rows=dml_queue_data,
             dml_wal_rows=dml_wal_data,
             table_partition_rows=table_partition_data,
+            query_log_files=query_log_file_paths,
         )

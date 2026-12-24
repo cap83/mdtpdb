@@ -454,12 +454,15 @@ System views (selected with `SELECT * FROM mdp.<name>`):
 sessions, session_metrics, resources, backup_manifest, active_queries,
 database_sizes, table_sizes, system_metrics, privileges,
 default_privileges, roles, compaction_status, compaction_tables,
-compaction_runs, compaction_errors, compaction_files, dml_queue, dml_wal
+compaction_runs, compaction_errors, compaction_files, dml_queue, dml_wal,
+query_log
 ```
 
-`privileges`, `default_privileges`, `roles`, storage, compaction, `dml_queue`
-and `dml_wal` views are superuser-only. `mdp.dml_wal` reports the number of
-`append_done`/`compact` failures and the last error, phase and operation id.
+`privileges`, `default_privileges`, `roles`, storage, compaction, `dml_queue`,
+`dml_wal` and `query_log` views are superuser-only. `mdp.dml_wal` reports the
+number of `append_done`/`compact` failures and the last error, phase and
+operation id. `mdp.query_log` exposes the retained SQL query log; see
+[Query log](query-log.md).
 
 ## 5. DuckDB SQL dialect
 
@@ -524,5 +527,6 @@ DuckDB extensions are an administrator-only feature: configure
 - [User guide](user-guide.md) — connection, catalog and data loading;
 - [Architecture](arch.md#query-path) — query path, rewriting and privileges;
 - [Administrator guide](admin-guide.md#roles) — roles and operations;
+- [Query log](query-log.md) — SQL history, retention and redaction;
 - [Data loading](data-loading.md#4-importing-a-duckdb-database) — DuckDB import;
 - [DuckDB 1.5 documentation](https://duckdb.org/docs/1.5/).

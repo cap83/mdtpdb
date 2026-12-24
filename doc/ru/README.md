@@ -33,6 +33,7 @@
 - [Развёртывание](deployment.md)
 - [Сборка из источников](building-from-source.md)
 - [Метрики](metrics.md)
+- [Query log](query-log.md)
 - [Внешние таблицы S3](s3.md)
 - [Расширения DuckDB](duckdb-extensions.md)
 - [Манифест бэкапа](backup.md)

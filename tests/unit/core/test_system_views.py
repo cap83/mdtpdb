@@ -74,6 +74,30 @@ def test_storage_rows(tmp_path):
     assert tables[0]["file_count"] == 1
 
 
+def test_query_log_view_is_empty_without_files():
+    table = execute_system_query(
+        "SELECT * FROM mdp.query_log",
+        [],
+        [],
+        [],
+        query_log_files=[],
+    )
+    assert table.num_rows == 0
+    assert table.schema.names == [
+        "started_at",
+        "protocol",
+        "user_name",
+        "database_name",
+        "schema_name",
+        "session_id",
+        "status",
+        "sqlstate",
+        "duration_ms",
+        "error",
+        "sql",
+    ]
+
+
 def test_privilege_rows(tmp_path):
     metadata, database, schema, table, user = make_metadata(tmp_path)
 

@@ -1,0 +1,110 @@
+import json
+import os
+import time
+
+from mdtpdb.runtime.config import QueryLogConfig
+from mdtpdb.runtime.query_log import QueryLogWriter, query_log_files
+
+
+def _config(directory, **overrides):
+    values = dict(
+        enabled=True,
+        directory=str(directory),
+        retention_days=30,
+        max_query_chars=65536,
+        max_file_mb=64,
+        queue_size=100,
+        flush_interval_seconds=0.05,
+    )
+    values.update(overrides)
+    return QueryLogConfig(**values)
+
+
+def test_query_log_writer_redacts_and_flushes(tmp_path):
+    writer = QueryLogWriter(_config(tmp_path), protocol="pg")
+    writer.start()
+    try:
+        assert writer.record(
+            sql="ALTER USER current_user WITH PASSWORD 'Secret123!'",
+            user="admin",
+            database="main",
+            schema="public",
+            session_id="s-1",
+            status="ok",
+            code=None,
+            error=None,
+            started_at=time.time(),
+            duration_seconds=0.125,
+        )
+    finally:
+        writer.close()
+
+    files = query_log_files(tmp_path)
+    assert len(files) == 1
+    rows = [
+        json.loads(line)
+        for line in files[0].read_text(encoding="utf-8").splitlines()
+        if line
+    ]
+    assert rows[0]["sql"] == "ALTER USER current_user WITH PASSWORD '***'"
+    assert rows[0]["protocol"] == "pg"
+    assert rows[0]["user_name"] == "admin"
+    assert rows[0]["status"] == "ok"
+    assert rows[0]["duration_ms"] == 125.0
+
+
+def test_query_log_writer_prunes_old_files(tmp_path):
+    old = tmp_path / "query-20200101-pg-1-0000.jsonl"
+    old.write_text('{"old": true}\n', encoding="utf-8")
+    old_time = time.time() - 2 * 86400
+    os.utime(old, (old_time, old_time))
+
+    writer = QueryLogWriter(
+        _config(tmp_path, retention_days=1),
+        protocol="pg",
+    )
+    writer.start()
+    writer.close()
+
+    assert not old.exists()
+    assert query_log_files(tmp_path) == []
+
+
+def test_query_log_writer_disabled_is_noop(tmp_path):
+    writer = QueryLogWriter(
+        _config(tmp_path / "logs", enabled=False),
+        protocol="flight",
+    )
+    writer.start()
+    assert writer.record(
+        sql="SELECT 1",
+        user="admin",
+        database="main",
+        schema="public",
+        session_id="s-1",
+        status="ok",
+    ) is False
+    writer.close()
+    assert not (tmp_path / "logs").exists()
+
+
+def test_query_log_writer_cancel_state(tmp_path):
+    writer = QueryLogWriter(_config(tmp_path), protocol="flight")
+    writer.start()
+    writer.record(
+        sql="SELECT slow()",
+        user="admin",
+        database="main",
+        schema="public",
+        session_id="s-1",
+        status="error",
+        code="57014",
+    )
+    writer.close()
+    row = json.loads(
+        query_log_files(tmp_path)[0]
+        .read_text(encoding="utf-8")
+        .splitlines()[0]
+    )
+    assert row["status"] == "canceled"
+    assert row["sqlstate"] == "57014"

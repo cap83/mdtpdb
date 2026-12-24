@@ -279,7 +279,29 @@ in each new session worker. A missing or incompatible extension aborts startup
 with an explicit error. `INSTALL`/`LOAD` and `SET`/`PRAGMA` changes to
 extension-policy settings remain rejected in user SQL.
 
-## 13. Environment variables
+## 13. `query_log`
+
+Structured SQL query history is written asynchronously by the PostgreSQL
+gateway and the coordinator/Flight service. Files are JSON Lines, rotated by UTC
+day and size, and pruned by age. `mdp.query_log` exposes the currently retained
+files to superusers. See [Query log](query-log.md) for fields and examples.
+
+| Key | Type | Default | Constraints | Purpose |
+|---|---|---|---:|---|
+| `enabled` | bool | `true` | boolean | Enable query log files. Disable to stop writing. |
+| `directory` | string | `data/query_log` | non-empty path | Directory with `query-*.jsonl` files. |
+| `retention_days` | int | `30` | `>=0` | Delete files older than this; `0` keeps files forever. |
+| `max_query_chars` | int | `65536` | `>=1` | Truncate SQL text before storing. |
+| `max_file_mb` | int | `64` | `>=1` | Rotate a file before it grows beyond this size. |
+| `queue_size` | int | `10000` | `>=1` | Bounded per-process async queue; excess records are dropped and counted. |
+| `flush_interval_seconds` | float | `1.0` | `>0` | Background flush interval. |
+
+The log is best-effort: a logging failure must not fail a query. SQL is redacted
+with the same password masking as server logs. Query log is not a replacement
+for durable audit infrastructure; choose retention and access controls
+accordingly.
+
+## 14. Environment variables
 
 ### 13.1. Core and bootstrap
 
@@ -305,7 +327,7 @@ else as false. For DML, unparseable numeric env values fall back to the
 YAML/default value, and values below the minimum are raised to the minimum;
 neither case aborts startup.
 
-## 14. Practical notes
+## 15. Practical notes
 
 - **Secrets.** Prefer env/secret stores for `s3.secret_access_key`, session
   tokens, `metrics.token`, TLS keys and the bootstrap password. User passwords
