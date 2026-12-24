@@ -296,6 +296,9 @@ class FlightSessionService:
             threads=plan.threads_per_session,
             sessions_dir=str(self.server.sessions_dir),
             s3_config=self.server.config.s3,
+            extensions_config=getattr(
+                self.server.config, "duckdb_extensions", None
+            ),
             process_memory_mb=self.server.config.workers.process_memory_mb,
             parquet_compression=self.server.config.parquet.compression,
         )

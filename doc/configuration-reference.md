@@ -258,9 +258,29 @@ ingestion, CTAS and compaction stay local. See [S3 external tables](s3.md).
 | `use_ssl` | bool | `true` | boolean | `MDTPDB_S3_USE_SSL` | Use HTTPS for S3. Set `false` for an HTTP local MinIO endpoint. |
 | `install_extension` | bool | `true` | boolean | `MDTPDB_S3_INSTALL_EXTENSION` | Allow `INSTALL httpfs` when needed; disable for air-gapped/preinstalled environments. |
 
-## 12. Environment variables
+## 12. `duckdb_extensions`
 
-### 11.1. Core and bootstrap
+Optional DuckDB extensions are administrator-controlled. SQL users cannot run
+`INSTALL` or `LOAD`; only the names in `enabled` are loaded into every session.
+Binaries must match the DuckDB build (1.5.4): preinstall them for air-gapped
+deployments or set `install: true` to let server startup fetch them from
+DuckDB's official extension repository. See
+[DuckDB extensions](duckdb-extensions.md).
+
+| Key | Type | Default | Constraints | Purpose |
+|---|---|---|---:|---|
+| `enabled` | list of strings | `[]` | safe identifiers | Allowlist of extension names loaded in every session. Names are lower-cased and de-duplicated. |
+| `install` | bool | `false` | boolean | Allow `INSTALL` during catalog-service startup. `false` requires preinstalled binaries. Failed installs are logged; a missing extension still fails `LOAD`. |
+| `directory` | string | `""` | path or empty | Shared DuckDB `extension_directory`. Empty uses DuckDB's default. The catalog service creates it when installing; session workers require it to exist. |
+
+Extensions are loaded once in the catalog-service startup validation and then
+in each new session worker. A missing or incompatible extension aborts startup
+with an explicit error. `INSTALL`/`LOAD` and `SET`/`PRAGMA` changes to
+extension-policy settings remain rejected in user SQL.
+
+## 13. Environment variables
+
+### 13.1. Core and bootstrap
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -274,7 +294,7 @@ ingestion, CTAS and compaction stay local. See [S3 external tables](s3.md).
 | `MDTPDB_TIMESTAMP_NS_AS_TEXT` | `1` | `1` returns TIMESTAMP_NS as text (exact nanoseconds); `0/false/no/off` uses a lossy timestamp. |
 | `MDTPDB_RIFFQ_PASSTHROUGH` | `1` | Send user SQL directly to the host (bypassing DataFusion parser limitations). `0/false/no/off` disables it; an official riffq wheel without the setter logs a warning. |
 
-### 11.2. DML, S3, TLS and metrics
+### 13.2. DML, S3, TLS and metrics
 
 The full variable lists are in the sections above: `MDTPDB_DML_*` (12),
 `MDTPDB_S3_*` (9), `MDTPDB_TLS_*` (4), `MDTPDB_METRICS_*` (4), and
@@ -284,7 +304,7 @@ else as false. For DML, unparseable numeric env values fall back to the
 YAML/default value, and values below the minimum are raised to the minimum;
 neither case aborts startup.
 
-## 13. Practical notes
+## 14. Practical notes
 
 - **Secrets.** Prefer env/secret stores for `s3.secret_access_key`, session
   tokens, `metrics.token`, TLS keys and the bootstrap password. User passwords

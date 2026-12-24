@@ -34,6 +34,7 @@
 - [Сборка из источников](building-from-source.md)
 - [Метрики](metrics.md)
 - [Внешние таблицы S3](s3.md)
+- [Расширения DuckDB](duckdb-extensions.md)
 - [Манифест бэкапа](backup.md)
 - [Версионирование](versioning.md)
 - [История версий](CHANGELOG.md)

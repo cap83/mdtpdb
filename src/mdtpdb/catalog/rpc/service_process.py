@@ -37,6 +37,7 @@ from mdtpdb.runtime.paths import ensure_writable_dir
 from mdtpdb.runtime.process_job import ProcessJob
 from mdtpdb.runtime.process_watchdog import start_parent_watchdog
 from mdtpdb.metadata_service.client import MetadataServiceClient
+from mdtpdb.runtime.duckdb_extensions import configure_duckdb_extensions
 from mdtpdb.storage.files.s3 import configure_duckdb_s3
 
 
@@ -137,6 +138,12 @@ def _open_catalog(config, metadata_control_endpoint: str):
             ) from exc
 
     try:
+        configure_duckdb_extensions(
+            connection,
+            getattr(config, "duckdb_extensions", None),
+            install=True,
+            load=True,
+        )
         if config.s3.enabled:
             configure_duckdb_s3(connection, config.s3, install=True)
         migration = migrate_catalog(connection, config.metadata_db)

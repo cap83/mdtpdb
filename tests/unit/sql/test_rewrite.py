@@ -518,3 +518,23 @@ def test_schema_owner_can_create_objects():
     schema.owner_oid = alice.oid
 
     PermissionChecker(md, "alice").check(("CREATE",), db, schema)
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SET autoload_known_extensions = true",
+        "SET autoinstall_known_extensions = true",
+        "SET extension_directory = '/tmp/evil'",
+        "SET allow_unsigned_extensions = true",
+        "PRAGMA autoload_known_extensions = true",
+        "PRAGMA extension_directory = '/tmp/evil'",
+    ],
+)
+def test_extension_settings_are_administrator_controlled(sql):
+    with pytest.raises(RewriteError) as exc:
+        rewritten(sql)
+
+    assert exc.value.code == "0A000"
+    assert "extension settings are administrator-controlled" in str(
+        exc.value
+    )

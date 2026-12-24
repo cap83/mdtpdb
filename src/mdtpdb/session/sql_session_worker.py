@@ -34,6 +34,7 @@ from mdtpdb.session.slots import (
     read_slot_batch,
     read_slot_schema,
 )
+from mdtpdb.runtime.duckdb_extensions import configure_duckdb_extensions
 from mdtpdb.metadata_service import MetadataServiceClient, MetadataServiceError
 from mdtpdb.protocols.postgres.pg_types import (
     annotate_bit_batch,
@@ -195,6 +196,7 @@ class SQLSessionWorker:
         threads: int = 0,
         sessions_dir: str | None = None,
         s3_config=None,
+        extensions_config=None,
         process_memory_mb: int = 0,
         parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     ):
@@ -213,6 +215,7 @@ class SQLSessionWorker:
         self.pending = {}
         self.metadata_endpoint = metadata_endpoint
         self.s3_config = s3_config
+        self.extensions_config = extensions_config
         self.ctx = mp.get_context("spawn")
         self._job = None
 
@@ -334,6 +337,7 @@ class SQLSessionWorker:
                 str(self.db_path),
                 self.s3_config,
                 self.parquet_compression,
+                self.extensions_config,
             ),
         )
 
@@ -877,6 +881,7 @@ class SQLSessionWorker:
         db_path,
         s3_config=None,
         parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
+        extensions_config=None,
     ):
         start_parent_watchdog()
         context = SessionContext(user=user, database=database, schema=schema)
@@ -919,6 +924,12 @@ class SQLSessionWorker:
             except Exception:
                 pass
 
+        configure_duckdb_extensions(
+            conn,
+            extensions_config,
+            install=False,
+            load=True,
+        )
         if s3_config is not None and getattr(s3_config, "enabled", False):
             configure_duckdb_s3(conn, s3_config, install=False)
 

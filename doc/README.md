@@ -34,6 +34,7 @@
 - [Building from source](building-from-source.md)
 - [Metrics](metrics.md)
 - [S3 external tables](s3.md)
+- [DuckDB extensions](duckdb-extensions.md)
 - [Backup manifest](backup.md)
 - [Versioning](versioning.md)
 - [Changelog](../CHANGELOG.md)

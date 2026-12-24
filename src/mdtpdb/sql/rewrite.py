@@ -122,6 +122,53 @@ _OTHER_ALLOWED = tuple(
     )
     if kind
 )
+
+_EXTENSION_SETTINGS = frozenset(
+    {
+        "allow_community_extensions",
+        "allow_extensions_metadata_mismatch",
+        "allow_parser_override_extension",
+        "allow_unsigned_extensions",
+        "autoinstall_extension_repository",
+        "autoinstall_known_extensions",
+        "autoload_known_extensions",
+        "custom_extension_repository",
+        "extension_directories",
+        "extension_directory",
+    }
+)
+
+
+def _extension_setting_names(expression: exp.Expression) -> set[str]:
+    """Return setting names assigned by SET/PRAGMA for the extension policy."""
+    names: set[str] = set()
+    if isinstance(expression, exp.Set):
+        targets = []
+        for item in expression.args.get("expressions") or []:
+            assignment = getattr(item, "this", None)
+            if isinstance(assignment, exp.EQ):
+                targets.append(assignment.this)
+    elif isinstance(expression, exp.Pragma):
+        target = expression.this
+        if isinstance(target, exp.EQ):
+            target = target.this
+        targets = [target]
+    else:
+        return names
+    for target in targets:
+        if isinstance(target, exp.Column) and target.name:
+            names.add(target.name.lower())
+    return names
+
+
+def _check_extension_settings(expression: exp.Expression) -> None:
+    blocked = _extension_setting_names(expression) & _EXTENSION_SETTINGS
+    if blocked:
+        raise RewriteError(
+            "DuckDB extension settings are administrator-controlled: "
+            + ", ".join(sorted(blocked)),
+            "0A000",
+        )
 _TARGET_TYPES = tuple(
     kind
     for kind in (
@@ -799,6 +846,8 @@ def _persist_temp_create(expression: exp.Expression) -> None:
 
 def _check_statement(expression: exp.Expression, temp_tables: set[str]) -> None:
     """Only analytical queries and temporary tables are allowed."""
+
+    _check_extension_settings(expression)
 
     if isinstance(expression, _SELECT_TYPES) or isinstance(expression, _OTHER_ALLOWED):
         return

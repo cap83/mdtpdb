@@ -414,6 +414,10 @@ The following are rejected (`42501`, `0A000` or a parser error):
 otherwise be rejected by DataFusion; it still goes through rewrite and
 privilege checks.
 
+DuckDB extensions are an administrator-only feature: configure
+`duckdb_extensions.enabled` in `server.yaml`; users cannot issue `INSTALL` or
+`LOAD`. See [DuckDB extensions](duckdb-extensions.md).
+
 ## References
 
 - [User guide](user-guide.md) — connection, catalog and data loading;

@@ -442,3 +442,43 @@ def test_compaction_defer_flag_must_be_boolean(workdir):
                 "compaction:\n  defer_if_dml_pending: maybe\n",
             )
         )
+
+def test_duckdb_extensions_defaults(workdir):
+    cfg = ServerConfig.load(str(workdir / "missing.yaml"))
+
+    assert cfg.duckdb_extensions.enabled == []
+    assert cfg.duckdb_extensions.install is False
+    assert cfg.duckdb_extensions.directory == ""
+
+
+def test_duckdb_extensions_are_parsed(workdir):
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "duckdb_extensions:\n"
+            "  enabled: [Excel, ' FTS ', excel]\n"
+            "  install: true\n"
+            "  directory: extensions\n",
+        )
+    )
+
+    assert cfg.duckdb_extensions.enabled == ["excel", "fts"]
+    assert cfg.duckdb_extensions.install is True
+    assert cfg.duckdb_extensions.directory == "extensions"
+
+
+def test_duckdb_extensions_reject_invalid_name(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(
+                workdir,
+                "duckdb_extensions:\n  enabled: ['bad name']\n",
+            )
+        )
+
+
+def test_duckdb_extensions_must_be_mapping(workdir):
+    with pytest.raises(StartupError):
+        ServerConfig.load(
+            write_config(workdir, "duckdb_extensions: [excel]\n")
+        )

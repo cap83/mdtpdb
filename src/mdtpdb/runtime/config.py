@@ -17,6 +17,7 @@ from pathlib import Path
 
 import yaml
 
+from mdtpdb.runtime.duckdb_extensions import normalize_extension_names
 from mdtpdb.runtime.errors import StartupError
 from mdtpdb.runtime.logger import log
 from mdtpdb.storage.parquet import (
@@ -83,6 +84,10 @@ DEFAULT_S3_SESSION_TOKEN = ""
 DEFAULT_S3_URL_STYLE = "vhost"
 DEFAULT_S3_USE_SSL = True
 DEFAULT_S3_INSTALL_EXTENSION = True
+
+DEFAULT_DUCKDB_EXTENSIONS_ENABLED = ()
+DEFAULT_DUCKDB_EXTENSIONS_INSTALL = False
+DEFAULT_DUCKDB_EXTENSIONS_DIRECTORY = ""
 
 
 @dataclass
@@ -525,6 +530,66 @@ class S3Config:
     install_extension: bool = DEFAULT_S3_INSTALL_EXTENSION
 
 
+@dataclass
+class DuckDbExtensionsConfig:
+    """Administrator-selected DuckDB extensions loaded into every session.
+
+    ``enabled`` is an allowlist and an auto-load list.  SQL users cannot issue
+    DuckDB INSTALL/LOAD; binaries must already be installed or fetched by the
+    server startup path when ``install`` is enabled.
+    """
+
+    enabled: list[str] = field(default_factory=list)
+    install: bool = DEFAULT_DUCKDB_EXTENSIONS_INSTALL
+    directory: str = DEFAULT_DUCKDB_EXTENSIONS_DIRECTORY
+
+
+def _duckdb_extensions_config(
+    data: dict, config_path
+) -> DuckDbExtensionsConfig:
+    raw = data.get("duckdb_extensions")
+    if raw is None:
+        return DuckDbExtensionsConfig()
+    if not isinstance(raw, dict):
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'duckdb_extensions' must be a mapping"
+        )
+
+    try:
+        enabled = normalize_extension_names(
+            raw.get("enabled", list(DEFAULT_DUCKDB_EXTENSIONS_ENABLED))
+        )
+    except ValueError as exc:
+        raise StartupError(
+            f"Config file '{config_path}': {exc}"
+        ) from exc
+
+    install = raw.get("install", DEFAULT_DUCKDB_EXTENSIONS_INSTALL)
+    if isinstance(install, str):
+        install = install.strip().lower() in ("1", "true", "yes", "on")
+    elif not isinstance(install, bool):
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'duckdb_extensions.install' must be a boolean"
+        )
+
+    directory = raw.get(
+        "directory", DEFAULT_DUCKDB_EXTENSIONS_DIRECTORY
+    )
+    if not isinstance(directory, str):
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'duckdb_extensions.directory' must be a string"
+        )
+
+    return DuckDbExtensionsConfig(
+        enabled=enabled,
+        install=bool(install),
+        directory=directory.strip(),
+    )
+
+
 def _s3_config(data: dict) -> S3Config:
     raw = data.get("s3")
     if raw is None:
@@ -718,6 +783,9 @@ class ServerConfig:
     metrics: MetricsConfig = field(default_factory=MetricsConfig)
     tls: TLSConfig = field(default_factory=TLSConfig)
     s3: S3Config = field(default_factory=S3Config)
+    duckdb_extensions: DuckDbExtensionsConfig = field(
+        default_factory=DuckDbExtensionsConfig
+    )
 
     @property
     def flight_location(self) -> str:
@@ -810,4 +878,5 @@ class ServerConfig:
             metrics=_metrics_config(data, config_path),
             tls=_tls_config(data),
             s3=_s3_config(data),
+            duckdb_extensions=_duckdb_extensions_config(data, config_path),
         )
