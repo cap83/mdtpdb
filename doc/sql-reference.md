@@ -203,6 +203,44 @@ REORDER BY (event_id DESC) WAIT 300;  -- block until done
 - DuckDB external sort uses the worker `temp_directory`; a large rewrite needs
   temporary disk space in addition to the old and new table files.
 
+#### Partitioned tables
+
+**Important:** `REORDER BY` is strictly **per partition**. It never merges
+partitions and never sorts rows across partition boundaries.
+
+For a partitioned table, the operation handles every active partition
+independently:
+
+1. reads all parquet files of that partition;
+2. sorts them by the requested `REORDER BY` keys;
+3. writes one new sorted parquet file for the partition;
+4. atomically replaces that partition's manifest.
+
+All active partitions are leased and committed together. This is a physical
+layout change only: partition bounds, partition names and row counts are
+preserved. Each non-empty partition becomes one sorted parquet file. Empty or
+inactive partitions are skipped.
+
+Example:
+
+```sql
+-- table is partitioned by event_date (for example p2026_01, p2026_02, ...)
+ALTER TABLE bigdata.public.events
+REORDER BY (event_id DESC);
+```
+
+This sorts `p2026_01` by `event_id DESC` and `p2026_02` by `event_id DESC`
+separately. It does **not** produce a globally sorted table: rows in
+`p2026_01` can still interleave with rows in `p2026_02` by `event_id`. A query
+that needs global order must still use `ORDER BY`:
+
+```sql
+SELECT * FROM bigdata.public.events ORDER BY event_id DESC;
+```
+
+If global physical ordering is required, use a non-partitioned table (or
+change the partitioning scheme); this command does not repartition data.
+
 ### Emergency WAL reset
 
 ```sql
