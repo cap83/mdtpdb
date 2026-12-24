@@ -37,11 +37,12 @@ def _free_port() -> int:
 
 
 class LiveServer:
-    def __init__(self) -> None:
+    def __init__(self, *, max_sessions: int = 4) -> None:
         self.root = ROOT / ".pytest_work" / f"live-{uuid.uuid4().hex}"
         self.root.mkdir(parents=True)
         self.pg_port = _free_port()
         self.flight_port = _free_port()
+        self.max_sessions = max_sessions
         self.config = self.root / "server.yaml"
         self.log = self.root / "server.log"
         self.process: subprocess.Popen | None = None
@@ -67,7 +68,7 @@ compaction:
   target_file_size_mb: 128
   grace_seconds: 300
 sessions:
-  max_sessions: 4
+  max_sessions: {self.max_sessions}
   memory_per_session_mb: 256
   threads_per_session: 1
   idle_timeout_seconds: 0
