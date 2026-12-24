@@ -210,6 +210,20 @@ class SqlCommandDispatcher:
                 "statement is not a supported update",
                 "0A000",
             )
+        if getattr(job.spec, "kind", "") == "reorder":
+            wait_attr = getattr(job, "wait", False)
+            if callable(wait_attr):
+                wait_attr = False
+            wait = bool(
+                getattr(job.spec, "wait", False)
+                or getattr(job, "wait_requested", False)
+                or wait_attr
+            )
+            if not wait:
+                # REORDER is a maintenance job. Flight SQL Update has no
+                # operation-id field, so return after enqueue; callers can
+                # inspect mdp.dml_queue or append WAIT to block.
+                return 0
         return self.wait_for_dml(job)
 
     def wait_for_dml(self, job, timeout: float | None = None) -> int:

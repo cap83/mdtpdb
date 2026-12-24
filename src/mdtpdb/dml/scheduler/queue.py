@@ -54,6 +54,8 @@ class DmlSpec:
     source: exp.Expression | None = None
     expression: exp.Expression | None = None
     table_metadata: TableMetadata | None = None
+    #: Validated sort keys for a REORDER job: column, direction, NULLS order.
+    order_by: list[dict] = field(default_factory=list)
     wait: bool = False
     wait_timeout: float | None = None
 
@@ -106,19 +108,22 @@ def _target_parts(target: exp.Table) -> list[str]:
     ]
 
 
-def _validate_target(
-    expression: exp.Expression,
+_REORDER_IDENT = r'(?:"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_$]*)'
+_ALTER_REORDER = re.compile(
+    rf"^\s*alter\s+table\s+"
+    rf"(?P<table>{_REORDER_IDENT}(?:\s*\.\s*{_REORDER_IDENT}){{0,2}})\s+"
+    r"reorder\s+by\s*\((?P<items>.*)\)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def _resolve_table_target(
+    target: exp.Table,
     metadata: Metadata,
     user: str | None,
     database_hint: str | None,
-    kind: str,
+    privilege: str,
 ) -> tuple[list[str], TableMetadata] | None:
-    target = expression.this
-    if isinstance(target, exp.Schema):
-        target = target.this
-    if not isinstance(target, exp.Table):
-        raise RewriteError("DML target must be a table", "42601")
-
     parts = _target_parts(target)
     if len(parts) == 1:
         database_name = database_hint or ""
@@ -151,9 +156,164 @@ def _validate_target(
         )
 
     PermissionChecker(metadata, user).check(
-        (kind.upper(),), db, schema_obj, table
+        (privilege.upper(),), db, schema_obj, table
     )
     return [db.name, schema_obj.name, table.name], table
+
+
+def _validate_target(
+    expression: exp.Expression,
+    metadata: Metadata,
+    user: str | None,
+    database_hint: str | None,
+    kind: str,
+) -> tuple[list[str], TableMetadata] | None:
+    target = expression.this
+    if isinstance(target, exp.Schema):
+        target = target.this
+    if not isinstance(target, exp.Table):
+        raise RewriteError("DML target must be a table", "42601")
+    return _resolve_table_target(
+        target,
+        metadata,
+        user,
+        database_hint,
+        kind,
+    )
+
+
+def _parse_reorder_order(items: str, table: TableMetadata) -> list[dict]:
+    try:
+        parsed = sqlglot.parse_one(
+            f"SELECT 1 ORDER BY {items}",
+            read=MdtpDuckDB,
+        )
+    except Exception as exc:
+        raise RewriteError(
+            "ALTER TABLE ... REORDER BY has invalid ORDER BY syntax",
+            "42601",
+        ) from exc
+    order = parsed.args.get("order")
+    if order is None or not order.expressions:
+        raise RewriteError(
+            "ALTER TABLE ... REORDER BY requires at least one column",
+            "42601",
+        )
+    result: list[dict] = []
+    seen: set[str] = set()
+    for ordered in order.expressions:
+        if not isinstance(ordered, exp.Ordered):
+            raise RewriteError(
+                "REORDER BY accepts column names only",
+                "42601",
+            )
+        column = ordered.this
+        if (
+            not isinstance(column, exp.Column)
+            or column.args.get("table")
+            or column.args.get("db")
+            or column.args.get("catalog")
+        ):
+            raise RewriteError(
+                "REORDER BY accepts unqualified column names only",
+                "0A000",
+            )
+        name = column.name
+        matched = next(
+            (
+                candidate
+                for candidate in table.columns
+                if candidate.name.lower() == name.lower()
+            ),
+            None,
+        )
+        if matched is None:
+            raise RewriteError(
+                f"column '{name}' does not exist in table '{table.name}'",
+                "42703",
+            )
+        key = matched.name.lower()
+        if key in seen:
+            raise RewriteError(
+                f"duplicate column '{matched.name}' in REORDER BY",
+                "42601",
+            )
+        seen.add(key)
+        result.append(
+            {
+                "column": matched.name,
+                "direction": "DESC" if ordered.args.get("desc") else "ASC",
+                "nulls": (
+                    "NULLS FIRST"
+                    if ordered.args.get("nulls_first")
+                    else "NULLS LAST"
+                ),
+            }
+        )
+    return result
+
+
+def _parse_reorder(
+    text: str,
+    metadata: Metadata | None,
+    user: str | None,
+    database_hint: str | None,
+    wait: bool,
+    wait_timeout: float | None,
+) -> DmlSpec | None:
+    match = _ALTER_REORDER.match(text)
+    if match is None:
+        return None
+    if metadata is None:
+        return None
+    try:
+        parsed = sqlglot.parse_one(
+            f"SELECT * FROM {match.group('table')}",
+            read=MdtpDuckDB,
+        )
+    except Exception as exc:
+        raise RewriteError(
+            "ALTER TABLE ... REORDER BY has invalid table name",
+            "42601",
+        ) from exc
+    from_ = parsed.args.get("from_") or parsed.args.get("from")
+    table_node = getattr(from_, "this", None)
+    if not isinstance(table_node, exp.Table):
+        raise RewriteError(
+            "ALTER TABLE ... REORDER BY requires a table target",
+            "42601",
+        )
+    target = _resolve_table_target(
+        table_node,
+        metadata,
+        user,
+        database_hint,
+        "UPDATE",
+    )
+    if target is None:
+        raise RewriteError(
+            f"table '{match.group('table').strip()}' does not exist",
+            "42P01",
+        )
+    parts, table = target
+    if str(table.location or "").lower().startswith("s3://"):
+        raise RewriteError(
+            "REORDER BY is not supported for external S3 tables",
+            "0A000",
+        )
+    order_by = _parse_reorder_order(match.group("items"), table)
+    return DmlSpec(
+        kind="reorder",
+        sql=text,
+        database=parts[0],
+        schema=parts[1],
+        table=parts[2],
+        parts=parts,
+        table_metadata=table,
+        order_by=order_by,
+        wait=wait,
+        wait_timeout=wait_timeout,
+    )
 
 
 def _finalize_dml(
@@ -261,6 +421,26 @@ def parse_dml(
         seconds = wait_match.group("seconds")
         wait_timeout = float(seconds) if seconds is not None else None
         text = text[: wait_match.start()].rstrip()
+
+    if _ALTER_REORDER.match(text) is not None:
+        if metadata_lock is not None and metadata_getter is not None:
+            with metadata_lock:
+                return _parse_reorder(
+                    text,
+                    metadata_getter(),
+                    user,
+                    database_hint,
+                    wait,
+                    wait_timeout,
+                )
+        return _parse_reorder(
+            text,
+            metadata,
+            user,
+            database_hint,
+            wait,
+            wait_timeout,
+        )
 
     try:
         expression = sqlglot.parse_one(text, read=MdtpDuckDB)

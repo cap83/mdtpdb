@@ -31,6 +31,7 @@ below.
 | `TRUNCATE TABLE <name>` | `TRUNCATE TABLE sales.orders;` | Fast managed-table reset: writes one empty parquet file, no row scan; requires `DELETE` |
 | `DETACH TABLE <name> TO '<path>'` | `DETACH TABLE sales.orders TO '/app/data/archive/orders';` | Superuser: removes the catalog entry and moves the table folder; target must be outside every database folder |
 | `ALTER TABLE <name> SET SCHEMA <schema>` | `ALTER TABLE sales.orders SET SCHEMA archive;` | Owner or superuser; requires `CREATE` on the target schema; moves the managed table folder |
+| `ALTER TABLE <name> REORDER BY (<columns>) [WAIT [seconds]]` | `ALTER TABLE sales.orders REORDER BY (order_date DESC, id);` | Async layout rewrite; requires `UPDATE`; rewrites managed parquet files in the current schema; see below |
 | `ALTER VIEW <name> SET SCHEMA <schema>` | `ALTER VIEW sales.big SET SCHEMA archive;` | Owner or superuser; requires `CREATE` on the target schema; view references stay bound to the old schema |
 | `DROP TABLE [IF EXISTS] <name>` | `DROP TABLE sales.copy;` | Requires `DELETE` on the table |
 | `DROP EXTERNAL TABLE [IF EXISTS] <name>` | `DROP EXTERNAL TABLE events;` | Alias for `DROP TABLE`; the external folder is not removed |
@@ -167,6 +168,40 @@ parquet file. `dml.group_fsync` optionally groups WAL fsyncs. The client receive
 status        operation_id       kind      message
 queued        dml_ab12cd34       update    UPDATE queued
 ```
+
+### Table layout: `REORDER BY`
+
+`ALTER TABLE <name> REORDER BY (<column> [ASC|DESC] [NULLS FIRST|LAST], ...)`
+is a physical table maintenance operation. It reads the managed parquet files,
+sorts rows with DuckDB, writes a new parquet file with the configured
+compression, and swaps the manifest atomically. It does not change data or
+schema. A custom sort key can improve row-group min/max statistics and
+compression for queries that filter on that key.
+
+```sql
+ALTER TABLE bigdata.public.events_facts
+REORDER BY (event_id DESC);
+
+ALTER TABLE bigdata.public.events_facts
+REORDER BY (event_id DESC) WAIT 300;  -- block until done
+```
+
+- The job goes through the permanent DML queue and WAL. It has `kind=reorder`,
+  appears in `mdp.dml_queue`, and is serialized with DML on the same table.
+- `WAIT [seconds]` is optional. PostgreSQL returns the normal DML result row;
+  Flight SQL Update returns immediately after enqueue unless `WAIT` is present.
+- `rows_affected` is the number of rows rewritten.
+- Requires `UPDATE` on the table. Views, external/S3 folders, and TEMP tables are
+  not supported.
+- Partitioned tables are rewritten per active partition; there is no global
+  ordering across partitions. Existing partition manifests and row counts are
+  preserved.
+- The sort key is a one-shot physical layout hint. Later `INSERT`/`UPDATE`/
+  `DELETE` and compaction can make files unsorted again; run `REORDER BY` again
+  when the layout matters. Duplicate sort-key values have no guaranteed
+  relative order.
+- DuckDB external sort uses the worker `temp_directory`; a large rewrite needs
+  temporary disk space in addition to the old and new table files.
 
 ### Emergency WAL reset
 

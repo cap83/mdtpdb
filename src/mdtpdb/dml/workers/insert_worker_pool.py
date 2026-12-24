@@ -132,6 +132,12 @@ class DmlWorkerPool:
     def execute_partitioned_dml(self, **kwargs) -> dict:
         return self._call("execute_partitioned_dml", **kwargs)
 
+    def execute_reorder(self, **kwargs) -> dict:
+        return self._call("execute_reorder", **kwargs)
+
+    def execute_partitioned_reorder(self, **kwargs) -> dict:
+        return self._call("execute_partitioned_reorder", **kwargs)
+
     def close(self) -> None:
         self._closed = True
         for worker in list(self._workers):

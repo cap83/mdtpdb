@@ -19,6 +19,7 @@ from mdtpdb.catalog.metadata.model import Metadata
 from mdtpdb.catalog.metadata.codec import encode_metadata
 from mdtpdb.catalog.operations.service import CatalogError
 from mdtpdb.dml.lookup import find_dml_table
+from mdtpdb.dml.reorder import ReorderExecutor
 from mdtpdb.dml.scheduler.queue import DmlJob
 from mdtpdb.runtime.logger import log
 from mdtpdb.sql.rewrite import (
@@ -42,6 +43,13 @@ class DmlExecutor:
         self.catalog = catalog
         self.insert_worker = insert_worker
         self.file_prefilter = bool(file_prefilter)
+        self.reorder = ReorderExecutor(
+            metadata_getter,
+            catalog,
+            insert_worker,
+            can_delete_data=self._can_delete_data,
+            folder_resolver=self._dml_folder,
+        )
 
     @property
     def metadata(self) -> Metadata:
@@ -409,6 +417,12 @@ class DmlExecutor:
             raise CatalogError(
                 f"table '{spec.schema}.{spec.table}' does not exist"
             )
+
+        if spec.kind == "reorder":
+            remote_rows = self.reorder.execute(job, table)
+            if remote_rows is None:
+                raise CatalogError("DML worker pool is not configured")
+            return remote_rows
 
         if table.partition_strategy and spec.kind != "insert":
             remote_rows = self._try_remote_partitioned_dml(job, table)

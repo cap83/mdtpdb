@@ -24,6 +24,10 @@ from mdtpdb.catalog.api.errors import CatalogError
 from mdtpdb.catalog.metadata.codec import decode_metadata
 from mdtpdb.catalog.api.protocol import decode_request, encode_request
 from mdtpdb.dml.workers.local_executor import LocalDmlExecutor
+from mdtpdb.dml.workers.reorder import (
+    execute_partitioned_reorder_payload,
+    execute_reorder_payload,
+)
 from mdtpdb.dml.scheduler.queue import DmlJob, parse_dml
 from mdtpdb.storage.parquet import (
     DEFAULT_PARQUET_COMPRESSION,
@@ -468,6 +472,22 @@ def _worker_main(
                                 parquet_compression=parquet_compression,
                                 temp_directory=temp_directory,
                             )
+                        elif envelope.op == "reorder":
+                            result = execute_reorder_payload(
+                                envelope.payload,
+                                memory_limit_mb=memory_limit_mb,
+                                threads=threads,
+                                parquet_compression=parquet_compression,
+                                temp_directory=temp_directory,
+                            )
+                        elif envelope.op == "partitioned_reorder":
+                            result = execute_partitioned_reorder_payload(
+                                envelope.payload,
+                                memory_limit_mb=memory_limit_mb,
+                                threads=threads,
+                                parquet_compression=parquet_compression,
+                                temp_directory=temp_directory,
+                            )
                         else:
                             raise ValueError(
                                 f"unknown DML worker op: {envelope.op}"
@@ -677,6 +697,70 @@ class InsertWorkerProcess:
     ) -> dict:
         request = encode_request(
             "partitioned_rewrite",
+            {
+                "metadata": metadata,
+                "job": job,
+                "candidate_names": candidate_names,
+            },
+        )
+        with self._lock:
+            try:
+                self._socket.send(json.dumps(request).encode("utf-8"))
+                payload = json.loads(self._socket.recv().decode("utf-8"))
+            except zmq.Again as exc:
+                self.close()
+                raise InsertWorkerError("DML worker timeout") from exc
+            except Exception as exc:
+                self.close()
+                raise InsertWorkerError(
+                    f"DML worker request failed: {exc}"
+                ) from exc
+            if not payload.get("ok"):
+                raise InsertWorkerError(
+                    str(payload.get("error") or "DML worker error")
+                )
+            return payload
+
+    def execute_reorder(
+        self,
+        *,
+        metadata: dict,
+        job: dict,
+    ) -> dict:
+        request = encode_request(
+            "reorder",
+            {
+                "metadata": metadata,
+                "job": job,
+            },
+        )
+        with self._lock:
+            try:
+                self._socket.send(json.dumps(request).encode("utf-8"))
+                payload = json.loads(self._socket.recv().decode("utf-8"))
+            except zmq.Again as exc:
+                self.close()
+                raise InsertWorkerError("DML worker timeout") from exc
+            except Exception as exc:
+                self.close()
+                raise InsertWorkerError(
+                    f"DML worker request failed: {exc}"
+                ) from exc
+            if not payload.get("ok"):
+                raise InsertWorkerError(
+                    str(payload.get("error") or "DML worker error")
+                )
+            return payload
+
+    def execute_partitioned_reorder(
+        self,
+        *,
+        metadata: dict,
+        job: dict,
+        candidate_names: list[str],
+    ) -> dict:
+        request = encode_request(
+            "partitioned_reorder",
             {
                 "metadata": metadata,
                 "job": job,

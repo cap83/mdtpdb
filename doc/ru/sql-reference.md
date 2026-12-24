@@ -30,6 +30,7 @@
 | `TRUNCATE TABLE <name>` | `TRUNCATE TABLE sales.orders;` | Быстрый сброс managed-таблицы: один пустой parquet без scan; нужен `DELETE` |
 | `DETACH TABLE <name> TO '<path>'` | `DETACH TABLE sales.orders TO '/app/data/archive/orders';` | Superuser: удаляет запись каталога и переносит папку таблицы; target вне папок всех баз |
 | `ALTER TABLE <name> SET SCHEMA <schema>` | `ALTER TABLE sales.orders SET SCHEMA archive;` | Владелец или superuser; нужен `CREATE` на целевой схеме; папка managed-таблицы переносится |
+| `ALTER TABLE <name> REORDER BY (<columns>) [WAIT [seconds]]` | `ALTER TABLE sales.orders REORDER BY (order_date DESC, id);` | Асинхронный layout rewrite; нужен `UPDATE`; переписывает managed parquet-файлы текущей схемы; см. ниже |
 | `ALTER VIEW <name> SET SCHEMA <schema>` | `ALTER VIEW sales.big SET SCHEMA archive;` | Владелец или superuser; нужен `CREATE` на целевой схеме; ссылки view остаются привязаны к старой схеме |
 | `DROP TABLE [IF EXISTS] <name>` | `DROP TABLE sales.copy;` | Нужен `DELETE` на таблице |
 | `DROP EXTERNAL TABLE [IF EXISTS] <name>` | `DROP EXTERNAL TABLE events;` | Синоним `DROP TABLE`; внешняя папка не удаляется |
@@ -167,6 +168,42 @@ fsync.
 status        operation_id       kind      message
 queued        dml_ab12cd34       update    UPDATE queued
 ```
+
+### Layout таблицы: `REORDER BY`
+
+`ALTER TABLE <name> REORDER BY (<column> [ASC|DESC] [NULLS FIRST|LAST], ...)`
+— операция физического обслуживания таблицы. Она читает managed parquet-файлы,
+сортирует строки средствами DuckDB, пишет новый parquet с настроенным сжатием
+и атомарно заменяет manifest. Данные и схема не меняются. Выбранный sort key
+может улучшить min/max статистику row groups и сжатие для запросов с фильтром
+по этому ключу.
+
+```sql
+ALTER TABLE bigdata.public.events_facts
+REORDER BY (event_id DESC);
+
+ALTER TABLE bigdata.public.events_facts
+REORDER BY (event_id DESC) WAIT 300;  -- дождаться завершения
+```
+
+- Задача идёт через permanent DML queue и WAL. У неё `kind=reorder`, она видна
+  в `mdp.dml_queue` и сериализуется с DML по той же таблице.
+- `WAIT [seconds]` опционален. PostgreSQL возвращает обычную DML-строку;
+  Flight SQL Update без `WAIT` возвращает управление сразу после постановки
+  задачи в очередь.
+- `rows_affected` — количество переписанных строк.
+- Нужно право `UPDATE` на таблицу. View, external/S3-папки и TEMP-таблицы не
+  поддерживаются.
+- Партиционированные таблицы переписываются по каждой активной партиции;
+  глобального порядка между партициями нет. Существующие manifest партиций и
+  количество строк сохраняются.
+- Sort key — разовая подсказка для физического layout. Последующие
+  `INSERT`/`UPDATE`/`DELETE` и compaction могут снова сделать файлы
+  несортированными; при необходимости запускайте `REORDER BY` повторно.
+  Для одинаковых значений sort key относительный порядок не гарантируется.
+- Внешняя сортировка DuckDB использует worker `temp_directory`; для большой
+  перезаписи нужно место под временные файлы в дополнение к старым и новым
+  файлам таблицы.
 
 ### Аварийный сброс WAL
 

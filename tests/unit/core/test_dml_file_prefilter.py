@@ -6,6 +6,7 @@ import threading
 import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
+import pytest
 
 from mdtpdb.catalog.metadata.model import (
     ColumnMetadata,
@@ -16,6 +17,7 @@ from mdtpdb.catalog.metadata.model import (
 )
 from mdtpdb.dml.workers.local_executor import LocalDmlExecutor
 from mdtpdb.dml.scheduler.queue import DmlJob, parse_dml
+from mdtpdb.sql.rewrite import RewriteError
 
 
 def _metadata(root):
@@ -102,6 +104,63 @@ def test_parse_dml_ignores_leading_dbt_comment(workdir):
     assert spec.kind == "delete"
     assert spec.wait is True
     assert spec.wait_timeout == 30.0
+
+
+def test_parse_reorder_dml(workdir):
+    metadata = _metadata(workdir)
+    spec = parse_dml(
+        "ALTER TABLE public.events "
+        "REORDER BY (id DESC, v ASC NULLS FIRST) WAIT 30",
+        metadata,
+        None,
+        "demo",
+    )
+    assert spec is not None
+    assert spec.kind == "reorder"
+    assert spec.parts == ["demo", "public", "events"]
+    assert spec.wait is True
+    assert spec.wait_timeout == 30.0
+    assert spec.order_by == [
+        {"column": "id", "direction": "DESC", "nulls": "NULLS LAST"},
+        {"column": "v", "direction": "ASC", "nulls": "NULLS FIRST"},
+    ]
+
+
+def test_parse_reorder_rejects_invalid_columns(workdir):
+    metadata = _metadata(workdir)
+    with pytest.raises(RewriteError) as exc:
+        parse_dml(
+            "ALTER TABLE public.events REORDER BY (missing)",
+            metadata,
+            None,
+            "demo",
+        )
+    assert exc.value.code == "42703"
+
+    with pytest.raises(RewriteError) as exc:
+        parse_dml(
+            "ALTER TABLE public.events REORDER BY (id + 1)",
+            metadata,
+            None,
+            "demo",
+        )
+    assert exc.value.code == "0A000"
+
+
+def test_parse_reorder_with_metadata_lock(workdir):
+    metadata = _metadata(workdir)
+    lock = threading.RLock()
+    spec = parse_dml(
+        "ALTER TABLE public.events REORDER BY (id DESC)",
+        None,
+        None,
+        "demo",
+        metadata_lock=lock,
+        metadata_getter=lambda: metadata,
+    )
+    assert spec is not None
+    assert spec.kind == "reorder"
+    assert spec.parts == ["demo", "public", "events"]
 
 
 def test_parse_dml_parses_before_metadata_lock(workdir, monkeypatch):
