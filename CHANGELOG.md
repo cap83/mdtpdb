@@ -3,6 +3,25 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.6.4] — 2026-12-24
+
+- Added administrator-controlled DuckDB extension loading through the
+  `duckdb_extensions` configuration (`enabled`, `install`, `directory`).
+  Configured extensions are validated at startup and loaded into every
+  session; `install: false` supports air-gapped preinstalled binaries.
+  SQL `INSTALL`/`LOAD` remain rejected for users, and `SET`/`PRAGMA` attempts
+  to change extension-policy settings are blocked by the SQL rewrite.
+- Added the official DuckDB session-settings API:
+  `mdp_set_setting('<name>', '<value>')` and `mdp_get_setting('<name>')`.
+  It works through PostgreSQL and Flight SQL, is session-local, is reapplied
+  after a session DuckDB process restart, and supports an allowlist of
+  query/session options (TimeZone, Calendar, collations, default ordering and
+  related settings). Extension-policy settings and resource limits stay
+  outside this API.
+- Added administrator documentation for preparing and installing DuckDB
+  extensions offline, including Linux/Windows binary layout, official
+  download URLs, read-only Docker mounts and offline `httpfs`/S3 setup.
+
 ## [0.6.3] — 2026-12-24
 
 - Fixed Flight SQL result isolation after an error or an abandoned result

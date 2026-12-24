@@ -1,6 +1,6 @@
 # Deployment
 
-MDTPDB 0.6.3. This page covers running a published container, installing the
+MDTPDB 0.6.4. This page covers running a published container, installing the
 Linux tarball under systemd and installing the Windows build. Building from
 sources is described in [Building from source](building-from-source.md).
 
@@ -171,7 +171,7 @@ The smoke test performs `health`, `login`, `select 42` and `logout`.
 
 ## 2. Linux tarball (systemd)
 
-The release artifact is `mdtpdb-0.6.3-linux-x86_64.tar.gz` (with a matching
+The release artifact is `mdtpdb-0.6.4-linux-x86_64.tar.gz` (with a matching
 `.sha256`). It contains an offline wheelhouse with the MDTPDB-patched `riffq`,
 the `install.sh` script and a systemd unit with cgroup v2 delegation. No Rust
 toolchain or internet access is needed on the target host.
@@ -212,9 +212,9 @@ Requirements: Linux x86_64, Python 3.12 with `venv`, systemd, and root access.
 For full cgroup delegation, systemd 254+ is required.
 
 ```bash
-sha256sum -c mdtpdb-0.6.3-linux-x86_64.tar.gz.sha256
-tar -xzf mdtpdb-0.6.3-linux-x86_64.tar.gz
-cd mdtpdb-0.6.3
+sha256sum -c mdtpdb-0.6.4-linux-x86_64.tar.gz.sha256
+tar -xzf mdtpdb-0.6.4-linux-x86_64.tar.gz
+cd mdtpdb-0.6.4
 sudo ./install.sh
 ```
 
@@ -310,19 +310,19 @@ wheelhouse, catalog template and unit file are refreshed. See the installed
 
 ## 3. Windows installer
 
-> **0.6.3 Windows installers are signed with a self-signed certificate.**
+> **0.6.4 Windows installers are signed with a self-signed certificate.**
 > Windows shows an "Unknown publisher" warning until the public certificate
 > is trusted. Verify the published SHA-256 checksums before running.
 
 Installers are attached to the GitHub release:
 
-- [`MDTPDB-Setup-0.6.3.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.6.3/MDTPDB-Setup-0.6.3.exe)
+- [`MDTPDB-Setup-0.6.4.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.6.4/MDTPDB-Setup-0.6.4.exe)
   — per-user installation, no administrator rights;
-- [`MDTPDB-AllUsers-Setup-0.6.3.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.6.3/MDTPDB-AllUsers-Setup-0.6.3.exe)
+- [`MDTPDB-AllUsers-Setup-0.6.4.exe`](https://github.com/cap83/mdtpdb/releases/download/v0.6.4/MDTPDB-AllUsers-Setup-0.6.4.exe)
   — Program Files, ProgramData and the `MDTPDB` Windows service; requires UAC.
 
 Public signing certificate:
-[`MDTPDB-SelfSigned-CodeSigning.cer`](https://github.com/cap83/mdtpdb/releases/download/v0.6.3/MDTPDB-SelfSigned-CodeSigning.cer).
+[`MDTPDB-SelfSigned-CodeSigning.cer`](https://github.com/cap83/mdtpdb/releases/download/v0.6.4/MDTPDB-SelfSigned-CodeSigning.cer).
 
 The installers are signed with a self-signed code-signing certificate; Windows
 shows an "Unknown publisher" warning until the public certificate
@@ -366,7 +366,7 @@ The all-users installer requires administrator rights and:
 Unattended installation example:
 
 ```powershell
-MDTPDB-AllUsers-Setup-0.6.3.exe /VERYSILENT /SUPPRESSMSGBOXES `
+MDTPDB-AllUsers-Setup-0.6.4.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /PGPORT=55432 /FLIGHTPORT=58815 /METRICSPORT=9090
 ```
 
