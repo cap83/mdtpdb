@@ -29,6 +29,7 @@ from mdtpdb.catalog.metadata.model import Metadata
 from mdtpdb.protocols.flight_sql import FlightSql_pb2 as fs
 from mdtpdb.runtime.logger import log
 from mdtpdb.protocols.flight_sql import Flight_pb2 as fp
+from mdtpdb.protocols.flight_sql.parameter_schema import parameter_schema_bytes
 from mdtpdb.protocols.flight_sql.protocol import (
     CLOSE_SESSION,
     GET_SESSION_OPTIONS,
@@ -600,8 +601,19 @@ class FlightSqlService:
             )
             with self._lock:
                 self._prepared[handle] = record
+            try:
+                parameter_schema = parameter_schema_bytes(
+                    sql,
+                    self._metadata_snapshot(),
+                    worker.session.current_db,
+                    getattr(worker.session, "current_schema", "public"),
+                )
+            except Exception:
+                log.exception("flight sql: parameter schema inference failed")
+                parameter_schema = b""
             result = fs.ActionCreatePreparedStatementResult(
                 prepared_statement_handle=handle,
+                parameter_schema=parameter_schema,
                 is_update=record.is_update,
             )
             return pack_any(result)

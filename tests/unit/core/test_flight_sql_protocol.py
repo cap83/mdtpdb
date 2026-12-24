@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 from types import SimpleNamespace
 
 import pyarrow as pa
@@ -85,6 +86,80 @@ def test_catalog_metadata_tables_and_sql_info(metadata_snapshot):
     by_name = dict(zip(values["info_name"], values["value"]))
     assert by_name[fs.SqlInfo.FLIGHT_SQL_SERVER_NAME] == "MDTPDB"
     assert by_name[fs.SqlInfo.FLIGHT_SQL_SERVER_SQL] is True
+
+
+def test_prepared_parameter_schema(metadata_snapshot):
+    from mdtpdb.catalog.metadata.model import ColumnMetadata, TableMetadata
+
+    database = metadata_snapshot.databases["main"]
+    schema = database.schemas["public"]
+    table = TableMetadata(
+        schema_id=schema.id,
+        name="params",
+        location=str(Path.cwd() / "data" / "params"),
+    )
+    table.add_column(
+        ColumnMetadata(
+            table_id=0,
+            name="id",
+            data_type="BIGINT",
+            ordinal=0,
+        )
+    )
+    table.add_column(
+        ColumnMetadata(
+            table_id=0,
+            name="name",
+            data_type="VARCHAR",
+            ordinal=1,
+        )
+    )
+    schema.add_table(table)
+    metadata_snapshot.resolve_links()
+
+    service = _service(metadata_snapshot)
+    worker = _worker()
+    created = unpack_any(
+        service.action(
+            PREPARED_CREATE,
+            pack_any(
+                fs.ActionCreatePreparedStatementRequest(
+                    query=(
+                        "INSERT INTO public.params (id, name) "
+                        "VALUES (?, ?)"
+                    )
+                )
+            ),
+            worker,
+        ),
+        fs.ActionCreatePreparedStatementResult,
+    )
+    parameter_schema = pa.ipc.read_schema(
+        pa.py_buffer(created.parameter_schema)
+    )
+    assert parameter_schema.names == ["0", "1"]
+    assert parameter_schema.field("0").type == pa.int64()
+    assert parameter_schema.field("1").type == pa.string()
+
+    selected = unpack_any(
+        service.action(
+            PREPARED_CREATE,
+            pack_any(
+                fs.ActionCreatePreparedStatementRequest(
+                    query="SELECT ? AS x, ? AS y"
+                )
+            ),
+            worker,
+        ),
+        fs.ActionCreatePreparedStatementResult,
+    )
+    selected_schema = pa.ipc.read_schema(
+        pa.py_buffer(selected.parameter_schema)
+    )
+    assert selected_schema.names == ["0", "1"]
+    assert all(
+        field.type == pa.string() for field in selected_schema
+    )
 
 
 def test_prepared_statement_actions_and_handle_lifetime(metadata_snapshot):

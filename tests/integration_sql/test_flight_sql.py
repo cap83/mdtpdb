@@ -82,6 +82,25 @@ def _prepared_update(client, handle: bytes) -> int:
     return result.record_count
 
 
+def _prepared_update_parameters(client, handle: bytes, table: pa.Table) -> int:
+    writer, reader = client.client.do_put(
+        _descriptor(
+            fs.CommandPreparedStatementUpdate(
+                prepared_statement_handle=handle
+            )
+        ),
+        table.schema,
+    )
+    writer.write_table(table)
+    writer.done_writing()
+    metadata = reader.read()
+    writer.close()
+    result = fs.DoPutUpdateResult()
+    if metadata is not None:
+        result.ParseFromString(metadata.to_pybytes())
+    return result.record_count
+
+
 def _ingest(
     client,
     table: pa.Table,
@@ -399,6 +418,39 @@ def test_flight_sql_updates_prepared_and_bulk_ingest(live_server):
             created.prepared_statement_handle,
         ) == 1
 
+        parameterized_insert = unpack_any(
+            next(
+                client.client.do_action(
+                    flight.Action(
+                        PREPARED_CREATE,
+                        pack_any(
+                            fs.ActionCreatePreparedStatementRequest(
+                                query=(
+                                    "INSERT INTO public.flight_sql_write "
+                                    "(id, name) VALUES (?, ?)"
+                                )
+                            )
+                        ),
+                    )
+                )
+            ).body.to_pybytes(),
+            fs.ActionCreatePreparedStatementResult,
+        )
+        insert_schema = pa.ipc.read_schema(
+            pa.py_buffer(parameterized_insert.parameter_schema)
+        )
+        assert insert_schema.names == ["0", "1"]
+        assert insert_schema.field("0").type == pa.int64()
+        assert insert_schema.field("1").type == pa.string()
+        assert _prepared_update_parameters(
+            client,
+            parameterized_insert.prepared_statement_handle,
+            pa.table(
+                {"0": [5], "1": ["e"]},
+                schema=insert_schema,
+            ),
+        ) == 1
+
         parameterized_query = unpack_any(
             next(
                 client.client.do_action(
@@ -475,7 +527,7 @@ def test_flight_sql_updates_prepared_and_bulk_ingest(live_server):
                 query="SELECT id FROM public.flight_sql_write ORDER BY id"
             ),
         )
-        assert result.to_pydict()["id"] == [1, 2]
+        assert result.to_pydict()["id"] == [1, 2, 5]
         ingested = _table(
             client,
             fs.CommandStatementQuery(
