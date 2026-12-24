@@ -29,6 +29,7 @@ Examples:
 - `0.6.3` — patch: Flight SQL result isolation after abandoned or failed queries and the internal node table-file/statistics API.
 - `0.6.4` — patch: administrator-controlled DuckDB extension loading (including offline installation) and official per-session DuckDB settings (`mdp_set_setting`/`mdp_get_setting`).
 - `0.7.0` — minor: SQL query log with retention and host/client IP fields, `ALTER TABLE ... REORDER BY`, DML control-plane timeout hardening and aligned `mdtpdb-client` 0.7.0.
+- `0.7.1` — patch: return Arrow Flight SQL prepared-statement `parameter_schema` so JDBC/DBeaver can bind and execute parameterized INSERT/UPDATE.
 See [ROADMAP.md](../ROADMAP.md) for release themes.
 
 ## Catalog schema and migrations

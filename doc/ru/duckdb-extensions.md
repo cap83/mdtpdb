@@ -68,7 +68,7 @@ session worker загружает тот же список. Отсутствую
 offline/air-gapped сервера установите `install: false` и заранее положите
 бинарники `.duckdb_extension`.
 
-MDTPDB 0.7.0 использует **DuckDB 1.5.4**. Официальные пакеты MDTPDB
+MDTPDB 0.7.1 использует **DuckDB 1.5.4**. Официальные пакеты MDTPDB
 предназначены для `linux_amd64` (Docker и Linux tar) и `windows_amd64`
 (Windows installers/portable). DuckDB ожидает такое дерево внутри
 `duckdb_extensions.directory`:

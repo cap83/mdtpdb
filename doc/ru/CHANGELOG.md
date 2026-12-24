@@ -3,6 +3,19 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
+## [0.7.1] — 2026-12-24
+
+Патч для совместимости prepared statements в Arrow Flight SQL.
+
+- `ActionCreatePreparedStatement` теперь возвращает Arrow `parameter_schema`,
+  вычисленную по плейсхолдерам запроса и типам колонок каталога для
+  INSERT/UPDATE (с fallback через CAST/VARCHAR). Arrow Flight SQL JDBC/DBeaver
+  теперь видят список bind-параметров и могут выполнять параметризованные
+  prepared INSERT/UPDATE вместо ошибки `parameter ordinal 1 out of range`.
+- Добавлены unit- и Flight SQL integration-тесты на parameter schema и
+  параметризованный prepared insert.
+- `mdtpdb-client` остаётся 0.7.0; изменений клиентского API нет.
+
 ## [0.7.0] — 2026-12-24
 
 Минорный релиз, посвящённый наблюдаемости запросов и обслуживанию раскладки

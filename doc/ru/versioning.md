@@ -31,6 +31,7 @@ MDTPDB использует версии вида `X.Y.Z`:
 - `0.6.3` — патч: изоляция результатов Flight SQL после брошенных или упавших запросов и внутренний node-API работы с файлами таблиц и статистикой.
 - `0.6.4` — патч: загрузка расширений DuckDB под управлением администратора (включая offline-установку) и официальный API настроек DuckDB-сессии (`mdp_set_setting`/`mdp_get_setting`).
 - `0.7.0` — минорная: SQL query log с retention и полями host/client IP, `ALTER TABLE ... REORDER BY`, усиление таймаутов control-plane для DML и синхронизированный `mdtpdb-client` 0.7.0.
+- `0.7.1` — патч: возврат `parameter_schema` для prepared statements Arrow Flight SQL, чтобы JDBC/DBeaver могли привязывать и выполнять параметризованные INSERT/UPDATE.
 Темы релизов см. в [ROADMAP.md](ROADMAP.md).
 
 ## Схема каталога и миграции

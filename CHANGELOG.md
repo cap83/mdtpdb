@@ -3,6 +3,20 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.7.1] — 2026-12-24
+
+Patch release for Arrow Flight SQL prepared-statement interoperability.
+
+- `ActionCreatePreparedStatement` now returns an Arrow `parameter_schema`
+  inferred from statement placeholders and catalog column types for
+  INSERT/UPDATE (with CAST/VARCHAR fallback). Arrow Flight SQL JDBC/DBeaver
+  clients now see the bind parameter list and can execute parameterized
+  prepared INSERT/UPDATE instead of failing with `parameter ordinal 1 out of
+  range`.
+- Added unit and Flight SQL integration coverage for prepared parameter
+  schemas and parameterized prepared inserts.
+- `mdtpdb-client` remains 0.7.0; there are no client API changes.
+
 ## [0.7.0] — 2026-12-24
 
 Minor release focused on query observability and table-layout maintenance.

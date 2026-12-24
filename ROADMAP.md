@@ -1,10 +1,11 @@
 # Project Roadmap
 
 **Project name:** TBD — to be chosen  
-**Status:** active beta, updated 2026-12-24 after `0.7.0`
+**Status:** active beta, updated 2026-12-24 after `0.7.1`
 
 > `0.7.0` delivered the SQL query log with retention, `ALTER TABLE ... REORDER BY`
-> and DML control-plane timeout hardening. The ansodp API remains a subsequent
+> and DML control-plane timeout hardening. `0.7.1` is a patch for Flight SQL
+> JDBC prepared-statement parameter schemas. The ansodp API remains a subsequent
 > `0.7.x` milestone.
 **Goal:** a production-usable, single-node analytical database with a PostgreSQL
 frontend, parquet storage and DuckDB execution.
@@ -327,7 +328,7 @@ are moved here intentionally; none is a current release commitment.
 8. **riffq strategy:** keep the fork and pin releases, or upstream the
    type/viewdef fixes?
 
-## Immediate next steps after 0.7.0
+## Immediate next steps after 0.7.1
 
 1. Complete the 0.7.x ansodp API surface and capability/versioning model.
 2. Draft the 0.8 backup API and operations sufficiency matrix.
