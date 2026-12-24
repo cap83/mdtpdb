@@ -8,6 +8,7 @@ to the current Power BI DAX coverage report.
 
 - [What we test](#what-we-test)
 - [SQL clients](#sql-clients)
+- [Arrow Flight SQL JDBC](#arrow-flight-sql-jdbc)
 - [dbt](#dbt)
 - [SQLAlchemy](#sqlalchemy)
 - [Superset](#superset)
@@ -23,6 +24,7 @@ to the current Power BI DAX coverage report.
 | Area | Tools | What is checked |
 | --- | --- | --- |
 | PostgreSQL wire clients | `psql`, JDBC/pgJDBC, `psycopg` | Authentication, simple and extended protocol, catalog queries, transactions, cancellation, DML and prepared statements |
+| Arrow Flight SQL JDBC | DBeaver (Flight SQL connection), Python `pyarrow` client | Prepared statements, Flight ingest and type metadata; JSON metadata limitation is documented below |
 | Catalog and SQL surface | `psql`, JDBC/pgJDBC, DBeaver | `pg_catalog`/`information_schema`, DDL, catalog commands, type metadata and SQL compatibility |
 | SQL transformation | dbt Core (`dbt-postgres`) | `debug`, view/table models, seed, snapshot, generic data tests and incremental models with the repository compatibility macros |
 | Python SQL toolkit | SQLAlchemy Core (`mdtpdb-sqlalchemy`) | Connection through psycopg, schema/table/view/column reflection, parameterized SELECT, DML with `WAIT` and documented transaction boundaries |
@@ -40,6 +42,45 @@ to the current Power BI DAX coverage report.
 protocol and integration tests. See the
 [integration SQL test guide](../tests/integration_sql/README.md), the
 [user guide](user-guide.md) and the [SQL reference](sql-reference.md).
+
+## Arrow Flight SQL JDBC
+
+DBeaver can also connect through the Apache Arrow Flight SQL JDBC driver
+(`org.apache.arrow.driver.jdbc.ArrowFlightJdbcDriver`). Prepared statements,
+Flight ingest and DML work through this path.
+
+### JSON metadata limitation
+
+Checked on 2026-12-25 against Arrow Java: the server returns JSON as Arrow
+`extension<arrow.json>` and preserves `JSON` in DuckDB/catalog/Parquet, but the
+Arrow Flight SQL JDBC driver reports the column as JDBC `VARCHAR`. DBeaver
+consequently displays `varchar(65535)`.
+
+This is an upstream driver mapping gap, not a server type downgrade:
+
+- Arrow Java v20.0.0 (2026-11-21) includes `JsonType`/`JsonVector` from
+  [PR #1303](https://github.com/apache/arrow-java/pull/1303), but that is
+  vector-layer support; the PR does not add JSON JDBC metadata/accessors.
+- The Flight SQL JDBC core still maps Arrow `Utf8` to
+  `java.sql.Types.VARCHAR` in
+  [`SqlTypes`](https://github.com/apache/arrow-java/blob/main/flight/flight-sql-jdbc-core/src/main/java/org/apache/arrow/driver/jdbc/utils/SqlTypes.java),
+  and [`ConvertUtils`](https://github.com/apache/arrow-java/blob/main/flight/flight-sql-jdbc-core/src/main/java/org/apache/arrow/driver/jdbc/utils/ConvertUtils.java)
+  special-cases only `UuidType`; `arrow.json` falls back to its `Utf8` storage
+  type.
+- UUID JDBC support is already merged ([PR #930](https://github.com/apache/arrow-java/pull/930));
+  no equivalent JSON-specific JDBC PR or issue was found in the open tracker at
+  the time of this check. General JDBC metadata work such as
+  [`DatabaseMetaData.getTypeInfo` PR #1391](https://github.com/apache/arrow-java/pull/1391)
+  does not change the JSON mapping.
+
+Consequences and workaround:
+
+- JSON values are still readable as strings through Arrow Flight SQL JDBC;
+  server-side JSON storage, validation and Flight `arrow.json` remain intact.
+- For DBeaver type discovery and JSON OID 114 / Python `dict` behavior, use the
+  PostgreSQL Wire JDBC connection (or `psql`/`psycopg`) instead of Flight SQL.
+- Do not rely on DBeaver's Flight SQL `varchar(65535)` label as a description
+  of the MDTPDB column type.
 
 ## dbt
 
