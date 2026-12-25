@@ -30,7 +30,6 @@
 - [Разрывы контракта типов](type-system-gaps.md)
 - [Совместимость типов](type-compatibility.md)
 - [Поведение типов в клиентах](clients/README.md)
-- [Бенчмарк](benchmark.md)
 - [Развёртывание](deployment.md)
 - [Сборка из источников](building-from-source.md)
 - [Метрики](metrics.md)

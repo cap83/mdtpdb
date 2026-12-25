@@ -204,7 +204,6 @@ documentation below.
 - [Type system contract](doc/type-system.md)
 - [Type compatibility](doc/type-compatibility.md)
 - [Client type behavior](doc/clients/README.md)
-- [Benchmark](doc/benchmark.md)
 - [Deployment](doc/deployment.md)
 - [Building from source](doc/building-from-source.md)
 - [Metrics](doc/metrics.md)

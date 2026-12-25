@@ -3,13 +3,6 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## [Unreleased]
-
-- Replaced the stale synthetic benchmark snapshot with a reproducible TPC-H
-  SF10 measurement on MDTPDB 0.7.3, added a ClickHouse/DuckDB comparison, fixed
-  the scale-specific Q11 FRACTION in the benchmark tool and added
-  `tools/tpch_benchmark.py`.
-
 ## [0.7.3] — 2026-12-25
 
 Patch release closing client type-support gaps, adding extended-type array
@@ -514,7 +507,7 @@ package-level refactor.
   0.5.
 - Development benchmark: 1,000,000,000 rows, 15 columns, 60 monthly partitions,
   36.3 GB; CTAS 794 s + repartition 311 s (~18.4 min). Details and warm query
-  timings are in `doc/benchmark.md`.
+  timings were kept in the separate benchmark workspace.
 - Existing catalogs upgrade in place; partition policy columns are added.
 
 ## [0.3.4] — 2026-12-15
