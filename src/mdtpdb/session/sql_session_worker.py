@@ -40,6 +40,7 @@ from mdtpdb.runtime.session_settings import (
     canonical_session_setting,
     session_setting_sql,
 )
+from mdtpdb.runtime.trace import start_trace, trace_stage
 from mdtpdb.metadata_service import MetadataServiceClient, MetadataServiceError
 from mdtpdb.protocols.postgres.pg_arrays import array_type_for_duckdb
 from mdtpdb.protocols.postgres.pg_enums import (
@@ -1259,13 +1260,32 @@ class SQLSessionWorker:
             apply_limits()
 
             produced = False
-            try:
-                metadata = metadata_client.resolve(
-                    command,
+            first_word = (
+                command.lstrip().split(None, 1)[0].lower().rstrip(";")
+                if command.strip()
+                else ""
+            )
+            trace = (
+                start_trace(
+                    "select",
+                    protocol=getattr(self.session, "protocol", "flight"),
+                    sql=command,
                     user=context.user,
                     database=context.database,
                     schema=context.schema,
                 )
+                if first_word
+                in {"select", "with", "explain", "describe", "show"}
+                else None
+            )
+            try:
+                with trace_stage(trace, "metadata"):
+                    metadata = metadata_client.resolve(
+                        command,
+                        user=context.user,
+                        database=context.database,
+                        schema=context.schema,
+                    )
                 if metadata is None:
                     raise RewriteError("catalog is not ready", "57P03")
 
@@ -1278,8 +1298,12 @@ class SQLSessionWorker:
                     temp_tables=self._temp_tables(conn),
                     partition_log=partition_log,
                     implicit_alias=True,
+                    trace=trace,
                 )
                 self.query_running.value = 1
+                execute_started = (
+                    time.perf_counter() if trace is not None else None
+                )
                 try:
                     relation = conn.execute(sql)
                     description = relation.description
@@ -1455,9 +1479,21 @@ class SQLSessionWorker:
                     empty_schema = annotate_extension_schema(
                         empty_schema, flight_extension_markers
                     )
+                    if trace is not None:
+                        trace.add(
+                            "execute",
+                            time.perf_counter() - execute_started,
+                        )
+                    result_started = (
+                        time.perf_counter() if trace is not None else None
+                    )
+                    result_batches = 0
+                    result_rows = 0
 
                     for batch in reader:
                         produced = True
+                        result_batches += 1
+                        result_rows += batch.num_rows
                         slot = empty_queue.get()
                         batch = annotate_json_batch(batch, json_indices)
                         batch = annotate_timetz_batch(batch, timetz_indices)
@@ -1474,6 +1510,15 @@ class SQLSessionWorker:
                         )
                         self.write_slot(slot, batch)
                         ready_queue.put(slot)
+                    if trace is not None:
+                        trace.add(
+                            "result_return",
+                            time.perf_counter() - result_started,
+                        )
+                        trace.finish(
+                            rows=result_rows,
+                            batches=result_batches,
+                        )
                 finally:
                     self.query_running.value = 0
 
