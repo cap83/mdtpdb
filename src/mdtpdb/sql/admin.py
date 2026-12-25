@@ -96,6 +96,14 @@ _GET_SETTING_CALL = re.compile(
     r"'(?P<name>(?:[^']|'')*)'\s*\)\s*;?\s*$",
     re.IGNORECASE | re.DOTALL,
 )
+_GET_DDL_CALL = re.compile(
+    r"^\s*select\s+(?:\*\s+from\s+)?"
+    r"(?P<function>mdp_get_ddl|mdp_script_ddl)\s*\(\s*"
+    r"'(?P<object>(?:[^']|'')*)'\s*\)"
+    r"(?:\s+as\s+(?:(?P<quoted_alias>\"(?:[^\"]|\"\")*\")|"
+    r"(?P<plain_alias>[A-Za-z_][A-Za-z0-9_$]*)))?\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
 
 _BACKUP_SCHEMA = pa.schema(
     [
@@ -287,6 +295,19 @@ def parse_admin_call(sql: str) -> AdminSqlCall | None:
             "mdp_get_setting",
             {"name": _decode_literal(match.group("name"))},
         )
+    match = _GET_DDL_CALL.match(text)
+    if match is not None:
+        quoted_alias = match.group("quoted_alias")
+        alias = match.group("plain_alias")
+        if quoted_alias is not None:
+            alias = quoted_alias[1:-1].replace('""', '"')
+        return AdminSqlCall(
+            "mdp_get_ddl",
+            {
+                "object": _decode_literal(match.group("object")),
+                "alias": alias,
+            },
+        )
     return None
 
 
@@ -378,9 +399,17 @@ class AdminSqlExecutor:
         *,
         user: str | None,
         session_id: str | None,
+        database: str | None = None,
+        schema: str | None = None,
     ) -> pa.Table:
         try:
-            return self._execute_call(call, user=user, session_id=session_id)
+            return self._execute_call(
+                call,
+                user=user,
+                session_id=session_id,
+                database=database,
+                schema=schema,
+            )
         except PermissionError as exc:
             raise RewriteError(str(exc), "42501") from exc
 
@@ -390,6 +419,8 @@ class AdminSqlExecutor:
         *,
         user: str | None,
         session_id: str | None,
+        database: str | None = None,
+        schema: str | None = None,
     ) -> pa.Table:
         if call.name == "mdp_set_setting":
             try:
@@ -437,6 +468,19 @@ class AdminSqlExecutor:
                 [result],
                 schema=_GET_SETTING_SCHEMA,
             )
+
+        if call.name == "mdp_get_ddl":
+            try:
+                ddl = self.server.catalog.get_ddl(
+                    str(call.args.get("object") or ""),
+                    database_hint=database,
+                    schema_hint=schema,
+                    user=user,
+                )
+            except CatalogError as exc:
+                raise RewriteError(str(exc), "42704") from exc
+            column = call.args.get("alias") or "ddl"
+            return pa.table({column: [ddl]})
 
         if call.name == "mdp_backup_metadata":
             result = self.server.backup_metadata(
@@ -554,6 +598,10 @@ class AdminSqlExecutor:
         raise ValueError(f"unknown admin SQL call: {call.name}")
 
     def schema(self, call: AdminSqlCall) -> pa.Schema:
+        if call.name == "mdp_get_ddl":
+            return pa.schema(
+                [(call.args.get("alias") or "ddl", pa.string())]
+            )
         return {
             "mdp_set_setting": _SET_SETTING_SCHEMA,
             "mdp_get_setting": _GET_SETTING_SCHEMA,

@@ -107,6 +107,21 @@ class CatalogClient:
     def metadata_snapshot(self) -> dict:
         return self._service.metadata_snapshot()
 
+    def get_ddl(
+        self,
+        object_name: str,
+        *,
+        database_hint: str | None = None,
+        schema_hint: str | None = None,
+        user: str | None = None,
+    ) -> str:
+        return self._service.get_ddl(
+            object_name,
+            database_hint=database_hint,
+            schema_hint=schema_hint,
+            user=user,
+        )
+
     def sweep_orphans(self) -> dict:
         return self._service.sweep_orphans()
 

@@ -125,6 +125,7 @@ class GatewayRpcServer:
                 "record_request",
                 "release_request",
                 "import_duckdb",
+                "get_ddl",
                 "create_role",
                 "drop_role",
                 "drop_user",
@@ -359,6 +360,9 @@ class _RemoteCatalog:
 
     def import_duckdb(self, *args, **kwargs):
         return self._call("import_duckdb", *args, **kwargs)
+
+    def get_ddl(self, *args, **kwargs):
+        return self._call("get_ddl", *args, **kwargs)
 
     def create_role(self, *args, **kwargs):
         return self._call("create_role", *args, **kwargs)

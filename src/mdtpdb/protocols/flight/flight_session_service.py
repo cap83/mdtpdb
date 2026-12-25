@@ -702,6 +702,8 @@ class FlightSessionService:
                 admin_call,
                 user=worker.session.user,
                 session_id=worker.session.session_id,
+                database=worker.session.current_db,
+                schema=worker.session.current_schema,
             )
             return {
                 "schema": table.schema,

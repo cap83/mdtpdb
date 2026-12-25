@@ -163,3 +163,7 @@ details are kept separately in [type compatibility](type-compatibility.md).
 A client that generates DDL from PostgreSQL catalog metadata must receive a
 representation that either reproduces the MDTPDB type or explicitly marks it
 as unsupported. Silent downgrade of a supported type is a conformance bug.
+For executable object DDL use `SELECT mdp_get_ddl('<object>')`: the server
+returns the catalog type names (for example `INTEGER[]`, `UUID[]`,
+`INTEGER[][]`), avoiding lossy reconstruction from PostgreSQL OIDs/`udt_name`
+or Arrow schema fields.

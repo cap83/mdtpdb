@@ -28,6 +28,7 @@ from mdtpdb.catalog.persistence.move_journal import CatalogMoveJournal
 from mdtpdb.catalog.persistence.orphans import sweep_orphans
 from mdtpdb.catalog.operations.partitions import CatalogPartitionService
 from mdtpdb.catalog.operations.permissions import CatalogPermissionsService
+from mdtpdb.catalog.operations.scripting import CatalogScriptingService
 from mdtpdb.catalog.operations.transfer import CatalogTransferService
 from mdtpdb.catalog.operations.writes import CatalogWriteService
 from mdtpdb.runtime.logger import log
@@ -140,6 +141,7 @@ class CatalogService:
         self.partitions = CatalogPartitionService(self)
         self.writes = CatalogWriteService(self)
         self.ddl = CatalogDDLService(self)
+        self.scripting = CatalogScriptingService(self)
         self.lifecycle = CatalogLifecycleService(self)
         self.moves = CatalogMoveJournal(self.repository)
 
@@ -291,6 +293,23 @@ class CatalogService:
     def metadata_snapshot(self) -> dict:
         """Encoded full catalog snapshot for a read-only client replica."""
         return encode_metadata(Metadata.get())
+
+    @_synchronized
+    def get_ddl(
+        self,
+        object_name: str,
+        *,
+        database_hint: str | None = None,
+        schema_hint: str | None = None,
+        user: str | None = None,
+    ) -> str:
+        """Generate executable DDL for a catalog table or view."""
+        return self.scripting.get_ddl(
+            object_name,
+            database_hint=database_hint,
+            schema_hint=schema_hint,
+            user=user,
+        )
 
     def users_configured(self) -> bool:
         return self.identity.users_configured()

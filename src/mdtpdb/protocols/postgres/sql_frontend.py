@@ -191,6 +191,7 @@ def handle_pg_query(
     if admin_call is not None and admin_call.name in {
         "mdp_set_setting",
         "mdp_get_setting",
+        "mdp_get_ddl",
     }:
         if kwargs.get("do_describe"):
             empty = connection._admin_sql.empty_table(admin_call)
@@ -206,6 +207,7 @@ def handle_pg_query(
                 admin_call,
                 user=connection.user,
                 session_id=connection._session_id,
+                database=connection.database,
             )
         except LookupError as exc:
             connection.server.record_error()

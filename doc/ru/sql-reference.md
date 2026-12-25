@@ -427,6 +427,29 @@ SELECT mdp_alter_default_privileges(
 | `mdp_kill('<session_id>')` | завершение сессии и её DuckDB-процесса |
 | `mdp_set_setting('<name>', '<value>')` | установка allowlisted-настройки DuckDB для сессии; возвращает `name`, `previous`, `value` |
 | `mdp_get_setting('<name>')` | чтение allowlisted-настройки DuckDB для сессии; возвращает `name`, `value` |
+| `mdp_get_ddl('<object>')` | DDL объекта таблицы/view, сгенерированный сервером; возвращает один текстовый столбец `ddl` |
+
+### Скриптинг DDL
+
+`mdp_get_ddl` строит `CREATE TABLE`, `CREATE VIEW` или `REGISTER TABLE` по
+каталогу MDTPDB. Объект можно указать без схемы, как `schema.object` или
+`database.schema.object`; для неполного имени используются текущие база и
+схема сессии. В скрипте используются типы каталога DuckDB: массивы остаются
+`INTEGER[]`, `UUID[]`, `JSON[]`, `INTEGER[][]`, а не превращаются в
+PostgreSQL-метаданные `_int4` или `ARRAY`.
+
+```sql
+SELECT mdp_get_ddl('public.sales');
+SELECT mdp_get_ddl('main.public.sales') AS ddl;
+SELECT * FROM mdp_get_ddl('public.sales') AS ddl;
+```
+
+`mdp_script_ddl(...)` — алиас. Функция работает через PostgreSQL и Flight SQL.
+Нужен `SELECT` на объект (либо владение/суперпользователь); определение view
+возвращается только тому, кому разрешён select на view. В скрипт таблицы
+входят колонки, `NOT NULL`, partition key, interval/retention-политики;
+существующие партиции и строки не включаются. Зарегистрированные внешние
+таблицы скриптуются как `REGISTER TABLE ... FROM ... [TAGS (...)]`.
 
 ### Настройки сессии
 

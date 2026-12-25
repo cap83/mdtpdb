@@ -419,6 +419,31 @@ These functions are served by MDTPDB, not by DuckDB:
 | `mdp_kill('<session_id>')` | terminate a session and its DuckDB child |
 | `mdp_set_setting('<name>', '<value>')` | set an allowlisted DuckDB session setting; returns `name`, `previous`, `value` |
 | `mdp_get_setting('<name>')` | read an allowlisted DuckDB session setting; returns `name`, `value` |
+| `mdp_get_ddl('<object>')` | server-generated DDL for a table/view; returns one `ddl` text column |
+
+### DDL scripting
+
+`mdp_get_ddl` builds `CREATE TABLE`, `CREATE VIEW` or `REGISTER TABLE` from
+the MDTPDB catalog. The object may be unqualified, `schema.object`, or
+`database.schema.object`; the current session database/schema is used for
+unqualified names. The returned script uses the catalog's DuckDB type names,
+so arrays are `INTEGER[]`, `UUID[]`, `JSON[]`, `INTEGER[][]`, and nested
+numeric types are not reduced to PostgreSQL metadata names such as `_int4`
+or `ARRAY`.
+
+```sql
+SELECT mdp_get_ddl('public.sales');
+SELECT mdp_get_ddl('main.public.sales') AS ddl;
+SELECT * FROM mdp_get_ddl('public.sales') AS ddl;
+```
+
+`mdp_script_ddl(...)` is an alias. The function works through PostgreSQL and
+Flight SQL. It requires `SELECT` on the object (or ownership/superuser); a
+view definition is returned only to a caller allowed to select the view.
+Table scripts include columns, `NOT NULL`, partition key, partition
+interval/retention policies; existing partition data and rows are not
+included. Registered external tables script as `REGISTER TABLE ... FROM ...
+[TAGS (...)]`.
 
 ### Session settings
 
