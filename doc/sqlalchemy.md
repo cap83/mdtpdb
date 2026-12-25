@@ -1,5 +1,7 @@
 # SQLAlchemy support
 
+Type behavior for the new types: [SQLAlchemy](clients/sqlalchemy.md).
+
 SQLAlchemy support is a tooling-compatibility layer for Python analytics. It
 lets existing SQLAlchemy Core code connect to MDTPDB's PostgreSQL wire
 frontend, reflect MDTPDB catalogs and run analytical SQL through a familiar
@@ -69,10 +71,12 @@ that the catalog does not contain.
 
 The checked path uses SQLAlchemy 2.1.10 and psycopg 3.3.9. The integration test
 creates a managed table and verifies both reflected types and Python values.
-The table below is the checked set, not an exhaustive list of MDTPDB types;
-the current wire mapping is in [type compatibility](type-compatibility.md).
-Custom `mdp` types (ENUM, pguint and the extended system types) are outside
-this checked reflection set.
+The table below is the checked built-in set, not an exhaustive list of MDTPDB
+types; the current wire mapping is in [type compatibility](type-compatibility.md).
+Custom `mdp` types are reflected as `MDTPDBUserDefinedType`; arrays of extended
+scalar types are reflected as `ARRAY(TEXT)`. See
+[SQLAlchemy type behavior](clients/sqlalchemy.md) for the complete matrix and
+special cases.
 
 | Declared type | Reflected SQLAlchemy type | Python value | Note |
 |---|---|---|---|

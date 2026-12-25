@@ -377,6 +377,41 @@ def test_flight_sql_basic_auth_handshake(live_server):
         raw.close()
 
 
+def test_flight_sql_extended_type_arrow_schema(live_server):
+    admin = live_server.connect_admin()
+    admin.close()
+    client = MdtpFlightClient(live_server.flight_uri)
+    try:
+        client.login(user="admin", password=ADMIN_PASSWORD, database="main")
+        result = _table(
+            client,
+            fs.CommandStatementQuery(
+                query=(
+                    "SELECT CAST('340282366920938463463374607431768211455' "
+                    "AS UHUGEINT) AS uh, "
+                    "CAST('1' AS BIGNUM) AS b, "
+                    "CAST('12:34:56.123456789' AS TIME_NS) AS tn, "
+                    "CAST('{\"i\":1}' AS UNION(i INTEGER, v VARCHAR)) AS un, "
+                    "[CAST('1' AS UHUGEINT)] AS arr"
+                )
+            ),
+        )
+        assert pa.types.is_string(result.schema.field("uh").type)
+        assert pa.types.is_string(result.schema.field("b").type)
+        tn = result.schema.field("tn").type
+        assert pa.types.is_time64(tn) and tn.unit == "ns"
+        assert pa.types.is_union(result.schema.field("un").type)
+        arr = result.schema.field("arr").type
+        assert pa.types.is_list(arr)
+        assert pa.types.is_string(arr.value_type)
+        assert result.column("uh").to_pylist() == [
+            "340282366920938463463374607431768211455"
+        ]
+        assert result.column("arr").to_pylist() == [["1"]]
+    finally:
+        client.logout()
+
+
 def test_flight_sql_updates_prepared_and_bulk_ingest(live_server):
     pg = live_server.connect_admin()
     pg.close()

@@ -203,7 +203,7 @@ jobs:
             -e MDTPDB_TEST_RUN=1 \
             -e MDTPDB_TEST_RIFFQ_TYPE_PATCH=1 \
             mdtpdb:ci \
-            python -m pytest tests/integration_sql/test_catalog_persistence.py tests/integration_sql/test_live_topics.py tests/integration_sql/test_dbeaver_jdbc.py tests/integration_sql/test_pg_catalog_views.py tests/integration_sql/test_type_matrix.py tests/integration_sql/test_sqlalchemy_prereqs.py tests/integration_sql/test_sqlalchemy.py tests/integration_sql/test_ownership.py tests/integration_sql/test_bootstrap.py tests/integration_sql/test_grants_ctas.py tests/integration_sql/test_async_dml.py tests/integration_sql/test_powerbi.py -q
+            python -m pytest tests/integration_sql/test_catalog_persistence.py tests/integration_sql/test_live_topics.py tests/integration_sql/test_dbeaver_jdbc.py tests/integration_sql/test_pg_catalog_views.py tests/integration_sql/test_type_matrix.py tests/integration_sql/test_extended_types.py tests/integration_sql/test_pg_uint_types.py tests/integration_sql/test_enum_types.py tests/integration_sql/test_flight_sql.py tests/integration_sql/test_sqlalchemy_prereqs.py tests/integration_sql/test_sqlalchemy.py tests/integration_sql/test_ownership.py tests/integration_sql/test_bootstrap.py tests/integration_sql/test_grants_ctas.py tests/integration_sql/test_async_dml.py tests/integration_sql/test_powerbi.py -q
 
       - name: dbt integration tests inside image
         run: |

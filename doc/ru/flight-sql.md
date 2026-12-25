@@ -1,5 +1,7 @@
 # Arrow Flight SQL
 
+Поведение типов для новых типов: [Flight SQL JDBC](clients/flight-sql-jdbc.md).
+
 MDTPDB предоставляет стандартный слой Arrow Flight SQL на том же Flight
 listener, что и существующий собственный Arrow Flight API. Стандартные
 protobuf-сообщения Flight SQL помещаются в `FlightDescriptor.command` и Flight

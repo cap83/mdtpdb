@@ -5,7 +5,13 @@
 
 from __future__ import annotations
 
-from mdtpdb_sqlalchemy.dialect import MDTPDBDialect, _with_wait
+from sqlalchemy import types as sqltypes
+
+from mdtpdb_sqlalchemy.dialect import (
+    MDTPDBDialect,
+    MDTPDBUserDefinedType,
+    _with_wait,
+)
 
 
 def test_dml_wait_is_appended():
@@ -29,3 +35,37 @@ def test_dialect_disables_postgresql_only_features():
     assert dialect.update_returning is False
     assert dialect.delete_returning is False
     assert dialect.supports_sane_rowcount is False
+
+
+def test_custom_mdp_types_are_reflected_as_user_defined_types():
+    dialect = MDTPDBDialect()
+
+    for name in (
+        "uint16",
+        "time_ns",
+        "timestamp_ns",
+        "bignum",
+        "union",
+        "geometry",
+        "variant",
+    ):
+        type_ = dialect._column_type("USER-DEFINED", name, "mdp")
+        assert isinstance(type_, MDTPDBUserDefinedType)
+        assert type_.get_col_spec() == f"mdp.{name}"
+
+
+def test_custom_arrays_reflect_element_type():
+    dialect = MDTPDBDialect()
+
+    type_ = dialect._column_type("ARRAY", "_uint4", "mdp")
+    assert isinstance(type_, sqltypes.ARRAY)
+    assert isinstance(type_.item_type, MDTPDBUserDefinedType)
+    assert type_.item_type.get_col_spec() == "mdp.uint4"
+
+
+def test_builtin_arrays_keep_native_types():
+    dialect = MDTPDBDialect()
+
+    type_ = dialect._column_type("ARRAY", "_int4", "pg_catalog")
+    assert isinstance(type_, sqltypes.ARRAY)
+    assert isinstance(type_.item_type, sqltypes.INTEGER)

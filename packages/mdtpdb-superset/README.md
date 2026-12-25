@@ -1,5 +1,7 @@
 # mdtpdb-superset
 
+Type behavior for the new types: [Superset](../../doc/clients/superset.md).
+
 SQLAlchemy 1.4 dialect and Apache Superset 6.1 engine spec for MDTPDB.
 
 Superset 6.1 pins SQLAlchemy 1.4. The stock PostgreSQL dialect sends

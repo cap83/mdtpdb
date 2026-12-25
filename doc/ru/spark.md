@@ -1,5 +1,7 @@
 # Поддержка Spark
 
+Поведение типов для новых типов: [Spark](clients/spark.md).
+
 В репозитории есть опциональный Spark sink:
 [`packages/mdtpdb-spark`](../../packages/mdtpdb-spark/README.md). Он реализует
 формат Spark `DataFrameWriter` с именем `mdtpdb` и загружает батчи через

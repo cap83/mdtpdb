@@ -785,7 +785,10 @@ contain UTC-normalized values. The conversion may slow `TIMETZ` queries; see
 `mdp.union` and `mdp.geometry` are generic display types; use
 `mdp_get_ddl()` for executable DDL that preserves the native union signature
 and geometry type. Extended types need SQL `CREATE TABLE` before Flight
-ingestion. See the [type system contract](type-system.md).
+ingestion. Arrays of extended scalar types keep their native DuckDB type in SQL
+and `mdp_get_ddl()`, but clients receive them as text arrays (`text[]` /
+`list<string>`). See the [type system contract](type-system.md) and
+[client type behavior](clients/README.md).
 | `MAP` | JSON OID **114**; psycopg decodes to `dict` | native `map` |
 | `STRUCT[]` / `MAP[]` | `json[]` OID **199**; list of JSON values | native lists of `struct`/`map` |
 | `JSON` | JSON OID **114**; psycopg decodes to `dict` | `string` + extension metadata |

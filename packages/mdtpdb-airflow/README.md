@@ -1,5 +1,7 @@
 # mdtpdb-airflow
 
+Type behavior for the new types: [Airflow](../../doc/clients/airflow.md).
+
 Apache Airflow integration for MDTPDB.
 
 The package provides:

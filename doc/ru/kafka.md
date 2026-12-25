@@ -1,5 +1,7 @@
 # Поддержка Kafka
 
+Поведение типов для новых типов: [Kafka Connect](clients/kafka-connect.md).
+
 В репозитории есть опциональный Kafka Connect sink:
 [`packages/mdtpdb-kafka-connect`](../../packages/mdtpdb-kafka-connect/README.md).
 Он преобразует значения Kafka Connect в Arrow и загружает их через Arrow

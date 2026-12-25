@@ -1,5 +1,7 @@
 # mdtpdb-spark
 
+Type behavior for the new types: [Spark](../../doc/clients/spark.md).
+
 Spark DataFrameWriter sink for MDTPDB. It converts Spark rows to Arrow and
 writes each batch through MDTPDB Arrow Flight `do_put`; it does not load data
 through PostgreSQL DML.

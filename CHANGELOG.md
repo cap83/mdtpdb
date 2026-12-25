@@ -3,6 +3,24 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [Unreleased]
+
+- Python client `execute()` now handles `TIME_NS` (string) and `UNION`
+  (tag-preserving JSON string) in pandas results; `query()` keeps native Arrow.
+- SQLAlchemy and Superset reflection now exposes custom `mdp` scalar types as
+  `MDTPDBUserDefinedType` instead of `NullType`; extended arrays reflect as
+  `ARRAY(TEXT)`, while pguint/ENUM arrays keep custom element types.
+- Extended-type arrays (`UHUGEINT[]`, `HUGEINT[]`, `TIME_NS[]`, `INTERVAL[]`,
+  `UNION[]`, `VARIANT[]`, nested arrays and others) now work through SQL DDL,
+  CTAS, Flight ingestion/reads and PostgreSQL reads as exact text arrays
+  (`text[]`/`list<string>`); their native DuckDB type remains in SQL/catalog
+  and `mdp_get_ddl`.
+- Added per-client type behavior pages (EN/RU) for Python, SQLAlchemy, Superset,
+  Airflow, Spark, Kafka Connect, psql/psycopg, pgJDBC/DBeaver, Flight SQL JDBC,
+  dbt and Power BI.
+- Extended tag CI self-started coverage with extended-type, pguint, ENUM and
+  Flight SQL integration tests.
+
 ## [0.7.2] — 2026-12-25
 
 Feature patch release completing the DuckDB 1.5.4 type contract and the

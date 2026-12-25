@@ -64,8 +64,10 @@ For a new table, Flight `do_put` creates columns from the Arrow schema. For
 the extended MDTPDB types (`HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`, `TIME_NS`,
 `TIMETZ`, `TIMESTAMP_S/MS/NS`, `INTERVAL`, `BIT`, `UNION`, `GEOMETRY`,
 `VARIANT`) create the table with SQL `CREATE TABLE` first, then append or
-overwrite with Flight. The minimum lifecycle is defined in the
-[type system contract](type-system.md).
+overwrite with Flight. Arrays of these extended types are accepted as Arrow
+lists of strings and are exposed as text arrays (`text[]` / `list<string>`);
+their native DuckDB type remains in SQL and `mdp_get_ddl`. The minimum
+lifecycle is defined in the [type system contract](type-system.md).
 
 Typical Flow:
 

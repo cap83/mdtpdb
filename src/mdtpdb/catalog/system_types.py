@@ -5,9 +5,22 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 
 from mdtpdb.catalog.pg_uint_types import PG_UINT_TYPES
+
+_ARRAY_SUFFIX_RE = re.compile(r"\s*\[\s*\d*\s*\]\s*$")
+_EXTENDED_ARRAY_BASE_TYPES = {
+    "HUGEINT",
+    "TIMETZ",
+    "TIME WITH TIME ZONE",
+    "TIMESTAMP_S",
+    "TIMESTAMP_MS",
+    "INTERVAL",
+    "BIT",
+    "VARBIT",
+}
 
 
 @dataclass(frozen=True)
@@ -134,6 +147,34 @@ def system_type_for_duckdb(data_type: object) -> SystemType | None:
         return SYSTEM_TYPES_BY_KEY["union"]
     if name.startswith("GEOMETRY"):
         return SYSTEM_TYPES_BY_KEY["geometry"]
+    return None
+
+
+def extended_array_info(
+    data_type: object,
+) -> tuple[str, int, SystemType | None] | None:
+    """Return ``(base_type, depth, system_type)`` for an extended array.
+
+    Arrays of the core scalar types keep their native Arrow/PostgreSQL
+    representation. Arrays whose element is one of the extended scalar types
+    travel as text arrays because Arrow and PostgreSQL have no exact native
+    representation for several of them.
+    """
+
+    raw = str(data_type or "").strip()
+    if not _ARRAY_SUFFIX_RE.search(raw):
+        return None
+    element = raw
+    depth = 0
+    while _ARRAY_SUFFIX_RE.search(element):
+        element = _ARRAY_SUFFIX_RE.sub("", element).strip()
+        depth += 1
+    item = system_type_for_duckdb(element)
+    if item is not None:
+        return element, depth, item
+    normalized = re.sub(r"\s+", " ", element.strip().upper())
+    if normalized in _EXTENDED_ARRAY_BASE_TYPES:
+        return element, depth, None
     return None
 
 

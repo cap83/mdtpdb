@@ -1,5 +1,7 @@
 # Tool compatibility
 
+Type behavior for the new types: [client type behavior](clients/README.md).
+
 This page is the entry point for client and BI tool compatibility work. It
 links the tools that are part of the test matrix to their checked scenarios and
 to the current Power BI DAX coverage report.

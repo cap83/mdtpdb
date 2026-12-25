@@ -49,11 +49,13 @@ from mdtpdb.protocols.postgres.pg_enums import (
 )
 from mdtpdb.catalog.pg_uint_types import uint_field_markers
 from mdtpdb.catalog.system_types import (
+    extended_array_info,
     flight_extension_name,
     system_type_field_markers,
     system_type_for_duckdb,
 )
 from mdtpdb.storage.type_codecs import (
+    result_array_expression,
     result_text_expression,
     storage_export_sql as _storage_export_sql_v2,
 )
@@ -1320,6 +1322,13 @@ class SQLSessionWorker:
                     system_markers = system_type_field_markers(description)
                     protocol = getattr(self.session, "protocol", "flight")
                     pg_array_markers = {}
+                    array_indices = {
+                        index
+                        for index, (_, data_type, *_rest) in enumerate(
+                            description
+                        )
+                        if extended_array_info(data_type) is not None
+                    }
                     if protocol == "pg":
                         for index, (_, data_type, *_rest) in enumerate(
                             description
@@ -1327,6 +1336,8 @@ class SQLSessionWorker:
                             array_type = array_type_for_duckdb(data_type)
                             if array_type is not None:
                                 pg_array_markers[index] = array_type.marker
+                            elif index in array_indices:
+                                pg_array_markers[index] = "text"
                     system_indices = {
                         index
                         for index, (_, data_type, *_rest) in enumerate(
@@ -1351,23 +1362,33 @@ class SQLSessionWorker:
                             | bit_indices
                             | set(flight_extension_markers)
                         )
-                    if text_indices and sql.lstrip().lower().startswith(
+                    expressions = [
+                        (
+                            description[index][0],
+                            result_text_expression(
+                                description[index][0],
+                                description[index][1],
+                            ),
+                        )
+                        for index in sorted(text_indices)
+                    ]
+                    expressions.extend(
+                        (
+                            description[index][0],
+                            result_array_expression(
+                                description[index][0],
+                                description[index][1],
+                            ),
+                        )
+                        for index in sorted(array_indices)
+                    )
+                    if expressions and sql.lstrip().lower().startswith(
                         ("select", "with")
                     ):
                         # Arrow has no offset for TIMETZ and no exact text for
-                        # BIT; PostgreSQL cannot keep nanoseconds. Re-select
-                        # the read-only result with only those columns cast to
-                        # DuckDB text, so the value survives.
-                        expressions = [
-                            (
-                                description[index][0],
-                                result_text_expression(
-                                    description[index][0],
-                                    description[index][1],
-                                ),
-                            )
-                            for index in sorted(text_indices)
-                        ]
+                        # BIT; PostgreSQL cannot keep nanoseconds. Extended
+                        # arrays are rendered as text arrays/list<string>.
+                        # Re-select the read-only result so the value survives.
                         try:
                             relation = conn.execute(
                                 _text_wrapped_sql(sql, expressions)
@@ -1379,6 +1400,9 @@ class SQLSessionWorker:
                             timetz_indices = set()
                             bit_indices = set()
                             text_indices = set()
+                            for index in array_indices:
+                                pg_array_markers.pop(index, None)
+                            array_indices = set()
                             flight_extension_markers = {}
                     reader = relation.to_arrow_reader(5000)
                     if (

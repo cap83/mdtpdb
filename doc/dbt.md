@@ -1,5 +1,7 @@
 # dbt support
 
+Type behavior for the new types: [dbt](clients/dbt.md).
+
 dbt is the SQL transformation layer for MDTPDB. It is not a data-loading path:
 load source tables with Arrow Flight (or small SQL writes), then let dbt build
 views, tables and data tests over them.

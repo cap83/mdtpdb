@@ -4,8 +4,9 @@
 > product type contract. Supported types and their guarantees are defined in
 > [the type system contract](type-system.md).
 
-**Status:** current for `0.7.2` (with the patched riffq wheel)
+**Status:** current for the `0.7.2` release plus current main client/array fixes (with the patched riffq wheel)
 **Executable source of truth:** [`tests/integration_sql/test_type_matrix.py`](../tests/integration_sql/test_type_matrix.py)
+**Per-client behavior:** [client type behavior](clients/README.md)
 
 MDTPDB receives DuckDB results as Arrow and sends them through riffq to the
 PostgreSQL wire. The matrix below describes the observed PostgreSQL OID and
@@ -58,6 +59,7 @@ Legend:
 | `MAP` | `map` + `arrow.json` | 114 (JSON) | `dict` | JSON object; key/value types are lossy |
 | `STRUCT[]` / `MAP[]` | `list` + JSON elements | 199 (`json[]`) | list of JSON values | JSON text elements; lossy |
 | `BIT` | `string`, extension `mdtpdb.bit` | 1562 | `str` | exact value as PostgreSQL `varbit` |
+| Array of an extended scalar type | `list<string>` (nested arrays: list of lists of string) | 1009 (`text[]`) | list of `str` | exact element text; SQL/catalog/`mdp_get_ddl` retain the native DuckDB array type; pguint/ENUM arrays keep their custom array OIDs |
 | `UNION(member ...)` | Arrow sparse union | `mdp.union` (1900000019) | `str` (JSON) | exact tag and value; PG type is textual |
 | `GEOMETRY` | `binary`, extension `geoarrow.wkb` | `mdp.geometry` (1900000021) | `str` (WKT) | exact geometry in Flight; PG is textual |
 | `VARIANT` | `string`, extension `mdtpdb.variant` | `mdp.variant` (1900000023) | `str` (JSON) | exact JSON representation; PG type is textual |
@@ -140,6 +142,10 @@ Legend:
 - `STRUCT` and `MAP` are sent as PostgreSQL JSON (OID 114), with `STRUCT[]` /
   `MAP[]` as `json[]` (OID 199). The values are still lossy JSON conversions at
   the PostgreSQL boundary; Flight returns the native Arrow `struct`/`map`.
+- Arrays of extended scalar types are text arrays on both protocol boundaries
+  (`text[]` / `list<string>`); the SQL read path still restores the native
+  DuckDB array type, and `mdp_get_ddl` preserves it. pguint and ENUM arrays keep
+  their custom array OIDs.
 - The test matrix is deliberately explicit: changing one of these behaviours
   must update both the test and this document.
 

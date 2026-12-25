@@ -400,6 +400,31 @@ def test_dbeaver_interval_type_info(live_server):
         ]
 
 
+def test_dbeaver_mdp_type_info(live_server):
+    admin = _admin(live_server)
+    admin.close()
+    query = (
+        "SELECT n.nspname, t.typname "
+        "FROM pg_catalog.pg_type t "
+        "JOIN pg_catalog.pg_namespace n ON t.typnamespace = n.oid "
+        "WHERE t.oid = %s"
+    )
+    expected = {
+        1_900_000_011: "uint16",
+        1_900_000_013: "time_ns",
+        1_900_000_015: "timestamp_ns",
+        1_900_000_017: "bignum",
+        1_900_000_019: "union",
+        1_900_000_021: "geometry",
+        1_900_000_023: "variant",
+    }
+    with live_server.connect() as conn:
+        for oid, name in expected.items():
+            assert conn.execute(query, (oid,)).fetchall() == [
+                ("mdp", name)
+            ]
+
+
 def test_pgjdbc_qualified_operator_type_lookup(live_server):
     admin = _admin(live_server)
     name = f"enum_operator_{uuid.uuid4().hex[:8]}"

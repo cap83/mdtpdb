@@ -155,7 +155,7 @@ Power BI не разрешает часть DAX-выражений, наприм
 Углублённые сценарии DirectQuery, связи и time intelligence пока не входят в
 базовую проверку совместимости. Для ручного DAX-харнесса к локальному SSAS,
 который запускает Power BI Desktop, см.
-[`tools/powerbi/README.md`](../tools/powerbi/README.md) и отчёт
+[`tools/powerbi/README.md`](../../tools/powerbi/README.md) и отчёт
 [`doc/ru/powerbi-dax-coverage.md`](powerbi-dax-coverage.md).
 
 ### Большие таблицы в DBeaver
@@ -729,7 +729,10 @@ DuckDB 1.5.4 с ограничениями ([документация функц
 `mdp.union` и `mdp.geometry` — обобщённые типы отображения; для исполняемого
 DDL, сохраняющего нативную сигнатуру union и тип геометрии, используйте
 `mdp_get_ddl()`. Расширенным типам нужен SQL `CREATE TABLE` перед
-Flight-загрузкой. См. [контракт системы типов](type-system.md).
+Flight-загрузкой. Массивы расширенных скалярных типов сохраняют нативный тип
+DuckDB в SQL и `mdp_get_ddl()`, но клиенты получают их текстовыми массивами
+(`text[]` / `list<string>`). См. [контракт системы типов](type-system.md) и
+[поведение типов в клиентах](clients/README.md).
 | `MAP` | JSON OID **114**; psycopg декодирует в `dict` | нативный `map` |
 | `STRUCT[]` / `MAP[]` | `json[]` OID **199**; список JSON-значений | нативные списки `struct`/`map` |
 | `JSON` | JSON OID **114**; psycopg декодирует в `dict` | `string` + extension metadata |

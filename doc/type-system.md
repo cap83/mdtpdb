@@ -38,7 +38,8 @@ is not supported to the claimed level. Unsupported or incomplete types must
 fail explicitly rather than silently changing value or type.
 
 Remaining boundaries and historical gap status are recorded in
-[type system gaps](type-system-gaps.md).
+[type system gaps](type-system-gaps.md). Client-specific handling is documented
+in [client type behavior](clients/README.md).
 
 ## Typing gates
 
@@ -131,7 +132,7 @@ Structured types may contain any supported scalar type and may be nested.
 
 | Type | Semantics |
 |---|---|
-| `ARRAY<T>` (`T[]` is accepted as SQL syntax) | Ordered, 1-based array of `T`. |
+| `ARRAY<T>` (`T[]` is accepted as SQL syntax) | Ordered, 1-based array of `T`. Arrays of extended scalar types keep their native DuckDB type in SQL/catalog/`mdp_get_ddl`; at protocol boundaries they are exposed as text arrays (PostgreSQL `text[]`, Flight `list<string>`) with exact element text. Core scalar arrays use native element mappings. |
 | `STRUCT<field TYPE, ...>` | Named, typed fields. |
 | `MAP<K,V>` | Key-value mapping; `K` is a supported scalar type that supports equality. |
 | `UNION(member TYPE, ...)` | Tagged union value; the member tag is part of the value. |

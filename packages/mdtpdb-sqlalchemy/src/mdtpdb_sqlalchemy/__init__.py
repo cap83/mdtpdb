@@ -5,7 +5,7 @@
 
 from __future__ import annotations
 
-from .dialect import MDTPDBDialect
+from .dialect import MDTPDBDialect, MDTPDBUserDefinedType
 
-__all__ = ["MDTPDBDialect"]
+__all__ = ["MDTPDBDialect", "MDTPDBUserDefinedType"]
 __version__ = "0.1.0"

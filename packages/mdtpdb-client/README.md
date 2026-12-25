@@ -1,5 +1,7 @@
 # mdtpdb-client
 
+Type behavior for the new types: [Python client](../../doc/clients/python-client.md).
+
 Lightweight Python client for the MDTPDB Arrow Flight API.
 
 It contains only the Flight client and its protocol dependencies (`pyarrow`,

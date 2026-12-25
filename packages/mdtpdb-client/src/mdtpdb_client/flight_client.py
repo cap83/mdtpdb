@@ -9,6 +9,7 @@ import json
 from typing import TYPE_CHECKING, Any, Literal
 
 import pyarrow as pa
+import pyarrow.compute as pc
 import pyarrow.flight as flight
 import pyarrow.ipc as ipc
 
@@ -18,6 +19,87 @@ if TYPE_CHECKING:
     import pandas as pd
 
 Compression = Literal["lz4", "zstd"]
+
+
+def _union_json_values(column) -> list[str | None]:
+    """Render Arrow union values as tag-preserving JSON strings for pandas."""
+
+    chunks = column.chunks if isinstance(column, pa.ChunkedArray) else [column]
+    result: list[str | None] = []
+    for chunk in chunks:
+        if not pa.types.is_union(chunk.type):
+            result.extend(chunk.to_pylist())
+            continue
+        names = [
+            chunk.type.field(index).name
+            for index in range(chunk.type.num_fields)
+        ]
+        code_to_index = {
+            int(code): index
+            for index, code in enumerate(chunk.type.type_codes)
+        }
+        valid = chunk.is_valid().to_pylist()
+        codes = chunk.type_codes.to_pylist()
+        mode = chunk.type.mode
+        offsets = chunk.offsets.to_pylist() if mode == "dense" else None
+        children = [
+            chunk.field(index) for index in range(chunk.type.num_fields)
+        ]
+        for row, code in enumerate(codes):
+            if not valid[row]:
+                result.append(None)
+                continue
+            index = code_to_index[int(code)]
+            child_row = offsets[row] if offsets is not None else row
+            value = children[index][child_row].as_py()
+            result.append(
+                json.dumps(
+                    {names[index]: value},
+                    ensure_ascii=False,
+                    default=str,
+                )
+            )
+    return result
+
+
+def _table_for_pandas(table: pa.Table) -> pa.Table:
+    """Make Arrow-only values representable by pandas without changing query().
+
+    ``time64[ns]`` cannot be converted to pandas when it has sub-microsecond
+    nanoseconds, and sparse/dense unions have no pandas block. Both are exposed
+    as strings in the pandas convenience API; ``query()`` keeps the native Arrow
+    types.
+    """
+
+    fields = []
+    arrays = []
+    changed = False
+    for index, field in enumerate(table.schema):
+        column = table.column(index)
+        data_type = field.type
+        if pa.types.is_time64(data_type) and data_type.unit == "ns":
+            column = pc.cast(column, pa.string())
+            data_type = pa.string()
+            changed = True
+        elif pa.types.is_union(data_type):
+            column = pa.array(_union_json_values(column), type=pa.string())
+            data_type = pa.string()
+            changed = True
+        fields.append(
+            pa.field(
+                field.name,
+                data_type,
+                nullable=field.nullable,
+                metadata=field.metadata,
+            )
+        )
+        arrays.append(column)
+    if not changed:
+        return table
+    return pa.Table.from_arrays(
+        arrays,
+        schema=pa.schema(fields, metadata=table.schema.metadata),
+    )
 
 
 class SessionClientMiddleware(flight.ClientMiddleware):
@@ -327,7 +409,7 @@ class MdtpFlightClient:
                 '"mdtpdb-client[pandas]"'
             ) from exc
 
-        return self.query(sql).to_pandas()
+        return _table_for_pandas(self.query(sql)).to_pandas()
 
     def close(self) -> None:
         """Close the current server session; alias for ``logout()``."""

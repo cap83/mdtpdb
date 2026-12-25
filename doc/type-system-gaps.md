@@ -1,6 +1,6 @@
 # MDTPDB type-system gaps
 
-**Status:** current for `0.7.2` (2026-12-25).
+**Status:** current main after `0.7.2` (2026-12-25).
 **Contract:** [type-system.md](type-system.md)
 **Wire matrix:** [type-compatibility.md](type-compatibility.md)
 **Verification:** [`tests/integration_sql/test_type_matrix.py`](../tests/integration_sql/test_type_matrix.py) and
@@ -29,6 +29,11 @@ historical details are available in git history.
 - `JSON`, lists/arrays, `MAP`/`STRUCT` and named ENUM behavior previously
   recorded as gaps is covered by the current tests and the compatibility
   matrix.
+- Arrays of extended scalar types (`UHUGEINT[]`, `TIME_NS[]`, `INTERVAL[]`,
+  `UNION[]`, `VARIANT[]`, nested arrays, etc.) are supported at storage and
+  SQL level; protocol output is an exact text array (`text[]` / list of
+  strings). They no longer fail during `CREATE TABLE` or expose inconsistent
+  element values.
 
 ## Remaining boundaries
 

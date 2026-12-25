@@ -1,5 +1,7 @@
 # Superset support
 
+Type behavior for the new types: [Superset](clients/superset.md).
+
 MDTPDB has an optional compatibility package,
 [`mdtpdb-superset`](../packages/mdtpdb-superset/README.md), for Apache Superset
 6.1.
@@ -74,6 +76,11 @@ Only the column, table, schema and view surface is reflected. Primary keys,
 foreign keys, indexes, unique constraints, check constraints and comments are
 reported as empty because MDTPDB does not model or enforce them. Dashboard
 layouts and Superset alerts/reports were not separately certified.
+
+Custom `mdp` types are reflected as `MDTPDBUserDefinedType`; extended scalar
+arrays are `text[]`/`ARRAY(TEXT)`, while pguint and ENUM arrays keep their
+custom array OIDs. Chart type inference for such user-defined columns remains
+generic. See [Superset type behavior](clients/superset.md).
 
 Superset 7 moves to SQLAlchemy 2.0; this package targets Superset 6.1 and
 SQLAlchemy 1.4, so the engine spec needs a SQLAlchemy 2 port for 7.x.

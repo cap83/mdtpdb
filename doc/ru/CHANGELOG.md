@@ -3,6 +3,24 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
+## [Unreleased]
+
+- Python-клиент `execute()` теперь обрабатывает `TIME_NS` (строка) и `UNION`
+  (JSON-строка с тегом) в pandas-результате; `query()` сохраняет нативный Arrow.
+- Reflection SQLAlchemy и Superset теперь отдаёт пользовательские скалярные
+  типы `mdp` как `MDTPDBUserDefinedType` вместо `NullType`; расширенные массивы
+  отражаются как `ARRAY(TEXT)`, а массивы pguint/ENUM сохраняют custom-тип
+  элемента.
+- Массивы расширенных типов (`UHUGEINT[]`, `HUGEINT[]`, `TIME_NS[]`,
+  `INTERVAL[]`, `UNION[]`, `VARIANT[]`, вложенные массивы и др.) теперь
+  работают через SQL DDL, CTAS, Flight-загрузку/чтение и PostgreSQL-чтение как
+  точные текстовые массивы (`text[]`/`list<string>`); нативный тип DuckDB
+  сохраняется в SQL/каталоге и `mdp_get_ddl`.
+- Добавлены страницы поведения типов для каждого клиента (EN/RU): Python,
+  SQLAlchemy, Superset, Airflow, Spark, Kafka Connect, psql/psycopg,
+  pgJDBC/DBeaver, Flight SQL JDBC, dbt и Power BI.
+- Tag CI расширен self-started тестами extended-типов, pguint, ENUM и Flight SQL.
+
 ## [0.7.2] — 2026-12-25
 
 Функциональный patch-релиз, завершающий контракт типов DuckDB 1.5.4 и слой

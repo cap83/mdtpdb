@@ -1,5 +1,7 @@
 # Kafka support
 
+Type behavior for the new types: [Kafka Connect](clients/kafka-connect.md).
+
 MDTPDB has an optional Kafka Connect sink in
 [`packages/mdtpdb-kafka-connect`](../packages/mdtpdb-kafka-connect/README.md).
 It converts Kafka Connect values to Arrow and loads them through the MDTPDB

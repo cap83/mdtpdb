@@ -170,6 +170,61 @@ def test_sqlalchemy_core_reflection_and_dml(live_server):
     os.environ.get("MDTPDB_TEST_RIFFQ_TYPE_PATCH") != "1",
     reason="requires the patched riffq wheel for extended type values",
 )
+def test_sqlalchemy_mdp_custom_type_reflection(live_server):
+    database = _database(live_server)
+    url = (
+        f"mdtpdb+psycopg://admin:{ADMIN_PASSWORD}"
+        f"@127.0.0.1:{live_server.pg_port}/{database}"
+    )
+    engine = create_engine(url, future=True)
+    try:
+        with engine.begin() as conn:
+            conn.execute(
+                text(
+                    """
+                    CREATE TABLE public.sa_mdp_types (
+                      uh UHUGEINT,
+                      b BIGNUM,
+                      tn TIME_NS,
+                      tsn TIMESTAMP_NS,
+                      uni UNION(i INTEGER, v VARCHAR),
+                      g GEOMETRY,
+                      var VARIANT,
+                      uh_arr UHUGEINT[],
+                      uni_arr UNION(i INTEGER, v VARCHAR)[]
+                    )
+                    """
+                )
+            )
+        columns = {
+            column["name"]: column
+            for column in inspect(engine).get_columns(
+                "sa_mdp_types", schema="public"
+            )
+        }
+        assert {
+            name: str(column["type"]) for name, column in columns.items()
+        } == {
+            "uh": "mdp.uint16",
+            "b": "mdp.bignum",
+            "tn": "mdp.time_ns",
+            "tsn": "mdp.timestamp_ns",
+            "uni": "mdp.union",
+            "g": "mdp.geometry",
+            "var": "mdp.variant",
+            "uh_arr": "ARRAY",
+            "uni_arr": "ARRAY",
+        }
+        for name in ("uh_arr", "uni_arr"):
+            assert str(columns[name]["type"].item_type) == "TEXT"
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.skipif(
+    os.environ.get("MDTPDB_TEST_RIFFQ_TYPE_PATCH") != "1",
+    reason="requires the patched riffq wheel for extended type values",
+)
 def test_sqlalchemy_extended_type_reflection(live_server):
     database = _database(live_server)
     url = (

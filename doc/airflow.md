@@ -1,5 +1,7 @@
 # Airflow support
 
+Type behavior for the new types: [Airflow](clients/airflow.md).
+
 MDTPDB has an optional Airflow integration in
 [`packages/mdtpdb-airflow`](../packages/mdtpdb-airflow/README.md). It is a
 custom Airflow provider with a Flight connection type and a loading operator.

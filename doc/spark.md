@@ -1,5 +1,7 @@
 # Spark support
 
+Type behavior for the new types: [Spark](clients/spark.md).
+
 MDTPDB has an optional Spark sink in
 [`packages/mdtpdb-spark`](../packages/mdtpdb-spark/README.md). It implements
 the Spark `DataFrameWriter` format `mdtpdb` and loads batches through the

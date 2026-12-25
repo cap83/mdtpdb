@@ -932,6 +932,7 @@ class FlightSessionService:
             "mode": "partitioned" if state["partitioned"] else "file",
             "json_columns": list(state.get("json_columns") or []),
             "list_types": dict(state.get("list_types") or {}),
+            "column_types": list(state.get("column_types") or []),
         }
         if state["partitioned"]:
             info.update(

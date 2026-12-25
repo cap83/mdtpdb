@@ -6,6 +6,7 @@ import pyarrow as pa
 
 from mdtpdb.catalog.api.commands import parse_command
 from mdtpdb.catalog.system_types import (
+    extended_array_info,
     flight_extension_name,
     system_type_for_duckdb,
     system_type_field_markers,
@@ -14,6 +15,8 @@ from mdtpdb.storage.type_codecs import (
     is_text_storage,
     prepare_type_input,
     read_cast_expression,
+    result_array_expression,
+    storage_export_expression,
     storage_kind,
 )
 from mdtpdb.protocols.postgres.handlers.introspection import _pg_type_oid
@@ -89,6 +92,46 @@ def test_prepare_type_input_converts_to_storage_text():
     assert result.column("u").to_pylist() == [
         "340282366920938463463374607431768211455"
     ]
+
+
+def test_extended_array_codec_expressions():
+    assert extended_array_info("UHUGEINT[]")[0] == "UHUGEINT"
+    assert extended_array_info("UNION(i INTEGER, v VARCHAR)[]")[0].startswith(
+        "UNION("
+    )
+    assert extended_array_info("TIMETZ[]")[0] == "TIMETZ"
+    assert extended_array_info("INTEGER[]") is None
+    assert storage_kind("UHUGEINT[]") == "text"
+    assert storage_kind("UNION(i INTEGER, v VARCHAR)[]") == "json"
+    assert storage_export_expression("u", "UHUGEINT[]") == (
+        'CAST("u" AS VARCHAR)'
+    )
+    assert storage_export_expression(
+        "u", "UNION(i INTEGER, v VARCHAR)[]"
+    ) == 'to_json("u")'
+    assert read_cast_expression("u", "UHUGEINT[]") == (
+        'CAST("u" AS UHUGEINT[])'
+    )
+    assert read_cast_expression(
+        "u", "UNION(i INTEGER, v VARCHAR)[]"
+    ) == 'CAST(CAST("u" AS JSON) AS UNION(i INTEGER, v VARCHAR)[])'
+    assert result_array_expression("u", "UHUGEINT[]") == (
+        'list_transform("u", x1 -> CAST(x1 AS VARCHAR))'
+    )
+    assert result_array_expression(
+        "u", "UNION(i INTEGER, v VARCHAR)[]"
+    ) == 'list_transform("u", x1 -> to_json(x1))'
+
+
+def test_prepare_type_input_converts_union_array_to_json_text():
+    source = pa.table(
+        {"u": pa.array([['{"i":7}']], type=pa.list_(pa.string()))}
+    )
+    result = prepare_type_input(
+        source, ["UNION(i INTEGER, v VARCHAR)[]"]
+    )
+    assert result.schema.field("u").type == pa.string()
+    assert result.column("u").to_pylist() == ['[{"i":7}]']
 
 
 def test_prepare_type_input_keeps_native_types_untouched():

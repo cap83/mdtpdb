@@ -4,8 +4,9 @@
 > типов MDTPDB. Поддерживаемые типы и их гарантии определены в
 > [контракте системы типов](type-system.md).
 
-**Статус:** актуально для `0.7.2` (с пропатченным riffq)
+**Статус:** актуально для релиза `0.7.2` и текущих исправлений main по клиентам/массивам (с пропатченным riffq)
 **Исполняемый источник истины:** [`tests/integration_sql/test_type_matrix.py`](../../tests/integration_sql/test_type_matrix.py)
+**Поведение по клиентам:** [поведение типов в клиентах](clients/README.md)
 
 MDTPDB получает результат DuckDB в Arrow и отправляет его через riffq в
 PostgreSQL wire. Таблица описывает фактический PostgreSQL OID и значение,
@@ -58,6 +59,7 @@ PostgreSQL wire. Таблица описывает фактический Postgr
 | `MAP` | `map` + `arrow.json` | 114 (JSON) | `dict` | JSON-объект; типы ключей/значений lossy |
 | `STRUCT[]` / `MAP[]` | `list` + JSON-элементы | 199 (`json[]`) | список JSON-значений | JSON-текст элементов; lossy |
 | `BIT` | `string`, extension `mdtpdb.bit` | 1562 | `str` | exact как PostgreSQL `varbit` |
+| Массив расширенного скалярного типа | `list<string>` (вложенные массивы: list of lists of string) | 1009 (`text[]`) | список `str` | точный текст элементов; SQL/каталог/`mdp_get_ddl` сохраняют нативный тип массива DuckDB; массивы pguint/ENUM сохраняют custom array OID |
 | `UNION(member ...)` | Arrow sparse union | `mdp.union` (1900000019) | `str` (JSON) | точные tag и значение; PG-тип текстовый |
 | `GEOMETRY` | `binary`, extension `geoarrow.wkb` | `mdp.geometry` (1900000021) | `str` (WKT) | точная геометрия во Flight; PG-тип текстовый |
 | `VARIANT` | `string`, extension `mdtpdb.variant` | `mdp.variant` (1900000023) | `str` (JSON) | точное JSON-представление; PG-тип текстовый |
@@ -132,6 +134,10 @@ PostgreSQL wire. Таблица описывает фактический Postgr
 - `STRUCT`/`MAP` отдаются как PostgreSQL JSON (OID 114), а `STRUCT[]`/`MAP[]`
   — как `json[]` (OID 199). На границе PostgreSQL это по-прежнему lossy
   JSON-преобразование; Flight возвращает нативные Arrow `struct`/`map`.
+- Массивы расширенных скалярных типов на обеих границах протоколов являются
+  текстовыми массивами (`text[]` / `list<string>`); SQL-путь чтения
+  восстанавливает нативный тип массива DuckDB, и `mdp_get_ddl` его сохраняет.
+  Массивы pguint и ENUM сохраняют custom array OID.
 - Managed CTAS-таблицы сохраняют `HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`,
   `TIME_NS`, `TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`,
   `INTERVAL`, `BIT`, `UNION`, `GEOMETRY`, `VARIANT` и `UUID`, сохраняя

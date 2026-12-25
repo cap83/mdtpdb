@@ -29,6 +29,7 @@
 - [Type system contract](type-system.md)
 - [Type system gaps](type-system-gaps.md)
 - [Type compatibility](type-compatibility.md)
+- [Client type behavior](clients/README.md)
 - [Benchmark](benchmark.md)
 - [Deployment](deployment.md)
 - [Building from source](building-from-source.md)

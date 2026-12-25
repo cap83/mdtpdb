@@ -48,6 +48,155 @@ def _table_name():
     return f"extended_{uuid.uuid4().hex[:8]}"
 
 
+def test_extended_type_arrays_roundtrip_as_text_arrays(live_server):
+    admin = live_server.connect_admin()
+    table = _table_name()
+    client = MdtpFlightClient(live_server.flight_uri)
+    try:
+        admin.execute(
+            f"""CREATE TABLE public.{table} (
+                id INTEGER,
+                u UHUGEINT[],
+                h HUGEINT[],
+                b BIGNUM[],
+                tn TIME_NS[],
+                tz TIMETZ[],
+                ts_s TIMESTAMP_S[],
+                ts_ms TIMESTAMP_MS[],
+                ts_ns TIMESTAMP_NS[],
+                iv INTERVAL[],
+                bits BIT[],
+                un UNION(i INTEGER, v VARCHAR)[],
+                g GEOMETRY[],
+                var VARIANT[],
+                nested UHUGEINT[][]
+            )"""
+        )
+        names = [
+            "id",
+            "u",
+            "h",
+            "b",
+            "tn",
+            "tz",
+            "ts_s",
+            "ts_ms",
+            "ts_ns",
+            "iv",
+            "bits",
+            "un",
+            "g",
+            "var",
+            "nested",
+        ]
+        values = [
+            1,
+            ["340282366920938463463374607431768211455"],
+            ["170141183460469231731687303715884105727"],
+            ["-123456789012345678901234567890"],
+            ["12:34:56.123456789"],
+            ["12:34:56.123456+03"],
+            ["2026-01-02 12:34:56"],
+            ["2026-01-02 12:34:56.123"],
+            ["2026-01-02 12:34:56.123456789"],
+            ["1 day 02:03:04.123456"],
+            ["1010"],
+            ['{"i":7}'],
+            ["POINT (0 0)"],
+            ['{"a":1}'],
+            [["1", "2"]],
+        ]
+        schema = pa.schema(
+            [
+                ("id", pa.int32()),
+                *[(name, pa.list_(pa.string())) for name in names[1:-1]],
+                ("nested", pa.list_(pa.list_(pa.string()))),
+            ]
+        )
+        data = pa.table(
+            {name: [values[index]] for index, name in enumerate(names)},
+            schema=schema,
+        )
+        client.login(user="admin", password=ADMIN_PASSWORD, database="main")
+        client.put(data, table, mode="append")
+
+        flight = client.query(
+            f"SELECT * FROM public.{table} ORDER BY id"
+        )
+        row = flight.to_pylist()[0]
+        assert row["u"] == ["340282366920938463463374607431768211455"]
+        assert row["h"] == ["170141183460469231731687303715884105727"]
+        assert row["b"] == ["-123456789012345678901234567890"]
+        assert row["tn"] == ["12:34:56.123456789"]
+        assert row["tz"] == ["12:34:56.123456+03"]
+        assert row["ts_s"] == ["2026-01-02 12:34:56"]
+        assert row["ts_ms"] == ["2026-01-02 12:34:56.123"]
+        assert row["ts_ns"] == ["2026-01-02 12:34:56.123456789"]
+        assert row["iv"] == ["1 day 02:03:04.123456"]
+        assert row["bits"] == ["1010"]
+        assert row["un"] == ['{"i":7}']
+        assert row["g"] == ["POINT (0 0)"]
+        assert row["var"] == ['{"a":1}']
+        assert row["nested"] == [["1", "2"]]
+        for field in flight.schema:
+            if field.name in ("id", "nested"):
+                continue
+            assert pa.types.is_list(field.type)
+            assert pa.types.is_string(field.type.value_type)
+
+        cursor = admin.execute(
+            f"SELECT * FROM public.{table} ORDER BY id"
+        )
+        assert [column.type_code for column in cursor.description] == [
+            23,
+            *([1009] * (len(names) - 1)),
+        ]
+        pg_row = cursor.fetchone()
+        assert pg_row[1] == ["340282366920938463463374607431768211455"]
+        assert pg_row[11] == ['{"i":7}']
+        assert pg_row[12] == ["POINT (0 0)"]
+        assert pg_row[13] == ['{"a":1}']
+        assert pg_row[14] == [["1", "2"]]
+
+        # SQL array functions still see the logical array element type.
+        assert admin.execute(
+            f"SELECT u[1], len(u) FROM public.{table}"
+        ).fetchone() == ("340282366920938463463374607431768211455", 1)
+
+        ddl = admin.execute(
+            f"SELECT mdp_get_ddl('public.{table}')"
+        ).fetchone()[0]
+        assert "UHUGEINT[]" in ddl
+        assert "UNION(i INTEGER, v VARCHAR)[]" in ddl
+        assert "VARIANT[]" in ddl
+
+        ctas = f"{table}_ctas"
+        admin.execute(
+            f"CREATE TABLE public.{ctas} AS SELECT * FROM public.{table}"
+        )
+        ctas_row = admin.execute(
+            f"SELECT u, un, g, var, nested FROM public.{ctas}"
+        ).fetchone()
+        assert ctas_row == (
+            ["340282366920938463463374607431768211455"],
+            ['{"i":7}'],
+            ["POINT (0 0)"],
+            ['{"a":1}'],
+            [["1", "2"]],
+        )
+        admin.execute(f"DROP TABLE public.{ctas}")
+    finally:
+        try:
+            admin.execute(f"DROP TABLE IF EXISTS public.{table}")
+        except Exception:
+            pass
+        try:
+            client.logout()
+        except Exception:
+            pass
+        admin.close()
+
+
 def test_extended_types_ddl_flight_and_pg_roundtrip(live_server):
     admin = live_server.connect_admin()
     table = _table_name()

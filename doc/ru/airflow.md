@@ -1,5 +1,7 @@
 # Поддержка Airflow
 
+Поведение типов для новых типов: [Airflow](clients/airflow.md).
+
 В репозитории есть опциональная интеграция с Airflow:
 [`packages/mdtpdb-airflow`](../../packages/mdtpdb-airflow/README.md). Это
 провайдер Airflow с типом подключения Flight и оператором загрузки. Загрузка

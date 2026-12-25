@@ -71,5 +71,11 @@ psycopg2 2.9.13 и Python 3.10. Проверены:
 что MDTPDB не моделирует и не проверяет такие объекты. Layout дашбордов и
 алерты/отчёты Superset отдельно не сертифицировались.
 
+Пользовательские типы `mdp` отражаются как `MDTPDBUserDefinedType`, массивы
+расширенных скалярных типов — как `text[]`/`ARRAY(TEXT)`, а массивы pguint и
+ENUM сохраняют custom array OID. Автоматическое определение типа для таких
+user-defined колонок в чартах остаётся обобщённым. См.
+[поведение типов в Superset](clients/superset.md).
+
 В Superset 7 используется SQLAlchemy 2.0; этот пакет рассчитан на Superset 6.1
 и SQLAlchemy 1.4, поэтому для 7.x потребуется порт engine spec на SQLAlchemy 2.

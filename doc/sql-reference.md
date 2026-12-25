@@ -555,10 +555,12 @@ Notes when using DuckDB SQL through MDTPDB:
   `BIT` keeps `varbit`; `TIMESTAMP_S`/`TIMESTAMP_MS` keep `timestamp`.
   Flight uses native Arrow for temporal, interval, union and geometry types,
   and explicit string extensions for values whose Arrow native form is lossy
-  or absent. The fixed custom names can be used in DDL as `mdp.<name>`;
-  `mdp.varint` is a DDL alias of `mdp.bignum`. `mdp.union` is a display type;
-  create UNION columns with the native `UNION(...)` syntax, and use
-  `mdp_get_ddl` for executable scripts;
+  or absent. Arrays of extended scalar types are exposed as `text[]` /
+  `list<string>` at protocol boundaries while SQL and `mdp_get_ddl` retain the
+  native DuckDB array type. The fixed custom names can be used in DDL as
+  `mdp.<name>`; `mdp.varint` is a DDL alias of `mdp.bignum`. `mdp.union` is a
+  display type; create UNION columns with the native `UNION(...)` syntax, and
+  use `mdp_get_ddl` for executable scripts;
 - the full type matrix is in [Type compatibility](type-compatibility.md);
 - file-reading functions are not part of the supported dialect, even though
   they exist in DuckDB.

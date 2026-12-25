@@ -8,6 +8,7 @@ from __future__ import annotations
 import pyarrow as pa
 
 from mdtpdb.catalog.system_types import (
+    extended_array_info,
     is_geometry_type,
     is_union_type,
     system_type_for_duckdb,
@@ -45,6 +46,10 @@ def storage_kind(data_type: object) -> str | None:
     name = raw.upper()
     if name in BASE_STORAGE_TEXT_TYPES:
         return "text"
+    array_info = extended_array_info(raw)
+    if array_info is not None:
+        base, _depth, _item = array_info
+        return "json" if is_union_type(base) else "text"
     item = system_type_for_duckdb(raw)
     if item is not None:
         return item.storage_kind
@@ -89,6 +94,38 @@ def result_text_expression(name: str, data_type: object) -> str:
     return f"CAST({quoted} AS VARCHAR)"
 
 
+def _array_element_text(expression: str, base: str) -> str:
+    if is_union_type(base):
+        return f"to_json({expression})"
+    return f"CAST({expression} AS VARCHAR)"
+
+
+def result_array_expression(name: str, data_type: object) -> str | None:
+    """Render an extended array as ``list<string>`` for result clients.
+
+    The SQL read path still restores the logical DuckDB array type, so array
+    functions keep their semantics. At the protocol boundary extended arrays
+    are serialized element-by-element as text; this is lossless for every
+    extended scalar and avoids Arrow types (opaque BIGNUM, VARIANT, TIMETZ
+    offset, UHUGEINT range) that clients cannot decode uniformly.
+    """
+
+    info = extended_array_info(data_type)
+    if info is None:
+        return None
+    base, depth, _item = info
+
+    def wrap(expression: str, level: int) -> str:
+        variable = f"x{level}"
+        if level == depth:
+            inner = _array_element_text(variable, base)
+        else:
+            inner = wrap(variable, level + 1)
+        return f"list_transform({expression}, {variable} -> {inner})"
+
+    return wrap(_quote(name), 1)
+
+
 def storage_export_sql(sql: str, columns: list[dict]) -> str:
     """Wrap a query so parquet-lossy columns are exported as text."""
 
@@ -112,10 +149,33 @@ def storage_export_sql(sql: str, columns: list[dict]) -> str:
     )
 
 
+def _list_element_is_union(source_type) -> bool:
+    if (
+        pa.types.is_list(source_type)
+        or pa.types.is_large_list(source_type)
+        or pa.types.is_fixed_size_list(source_type)
+    ):
+        return pa.types.is_union(source_type.value_type)
+    return False
+
+
 def _ingest_expression(source: str, source_type, target: str) -> str:
     """Convert one Arrow input expression to the target storage type."""
 
     kind = storage_kind(target)
+    array_info = extended_array_info(target)
+    if array_info is not None:
+        base, depth, _item = array_info
+        if is_union_type(base):
+            if _list_element_is_union(source_type) or depth != 1:
+                logical = f"CAST({source} AS {target})"
+            else:
+                logical = (
+                    f"list_transform({source}, x -> "
+                    f"CAST(CAST(x AS JSON) AS {base}))"
+                )
+            return f"to_json({logical})"
+        return f"CAST(CAST({source} AS {target}) AS VARCHAR)"
     if kind is None and not is_geometry_type(target):
         return source
     if is_union_type(target):

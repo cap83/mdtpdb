@@ -1,5 +1,7 @@
 # mdtpdb-kafka-connect
 
+Type behavior for the new types: [Kafka Connect](../../doc/clients/kafka-connect.md).
+
 Kafka Connect sink for MDTPDB. It converts Kafka Connect values to Arrow and
 writes each batch through MDTPDB Arrow Flight `do_put`. Loading does not use
 PostgreSQL DML.

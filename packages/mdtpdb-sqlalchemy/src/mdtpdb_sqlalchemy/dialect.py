@@ -45,6 +45,24 @@ def _with_wait(statement: str) -> str:
     return statement.rstrip().rstrip(";") + " WAIT 30"
 
 
+class MDTPDBUserDefinedType(sqltypes.UserDefinedType):
+    """Reflect ``mdp`` scalar/array types without degrading to NullType."""
+
+    cache_ok = True
+
+    def __init__(self, name: str, schema: str = "mdp"):
+        self.name = name
+        self.schema = schema
+
+    def get_col_spec(self, **kw) -> str:
+        if self.schema:
+            return f"{self.schema}.{self.name}"
+        return self.name
+
+    def __repr__(self) -> str:
+        return f"MDTPDBUserDefinedType({self.schema + '.' if self.schema else ''}{self.name})"
+
+
 class MDTPDBDDLCompiler(PGDDLCompiler):
     """Emit plain integer columns instead of PostgreSQL SERIAL types."""
 
@@ -149,8 +167,18 @@ class MDTPDBDialect(PGDialect_psycopg):
 
     # -- columns --------------------------------------------------------------
 
-    def _column_type(self, data_type: str | None, udt_name: str | None = None):
+    def _column_type(
+        self,
+        data_type: str | None,
+        udt_name: str | None = None,
+        udt_schema: str | None = None,
+    ):
         name = (data_type or "").lower()
+        custom_schema = (
+            udt_schema
+            if udt_schema and udt_schema.lower() != "pg_catalog"
+            else None
+        )
         if name == "array":
             element_name = (udt_name or "").lower()
             if element_name.startswith("_"):
@@ -167,15 +195,21 @@ class MDTPDBDialect(PGDialect_psycopg):
                 element_type = sqltypes.TIME(timezone=True)
             else:
                 element_cls = self.ischema_names.get(element_name)
-                element_type = (
-                    element_cls() if element_cls is not None
-                    else sqltypes.NullType()
-                )
+                if element_cls is not None:
+                    element_type = element_cls()
+                elif custom_schema and original_name:
+                    element_type = MDTPDBUserDefinedType(
+                        original_name, custom_schema
+                    )
+                else:
+                    element_type = sqltypes.NullType()
             return sqltypes.ARRAY(element_type)
         type_cls = self.ischema_names.get(name)
-        if type_cls is None:
-            return sqltypes.NullType()
-        return type_cls()
+        if type_cls is not None:
+            return type_cls()
+        if custom_schema and udt_name:
+            return MDTPDBUserDefinedType(udt_name, custom_schema)
+        return sqltypes.NullType()
 
     def get_multi_columns(
         self, connection, schema, filter_names, scope, kind, **kw
@@ -184,7 +218,7 @@ class MDTPDBDialect(PGDialect_psycopg):
         rows = connection.execute(
             text(
                 "SELECT table_name, column_name, data_type, udt_name, "
-                "is_nullable, column_default "
+                "udt_schema, is_nullable, column_default "
                 "FROM information_schema.columns "
                 "WHERE table_schema = :schema "
                 "ORDER BY table_name, ordinal_position"
@@ -202,7 +236,9 @@ class MDTPDBDialect(PGDialect_psycopg):
                 {
                     "name": row["column_name"],
                     "type": self._column_type(
-                        row["data_type"], row["udt_name"]
+                        row["data_type"],
+                        row["udt_name"],
+                        row.get("udt_schema"),
                     ),
                     "nullable": row["is_nullable"] == "YES",
                     "default": row["column_default"],

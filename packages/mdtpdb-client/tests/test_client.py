@@ -132,6 +132,33 @@ def test_execute_can_use_pandas(monkeypatch):
     assert result.to_dict("records") == [{"answer": 42}]
 
 
+def test_execute_handles_nanoseconds_and_union(monkeypatch):
+    pytest.importorskip("pandas")
+    client = MdtpFlightClient("grpc://localhost:8815")
+    union = pa.UnionArray.from_sparse(
+        pa.array([0, 1], type=pa.int8()),
+        [
+            pa.array([7, None], type=pa.int32()),
+            pa.array([None, "x"], type=pa.string()),
+        ],
+        field_names=["i", "v"],
+    )
+    table = pa.table(
+        {
+            "u": union,
+            "t": pa.array(
+                [45296123456789, 45296123456789], type=pa.time64("ns")
+            ),
+        }
+    )
+    monkeypatch.setattr(client, "query", lambda sql: table)
+    result = client.execute("select * from logical")
+    assert result.to_dict("records") == [
+        {"u": '{"i": 7}', "t": "12:34:56.123456789"},
+        {"u": '{"v": "x"}', "t": "12:34:56.123456789"},
+    ]
+
+
 def test_typed_api_is_exposed():
     client = MdtpFlightClient("grpc://localhost:8815")
     assert isinstance(client.typed, TypedFlightApi)

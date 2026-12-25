@@ -1,5 +1,7 @@
 # mdtpdb-sqlalchemy
 
+Type behavior for the new types: [SQLAlchemy](../../doc/clients/sqlalchemy.md).
+
 SQLAlchemy dialect for MDTPDB, built on SQLAlchemy's PostgreSQL `psycopg`
 dialect and the PostgreSQL wire protocol served by MDTPDB.
 

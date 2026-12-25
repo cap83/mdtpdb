@@ -43,8 +43,11 @@ CREATE DATABASE demo;
 расширенных типов MDTPDB (`HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`, `TIME_NS`,
 `TIMETZ`, `TIMESTAMP_S/MS/NS`, `INTERVAL`, `BIT`, `UNION`, `GEOMETRY`,
 `VARIANT`) сначала создайте таблицу через SQL `CREATE TABLE`, затем
-добавляйте или заменяйте данные через Flight. Минимальный жизненный цикл
-описан в [контракте системы типов](type-system.md).
+добавляйте или заменяйте данные через Flight. Массивы этих расширенных типов
+принимаются как Arrow-списки строк и отдаются текстовыми массивами
+(`text[]` / `list<string>`); нативный тип DuckDB сохраняется в SQL и
+`mdp_get_ddl`. Минимальный жизненный цикл описан в
+[контракте системы типов](type-system.md).
 
 ### Пример
 
