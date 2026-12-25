@@ -6,7 +6,9 @@ Notable changes in each released version. The same notes are published on the
 ## [Unreleased]
 
 - Replaced the stale synthetic benchmark snapshot with a reproducible TPC-H
-  SF10 measurement on MDTPDB 0.7.3 and added `tools/tpch_benchmark.py`.
+  SF10 measurement on MDTPDB 0.7.3, added a ClickHouse/DuckDB comparison, fixed
+  the scale-specific Q11 FRACTION in the benchmark tool and added
+  `tools/tpch_benchmark.py`.
 
 ## [0.7.3] — 2026-12-25
 

@@ -16,11 +16,30 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import statistics
 import time
 from datetime import datetime, timezone
 
 import psycopg
+
+_TPCH_Q11_FRACTION = re.compile(r"0\.0001000000|0\.0001(?![0-9])")
+
+
+def apply_scale_factor(
+    queries: list[tuple[int, str]], scale_factor: int
+) -> list[tuple[int, str]]:
+    """Apply the TPC-H Q11 FRACTION parameter for the measured scale."""
+
+    adjusted = []
+    for number, sql in queries:
+        if number == 11:
+            fraction = f"{0.0001 / scale_factor:.10f}"
+            sql, count = _TPCH_Q11_FRACTION.subn(fraction, sql, count=1)
+            if not count:
+                raise RuntimeError("cannot locate TPC-H Q11 FRACTION constant")
+        adjusted.append((number, sql))
+    return adjusted
 
 
 def load_queries(queries_json: str | None = None) -> list[tuple[int, str]]:
@@ -83,6 +102,15 @@ def main() -> int:
     parser.add_argument("--warmup", type=int, default=1)
     parser.add_argument("--json-out")
     parser.add_argument(
+        "--scale-factor",
+        type=int,
+        default=0,
+        help=(
+            "TPC-H scale factor used for the Q11 FRACTION parameter; "
+            "0 detects it from the lineitem row count"
+        ),
+    )
+    parser.add_argument(
         "--queries-json",
         help=(
             "optional JSON list of {query, sql} objects; useful on hosts "
@@ -102,7 +130,13 @@ def main() -> int:
         server_version = connection.execute(
             "SELECT mdp_version()"
         ).fetchone()[0]
-        connection.execute("SELECT count(*) FROM lineitem").fetchone()
+        lineitem_rows = connection.execute(
+            "SELECT count(*) FROM lineitem"
+        ).fetchone()[0]
+        scale_factor = args.scale_factor or max(
+            1, round(lineitem_rows / 6_000_000)
+        )
+        queries = apply_scale_factor(queries, scale_factor)
         for _ in range(args.warmup):
             run_stream(connection, queries)
 
@@ -135,6 +169,8 @@ def main() -> int:
         "host": args.host,
         "pg_port": args.pg_port,
         "database": args.database,
+        "scale_factor": scale_factor,
+        "lineitem_rows": lineitem_rows,
         "runs": args.runs,
         "warmup_streams": args.warmup,
         "queries": query_rows,

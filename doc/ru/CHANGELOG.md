@@ -6,7 +6,9 @@
 ## [Unreleased]
 
 - Устаревший синтетический снимок бенчмарка заменён воспроизводимым замером
-  TPC-H SF10 на MDTPDB 0.7.3; добавлен `tools/tpch_benchmark.py`.
+  TPC-H SF10 на MDTPDB 0.7.3, добавлено сравнение с ClickHouse/DuckDB,
+  исправлен scale-specific Q11 FRACTION в инструменте и добавлен
+  `tools/tpch_benchmark.py`.
 
 ## [0.7.3] — 2026-12-25
 
