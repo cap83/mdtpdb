@@ -45,6 +45,7 @@ from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
 from mdtpdb.storage.files.folder_parquet import ParquetFolderError, describe_parquet
 from mdtpdb.storage.files.s3 import is_s3_uri
 from mdtpdb.storage.json_types import is_json_data_type, with_json_columns
+from mdtpdb.storage.type_codecs import storage_export_sql
 from mdtpdb.storage.list_types import is_list_data_type
 
 if TYPE_CHECKING:
@@ -169,27 +170,40 @@ class CatalogDDLService:
                 + command.columns_sql
                 + ")"
             )
-            data = connection.execute(
-                'SELECT * FROM "__mdtp_empty" WHERE FALSE'
-            ).fetch_arrow_table()
-            described_columns = connection.execute(
+            columns = connection.execute(
                 'DESCRIBE "__mdtp_empty"'
             ).fetchall()
+            empty_columns = [
+                {
+                    "name": row[0],
+                    "data_type": str(row[1]),
+                    "nullable": str(row[2] or "").upper() == "YES",
+                }
+                for row in columns
+            ]
+            # Write parquet-lossy logical types in their storage form.  The
+            # catalog is restored from DESCRIBE below, so the read rewrite
+            # can cast the physical text back to the logical DuckDB type.
+            data = connection.execute(
+                storage_export_sql(
+                    'SELECT * FROM "__mdtp_empty" WHERE FALSE',
+                    empty_columns,
+                )
+            ).fetch_arrow_table()
+
+            # Arrow has no native JSON type: fetch_arrow_table() turns
+            # DuckDB JSON into a plain string.  Restore the arrow.json
+            # extension before the empty parquet is written.
+            json_columns = [
+                row[0]
+                for row in columns
+                if is_json_data_type(row[1])
+            ]
+            data = with_json_columns(data, json_columns)
         except Exception as exc:
             raise CatalogError(f"cannot parse CREATE TABLE columns: {exc}") from exc
         finally:
             connection.close()
-
-        # Arrow has no native JSON type: fetch_arrow_table() turns DuckDB JSON
-        # into a plain string.  Restore the arrow.json extension before the
-        # empty parquet is written, otherwise the catalog would register
-        # VARCHAR and lose the logical type.
-        json_columns = [
-            row[0]
-            for row in described_columns
-            if is_json_data_type(row[1])
-        ]
-        data = with_json_columns(data, json_columns)
 
         if command.partition_strategy:
             strategy = command.partition_strategy.lower()
@@ -212,7 +226,7 @@ class CatalogDDLService:
                     f"partition column '{command.partition_column}' does not exist"
                 )
             column_types = {
-                row[0].lower(): str(row[1]) for row in described_columns
+                row[0].lower(): str(row[1]) for row in columns
             }
             partition_type = column_types.get(column.name.lower(), str(column.type))
             if not is_supported_type(partition_type):
@@ -260,12 +274,8 @@ class CatalogDDLService:
             user=user,
             mode="append",
         )
-        # Arrow has no nested UUID/JSON list annotation, so an empty parquet
-        # file loses those element types. The list element type is still known
-        # from DuckDB's DESCRIBE; preserve it in the catalog and let table reads
-        # cast the physical list back to it.
         described_types = {
-            row[0].lower(): str(row[1]) for row in described_columns
+            row[0].lower(): str(row[1]) for row in columns
         }
         _, schema_after, name_after = self.catalog._table_scope(
             command.parts, database_hint
@@ -275,14 +285,7 @@ class CatalogDDLService:
         if table is not None:
             for column in table.columns:
                 data_type = described_types.get(column.name.lower())
-                if (
-                    data_type
-                    and (
-                        is_list_data_type(data_type)
-                        or enum_labels_from_type(data_type) is not None
-                    )
-                    and column.data_type != data_type
-                ):
+                if data_type and column.data_type != data_type:
                     column.data_type = data_type
                     changed = True
             if table is not None:

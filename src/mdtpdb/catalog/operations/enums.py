@@ -25,7 +25,7 @@ from mdtpdb.catalog.metadata.model import (
     SchemaMetadata,
 )
 from mdtpdb.catalog.metadata.sequence_manager import SequenceManager
-from mdtpdb.catalog.pg_uint_types import PG_UINT_RESERVED_NAMES
+from mdtpdb.catalog.system_types import SYSTEM_TYPE_RESERVED_NAMES
 from mdtpdb.catalog.operations.system_schema import (
     SYSTEM_SCHEMA_OWNER_OID,
     ensure_system_types,
@@ -89,9 +89,9 @@ class CatalogEnumTypeService:
         self.catalog._authorize(user, ("CREATE",), database, schema)
         labels = list(command.labels)
         self._validate_labels(labels)
-        if name.lower() in PG_UINT_RESERVED_NAMES:
+        if name.lower() in SYSTEM_TYPE_RESERVED_NAMES:
             raise CatalogError(
-                f"type name '{name}' is reserved for a pguint type"
+                f"type name '{name}' is reserved for a system type"
             )
         existing = self._find(database, name)
         if existing is not None:

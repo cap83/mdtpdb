@@ -90,7 +90,7 @@
      Ok(out)
  }
  
-@@ -1277,6 +1325,173 @@
+@@ -1277,6 +1325,253 @@
      row
  }
  
@@ -105,8 +105,21 @@
 +    (1_900_000_007, 1_900_000_008, "uint8", 8, true, "d", "p"),
 +];
 +
-+/// Build `pg_type` rows for the pguint-compatible unsigned base types and
-+/// their automatic array types.
++/// Additional MDTPDB system types for DuckDB types without an exact PG match.
++/// Their text I/O functions are metadata-only: MDTPDB sends values as text and
++/// does not load PostgreSQL C extensions.
++const PG_SYSTEM_TYPE_DEFS: &[(i32, i32, &str, i32, bool, &str, &str)] = &[
++    (1_900_000_011, 1_900_000_012, "uint16", 16, false, "i", "p"),
++    (1_900_000_013, 1_900_000_014, "time_ns", 8, false, "d", "p"),
++    (1_900_000_015, 1_900_000_016, "timestamp_ns", 8, false, "d", "p"),
++    (1_900_000_017, 1_900_000_018, "bignum", -1, false, "i", "x"),
++    (1_900_000_019, 1_900_000_020, "union", -1, false, "i", "x"),
++    (1_900_000_021, 1_900_000_022, "geometry", -1, false, "i", "x"),
++    (1_900_000_023, 1_900_000_024, "variant", -1, false, "i", "x"),
++];
++
++/// Build pguint rows for the fixed MDTPDB system types.
++
 +#[must_use]
 +pub fn build_pg_uint_type_rows(namespace_oid: i32) -> Vec<Row> {
 +    let mut rows = Vec::new();
@@ -141,6 +154,73 @@
 +        type_row.insert("typoutput".to_string(), json!(typoutput));
 +        type_row.insert("typreceive".to_string(), json!(typreceive));
 +        type_row.insert("typsend".to_string(), json!(typsend));
++        type_row.insert("typalign".to_string(), json!(*typalign));
++        type_row.insert("typstorage".to_string(), json!(*typstorage));
++        type_row.insert("typnotnull".to_string(), json!(false));
++        type_row.insert("typbasetype".to_string(), json!(0));
++        type_row.insert("typtypmod".to_string(), json!(-1));
++        type_row.insert("typndims".to_string(), json!(0));
++        type_row.insert("typcollation".to_string(), json!(0));
++        rows.push(type_row);
++
++        let mut array_row = Row::new();
++        array_row.insert("oid".to_string(), json!(*array_oid));
++        array_row.insert("typname".to_string(), json!(format!("_{name}")));
++        array_row.insert("typnamespace".to_string(), json!(namespace_oid));
++        array_row.insert("typowner".to_string(), json!(owner));
++        array_row.insert("typlen".to_string(), json!(-1));
++        array_row.insert("typbyval".to_string(), json!(false));
++        array_row.insert("typtype".to_string(), json!("b"));
++        array_row.insert("typcategory".to_string(), json!("A"));
++        array_row.insert("typispreferred".to_string(), json!(false));
++        array_row.insert("typisdefined".to_string(), json!(true));
++        array_row.insert("typdelim".to_string(), json!(","));
++        array_row.insert("typrelid".to_string(), json!(0));
++        array_row.insert("typelem".to_string(), json!(*oid));
++        array_row.insert("typarray".to_string(), json!(0));
++        array_row.insert("typinput".to_string(), json!("array_in"));
++        array_row.insert("typoutput".to_string(), json!("array_out"));
++        array_row.insert("typreceive".to_string(), json!("array_recv"));
++        array_row.insert("typsend".to_string(), json!("array_send"));
++        array_row.insert("typalign".to_string(), json!(*typalign));
++        array_row.insert("typstorage".to_string(), json!("x"));
++        array_row.insert("typnotnull".to_string(), json!(false));
++        array_row.insert("typbasetype".to_string(), json!(0));
++        array_row.insert("typtypmod".to_string(), json!(-1));
++        array_row.insert("typndims".to_string(), json!(0));
++        array_row.insert("typcollation".to_string(), json!(0));
++        rows.push(array_row);
++    }
++    rows
++}
++
++/// Build `pg_type` rows for non-PG DuckDB types exposed through `mdp`.
++#[must_use]
++pub fn build_pg_system_type_rows(namespace_oid: i32) -> Vec<Row> {
++    let mut rows = Vec::new();
++    let owner = DEFAULT_OWNER_ROLE_OID;
++    for (oid, array_oid, name, typlen, typbyval, typalign, typstorage) in
++        PG_SYSTEM_TYPE_DEFS
++    {
++        let mut type_row = Row::new();
++        type_row.insert("oid".to_string(), json!(*oid));
++        type_row.insert("typname".to_string(), json!(*name));
++        type_row.insert("typnamespace".to_string(), json!(namespace_oid));
++        type_row.insert("typowner".to_string(), json!(owner));
++        type_row.insert("typlen".to_string(), json!(*typlen));
++        type_row.insert("typbyval".to_string(), json!(*typbyval));
++        type_row.insert("typtype".to_string(), json!("b"));
++        type_row.insert("typcategory".to_string(), json!("U"));
++        type_row.insert("typispreferred".to_string(), json!(false));
++        type_row.insert("typisdefined".to_string(), json!(true));
++        type_row.insert("typdelim".to_string(), json!(","));
++        type_row.insert("typrelid".to_string(), json!(0));
++        type_row.insert("typelem".to_string(), json!(0));
++        type_row.insert("typarray".to_string(), json!(*array_oid));
++        type_row.insert("typinput".to_string(), json!("textin"));
++        type_row.insert("typoutput".to_string(), json!("textout"));
++        type_row.insert("typreceive".to_string(), json!("textrecv"));
++        type_row.insert("typsend".to_string(), json!("textsend"));
 +        type_row.insert("typalign".to_string(), json!(*typalign));
 +        type_row.insert("typstorage".to_string(), json!(*typstorage));
 +        type_row.insert("typnotnull".to_string(), json!(false));
@@ -264,7 +344,7 @@
  /// The physical storage attributes a `pg_type` OID implies for `pg_attribute`:
  /// `(attlen, attbyval, attalign, attstorage)`. Covers the common scalar types a
  /// user table exposes; unknown OIDs fall back to a variable-length,
-@@ -1497,6 +1712,7 @@
+@@ -1497,6 +1792,7 @@
          CatalogTable::PgNamespace => collect_pg_namespace_rows(source, database),
          CatalogTable::PgClass => collect_pg_class_rows(source, database),
          CatalogTable::PgType => collect_pg_type_rows(source, database),
@@ -272,7 +352,7 @@
          CatalogTable::PgAttribute => collect_pg_attribute_rows(source, database),
          CatalogTable::PgIndex => collect_pg_index_rows(source, database),
          CatalogTable::PgConstraint => collect_pg_constraint_rows(source, database),
-@@ -1579,6 +1795,22 @@
+@@ -1579,6 +1875,23 @@
      for schema in fetch_schemas(source, database)? {
          for rel in fetch_relations(source, database, &schema.name)? {
              rows.push(build_pg_type_rowtype_row(&rel, schema.oid));
@@ -282,6 +362,7 @@
 +        }
 +        if schema.name == "mdp" {
 +            rows.extend(build_pg_uint_type_rows(schema.oid));
++            rows.extend(build_pg_system_type_rows(schema.oid));
 +        }
 +    }
 +    Ok(rows)
@@ -295,7 +376,7 @@
          }
      }
      Ok(rows)
-@@ -1926,6 +2158,7 @@
+@@ -1926,6 +2239,7 @@
                  CatalogTable::PgNamespace,
                  CatalogTable::PgClass,
                  CatalogTable::PgType,

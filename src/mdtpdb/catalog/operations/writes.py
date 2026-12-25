@@ -320,6 +320,9 @@ class CatalogWriteService:
                     "mode": mode,
                     "json_columns": json_column_names(existing.columns),
                     "list_types": list_column_types(existing.columns),
+                    "column_types": [
+                        column.data_type for column in existing.columns
+                    ],
                 }
 
             try:
@@ -356,6 +359,11 @@ class CatalogWriteService:
                     list_column_types(existing.columns)
                     if existing is not None
                     else {}
+                ),
+                "column_types": (
+                    [column.data_type for column in existing.columns]
+                    if existing is not None
+                    else []
                 ),
             }
 

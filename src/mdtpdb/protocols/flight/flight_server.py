@@ -574,6 +574,7 @@ class MdtpFlightServer(flight.FlightServerBase):
                     operation_id=info["operation_id"],
                     json_columns=info.get("json_columns") or [],
                     list_types=info.get("list_types") or {},
+                    column_types=info.get("column_types") or [],
                     shm_bytes=shm_bytes,
                 )
             else:
@@ -581,6 +582,7 @@ class MdtpFlightServer(flight.FlightServerBase):
                     info["file_path"],
                     json_columns=info.get("json_columns") or [],
                     list_types=info.get("list_types") or {},
+                    column_types=info.get("column_types") or [],
                     shm_bytes=shm_bytes,
                 )
             client.send_batch(first_batch)

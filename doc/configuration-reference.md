@@ -314,7 +314,6 @@ accordingly.
 | `MDTPDB_DB_PATH` | `default_db_path` | Data path of an explicitly created database. Must be set together with `MDTPDB_DB_NAME`; if only one is set, the server warns and falls back to YAML defaults. |
 | `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` | `false` | For a newly created bootstrap user only: any value except `0/false/no/off` forces a first-login password change. |
 | `MDTPDB_JSON_OID` | `1` | `1` returns JSON as OID 114; `0/false/no/off` returns it as text OID 25. Compatibility rollback switch. |
-| `MDTPDB_TIMESTAMP_NS_AS_TEXT` | `1` | `1` returns TIMESTAMP_NS as text (exact nanoseconds); `0/false/no/off` uses a lossy timestamp. |
 | `MDTPDB_RIFFQ_PASSTHROUGH` | `1` | Send user SQL directly to the host (bypassing DataFusion parser limitations). `0/false/no/off` disables it; an official riffq wheel without the setter logs a warning. |
 
 ### 13.2. DML, S3, TLS and metrics

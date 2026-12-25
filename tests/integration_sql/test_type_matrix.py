@@ -68,6 +68,12 @@ EXACT_CASES = [
     ("utinyint", "1::UTINYINT", 1_900_000_001, "1"),
     ("usmallint", "1::USMALLINT", 1_900_000_003, "1"),
     ("uinteger", "1::UINTEGER", 1_900_000_005, "1"),
+    ("uhugeint", "340282366920938463463374607431768211455::UHUGEINT",
+     1_900_000_011, "340282366920938463463374607431768211455"),
+    ("bignum", "'123456789012345678901234567890'::BIGNUM",
+     1_900_000_017, "123456789012345678901234567890"),
+    ("time_ns", "TIME_NS '12:34:56.123456789'", 1_900_000_013,
+     "12:34:56.123456789"),
     ("varchar", "'value'::VARCHAR", 25, "value"),
     ("blob", "'x'::BLOB", 17, b"x"),
     ("date", "DATE '2026-01-02'", 1082, datetime.date(2026, 1, 2)),
@@ -82,8 +88,8 @@ EXACT_CASES = [
      datetime.datetime(2026, 1, 2, 12, 34, 56, 123000)),
     ("timestamp", "TIMESTAMP '2026-01-02 12:34:56.123456'", 1114,
      datetime.datetime(2026, 1, 2, 12, 34, 56, 123456)),
-    ("timestamp_ns", "TIMESTAMP_NS '2026-01-02 12:34:56.123456789'", 25,
-     "2026-01-02 12:34:56.123456789"),
+    ("timestamp_ns", "TIMESTAMP_NS '2026-01-02 12:34:56.123456789'",
+     1_900_000_015, "2026-01-02 12:34:56.123456789"),
     ("timestamptz", "TIMESTAMPTZ '2026-01-02 12:34:56+03'", 1184,
      "2026-01-02T09:34:56+00:00"),
     ("interval", "CAST('1 day 02:03:04.123456' AS INTERVAL)", 1186,
@@ -93,6 +99,8 @@ EXACT_CASES = [
     ("uuid", "UUID '00000000-0000-0000-0000-000000000001'", 2950,
      "00000000-0000-0000-0000-000000000001"),
     ("enum", "CAST('happy' AS ENUM('happy', 'sad'))", 25, "happy"),
+    ("geometry", "'POINT (0 0)'::GEOMETRY", 1_900_000_021, "POINT (0 0)"),
+    ("variant", "'{\"a\": 1}'::VARIANT", 1_900_000_023, '{"a": 1}'),
     ("json", """'{"a": 1}'::JSON""", 114, '{"a": 1}'),
     ("struct", "CAST({'a': 1} AS STRUCT(a INTEGER))", 114, '{"a": 1}'),
     ("map", "MAP {'k': 1}", 114, '{"k": 1}'),
@@ -192,7 +200,7 @@ def test_managed_ctas_roundtrip(live_server):
             )
             cursor = conn.execute(f"SELECT * FROM {qualified}")
             assert [column.type_code for column in cursor.description] == [
-                1266, 1186, 1562, 2950, 25, 1007
+                1266, 1186, 1562, 2950, 1_900_000_015, 1007
             ]
             row = cursor.fetchone()
             assert row[0].utcoffset() == datetime.timedelta(hours=3)

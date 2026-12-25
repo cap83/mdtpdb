@@ -325,7 +325,6 @@ retained-файлы. Поля и примеры — в [Query log](query-log.md)
 | `MDTPDB_DB_PATH` | `default_db_path` | Путь данных явно создаваемой базы. Должен задаваться вместе с `MDTPDB_DB_NAME`. Если задана только одна переменная, сервер пишет предупреждение и использует значения из YAML. |
 | `MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE` | `false` | Только для вновь создаваемого bootstrap-пользователя: любое значение, кроме `0/false/no/off`, требует смену пароля при первом входе. |
 | `MDTPDB_JSON_OID` | `1` | `1` — отдавать JSON с OID 114; `0/false/no/off` — как текст OID 25. Аварийный переключатель совместимости. |
-| `MDTPDB_TIMESTAMP_NS_AS_TEXT` | `1` | `1` — TIMESTAMP_NS как text (точные наносекунды); `0/false/no/off` — lossy timestamp. |
 | `MDTPDB_RIFFQ_PASSTHROUGH` | `1` | Отправлять пользовательский SQL напрямую в host (обход ограничений DataFusion parser). `0/false/no/off` отключает; если установленный riffq wheel не поддерживает setter, будет предупреждение. |
 
 ### 13.2. DML, S3, TLS, metrics

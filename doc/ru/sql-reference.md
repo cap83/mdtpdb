@@ -552,10 +552,19 @@ JOIN, CTE, оконные функции, агрегаты, scalar-функци�
 - таблицы каталога виртуальные и переписываются в чтение parquet;
 - один оператор на запрос;
 - `STRUCT`/`MAP` возвращаются как PostgreSQL JSON (OID 114), их массивы — как `json[]` (OID 199); `LIST` использует нативные PostgreSQL array OID; нативный DuckDB `JSON` использует PostgreSQL JSON OID 114;
-- `TIME`/`TIME WITH TIME ZONE` и `INTERVAL` кодируются как PostgreSQL
-  `time`/`interval` пропатченным riffq; `TIMETZ` сохраняет offset для выражений, view и managed CTAS-таблиц; старые parquet-таблицы могут содержать UTC.
-  `UINT64` возвращается как
-  `numeric`; `TIMESTAMP_NS` по умолчанию отдаётся текстом с полными наносекундами (`MDTPDB_TIMESTAMP_NS_AS_TEXT=0` включает lossy `timestamp`);
+- Расширенные типы DuckDB доступны через SQL DDL, вставку и чтение через
+  Flight, а также текстовые PostgreSQL-типы в `mdp`: `UHUGEINT` → `mdp.uint16`,
+  `BIGNUM`/`VARINT` → `mdp.bignum`, `TIME_NS` → `mdp.time_ns`,
+  `TIMESTAMP_NS` → `mdp.timestamp_ns`, `UNION` → `mdp.union`,
+  `GEOMETRY` → `mdp.geometry`, `VARIANT` → `mdp.variant`. `HUGEINT` сохраняет
+  PostgreSQL `numeric`; `TIMETZ` — `timetz`; `INTERVAL` — `interval`;
+  `BIT` — `varbit`; `TIMESTAMP_S`/`TIMESTAMP_MS` — `timestamp`.
+  Flight использует нативный Arrow для временных типов, interval, union и
+  geometry, а для значений с потерей или без Arrow-формы — явные строковые
+  extension-ы. Фиксированные custom-имена можно использовать в DDL как
+  `mdp.<name>`; `mdp.varint` — DDL-алиас `mdp.bignum`. `mdp.union` — тип
+  отображения; для колонок UNION используйте нативный синтаксис `UNION(...)`,
+  а исполняемые скрипты получайте через `mdp_get_ddl`;
 - полная матрица типов — в [Совместимость типов](type-compatibility.md);
 - файловые функции не входят в поддерживаемый диалект, хотя существуют в
   DuckDB.

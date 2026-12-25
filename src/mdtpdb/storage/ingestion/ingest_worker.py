@@ -43,6 +43,7 @@ from mdtpdb.storage.list_types import (
     list_column_types,
     validate_list_columns,
 )
+from mdtpdb.storage.type_codecs import prepare_type_input
 from mdtpdb.storage.ingestion.partitioned_staging import (
     begin_partitioned_staging,
     close_partitioned_staging,
@@ -148,6 +149,10 @@ def _ensure_worker_shm(
 
 
 def _write_ingest_batch(state: dict, batch: pa.RecordBatch) -> dict:
+    batch = prepare_type_input(
+        batch,
+        list(state.get("column_types") or []),
+    )
     json_columns = state.get("json_columns") or []
     if json_columns:
         if state.get("json_connection") is None:
@@ -208,6 +213,7 @@ def _begin_partitioned_state(
         list_types = list_column_types(state["table"].columns)
     state["list_types"] = list_types
     state["list_connection"] = None
+    state["column_types"] = list(payload.get("column_types") or [])
     return state
 
 
@@ -269,6 +275,9 @@ def _worker_main(
                             "json_connection": None,
                             "list_types": dict(
                                 envelope.payload.get("list_types") or {}
+                            ),
+                            "column_types": list(
+                                envelope.payload.get("column_types") or []
                             ),
                             "list_connection": None,
                         }
@@ -506,6 +515,7 @@ class IngestionWorkerClient:
         *,
         json_columns=None,
         list_types=None,
+        column_types=None,
         shm_bytes: int = 0,
     ) -> dict:
         response = self._request(
@@ -514,6 +524,7 @@ class IngestionWorkerClient:
                 "file_path": str(file_path),
                 "json_columns": list(json_columns or []),
                 "list_types": dict(list_types or {}),
+                "column_types": list(column_types or []),
                 "shm_bytes": int(shm_bytes or 0),
             },
         )
@@ -531,6 +542,7 @@ class IngestionWorkerClient:
         operation_id: str,
         json_columns=None,
         list_types=None,
+        column_types=None,
         shm_bytes: int = 0,
     ) -> dict:
         response = self._request(
@@ -544,6 +556,7 @@ class IngestionWorkerClient:
                 "operation_id": str(operation_id),
                 "json_columns": list(json_columns or []),
                 "list_types": dict(list_types or {}),
+                "column_types": list(column_types or []),
                 "shm_bytes": int(shm_bytes or 0),
             },
         )

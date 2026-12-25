@@ -57,15 +57,20 @@ the Arrow-to-PG cases that are unambiguously wrong:
   `TypeInfoCache.getPGType` works for custom enum OIDs.
 - pguint-compatible unsigned types — `UTINYINT`/`USMALLINT`/`UINTEGER`/`UBIGINT`
   map to `mdp.uint1`/`uint2`/`uint4`/`uint8` custom OIDs; enum-like metadata
-  carries scalar/array OIDs and fields use text format.
+  carries scalar/array OIDs and fields use text format. The same generic custom
+  OID mapping serves `mdp.uint16`, `mdp.time_ns`, `mdp.timestamp_ns`,
+  `mdp.bignum`, `mdp.union`, `mdp.geometry` and `mdp.variant`; their values are
+  sent as text. `HUGEINT`, `TIMETZ`, `INTERVAL`, `BIT` and `TIMESTAMP_S/MS`
+  keep their built-in PostgreSQL mappings.
 - ENUM types — the lazy Python source reports catalog enum types
   (`enum_types()`); the patched `datafusion_pg_catalog` crate emits `pg_type`
   and `pg_enum` rows; `mdtpdb.pg_enum*` field metadata maps scalar and array
   results to the custom PostgreSQL enum OIDs. Enum fields use text format.
 
 `TIMETZ` preserves the offset when DuckDB still has it; old parquet tables can
-already contain UTC-normalized values. `TIMESTAMP_NS` is text by default; set
-`MDTPDB_TIMESTAMP_NS_AS_TEXT=0` for the lossy `timestamp` type.
+already contain UTC-normalized values. `TIME_NS` and `TIMESTAMP_NS` are exposed
+as custom text types in `mdp`; Flight keeps their native nanosecond Arrow
+types.
 
 ## Licensing and modifications
 

@@ -48,9 +48,20 @@ from mdtpdb.protocols.postgres.pg_enums import (
     enum_field_markers,
 )
 from mdtpdb.catalog.pg_uint_types import uint_field_markers
+from mdtpdb.catalog.system_types import (
+    flight_extension_name,
+    system_type_field_markers,
+    system_type_for_duckdb,
+)
+from mdtpdb.storage.type_codecs import (
+    result_text_expression,
+    storage_export_sql as _storage_export_sql_v2,
+)
 from mdtpdb.protocols.postgres.pg_types import (
     annotate_bit_batch,
     annotate_bit_schema,
+    annotate_extension_batch,
+    annotate_extension_schema,
     annotate_json_batch,
     annotate_json_schema,
     annotate_pg_array_batch,
@@ -102,20 +113,19 @@ class _SharedCancelFlag:
 _JSON_OID_ENABLED = os.environ.get(
     "MDTPDB_JSON_OID", "1"
 ).strip().lower() not in ("0", "false", "no", "off")
-_TIMESTAMP_NS_AS_TEXT = os.environ.get(
-    "MDTPDB_TIMESTAMP_NS_AS_TEXT", "1"
-).strip().lower() not in ("0", "false", "no", "off")
 
 
-def _text_wrapped_sql(sql: str, names: list[str]) -> str:
-    """Re-select a read-only result with selected columns cast to text."""
+
+def _text_wrapped_sql(
+    sql: str, expressions: list[tuple[str, str]]
+) -> str:
+    """Re-select a read-only result with selected columns replaced."""
     base = sql.strip()
     if base.endswith(";"):
         base = base[:-1].rstrip()
     replacements = ", ".join(
-        f'CAST("{name.replace(chr(34), chr(34) * 2)}" AS VARCHAR) '
-        f'AS "{name.replace(chr(34), chr(34) * 2)}"'
-        for name in names
+        f'{expression} AS "{name.replace(chr(34), chr(34) * 2)}"'
+        for name, expression in expressions
     )
     return (
         f"SELECT * REPLACE ({replacements}) "
@@ -130,38 +140,9 @@ def _is_timetz(data_type) -> bool:
     )
 
 
-_STORAGE_TEXT_TYPES = {
-    "TIME WITH TIME ZONE",
-    "TIMETZ",
-    "INTERVAL",
-    "BIT",
-    "UUID",
-    "TIMESTAMP_NS",
-}
-
-
 def _storage_export_sql(sql: str, columns: list[dict]) -> str:
     """Cast parquet-lossy logical types to text for a managed CTAS export."""
-    names = [
-        column["name"]
-        for column in columns
-        if str(column.get("data_type", "")).strip().upper()
-        in _STORAGE_TEXT_TYPES
-    ]
-    if not names:
-        return sql
-    replacements = ", ".join(
-        f'CAST("{name.replace(chr(34), chr(34) * 2)}" AS VARCHAR) '
-        f'AS "{name.replace(chr(34), chr(34) * 2)}"'
-        for name in names
-    )
-    base = sql.strip()
-    if base.endswith(";"):
-        base = base[:-1].rstrip()
-    return (
-        f"SELECT * REPLACE ({replacements}) "
-        f"FROM ({base}) AS __mdtpdb_safe_export"
-    )
+    return _storage_export_sql_v2(sql, columns)
 from mdtpdb.runtime.proc_io import process_io
 from mdtpdb.runtime.proc_stats import process_stats
 from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
@@ -1336,27 +1317,40 @@ class SQLSessionWorker:
                         database_name=context.database,
                     )
                     uint_markers = uint_field_markers(description)
+                    system_markers = system_type_field_markers(description)
+                    protocol = getattr(self.session, "protocol", "flight")
                     pg_array_markers = {}
-                    if getattr(self.session, "protocol", "flight") == "pg":
+                    if protocol == "pg":
                         for index, (_, data_type, *_rest) in enumerate(
                             description
                         ):
                             array_type = array_type_for_duckdb(data_type)
                             if array_type is not None:
                                 pg_array_markers[index] = array_type.marker
-                    ts_ns_indices = set()
-                    if _TIMESTAMP_NS_AS_TEXT:
-                        ts_ns_indices = {
-                            index
-                            for index, (_, data_type, *_rest) in enumerate(
-                                description
-                            )
-                            if str(data_type).strip().upper()
-                            == "TIMESTAMP_NS"
-                        }
-                    text_indices = (
-                        timetz_indices | bit_indices | ts_ns_indices
-                    )
+                    system_indices = {
+                        index
+                        for index, (_, data_type, *_rest) in enumerate(
+                            description
+                        )
+                        if system_type_for_duckdb(data_type) is not None
+                    }
+                    flight_extension_markers = {}
+                    if protocol == "pg":
+                        text_indices = (
+                            timetz_indices | bit_indices | system_indices
+                        )
+                    else:
+                        for index, (_, data_type, *_rest) in enumerate(
+                            description
+                        ):
+                            marker = flight_extension_name(data_type)
+                            if marker is not None:
+                                flight_extension_markers[index] = marker
+                        text_indices = (
+                            timetz_indices
+                            | bit_indices
+                            | set(flight_extension_markers)
+                        )
                     if text_indices and sql.lstrip().lower().startswith(
                         ("select", "with")
                     ):
@@ -1364,12 +1358,19 @@ class SQLSessionWorker:
                         # BIT; PostgreSQL cannot keep nanoseconds. Re-select
                         # the read-only result with only those columns cast to
                         # DuckDB text, so the value survives.
-                        names = [
-                            description[index][0] for index in text_indices
+                        expressions = [
+                            (
+                                description[index][0],
+                                result_text_expression(
+                                    description[index][0],
+                                    description[index][1],
+                                ),
+                            )
+                            for index in sorted(text_indices)
                         ]
                         try:
                             relation = conn.execute(
-                                _text_wrapped_sql(sql, names)
+                                _text_wrapped_sql(sql, expressions)
                             )
                         except Exception:
                             # If a query cannot be wrapped, fall back to the
@@ -1377,8 +1378,8 @@ class SQLSessionWorker:
                             relation = conn.execute(sql)
                             timetz_indices = set()
                             bit_indices = set()
-                            ts_ns_indices = set()
                             text_indices = set()
+                            flight_extension_markers = {}
                     reader = relation.to_arrow_reader(5000)
                     if (
                         partition_log
@@ -1424,6 +1425,12 @@ class SQLSessionWorker:
                     empty_schema = annotate_enum_schema(
                         empty_schema, uint_markers
                     )
+                    empty_schema = annotate_enum_schema(
+                        empty_schema, system_markers
+                    )
+                    empty_schema = annotate_extension_schema(
+                        empty_schema, flight_extension_markers
+                    )
 
                     for batch in reader:
                         produced = True
@@ -1437,6 +1444,10 @@ class SQLSessionWorker:
                         )
                         batch = annotate_enum_batch(batch, enum_markers)
                         batch = annotate_enum_batch(batch, uint_markers)
+                        batch = annotate_enum_batch(batch, system_markers)
+                        batch = annotate_extension_batch(
+                            batch, flight_extension_markers
+                        )
                         self.write_slot(slot, batch)
                         ready_queue.put(slot)
                 finally:

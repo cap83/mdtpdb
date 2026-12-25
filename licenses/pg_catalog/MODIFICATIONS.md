@@ -11,8 +11,9 @@ types to the lazy catalog emulation:
 
 - `EnumTypeDef` and the `LazyCatalogSource::enum_types` callback;
 - `pg_type` rows for enum types and their automatic array types;
-- `pg_type` rows for the fixed `mdp.uint1`/`uint2`/`uint4`/`uint8` types and
-  their `_uint*` array types;
+- `pg_type` rows for the fixed `mdp` system types `uint1`/`uint2`/`uint4`/
+  `uint8`/`uint16`, `time_ns`, `timestamp_ns`, `bignum`, `union`, `geometry`
+  and `variant`, and their `_uint*`/`_name` array types;
 - a lazy `pg_enum` provider with labels in declaration order;
 - enum delegation in `CombinedCatalogSource`;
 - `format_type` registration after the lazy providers are installed, so

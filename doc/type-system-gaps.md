@@ -270,16 +270,12 @@ unreadable.
 
 ## P2-9. Candidates for v1 extension
 
-Decision on each candidate: `UHUGEINT`, `HUGEINT`, `TIMETZ`, `TIMESTAMP_S`,
-`TIMESTAMP_MS`, `TIMESTAMP_NS`, `INTERVAL`, `BIT`. `UTINYINT`, `USMALLINT`,
-`UINTEGER` and `UBIGINT` are now covered by the pguint-compatible layer in
-`mdp`. For each remaining candidate:
-
-- whether it belongs to v1 and with which operations;
-- which storage/load paths preserve it;
-- which PostgreSQL wire representation is acceptable.
-
-`UNION` and DuckDB extension types remain explicitly outside the contract.
+All built-in DuckDB 1.5.4 types are covered by the extended contract:
+`HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`, `TIME_NS`, `TIMETZ`,
+`TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`, `INTERVAL`, `BIT`,
+`UNION`, `GEOMETRY` and `VARIANT`, in addition to the pguint types and ENUM.
+The remaining boundary is runtime-dependent third-party extension types;
+MDTPDB does not install or load DuckDB extensions automatically.
 
 ## P2-10. Documentation and tests
 

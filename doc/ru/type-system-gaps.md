@@ -269,16 +269,12 @@ gate нужно решить:
 
 ## P2-9. Кандидаты на расширение v1
 
-Решение принято по: `UTINYINT`, `USMALLINT`, `UINTEGER`, `UBIGINT` — они
-покрыты pguint-слоем в `mdp`. Остаются кандидаты `UHUGEINT`, `HUGEINT`,
-`TIMETZ`, `TIMESTAMP_S`, `TIMESTAMP_MS`, `TIMESTAMP_NS`, `INTERVAL`, `BIT`.
-Для каждого нужно понять:
-
-- будет ли он в v1 и с какими операциями;
-- какие storage/load paths его сохраняют;
-- какое представление в PG wire допустимо.
-
-`UNION` и extension-типы DuckDB пока явно вне контракта.
+Все встроенные типы DuckDB 1.5.4 покрыты расширенным контрактом:
+`HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`, `TIME_NS`, `TIMETZ`,
+`TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`, `INTERVAL`, `BIT`,
+`UNION`, `GEOMETRY` и `VARIANT`, кроме уже покрытых pguint-типов и ENUM.
+Остаётся граница сторонних extension-типов, доступных в runtime; MDTPDB не
+устанавливает и не загружает DuckDB-расширения автоматически.
 
 ## P2-10. Документация и тесты
 

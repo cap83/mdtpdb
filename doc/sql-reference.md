@@ -546,12 +546,19 @@ Notes when using DuckDB SQL through MDTPDB:
 - `STRUCT`/`MAP` values are returned as PostgreSQL JSON (OID 114), and their
   arrays as `json[]` (OID 199); `LIST` values use native PostgreSQL array OIDs;
   native DuckDB `JSON` columns use PostgreSQL JSON OID 114;
-- `TIME`/`TIME WITH TIME ZONE` and `INTERVAL` are encoded as PostgreSQL
-  `time`/`interval` by the patched riffq wheel; `TIMETZ` keeps its offset for
-  expressions, views, and new managed CTAS tables (older parquet tables may
-  contain UTC). `UINT64` is returned as `numeric`; `TIMESTAMP_NS` is returned
-  as text with full nanoseconds by default (`MDTPDB_TIMESTAMP_NS_AS_TEXT=0`
-  switches to lossy `timestamp`);
+- Extended DuckDB types are available through SQL DDL, Flight ingestion and
+  read, and PostgreSQL text types in `mdp`: `UHUGEINT` → `mdp.uint16`,
+  `BIGNUM`/`VARINT` → `mdp.bignum`, `TIME_NS` → `mdp.time_ns`,
+  `TIMESTAMP_NS` → `mdp.timestamp_ns`, `UNION` → `mdp.union`,
+  `GEOMETRY` → `mdp.geometry`, `VARIANT` → `mdp.variant`. `HUGEINT` keeps
+  PostgreSQL `numeric`; `TIMETZ` keeps `timetz`; `INTERVAL` keeps `interval`;
+  `BIT` keeps `varbit`; `TIMESTAMP_S`/`TIMESTAMP_MS` keep `timestamp`.
+  Flight uses native Arrow for temporal, interval, union and geometry types,
+  and explicit string extensions for values whose Arrow native form is lossy
+  or absent. The fixed custom names can be used in DDL as `mdp.<name>`;
+  `mdp.varint` is a DDL alias of `mdp.bignum`. `mdp.union` is a display type;
+  create UNION columns with the native `UNION(...)` syntax, and use
+  `mdp_get_ddl` for executable scripts;
 - the full type matrix is in [Type compatibility](type-compatibility.md);
 - file-reading functions are not part of the supported dialect, even though
   they exist in DuckDB.

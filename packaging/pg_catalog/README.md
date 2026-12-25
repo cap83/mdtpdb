@@ -3,10 +3,12 @@
 MDTPDB pins `datafusion_pg_catalog` at commit
 `b39f8bc995ab7d88146e20fdca3fd37b6f80c912`. The `riffq` enum and pguint
 support requires the patched crate: it adds `EnumTypeDef`, the `enum_types`
-lazy-callback hook, `pg_type` rows for enum/array and pguint/array types, a
-lazy `pg_enum` provider, enum delegation in `CombinedCatalogSource`, and
+lazy-callback hook, `pg_type` rows for enum/array and the fixed `mdp` system
+types (pguint-compatible unsigned types plus `uint16`, `time_ns`,
+`timestamp_ns`, `bignum`, `union`, `geometry` and `variant`), a lazy
+`pg_enum` provider, enum delegation in `CombinedCatalogSource`, and
 re-registers `format_type` after the lazy catalog is installed. The fixed
-pguint rows are emitted only for the `mdp` schema, so they appear in every
+system type rows are emitted only for the `mdp` schema, so they appear in every
 database that has the system schema.
 
 The Docker build clones the pinned crate, applies

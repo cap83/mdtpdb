@@ -339,6 +339,35 @@ UUID_EXTENSION_NAME = b"mdtpdb.uuid"
 BIT_EXTENSION_NAME = b"mdtpdb.bit"
 
 
+def annotate_extension_schema(
+    schema: pa.Schema, markers: dict[int, bytes]
+) -> pa.Schema:
+    """Attach per-field Arrow extension names."""
+
+    if not markers:
+        return schema
+    fields = []
+    for index, field in enumerate(schema):
+        marker = markers.get(index)
+        if marker is not None:
+            metadata = dict(field.metadata or {})
+            metadata[b"ARROW:extension:name"] = marker
+            field = field.with_metadata(metadata)
+        fields.append(field)
+    return pa.schema(fields, metadata=schema.metadata)
+
+
+def annotate_extension_batch(
+    batch: pa.RecordBatch, markers: dict[int, bytes]
+) -> pa.RecordBatch:
+    if not markers:
+        return batch
+    return pa.RecordBatch.from_arrays(
+        batch.columns,
+        schema=annotate_extension_schema(batch.schema, markers),
+    )
+
+
 def _mark_extension(
     schema: pa.Schema, indices: set[int], marker: bytes
 ) -> pa.Schema:

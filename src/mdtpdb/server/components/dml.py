@@ -23,6 +23,7 @@ from mdtpdb.storage.json_types import (
     prepare_json_input,
 )
 from mdtpdb.storage.list_types import validate_list_columns
+from mdtpdb.storage.type_codecs import prepare_type_input
 
 
 class ServerDmlMixin:
@@ -162,6 +163,10 @@ class ServerDmlMixin:
         user: str | None,
         mode: str,
     ) -> dict:
+        data = prepare_type_input(
+            data,
+            list(prepared.get("column_types") or []),
+        )
         json_columns = list(prepared.get("json_columns") or [])
         if prepared.get("registered") and not json_columns:
             json_columns = json_schema_column_names(data.schema)
@@ -239,6 +244,7 @@ class ServerDmlMixin:
             "request_id": request_id,
             "json_columns": json_columns,
             "list_types": dict(prepared.get("list_types") or {}),
+            "column_types": list(prepared.get("column_types") or []),
         }
         if state["partitioned"]:
             operation_id = operation_id or uuid4().hex[:12]

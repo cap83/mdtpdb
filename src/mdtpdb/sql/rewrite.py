@@ -47,6 +47,10 @@ from mdtpdb.sql.text import lookup_name
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.pg_array_types import rewrite_postgres_array_type_aliases
 from mdtpdb.sql.pg_uint_types import rewrite_pg_uint_type_aliases
+from mdtpdb.storage.type_codecs import (
+    is_text_storage,
+    read_cast_expression,
+)
 from mdtpdb.storage.files.s3 import is_s3_uri, s3_glob
 
 # Function names that read/write files, execute dynamic SQL, or otherwise
@@ -331,8 +335,8 @@ _ARRAY_TYPE_RE = re.compile(r"\[(?:\d+)?\]$")
 
 
 def _storage_text_type(data_type: str) -> str | None:
-    name = (data_type or "").strip().upper()
-    return name if name in STORAGE_TEXT_TYPES else None
+    name = (data_type or "").strip()
+    return name if is_text_storage(name) else None
 
 
 def _read_cast_type(data_type: str) -> str | None:
@@ -353,6 +357,17 @@ def _read_cast_type(data_type: str) -> str | None:
         # but STRUCT field names are not and must keep their original case.
         return name
     return None
+
+
+def _read_cast_for_column(name: str, data_type: str) -> str | None:
+    expression = read_cast_expression(name, data_type)
+    if expression is not None:
+        return expression
+    cast_type = _read_cast_type(data_type)
+    if cast_type is None:
+        return None
+    escaped = name.replace('"', '""')
+    return f'CAST("{escaped}" AS {cast_type})'
 
 
 class TableResolver:
@@ -505,9 +520,14 @@ class TableResolver:
         )
 
         safe_columns = [
-            (column.name, _read_cast_type(column.data_type))
+            (column.name, expression)
             for column in table_meta.columns
-            if _read_cast_type(column.data_type) is not None
+            if (
+                expression := _read_cast_for_column(
+                    column.name, column.data_type
+                )
+            )
+            is not None
         ]
         alias = table.args.get("alias")
         if alias is None and self.implicit_alias:
@@ -523,8 +543,8 @@ class TableResolver:
         # original value survives (TIMETZ offset, INTERVAL microseconds, BIT
         # text). Cast them back before the query sees the table.
         replacements = ", ".join(
-            f'CAST("{name}" AS {data_type}) AS "{name}"'
-            for name, data_type in safe_columns
+            f'{expression} AS "{name.replace(chr(34), chr(34) * 2)}"'
+            for name, expression in safe_columns
         )
         wrapped = sqlglot.parse_one(
             f"SELECT * REPLACE ({replacements}) FROM "

@@ -79,19 +79,28 @@ type into a supported one.
 | `SMALLINT` | 16-bit signed integer. |
 | `INTEGER` | 32-bit signed integer. |
 | `BIGINT` | 64-bit signed integer. |
+| `HUGEINT` | 128-bit signed integer. |
 | `UTINYINT` | 8-bit unsigned integer; PostgreSQL pguint-compatible type `mdp.uint1`. |
 | `USMALLINT` | 16-bit unsigned integer; PostgreSQL pguint-compatible type `mdp.uint2`. |
 | `UINTEGER` | 32-bit unsigned integer; PostgreSQL pguint-compatible type `mdp.uint4`. |
 | `UBIGINT` | 64-bit unsigned integer; PostgreSQL pguint-compatible type `mdp.uint8`. |
+| `UHUGEINT` | 128-bit unsigned integer; PostgreSQL type `mdp.uint16`. |
 | `FLOAT` | 32-bit IEEE floating point. |
 | `DOUBLE` | 64-bit IEEE floating point. |
 | `DECIMAL(p,s)` | Exact decimal, `1 <= p <= 38`, `0 <= s <= p`; precision and scale are part of the type. |
+| `BIGNUM` / `VARINT` | Arbitrary-precision integer; `VARINT` is an alias of `BIGNUM`. |
 | `VARCHAR` | Variable-length UTF-8 text. |
 | `BLOB` | Arbitrary byte sequence. |
+| `BIT` / `VARBIT` | Arbitrary-length bit string. |
 | `DATE` | Calendar date. |
 | `TIME` | Time of day without time zone, microsecond precision. |
+| `TIME_NS` | Time of day without time zone, nanosecond precision. |
+| `TIMETZ` | Time of day with time zone offset. |
 | `TIMESTAMP` | Timestamp without time zone, microsecond precision. |
+| `TIMESTAMP_S` / `TIMESTAMP_MS` | Timestamp without time zone with second or millisecond unit. |
+| `TIMESTAMP_NS` | Timestamp without time zone, nanosecond precision. |
 | `TIMESTAMPTZ` | Timestamp with time zone; values denote instants normalized to UTC. |
+| `INTERVAL` | Calendar-day and time interval, microsecond precision. |
 | `UUID` | 128-bit UUID. |
 | `JSON` | Valid JSON value. |
 | `ENUM('label', ...)` / named `CREATE TYPE ... AS ENUM` | Ordered set of string labels; a named PostgreSQL enum type with `pg_type`/`pg_enum` metadata and an array type. |
@@ -105,22 +114,34 @@ Structured types may contain any supported scalar type and may be nested.
 | `ARRAY<T>` (`T[]` is accepted as SQL syntax) | Ordered, 1-based array of `T`. |
 | `STRUCT<field TYPE, ...>` | Named, typed fields. |
 | `MAP<K,V>` | Key-value mapping; `K` is a supported scalar type that supports equality. |
+| `UNION(member TYPE, ...)` | Tagged union value; the member tag is part of the value. |
+| `GEOMETRY` | OGC geometry value; available when the DuckDB runtime provides the geometry type. |
+| `VARIANT` | DuckDB semi-structured variant value; available when the DuckDB runtime provides the variant type. |
 
 ## Guaranteed operations
 
 All supported types support:
 
-- DDL and CTAS creation;
-- Flight `do_put` creation, append and overwrite;
-- SQL DML (`INSERT`, `UPDATE`, `DELETE`);
+- SQL `CREATE TABLE` DDL (and CTAS where DuckDB supports the type);
+- Flight `do_put` append and overwrite into an existing table;
+- reading through Arrow Flight and through the PostgreSQL interface;
 - `SELECT`, `NULL`, and assignment/storage of values;
+- `mdp_get_ddl` roundtrip of the catalog type;
 - the type-specific operations below.
 
-Numeric types (`TINYINT`, `SMALLINT`, `INTEGER`, `BIGINT`, `UTINYINT`,
-`USMALLINT`, `UINTEGER`, `UBIGINT`, `FLOAT`, `DOUBLE`, `DECIMAL`) support
-arithmetic, comparison, ordering, grouping, aggregates and
-numeric casts. Integer overflow and numeric invalid operations must raise an
-error; they must not silently wrap.
+For the extended types (`HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`,
+`TIME_NS`, `TIMETZ`, `TIMESTAMP_S/MS/NS`, `INTERVAL`, `BIT`,
+`UNION`, `GEOMETRY`, `VARIANT`) the minimum guarantee is SQL DDL creation,
+Flight ingestion into an existing table, Flight read, PostgreSQL read and
+persistent Parquet storage. SQL DML support for those types follows DuckDB and
+is not the primary ingestion contract.
+
+Numeric types (`TINYINT`, `SMALLINT`, `INTEGER`, `BIGINT`, `HUGEINT`,
+`UTINYINT`, `USMALLINT`, `UINTEGER`, `UBIGINT`, `UHUGEINT`,
+`BIGNUM`/`VARINT`, `FLOAT`, `DOUBLE`, `DECIMAL`) support arithmetic,
+comparison, ordering, grouping, aggregates and numeric casts. Integer
+overflow and numeric invalid operations must raise an error; they must not
+silently wrap.
 
 `VARCHAR` supports comparison, ordering, grouping, length, substring,
 concatenation, trimming and text casts. `BLOB` supports byte equality,
@@ -128,7 +149,17 @@ comparison, byte length, concatenation and conversion from `VARCHAR` bytes.
 
 Temporal types support comparison, ordering, grouping, extraction,
 truncation, text casts and conversions between compatible temporal types.
-`TIMESTAMPTZ` arithmetic is defined on instants.
+`TIMESTAMPTZ` arithmetic is defined on instants. `TIME_NS` and
+`TIMESTAMP_NS` keep nanosecond precision in DuckDB and Flight;
+`TIMESTAMP_S` and `TIMESTAMP_MS` keep their Arrow unit in Flight. The
+PostgreSQL interface exposes the nanosecond types as text types in `mdp` and
+keeps the built-in `timestamp` mapping for `TIMESTAMP_S`/`TIMESTAMP_MS`.
+
+`BIT`/`VARBIT` support bit-string storage and text conversion. `UNION`
+supports its tag and tagged value through DuckDB and Flight, and is exposed
+as a text type in `mdp` for PostgreSQL clients. `GEOMETRY` and `VARIANT`
+require the corresponding DuckDB type to be available in the runtime;
+MDTPDB does not install or load DuckDB extensions automatically.
 
 `UUID` supports comparison, ordering, grouping and text casts. `JSON` supports
 storage, JSON extraction/path operations and text casts; JSON ordering is not
@@ -144,22 +175,13 @@ documented in the SQL reference.
 
 ## Types outside the v1 contract
 
-The following types are candidates for a later contract extension. They are not
-part of the v1 guarantee and endpoints may reject them or expose incomplete
-behavior:
-
-- `UHUGEINT`;
-- `HUGEINT`;
-- `TIMETZ` and `TIME WITH TIME ZONE`;
-- `TIMESTAMP_S`, `TIMESTAMP_MS`, `TIMESTAMP_NS`;
-- `INTERVAL`;
-- `BIT` / `VARBIT`.
-
-These are not supported by the v1 contract:
-
-- `UNION` types;
-- DuckDB extension types such as geometry or variant types;
-- user-defined type DDL other than named ENUM types (`CREATE TYPE ... AS ENUM`).
+All built-in scalar and structured types advertised by DuckDB 1.5.4 in the
+pinned MDTPDB runtime are covered by this contract. Third-party DuckDB
+extension types are supported only when the extension that provides them is
+already available in the runtime; automatic extension installation is not
+part of the runtime contract, and unavailability is reported as a type error.
+User-defined type DDL other than named ENUM types (`CREATE TYPE ... AS ENUM`)
+remains outside v1.
 
 ## Wire representation
 
@@ -168,9 +190,15 @@ representations, not the definition of a supported type. A client must not
 derive product support from a particular transport mapping. Type compatibility
 details are kept separately in [type compatibility](type-compatibility.md).
 
-Named types (ENUM and the pguint-compatible unsigned types) live in the `mdp`
-system schema. The catalog wire OIDs for unsigned types are fixed high OIDs;
-clients that do not know pguint still receive the exact decimal text.
+Named types (ENUM, the pguint-compatible unsigned types, and the extended
+text types `uint16`, `time_ns`, `timestamp_ns`, `bignum`, `union`,
+`geometry`, `variant`) live in the `mdp` system schema. The catalog wire OIDs
+for these types are fixed high OIDs; clients that do not know a custom type
+still receive its exact text representation. `HUGEINT`, `TIMESTAMPTZ`,
+`TIMETZ`, `INTERVAL`, `BIT`, `TIMESTAMP_S` and `TIMESTAMP_MS` retain their
+built-in PostgreSQL OIDs where those types are value-preserving. A `UNION`
+signature is preserved by `mdp_get_ddl`; the PostgreSQL display type is the
+generic `mdp.union` text type.
 
 A client that generates DDL from PostgreSQL catalog metadata must receive a
 representation that either reproduces the MDTPDB type or explicitly marks it

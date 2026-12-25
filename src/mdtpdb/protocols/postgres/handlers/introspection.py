@@ -26,6 +26,10 @@ from mdtpdb.catalog.pg_uint_types import (
     PG_UINT_TYPES,
     uint_type_for_duckdb,
 )
+from mdtpdb.catalog.system_types import (
+    SYSTEM_TYPES,
+    system_type_for_duckdb,
+)
 
 _PG_TYPE_OIDS = {
     "BOOLEAN": 16,
@@ -79,6 +83,9 @@ _PG_TYPE_NAMES = {
 }
 _PG_TYPE_NAMES.update(PG_ARRAY_TYPE_NAMES)
 _PG_TYPE_NAMES.update(PG_UINT_PG_NAMES)
+for _system_type in SYSTEM_TYPES:
+    _PG_TYPE_NAMES[_system_type.oid] = _system_type.pg_name
+    _PG_TYPE_NAMES[_system_type.array_oid] = "_" + _system_type.pg_name
 
 _VIEWDEF_CALL = re.compile(
     r"^\s*select\s+(?:pg_catalog\.)?pg_get_viewdef\s*\(\s*"
@@ -94,6 +101,9 @@ def _pg_type_oid(data_type: str) -> int:
     if uint_info is not None:
         type_info, is_array = uint_info
         return type_info.array_oid if is_array else type_info.oid
+    system_type = system_type_for_duckdb(data_type)
+    if system_type is not None:
+        return system_type.oid
     array_type = array_type_for_duckdb(data_type)
     if array_type is not None:
         return array_type.array_oid
@@ -104,7 +114,14 @@ def _pg_type_oid(data_type: str) -> int:
         return 114
     if raw.endswith("[]"):
         return 1009
-    name = raw.upper().split("(")[0].strip()
+    raw_upper = raw.upper()
+    if raw_upper in ("TIMETZ", "TIME WITH TIME ZONE"):
+        return 1266
+    if raw_upper in ("TIMESTAMPTZ", "TIMESTAMP WITH TIME ZONE"):
+        return 1184
+    if raw_upper in ("TIMESTAMP_S", "TIMESTAMP_MS"):
+        return 1114
+    name = raw_upper.split("(")[0].strip()
 
     for suffix in (" WITH TIME ZONE", " WITHOUT TIME ZONE"):
         if name.endswith(suffix):
@@ -326,7 +343,14 @@ class IntrospectionCommandMixin:
                 callback,
             )
             return
-        nspname = "mdp" if oid in PG_UINT_PG_NAMES else "pg_catalog"
+        system_oids = {
+            item.oid for item in SYSTEM_TYPES
+        } | {item.array_oid for item in SYSTEM_TYPES}
+        nspname = (
+            "mdp"
+            if oid in PG_UINT_PG_NAMES or oid in system_oids
+            else "pg_catalog"
+        )
         self.send_reader(
             self._arrow_reader(
                 pa.table(

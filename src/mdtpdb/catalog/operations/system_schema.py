@@ -10,7 +10,7 @@ from mdtpdb.catalog.metadata.model import (
     Metadata,
     SchemaMetadata,
 )
-from mdtpdb.catalog.pg_uint_types import PG_UINT_RESERVED_NAMES
+from mdtpdb.catalog.system_types import SYSTEM_TYPE_RESERVED_NAMES
 from mdtpdb.runtime.logger import log
 
 # The embedded PostgreSQL catalog has this bootstrap superuser role.  Using a
@@ -43,10 +43,10 @@ def ensure_system_types(catalog=None) -> bool:
             if other is schema or other.name == SYSTEM_SCHEMA:
                 continue
             for enum_type in list(other.enum_types.values()):
-                if enum_type.name.lower() in PG_UINT_RESERVED_NAMES:
+                if enum_type.name.lower() in SYSTEM_TYPE_RESERVED_NAMES:
                     log.warning(
                         "catalog: enum type '%s.%s' is left in place; "
-                        "its name is reserved for a pguint type",
+                        "its name is reserved for a system type",
                         other.name,
                         enum_type.name,
                     )

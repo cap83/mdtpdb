@@ -25,8 +25,10 @@ The patched files are identified by the patch files in `packaging/riffq/`:
 - `riffq-pg-uint.patch`
 
 `riffq-pg-uint.patch` adds pguint-compatible custom type mapping for unsigned
-Arrow columns. The notice patch adds the MDTPDB modification notice to the
-modified riffq source files. Upstream copyright, patent, trademark and
+Arrow columns. Its generic `mdtpdb.pg_type_*` mapping is also used for the
+extended system types `uint16`, `time_ns`, `timestamp_ns`, `bignum`, `union`,
+`geometry` and `variant`; those fields are sent as text. The notice patch adds
+the MDTPDB modification notice to the modified riffq source files. Upstream copyright, patent, trademark and
 attribution notices are retained in the patched distribution.
 
 The patched wheel is built from the upstream riffq sdist; it is not the

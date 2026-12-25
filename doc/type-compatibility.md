@@ -27,7 +27,9 @@ Legend:
 | `SMALLINT` | `int16` | 21 | `int` | exact |
 | `INTEGER` | `int32` | 23 | `int` | exact |
 | `BIGINT` | `int64` | 20 | `int` | exact |
-| `HUGEINT` | `decimal128` | 1700 | `Decimal` | exact |
+| `HUGEINT` | `decimal128(38,0)` | 1700 | `Decimal` | exact signed 128-bit range |
+| `UHUGEINT` | `string`, extension `mdtpdb.uint16` | `mdp.uint16` (1900000011) | `str` | exact unsigned 128-bit decimal |
+| `BIGNUM` / `VARINT` | `string`, extension `mdtpdb.bignum` | `mdp.bignum` (1900000017) | `str` | exact arbitrary-precision decimal |
 | `UTINYINT` | `uint8` | `mdp.uint1` (1900000001) | `str` | exact decimal; pguint-compatible type |
 | `USMALLINT` | `uint16` | `mdp.uint2` (1900000003) | `str` | exact decimal; pguint-compatible type |
 | `UINTEGER` | `uint32` | `mdp.uint4` (1900000005) | `str` | exact decimal; pguint-compatible type |
@@ -39,11 +41,12 @@ Legend:
 | `BLOB` | `binary` | 17 | `bytes` | exact |
 | `DATE` | `date32` | 1082 | `date` | exact |
 | `TIME` | `time64[us]` | 1083 | `time` | exact with patched riffq |
-| `TIMETZ` | cast to text in worker | 1266 for expressions/views/new CTAS tables; older parquet may be UTC | `timetz` | exact for expressions/views/new CTAS; old parquet data may be UTC; possible slowdown |
-| `TIMESTAMP_S` | `timestamp[s]` | 1114 | `datetime` | exact |
-| `TIMESTAMP_MS` | `timestamp[ms]` | 1114 | `datetime` | exact |
+| `TIME_NS` | `time64[ns]` | `mdp.time_ns` (1900000013) | `str` | exact nanoseconds; PG type is textual |
+| `TIMETZ` | `string`, extension `mdtpdb.timetz` | 1266 | `timetz` | exact offset; storage is text |
+| `TIMESTAMP_S` | `timestamp[s]` | 1114 | `datetime` | exact value; unit is not exposed in PG |
+| `TIMESTAMP_MS` | `timestamp[ms]` | 1114 | `datetime` | exact value; unit is not exposed in PG |
 | `TIMESTAMP` | `timestamp[us]` | 1114 | `datetime` | exact |
-| `TIMESTAMP_NS` | cast to text by default | 25 | `str` | exact nanoseconds; `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` switches to OID 1114 with lossy microseconds |
+| `TIMESTAMP_NS` | `timestamp[ns]` | `mdp.timestamp_ns` (1900000015) | `str` | exact nanoseconds; PG type is textual |
 | `TIMESTAMPTZ` | `timestamp[us, tz]` | 1184 | aware `datetime` | exact instant, normalized to UTC |
 | `INTERVAL` | `month_day_nano_interval` | 1186 | `timedelta` | exact with patched riffq |
 | `UUID` | `string` + `mdtpdb.uuid` extension | 2950 | `uuid.UUID` | exact |
@@ -54,27 +57,32 @@ Legend:
 | `STRUCT` | `struct` + `arrow.json` | 114 (JSON) | `dict` | JSON object; field types are lossy |
 | `MAP` | `map` + `arrow.json` | 114 (JSON) | `dict` | JSON object; key/value types are lossy |
 | `STRUCT[]` / `MAP[]` | `list` + JSON elements | 199 (`json[]`) | list of JSON values | JSON text elements; lossy |
-| `BIT` | cast to text + `mdtpdb.bit` extension | 1562 | `str` | exact value as PostgreSQL `varbit` |
+| `BIT` | `string`, extension `mdtpdb.bit` | 1562 | `str` | exact value as PostgreSQL `varbit` |
+| `UNION(member ...)` | Arrow sparse union | `mdp.union` (1900000019) | `str` (JSON) | exact tag and value; PG type is textual |
+| `GEOMETRY` | `binary`, extension `geoarrow.wkb` | `mdp.geometry` (1900000021) | `str` (WKT) | exact geometry in Flight; PG is textual |
+| `VARIANT` | `string`, extension `mdtpdb.variant` | `mdp.variant` (1900000023) | `str` (JSON) | exact JSON representation; PG type is textual |
 
 ## Notes
 
-- The `TIME`/`INTERVAL`/unsigned rows require the patched riffq wheel built
-  from the packaging patches. The official `riffq 0.4.1` wheel returns NULL
-  for time/interval and widens unsigned values to signed/numeric built-ins.
+- The extended type rows require the patched riffq wheel built from the
+  packaging patches. The official `riffq 0.4.1` wheel returns NULL for
+  time/interval and widens unsigned values to signed/numeric built-ins.
 - Unsigned types are exposed as pguint-compatible PostgreSQL types in the
-  `mdp` system schema: `uint1`, `uint2`, `uint4`, `uint8` (and their `_uint*`
-  arrays). They use fixed high OIDs (1900000001…1900000008) and text wire
-  format; clients without pguint awareness receive the decimal string, while
-  `pg_type`/`pg_attribute`/`information_schema` keep the unsigned identity.
-  `UHUGEINT`/`uint16` remains outside this layer for now.
-- `TIMETZ` now uses PostgreSQL `timetz` OID `1266` through a private
-  `mdtpdb.timetz` marker. The worker re-executes read-only results with the
-  `TIMETZ` columns cast to text, so queries returning this type may be slower.
-  New managed CTAS tables preserve it; older parquet tables may already contain
-  UTC-normalized values; see [TIMETZ offset preservation](#timetz-offset-preservation).
-- `TIMESTAMP_NS` is returned as text with full nanoseconds by default. Set
-  `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` to return PostgreSQL `timestamp` OID 1114,
-  which truncates to microseconds for compatibility.
+  `mdp` system schema: `uint1`, `uint2`, `uint4`, `uint8`, `uint16` (and their
+  `_uint*` arrays). They use fixed high OIDs (1900000001…1900000012) and text
+  wire format. `UHUGEINT` is `mdp.uint16`; `BIGNUM`/`VARINT` are
+  `mdp.bignum`; `TIME_NS`, `TIMESTAMP_NS`, `UNION`, `GEOMETRY` and `VARIANT`
+  are `mdp.time_ns`, `mdp.timestamp_ns`, `mdp.union`, `mdp.geometry` and
+  `mdp.variant`. Clients without a matching decoder receive exact text.
+- `TIMETZ` uses PostgreSQL `timetz` OID `1266` through a private
+  `mdtpdb.timetz` marker and a text wire form. Storage is text; older parquet
+  tables may already contain UTC-normalized values; see
+  [TIMETZ offset preservation](#timetz-offset-preservation).
+- `TIME_NS` and `TIMESTAMP_NS` keep nanoseconds in Flight and in DuckDB.
+  In PostgreSQL they are textual `mdp.time_ns`/`mdp.timestamp_ns` types; the
+  built-in `timestamp` OID 1114 is not used for them.
+- `HUGEINT` keeps PostgreSQL `numeric` OID 1700 and Arrow `decimal128(38,0)`,
+  which covers the full signed 128-bit range.
 - `UUID` uses PostgreSQL UUID OID `2950` via the `mdtpdb.uuid` marker.
 - `BIT` uses PostgreSQL `varbit` OID `1562` via the `mdtpdb.bit` marker.
 - `LIST` NULL elements are preserved. Lists use PostgreSQL array OIDs with
@@ -113,10 +121,12 @@ Legend:
   type registered by `CREATE TYPE` is required for a custom PostgreSQL OID.
 - Flight still materializes Arrow dictionaries to strings; it exposes enum
   values as plain strings and enum arrays as string lists.
-- Managed CTAS tables preserve `TIMETZ`, `INTERVAL`, `BIT`, `UUID`, and
-  `TIMESTAMP_NS` by storing a text representation for parquet and casting it
-  back on read. Tables created before this change cannot recover values already
-  normalized by parquet.
+- Managed CTAS tables preserve `HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`,
+  `TIME_NS`, `TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`,
+  `INTERVAL`, `BIT`, `UNION`, `GEOMETRY`, `VARIANT`, and `UUID` by storing a
+  text representation for parquet and casting it back on read. Tables created
+  before this change cannot recover values already normalized or rounded by
+  parquet (notably older `HUGEINT` files written as DOUBLE).
 - `JSON` now uses PostgreSQL JSON OID 114 through the standard Arrow JSON
   extension marker. UUID uses its own OID 2950.
 - Managed JSON columns preserve the JSON logical type in Parquet

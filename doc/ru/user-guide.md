@@ -75,7 +75,6 @@ cd C:\code\mdtpdb
 | `MDTPDB_DML_QUEUE_SIZE` | максимум pending-задач permanent DML (по умолчанию `10000`) |
 | `MDTPDB_DML_INSERT_BATCH_JOBS` | максимум подряд идущих INSERT в одном файле (по умолчанию `64`) |
 | `MDTPDB_DML_INSERT_BATCH_WAIT_MS` | короткое окно объединения последовательных INSERT (по умолчанию `250`) |
-| `MDTPDB_TIMESTAMP_NS_AS_TEXT` | `1` (text, точные ns) или `0` (lossy timestamp) |
 | `MDTPDB_JSON_OID` | `1` — JSON OID 114; `0` — text OID 25 |
 
 Аутентификация: пока в каталоге нет пользователей, вход открыт (в лог пишется
@@ -709,8 +708,18 @@ DML, но массовую загрузку лучше делать через A
 Старые parquet-таблицы до roundtrip-фикса могут содержать UTC; конвертация может замедлять запросы,
 см. [совместимость типов](type-compatibility.md#сохранение-offset-у-timetz).
 | `UUID` | UUID OID **2950** | `string` |
-| `BIT` | `varbit` OID **1562** | `binary` |
-| `TIMESTAMP_NS` | текст с наносекундами по умолчанию; `timestamp` (lossy) при `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` | `timestamp[ns]` |
+| `HUGEINT` | `numeric` OID **1700** | `decimal128(38,0)` |
+| `UHUGEINT` | `mdp.uint16` (OID 1900000011), text | `string` + `mdtpdb.uint16` |
+| `BIGNUM` / `VARINT` | `mdp.bignum` (OID 1900000017), text | `string` + `mdtpdb.bignum` |
+| `TIME_NS` | `mdp.time_ns` (OID 1900000013), text | `time64[ns]` |
+| `TIMETZ` | `timetz` OID **1266** | `string` + `mdtpdb.timetz` |
+| `TIMESTAMP_S` / `TIMESTAMP_MS` | `timestamp` OID **1114** | native timestamp unit |
+| `TIMESTAMP_NS` | `mdp.timestamp_ns` (OID 1900000015), text | `timestamp[ns]` |
+| `INTERVAL` | `interval` OID **1186** | `month_day_nano_interval` |
+| `BIT` | `varbit` OID **1562** | `string` + `mdtpdb.bit` |
+| `UNION(...)` | `mdp.union` (OID 1900000019), text JSON | native sparse union |
+| `GEOMETRY` | `mdp.geometry` (OID 1900000021), text WKT | `geoarrow.wkb` |
+| `VARIANT` | `mdp.variant` (OID 1900000023), text JSON | `string` + `mdtpdb.variant` |
 | `STRUCT` | JSON OID **114**; psycopg декодирует в `dict` | нативный `struct` |
 | `MAP` | JSON OID **114**; psycopg декодирует в `dict` | нативный `map` |
 | `STRUCT[]` / `MAP[]` | `json[]` OID **199**; список JSON-значений | нативные списки `struct`/`map` |

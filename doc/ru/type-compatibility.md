@@ -27,7 +27,9 @@ PostgreSQL wire. Таблица описывает фактический Postgr
 | `SMALLINT` | `int16` | 21 | `int` | exact |
 | `INTEGER` | `int32` | 23 | `int` | exact |
 | `BIGINT` | `int64` | 20 | `int` | exact |
-| `HUGEINT` | `decimal128` | 1700 | `Decimal` | exact |
+| `HUGEINT` | `decimal128(38,0)` | 1700 | `Decimal` | exact, полный знаковый 128-битный диапазон |
+| `UHUGEINT` | `string`, extension `mdtpdb.uint16` | `mdp.uint16` (1900000011) | `str` | точное беззнаковое 128-битное десятичное |
+| `BIGNUM` / `VARINT` | `string`, extension `mdtpdb.bignum` | `mdp.bignum` (1900000017) | `str` | точное десятичное произвольной точности |
 | `UTINYINT` | `uint8` | `mdp.uint1` (1900000001) | `str` | exact decimal; тип, совместимый с pguint |
 | `USMALLINT` | `uint16` | `mdp.uint2` (1900000003) | `str` | exact decimal; тип, совместимый с pguint |
 | `UINTEGER` | `uint32` | `mdp.uint4` (1900000005) | `str` | exact decimal; тип, совместимый с pguint |
@@ -39,11 +41,12 @@ PostgreSQL wire. Таблица описывает фактический Postgr
 | `BLOB` | `binary` | 17 | `bytes` | exact |
 | `DATE` | `date32` | 1082 | `date` | exact |
 | `TIME` | `time64[us]` | 1083 | `time` | exact с патчем riffq |
-| `TIMETZ` | приведение к text в worker | 1266 для выражений/view/новых CTAS; старые parquet могут быть UTC | `timetz` | exact для выражений/view/новых CTAS; старые данные могут быть UTC; возможно замедление |
-| `TIMESTAMP_S` | `timestamp[s]` | 1114 | `datetime` | exact |
-| `TIMESTAMP_MS` | `timestamp[ms]` | 1114 | `datetime` | exact |
+| `TIME_NS` | `time64[ns]` | `mdp.time_ns` (1900000013) | `str` | точные наносекунды; PG-тип текстовый |
+| `TIMETZ` | `string`, extension `mdtpdb.timetz` | 1266 | `timetz` | точный offset; хранение текстовое |
+| `TIMESTAMP_S` | `timestamp[s]` | 1114 | `datetime` | точное значение; unit в PG не передаётся |
+| `TIMESTAMP_MS` | `timestamp[ms]` | 1114 | `datetime` | точное значение; unit в PG не передаётся |
 | `TIMESTAMP` | `timestamp[us]` | 1114 | `datetime` | exact |
-| `TIMESTAMP_NS` | приведение к text по умолчанию | 25 | `str` | точные наносекунды; `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` → OID 1114 с потерей микросекунд |
+| `TIMESTAMP_NS` | `timestamp[ns]` | `mdp.timestamp_ns` (1900000015) | `str` | точные наносекунды; PG-тип текстовый |
 | `TIMESTAMPTZ` | `timestamp[us, tz]` | 1184 | aware `datetime` | exact instant, нормализуется в UTC |
 | `INTERVAL` | `month_day_nano_interval` | 1186 | `timedelta` | exact с патчем riffq |
 | `UUID` | `string` + extension `mdtpdb.uuid` | 2950 | `uuid.UUID` | exact |
@@ -54,24 +57,31 @@ PostgreSQL wire. Таблица описывает фактический Postgr
 | `STRUCT` | `struct` + `arrow.json` | 114 (JSON) | `dict` | JSON-объект; типы полей lossy |
 | `MAP` | `map` + `arrow.json` | 114 (JSON) | `dict` | JSON-объект; типы ключей/значений lossy |
 | `STRUCT[]` / `MAP[]` | `list` + JSON-элементы | 199 (`json[]`) | список JSON-значений | JSON-текст элементов; lossy |
-| `BIT` | приведение к text + extension `mdtpdb.bit` | 1562 | `str` | exact как PostgreSQL `varbit` |
+| `BIT` | `string`, extension `mdtpdb.bit` | 1562 | `str` | exact как PostgreSQL `varbit` |
+| `UNION(member ...)` | Arrow sparse union | `mdp.union` (1900000019) | `str` (JSON) | точные tag и значение; PG-тип текстовый |
+| `GEOMETRY` | `binary`, extension `geoarrow.wkb` | `mdp.geometry` (1900000021) | `str` (WKT) | точная геометрия во Flight; PG-тип текстовый |
+| `VARIANT` | `string`, extension `mdtpdb.variant` | `mdp.variant` (1900000023) | `str` (JSON) | точное JSON-представление; PG-тип текстовый |
 
 ## Примечания
 
-- Строки `TIME`/`INTERVAL`/unsigned требуют пропатченного riffq из
-  packaging-патчей. Официальный `riffq 0.4.1` возвращает NULL для
-  time/interval, а unsigned-значения расширяет до знаковых/numeric.
+- Расширенные строки требуют пропатченного riffq из packaging-патчей.
+  Официальный `riffq 0.4.1` возвращает NULL для time/interval, а
+  unsigned-значения расширяет до знаковых/numeric.
 - Unsigned-типы отдаются как pguint-совместимые PostgreSQL-типы в системной
-  схеме `mdp`: `uint1`, `uint2`, `uint4`, `uint8` (и массивы `_uint*`).
-  Используются фиксированные старшие OID (1900000001…1900000008) и текстовый
-  wire-формат; клиент без поддержки pguint получает десятичную строку, а
-  `pg_type`/`pg_attribute`/`information_schema` сохраняют unsigned-идентичность.
-  `UHUGEINT`/`uint16` пока остаётся вне этого слоя.
-- `TIMETZ` использует `timetz` OID 1266; worker повторно выполняет read-only
-  результат, поэтому запросы могут быть медленнее. Новые CTAS сохраняют offset;
-  старые parquet-таблицы могут содержать UTC.
-- `TIMESTAMP_NS` по умолчанию отдаётся текстом с полными наносекундами;
-  `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` включает lossy `timestamp` OID 1114.
+  схеме `mdp`: `uint1`, `uint2`, `uint4`, `uint8`, `uint16` (и массивы
+  `_uint*`). Используются фиксированные старшие OID (1900000001…1900000012) и
+  текстовый wire-формат. `UHUGEINT` — `mdp.uint16`; `BIGNUM`/`VARINT` —
+  `mdp.bignum`; `TIME_NS`, `TIMESTAMP_NS`, `UNION`, `GEOMETRY` и `VARIANT` —
+  `mdp.time_ns`, `mdp.timestamp_ns`, `mdp.union`, `mdp.geometry` и
+  `mdp.variant`. Клиент без декодера получает точный текст.
+- `TIMETZ` использует `timetz` OID 1266 и текстовую wire-форму;
+  worker повторно выполняет read-only результат, поэтому запросы могут быть
+  медленнее. Старые parquet-таблицы могут содержать UTC.
+- `TIME_NS` и `TIMESTAMP_NS` сохраняют наносекунды во Flight и DuckDB.
+  В PostgreSQL это текстовые типы `mdp.time_ns`/`mdp.timestamp_ns`;
+  встроенный `timestamp` OID 1114 для них не используется.
+- `HUGEINT` сохраняет PostgreSQL `numeric` OID 1700 и Arrow
+  `decimal128(38,0)`, покрывающий полный знаковый 128-битный диапазон.
 - `TIMESTAMPTZ` сохраняет момент времени, но отдаёт его в UTC; исходный offset
   сессии не хранится на wire.
 - Именованные ENUM-типы создаются через `CREATE TYPE ... AS ENUM (...)`,
@@ -120,10 +130,12 @@ PostgreSQL wire. Таблица описывает фактический Postgr
 - `STRUCT`/`MAP` отдаются как PostgreSQL JSON (OID 114), а `STRUCT[]`/`MAP[]`
   — как `json[]` (OID 199). На границе PostgreSQL это по-прежнему lossy
   JSON-преобразование; Flight возвращает нативные Arrow `struct`/`map`.
-- Managed CTAS-таблицы сохраняют `TIMETZ`, `INTERVAL`, `BIT`, `UUID` и
-  `TIMESTAMP_NS`, сохраняя текстовое представление в parquet и приводя его
-  обратно при чтении. Старые таблицы не могут восстановить уже потерянные
-  значения.
+- Managed CTAS-таблицы сохраняют `HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`,
+  `TIME_NS`, `TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`,
+  `INTERVAL`, `BIT`, `UNION`, `GEOMETRY`, `VARIANT` и `UUID`, сохраняя
+  текстовое представление в parquet и приводя его обратно при чтении. Старые
+  таблицы не могут восстановить значения, уже округлённые или потерянные
+  parquet (в частности, старые `HUGEINT`-файлы, записанные как DOUBLE).
 - Матрица намеренно явная: изменение поведения требует одновременного
   обновления теста и этого документа.
 

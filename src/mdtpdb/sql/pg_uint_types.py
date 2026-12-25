@@ -9,6 +9,7 @@ import sqlglot
 from sqlglot import exp
 
 from mdtpdb.catalog.pg_uint_types import PG_UINT_DDL_ALIASES
+from mdtpdb.catalog.system_types import SYSTEM_TYPE_ALIASES
 from mdtpdb.sql.dialect import MdtpDuckDB
 
 
@@ -26,6 +27,8 @@ def rewrite_pg_uint_type_aliases(expression: exp.Expression) -> None:
             continue
         leaf = name.rsplit(".", 1)[-1].strip('"').lower()
         target = PG_UINT_DDL_ALIASES.get(leaf)
+        if target is None:
+            target = SYSTEM_TYPE_ALIASES.get(leaf)
         if target is None:
             continue
         replacement = sqlglot.parse_one(
