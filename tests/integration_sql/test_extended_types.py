@@ -314,12 +314,22 @@ def test_extended_types_ddl_flight_and_pg_roundtrip(live_server):
         assert fields["bit"].metadata[b"ARROW:extension:name"] == b"mdtpdb.bit"
         assert fields["var"].metadata[b"ARROW:extension:name"] == b"mdtpdb.variant"
         assert fields["g"].metadata[b"ARROW:extension:name"] == b"geoarrow.wkb"
-        values = flight.to_pylist()
-        assert values[0]["uh"] == "340282366920938463463374607431768211455"
-        assert values[0]["b"] == "123456789012345678901234567890"
-        assert values[0]["uni"] == 7
-        assert values[1]["uni"] == "x"
-        assert values[0]["var"] == '{"a":1}'
+        # Do not use flight.to_pylist(): pyarrow refuses time64[ns] in a
+        # pandas-less environment (as in the CI test image). Inspect only
+        # the non-nanosecond columns through Arrow directly.
+        assert flight.column("uh").to_pylist() == [
+            "340282366920938463463374607431768211455",
+            "1",
+        ]
+        assert flight.column("b").to_pylist() == [
+            "123456789012345678901234567890",
+            "-42",
+        ]
+        assert flight.column("uni").to_pylist() == [7, "x"]
+        assert flight.column("var").to_pylist() == [
+            '{"a":1}',
+            '{"b":[1,2]}',
+        ]
 
         cursor = admin.execute(
             "SELECT id, h, uh, b, vn, time_ns, ts_s, ts_ms, ts_ns, "
