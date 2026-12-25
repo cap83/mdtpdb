@@ -345,7 +345,9 @@ def _read_cast_type(data_type: str) -> str | None:
         return storage
     name = (data_type or "").strip()
     if _ARRAY_TYPE_RE.search(name.upper()):
-        return name.upper()
+        # Preserve the catalog spelling: type keywords are case-insensitive,
+        # but STRUCT field names are not and must keep their original case.
+        return name
     return None
 
 

@@ -94,8 +94,8 @@ EXACT_CASES = [
      "00000000-0000-0000-0000-000000000001"),
     ("enum", "CAST('happy' AS ENUM('happy', 'sad'))", 25, "happy"),
     ("json", """'{"a": 1}'::JSON""", 114, '{"a": 1}'),
-    ("struct", "CAST({'a': 1} AS STRUCT(a INTEGER))", 25, '{"a": 1}'),
-    ("map", "MAP {'k': 1}", 25, '{"k": 1}'),
+    ("struct", "CAST({'a': 1} AS STRUCT(a INTEGER))", 114, '{"a": 1}'),
+    ("map", "MAP {'k': 1}", 114, '{"k": 1}'),
     ("list", "[1, 2, 3]::INTEGER[]", 1007, [1, 2, 3]),
 ]
 
@@ -121,9 +121,7 @@ def test_exact_type_matrix(live_server, name, expression, expected_oid, expected
         assert str(value) == expected
     elif name == "bit":
         assert str(value) == expected
-    elif name in ("struct", "map"):
-        assert json.loads(value) == json.loads(expected)
-    elif name == "json":
+    elif name in ("struct", "map", "json"):
         assert value == json.loads(expected)
     else:
         assert value == expected
@@ -235,3 +233,75 @@ def test_ctas_replace_replaces_columns(live_server):
                 conn.execute(f"DROP TABLE {qualified}")
             except Exception:
                 pass
+
+
+def test_map_struct_json_oids_and_metadata(live_server):
+    admin = live_server.connect_admin()
+    table = f"complex_oids_{uuid.uuid4().hex[:10]}"
+    qualified = f"public.{table}"
+    try:
+        admin.execute(
+            f"CREATE TABLE {qualified} ("
+            "m MAP(VARCHAR, INTEGER), "
+            "s STRUCT(a INTEGER, b VARCHAR), "
+            "ms MAP(VARCHAR, INTEGER)[], "
+            "ss STRUCT(a INTEGER)[])"
+        )
+        admin.execute(
+            f"INSERT INTO {qualified} VALUES ("
+            "map(['a','b'], [1, NULL]), "
+            "struct_pack(a := 2, b := 'x'), "
+            "[map(['k'], [3]), NULL], "
+            "[struct_pack(a := 4), NULL]"
+            ") WAIT 10"
+        )
+
+        columns = admin.execute(
+            "SELECT column_name, data_type, udt_name "
+            "FROM information_schema.columns WHERE table_name = %s "
+            "ORDER BY ordinal_position",
+            (table,),
+        ).fetchall()
+        assert columns == [
+            ("m", "json", "json"),
+            ("s", "json", "json"),
+            ("ms", "ARRAY", "_json"),
+            ("ss", "ARRAY", "_json"),
+        ]
+
+        attributes = admin.execute(
+            "SELECT attname, atttypid, format_type(atttypid, atttypmod) "
+            "FROM pg_catalog.pg_attribute "
+            "WHERE attrelid = (SELECT oid FROM pg_catalog.pg_class "
+            "WHERE relname = %s) AND attnum > 0 ORDER BY attnum",
+            (table,),
+        ).fetchall()
+        assert attributes == [
+            ("m", 114, "json"),
+            ("s", 114, "json"),
+            ("ms", 199, "json[]"),
+            ("ss", 199, "json[]"),
+        ]
+
+        cursor = admin.execute(f"SELECT m, s, ms, ss FROM {qualified}")
+        assert [column.type_code for column in cursor.description] == [
+            114, 114, 199, 199,
+        ]
+        assert cursor.fetchone() == (
+            {"a": 1, "b": None},
+            {"a": 2, "b": "x"},
+            [{"k": 3}, None],
+            [{"a": 4}, None],
+        )
+
+        ddl = admin.execute(
+            f"SELECT mdp_get_ddl('main.public.{table}')"
+        ).fetchone()[0]
+        assert "MAP(VARCHAR, INTEGER)" in ddl
+        assert "STRUCT(a INTEGER, b VARCHAR)" in ddl
+    finally:
+        try:
+            admin.execute(f"DROP TABLE {qualified}")
+        except Exception:
+            pass
+        admin.close()

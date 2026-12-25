@@ -530,7 +530,7 @@ JOIN, CTE, оконные функции, агрегаты, scalar-функци�
 
 - таблицы каталога виртуальные и переписываются в чтение parquet;
 - один оператор на запрос;
-- `STRUCT`/`MAP` возвращаются JSON-текстом, `LIST` — PostgreSQL-массивом; нативный DuckDB `JSON` использует PostgreSQL JSON OID 114;
+- `STRUCT`/`MAP` возвращаются как PostgreSQL JSON (OID 114), их массивы — как `json[]` (OID 199); `LIST` использует нативные PostgreSQL array OID; нативный DuckDB `JSON` использует PostgreSQL JSON OID 114;
 - `TIME`/`TIME WITH TIME ZONE` и `INTERVAL` кодируются как PostgreSQL
   `time`/`interval` пропатченным riffq; `TIMETZ` сохраняет offset для выражений, view и managed CTAS-таблиц; старые parquet-таблицы могут содержать UTC.
   `UINT64` возвращается как

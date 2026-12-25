@@ -17,6 +17,10 @@ from mdtpdb.protocols.postgres.pg_arrays import (
     PG_ARRAY_TYPE_NAMES,
     array_type_for_duckdb,
 )
+from mdtpdb.protocols.postgres.pg_complex import (
+    is_map_or_struct_array_type,
+    is_map_or_struct_type,
+)
 
 _PG_TYPE_OIDS = {
     "BOOLEAN": 16,
@@ -84,6 +88,10 @@ def _pg_type_oid(data_type: str) -> int:
     if array_type is not None:
         return array_type.array_oid
     raw = (data_type or "").strip()
+    if is_map_or_struct_array_type(raw):
+        return 199
+    if is_map_or_struct_type(raw):
+        return 114
     if raw.endswith("[]"):
         return 1009
     name = raw.upper().split("(")[0].strip()

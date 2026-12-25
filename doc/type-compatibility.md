@@ -51,8 +51,9 @@ Legend:
 | `ENUM` | dictionary, materialized to string | 25 | `str` | value exact, native enum type lost |
 | `LIST` / array | `list` | array OID by element, e.g. 1007 for `integer[]`, 1009 for `text[]` | native list | value exact; PostgreSQL element type preserved |
 | `LIST` with NULL element | `list` | array OID by element | native list | value exact; NULL preserved |
-| `STRUCT` | `struct` | 25 | JSON `str` | lossy: JSON text |
-| `MAP` | `map` | 25 | JSON `str` | lossy: JSON text |
+| `STRUCT` | `struct` + `arrow.json` | 114 (JSON) | `dict` | JSON object; field types are lossy |
+| `MAP` | `map` + `arrow.json` | 114 (JSON) | `dict` | JSON object; key/value types are lossy |
+| `STRUCT[]` / `MAP[]` | `list` + JSON elements | 199 (`json[]`) | list of JSON values | JSON text elements; lossy |
 | `BIT` | cast to text + `mdtpdb.bit` extension | 1562 | `str` | exact value as PostgreSQL `varbit` |
 
 ## Notes
@@ -102,8 +103,9 @@ Legend:
   `VARCHAR` for a new table; appending it to an existing JSON table is
   converted and validated against the target column.
 - See [JSON OID performance](#json-oid-performance).
-- `STRUCT` and `MAP` are JSON text by design; Flight returns the native Arrow
-  value.
+- `STRUCT` and `MAP` are sent as PostgreSQL JSON (OID 114), with `STRUCT[]` /
+  `MAP[]` as `json[]` (OID 199). The values are still lossy JSON conversions at
+  the PostgreSQL boundary; Flight returns the native Arrow `struct`/`map`.
 - The test matrix is deliberately explicit: changing one of these behaviours
   must update both the test and this document.
 

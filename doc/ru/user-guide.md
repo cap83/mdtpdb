@@ -711,8 +711,9 @@ DML, но массовую загрузку лучше делать через A
 | `UUID` | UUID OID **2950** | `string` |
 | `BIT` | `varbit` OID **1562** | `binary` |
 | `TIMESTAMP_NS` | текст с наносекундами по умолчанию; `timestamp` (lossy) при `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` | `timestamp[ns]` |
-| `STRUCT` | JSON-текст (`text`, 25) | нативный `struct` |
-| `MAP` | JSON-объект текстом (`text`, 25) | нативный `map` |
+| `STRUCT` | JSON OID **114**; psycopg декодирует в `dict` | нативный `struct` |
+| `MAP` | JSON OID **114**; psycopg декодирует в `dict` | нативный `map` |
+| `STRUCT[]` / `MAP[]` | `json[]` OID **199**; список JSON-значений | нативные списки `struct`/`map` |
 | `JSON` | JSON OID **114**; psycopg декодирует в `dict` | `string` + extension metadata |
 
 ```sql
@@ -725,8 +726,9 @@ SELECT arr[1], len(arr), st.a, mp['k'], json_extract(doc, '$.a') FROM ...;
 ```
 
 `DESCRIBE` показывает реальные типы (`VARCHAR[]`, `STRUCT(...)`,
-`MAP(...)`, `JSON`). Литералы `{'a': 1}` и `MAP {'k': 1}` PG-парсер не
-принимает — используйте `struct_pack()`/`map()` или загружайте через Flight.
+`MAP(...)`, `JSON`). SQL через PostgreSQL-клиент принимает и компактные
+литералы (`{'a': 1}`, `MAP {'k': 1}`), и `struct_pack()`/`map()`; через Flight
+загружаются нативные типы.
 
 Управляемые `CREATE TABLE ... JSON` и CTAS сохраняют логический тип JSON в
 каталоге и Parquet; SQL INSERT/UPDATE проверяют значения как JSON. Для Flight

@@ -766,8 +766,9 @@ contain UTC-normalized values. The conversion may slow `TIMETZ` queries; see
 | `UUID` | UUID OID **2950** | `string` |
 | `BIT` | `varbit` OID **1562** | `binary` |
 | `TIMESTAMP_NS` | text with nanoseconds by default; `timestamp` (lossy) when `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` | `timestamp[ns]` |
-| `STRUCT` | JSON text (`text`, 25) | native `struct` |
-| `MAP` | JSON object as text (`text`, 25) | native `map` |
+| `STRUCT` | JSON OID **114**; psycopg decodes to `dict` | native `struct` |
+| `MAP` | JSON OID **114**; psycopg decodes to `dict` | native `map` |
+| `STRUCT[]` / `MAP[]` | `json[]` OID **199**; list of JSON values | native lists of `struct`/`map` |
 | `JSON` | JSON OID **114**; psycopg decodes to `dict` | `string` + extension metadata |
 
 ```sql
@@ -780,8 +781,8 @@ SELECT arr[1], len(arr), st.a, mp['k'], json_extract(doc, '$.a') FROM ...;
 ```
 
 `DESCRIBE` shows the real types (`VARCHAR[]`, `STRUCT(...)`, `MAP(...)`,
-`JSON`). The PG parser rejects `{'a': 1}` and `MAP {'k': 1}` literals — use
-`struct_pack()`/`map()` or load data over Flight.
+`JSON`). PostgreSQL-client SQL accepts both the compact literals (`{'a': 1}`,
+`MAP {'k': 1}`) and `struct_pack()`/`map()`; Flight loads the native types.
 
 Managed `CREATE TABLE ... JSON` and CTAS preserve the JSON logical type in the
 catalog and Parquet; SQL INSERT/UPDATE validate values as JSON. For Flight

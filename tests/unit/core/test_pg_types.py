@@ -22,7 +22,9 @@ def test_struct_becomes_json():
 
     result = normalize_for_pg(table)
 
-    assert result.schema.field("st").type == pa.string()
+    field = result.schema.field("st")
+    assert field.type == pa.string()
+    assert field.metadata[b"ARROW:extension:name"] == b"arrow.json"
     assert result["st"][0].as_py() == '{"a": 1, "b": "x"}'
 
 
@@ -38,6 +40,8 @@ def test_map_becomes_json_object():
 
     result = normalize_for_pg(table)
 
+    field = result.schema.field("mp")
+    assert field.metadata[b"ARROW:extension:name"] == b"arrow.json"
     assert result["mp"][0].as_py() == '{"a": 1, "b": 2}'
 
 
@@ -58,7 +62,7 @@ def test_nested_map_inside_struct():
     assert result["st"][0].as_py() == '{"items": {"k": 3}}'
 
 
-def test_list_of_structs_becomes_json():
+def test_list_of_structs_becomes_json_array():
     table = pa.table(
         {
             "items": pa.array(
@@ -70,7 +74,10 @@ def test_list_of_structs_becomes_json():
 
     result = normalize_for_pg(table)
 
-    assert result["items"][0].as_py() == '[{"a": 1}, {"a": 2}]'
+    field = result.schema.field("items")
+    assert field.type == pa.list_(pa.string())
+    assert field.metadata[b"mdtpdb.pg_array"] == b"json"
+    assert result["items"][0].as_py() == ['{"a": 1}', '{"a": 2}']
 
 
 def test_null_nested_value_stays_null():
@@ -85,7 +92,32 @@ def test_null_nested_value_stays_null():
 
     result = normalize_for_pg(table)
 
+    field = result.schema.field("st")
+    assert field.metadata[b"ARROW:extension:name"] == b"arrow.json"
     assert result["st"][0].as_py() is None
+
+
+def test_list_of_maps_becomes_json_array():
+    table = pa.table(
+        {
+            "items": pa.array(
+                [[[("a", 1)], None, []], [[]]],
+                type=pa.list_(
+                    pa.map_(pa.string(), pa.int32())
+                ),
+            )
+        }
+    )
+
+    result = normalize_for_pg(table)
+
+    field = result.schema.field("items")
+    assert field.type == pa.list_(pa.string())
+    assert field.metadata[b"mdtpdb.pg_array"] == b"json"
+    assert result["items"].to_pylist() == [
+        ['{"a": 1}', None, "{}"],
+        ["{}"],
+    ]
 
 
 def test_string_list_is_kept_as_is():

@@ -26,6 +26,13 @@ inside those list values because Arrow/PyArrow lacks a nested UUID/JSON
 extension vector. The old `text[]` rows in P0-3 remain historical baseline
 observations.
 
+**Update after baseline — MAP/STRUCT:** PostgreSQL has no native MAP/STRUCT
+type, so values are exposed as PostgreSQL JSON (OID 114) and their arrays as
+`json[]` (OID 199). This makes metadata and result OIDs consistent while
+remaining lossy at the JSON boundary; Flight still returns the native Arrow
+`struct`/`map`. The historical `STRUCT`/`MAP` row in P0-3 describes the 0.6.0
+baseline, not the current mapping.
+
 ## Priority summary
 
 ### P0 — the contract does not hold without these

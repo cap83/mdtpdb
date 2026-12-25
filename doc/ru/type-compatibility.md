@@ -51,8 +51,9 @@ PostgreSQL wire. Таблица описывает фактический Postgr
 | `ENUM` | dictionary → string | 25 | `str` | значение точное, нативный enum теряется |
 | `LIST` / array | `list` | array OID по элементу, например 1007 для `integer[]`, 1009 для `text[]` | native list | значение точное; тип элемента PostgreSQL сохраняется |
 | `LIST` с NULL | `list` | array OID по элементу | native list | значение точное; NULL сохраняется |
-| `STRUCT` | `struct` | 25 | JSON `str` | lossy: JSON-текст |
-| `MAP` | `map` | 25 | JSON `str` | lossy: JSON-текст |
+| `STRUCT` | `struct` + `arrow.json` | 114 (JSON) | `dict` | JSON-объект; типы полей lossy |
+| `MAP` | `map` + `arrow.json` | 114 (JSON) | `dict` | JSON-объект; типы ключей/значений lossy |
+| `STRUCT[]` / `MAP[]` | `list` + JSON-элементы | 199 (`json[]`) | список JSON-значений | JSON-текст элементов; lossy |
 | `BIT` | приведение к text + extension `mdtpdb.bit` | 1562 | `str` | exact как PostgreSQL `varbit` |
 
 ## Примечания
@@ -93,8 +94,9 @@ PostgreSQL wire. Таблица описывает фактический Postgr
   `arrow.json` проходят round-trip как JSON. Обычная Arrow-строка создаёт
   `VARCHAR` для новой таблицы; при дозаписи в существующую JSON-колонку она
   приводится и проверяется по целевому типу.
-- `STRUCT`/`MAP` намеренно отдаются JSON-текстом; Flight возвращает нативный
-  Arrow-тип.
+- `STRUCT`/`MAP` отдаются как PostgreSQL JSON (OID 114), а `STRUCT[]`/`MAP[]`
+  — как `json[]` (OID 199). На границе PostgreSQL это по-прежнему lossy
+  JSON-преобразование; Flight возвращает нативные Arrow `struct`/`map`.
 - Managed CTAS-таблицы сохраняют `TIMETZ`, `INTERVAL`, `BIT`, `UUID` и
   `TIMESTAMP_NS`, сохраняя текстовое представление в parquet и приводя его
   обратно при чтении. Старые таблицы не могут восстановить уже потерянные

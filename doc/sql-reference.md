@@ -523,8 +523,9 @@ Notes when using DuckDB SQL through MDTPDB:
 
 - catalog tables are virtual and are rewritten to parquet reads;
 - one statement per request;
-- `STRUCT`/`MAP` values are returned as JSON text and `LIST` values as
-  PostgreSQL arrays; native DuckDB `JSON` columns use PostgreSQL JSON OID 114;
+- `STRUCT`/`MAP` values are returned as PostgreSQL JSON (OID 114), and their
+  arrays as `json[]` (OID 199); `LIST` values use native PostgreSQL array OIDs;
+  native DuckDB `JSON` columns use PostgreSQL JSON OID 114;
 - `TIME`/`TIME WITH TIME ZONE` and `INTERVAL` are encoded as PostgreSQL
   `time`/`interval` by the patched riffq wheel; `TIMETZ` keeps its offset for
   expressions, views, and new managed CTAS tables (older parquet tables may

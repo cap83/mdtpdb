@@ -52,14 +52,28 @@ def _is_list(data_type) -> bool:
     )
 
 
-def _needs_json(data_type) -> bool:
-    if pa.types.is_struct(data_type) or pa.types.is_map(data_type):
+def _is_json_complex(data_type) -> bool:
+    return pa.types.is_struct(data_type) or pa.types.is_map(data_type)
+
+
+def _contains_json_complex(data_type) -> bool:
+    if _is_json_complex(data_type):
         return True
-
     if _is_list(data_type):
-        return _needs_json(data_type.value_type)
-
+        return _contains_json_complex(data_type.value_type)
     return False
+
+
+def _needs_json(data_type) -> bool:
+    """Whether a top-level value is represented as one PostgreSQL JSON."""
+
+    return _is_json_complex(data_type)
+
+
+def _needs_json_array(data_type) -> bool:
+    """Whether a list contains MAP/STRUCT leaves and maps to json[]."""
+
+    return _is_list(data_type) and _contains_json_complex(data_type)
 
 
 def _has_nested_list(data_type) -> bool:
@@ -74,17 +88,43 @@ def _needs_text_array(data_type) -> bool:
 
     Nested lists keep their Arrow shape: the PG encoder renders the complete
     multidimensional array literal (including element quoting and NULLs).
+    JSON composites (STRUCT/MAP) are handled separately as json[].
     """
     if not _is_list(data_type):
         return False
 
-    if _needs_json(data_type) or _has_nested_list(data_type):
+    if _contains_json_complex(data_type) or _has_nested_list(data_type):
         return False
 
     return not (
         pa.types.is_string(data_type.value_type)
         or pa.types.is_large_string(data_type.value_type)
     )
+
+
+def _json_array_type(data_type):
+    """Arrow type for a LIST containing MAP/STRUCT values: JSON string leaves."""
+
+    if _is_list(data_type):
+        return pa.list_(_json_array_type(data_type.value_type))
+    if _is_json_complex(data_type):
+        return pa.string()
+    return data_type
+
+
+def _json_array_value(value, data_type):
+    """Convert list leaves to JSON strings while preserving list shape/null."""
+
+    if value is None:
+        return None
+    if _is_list(data_type):
+        return [
+            _json_array_value(item, data_type.value_type)
+            for item in value
+        ]
+    if _is_json_complex(data_type):
+        return _json_value(value, data_type)
+    return value
 
 
 def _string_value(value, data_type):
@@ -176,6 +216,25 @@ def _json_field(field: pa.Field) -> pa.Field:
     metadata = dict(field.metadata or {})
     metadata[b"ARROW:extension:name"] = JSON_EXTENSION_NAME
     return field.with_metadata(metadata)
+
+
+def _json_object_field(field: pa.Field) -> pa.Field:
+    """A top-level MAP/STRUCT becomes one PostgreSQL json value."""
+
+    metadata = dict(field.metadata or {})
+    metadata.pop(PG_ARRAY_METADATA_KEY, None)
+    metadata[b"ARROW:extension:name"] = JSON_EXTENSION_NAME
+    return field.with_type(pa.string()).with_metadata(metadata)
+
+
+def _json_array_field(field: pa.Field) -> pa.Field:
+    """A LIST of MAP/STRUCT becomes PostgreSQL json[]."""
+
+    metadata = dict(field.metadata or {})
+    metadata[PG_ARRAY_METADATA_KEY] = b"json"
+    return field.with_type(_json_array_type(field.type)).with_metadata(
+        metadata
+    )
 
 
 def annotate_json_schema(
@@ -312,7 +371,9 @@ def normalize_schema_for_pg(schema: pa.Schema) -> pa.Schema:
         if pa.types.is_dictionary(field.type):
             fields.append(field.with_type(pa.string()))
         elif _needs_json(field.type):
-            fields.append(field.with_type(pa.string()))
+            fields.append(_json_object_field(field))
+        elif _needs_json_array(field.type):
+            fields.append(_json_array_field(field))
         elif _needs_text_array(field.type):
             marker = _array_marker(field)
             fields.append(
@@ -347,7 +408,15 @@ def normalize_batch_for_pg(batch: pa.RecordBatch) -> pa.RecordBatch:
                 _json_value(value, field.type) for value in column.to_pylist()
             ]
             arrays.append(pa.array(values, pa.string()))
-            fields.append(field.with_type(pa.string()))
+            fields.append(_json_object_field(field))
+            changed = True
+        elif _needs_json_array(field.type):
+            values = [
+                _json_array_value(value, field.type)
+                for value in column.to_pylist()
+            ]
+            arrays.append(pa.array(values, _json_array_type(field.type)))
+            fields.append(_json_array_field(field))
             changed = True
         elif _needs_text_array(field.type):
             element_type = field.type.value_type
@@ -405,7 +474,15 @@ def normalize_for_pg(table: pa.Table) -> pa.Table:
                 _json_value(value, field.type) for value in column.to_pylist()
             ]
             arrays.append(pa.array(values, pa.string()))
-            fields.append(field.with_type(pa.string()))
+            fields.append(_json_object_field(field))
+            changed = True
+        elif _needs_json_array(field.type):
+            values = [
+                _json_array_value(value, field.type)
+                for value in column.to_pylist()
+            ]
+            arrays.append(pa.array(values, _json_array_type(field.type)))
+            fields.append(_json_array_field(field))
             changed = True
         elif _needs_text_array(field.type):
             element_type = field.type.value_type
