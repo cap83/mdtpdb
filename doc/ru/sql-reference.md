@@ -64,7 +64,16 @@
 | `... WAIT [seconds]` | `DELETE FROM sales.orders WHERE id = 1 WAIT 30` | Только для permanent DML; temp DML выполняется синхронно |
 | `DESCRIBE` | `DESCRIBE sales;` | Переписывается как запрос |
 | `SET` | `SET threads = 2;` / `SET mdp_memory_limit = '2GB';` | Низкоуровневая настройка DuckDB; для сохраняемых allowlisted-настроек используйте `mdp_set_setting()` |
+| `USE <database>` | `USE analytics;` | Переключает текущую базу сессии; также принимается `USE DATABASE <database>` |
 | `KILL '<session_id>'` | `KILL '8be7128d-...';` | Завершает свою сессию или любую под суперпользователем |
+
+`USE <database>` переключает текущую базу сессии для PostgreSQL и Flight SQL.
+База должна существовать; текущая схема и временные таблицы сохраняются,
+активный запрос или result stream должен быть завершён, права на объекты
+продолжают проверяться для каждого последующего запроса. Неполные имена
+разрешаются в новой базе; `schema.table` и `database.schema.table` по-прежнему
+адресуют объекты явно. `USE` не меняет connection string и default-базу других
+сессий.
 
 Один оператор на запрос. Транзакции (`BEGIN`/`COMMIT`/`ROLLBACK`) принимаются
 как no-op; изоляции и отката нет, но PostgreSQL-теги команд

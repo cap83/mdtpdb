@@ -65,7 +65,16 @@ SCHEMA`, `CREATE VIEW`, `CREATE EXTERNAL TABLE`, `REGISTER TABLE`,
 | `... WAIT [seconds]` | `DELETE FROM sales.orders WHERE id = 1 WAIT 30` | Permanent DML only; temp DML runs synchronously |
 | `DESCRIBE` | `DESCRIBE sales;` | Rewritten like a query |
 | `SET` | `SET threads = 2;` / `SET mdp_memory_limit = '2GB';` | Low-level DuckDB setting; use `mdp_set_setting()` for durable allowlisted session settings |
+| `USE <database>` | `USE analytics;` | Switches the current session database; `USE DATABASE <database>` is also accepted |
 | `KILL '<session_id>'` | `KILL '8be7128d-...';` | Terminates a session you own, or any session as superuser |
+
+`USE <database>` changes the current session database for both PostgreSQL and
+Flight SQL. The database must exist; the current schema and temporary tables
+are kept, no active query/result stream may be running, and object privileges
+still apply to every subsequent query. Unqualified names resolve in the new
+database; `schema.table` and `database.schema.table` continue to address
+objects explicitly. `USE` does not change the connection string or the
+default database for other sessions.
 
 One statement per request. Transactions (`BEGIN`/`COMMIT`/`ROLLBACK`) are
 accepted as no-ops; they do not provide isolation or rollback, but their

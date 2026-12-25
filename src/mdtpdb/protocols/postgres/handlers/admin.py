@@ -12,13 +12,56 @@ import pyarrow as pa
 from mdtpdb.catalog.api.errors import CatalogError
 from mdtpdb.runtime.logger import log
 from mdtpdb.runtime.resources import ResourceLimitError
-from mdtpdb.protocols.postgres.text import first_line, split_sqlstate
+from mdtpdb.protocols.postgres.text import (
+    empty_reader as _empty_reader,
+    first_line,
+    split_sqlstate,
+)
 from mdtpdb.sql.admin import AdminSqlCall
 from mdtpdb.sql.rewrite import RewriteError
 
 
 class AdminCommandMixin:
     """Connection mixin for backup/import, cancel/kill and resource requests."""
+
+    def _handle_use_database(
+        self,
+        database: str,
+        callback: Callable[..., None],
+    ) -> None:
+        try:
+            self._cancel_active_reader()
+            self._login()
+            result = self.server.use_session_database(
+                self._session_id,
+                database,
+                requester=self.user,
+            )
+            riffq_server = getattr(self, "riffq_server", None)
+            switch_context = getattr(
+                riffq_server, "set_connection_database", None
+            )
+            if callable(switch_context):
+                switch_context(
+                    self.conn_id,
+                    str(result.get("database") or database),
+                    self.user,
+                )
+        except RewriteError as exc:
+            self.server.record_error()
+            callback(("ERROR", exc.code, str(exc)), is_error=True)
+            return
+        except LookupError as exc:
+            self.server.record_error()
+            callback(("ERROR", "3D000", str(exc)), is_error=True)
+            return
+        except Exception as exc:
+            self.server.record_error()
+            code, message = split_sqlstate(first_line(exc))
+            callback(("ERROR", code, message), is_error=True)
+            return
+        self.database = str(result.get("database") or database)
+        self.send_reader(_empty_reader(), callback)
 
     def _handle_backup_metadata(
         self,

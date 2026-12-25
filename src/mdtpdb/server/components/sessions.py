@@ -12,6 +12,7 @@ from mdtpdb.catalog.metadata.model import Metadata
 from mdtpdb.runtime.logger import log
 from mdtpdb.runtime.resources import MIN_SESSION_MEMORY, ResourceLimitError, ResourceRequest
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
+from mdtpdb.sql.text import lookup_name
 
 
 class ServerSessionMixin:
@@ -427,6 +428,58 @@ class ServerSessionMixin:
                     "42501",
                 )
         return worker.set_session_setting(name, value)
+
+    def use_session_database(
+        self,
+        session_id: str,
+        database: str,
+        requester: str | None = None,
+    ) -> dict:
+        """Switch a session's current database without changing its schema."""
+        manager = getattr(self, "session_manager", None) or getattr(
+            self, "flight_server", None
+        )
+        worker = None
+        if manager is not None:
+            with manager.lock:
+                worker = manager.workers.get(session_id)
+        if worker is None:
+            raise LookupError(f"session '{session_id}' not found")
+
+        if self.users_configured() and requester:
+            if (
+                not self.is_superuser(requester)
+                and (worker.session.user or "").lower()
+                != requester.lower()
+            ):
+                raise RewriteError(
+                    "permission denied to change session database",
+                    "42501",
+                )
+
+        metadata = Metadata.get()
+        target = lookup_name(metadata.databases, database)
+        if target is None:
+            raise RewriteError(
+                f"database '{database}' not found",
+                "3D000",
+            )
+
+        if (worker.session.current_db or "").lower() != target.name.lower():
+            try:
+                worker.reconfigure(database=target.name)
+            except RuntimeError as exc:
+                if "while a query is running" in str(exc):
+                    raise RewriteError(
+                        "cannot change database while a query or result "
+                        "stream is active",
+                        "55006",
+                    ) from exc
+                raise
+        return {
+            "database": target.name,
+            "schema": worker.session.current_schema,
+        }
 
     def get_session_setting(
         self,

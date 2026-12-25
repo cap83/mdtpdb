@@ -202,6 +202,7 @@ class GatewayRpcServer:
             "refresh_metadata",
             "reset_dml_wal",
             "set_session_setting",
+            "use_session_database",
             "snapshot",
             "system_query",
             "user_must_change_password",
@@ -510,6 +511,9 @@ class GatewayServerProxy:
 
     def get_session_setting(self, *args, **kwargs):
         return self._rpc("get_session_setting", *args, **kwargs)
+
+    def use_session_database(self, *args, **kwargs):
+        return self._rpc("use_session_database", *args, **kwargs)
 
     def backup_metadata(self, *args, **kwargs):
         return self._rpc("backup_metadata", *args, **kwargs)

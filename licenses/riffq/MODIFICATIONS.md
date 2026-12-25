@@ -19,6 +19,7 @@ The patched files are identified by the patch files in `packaging/riffq/`:
 - `riffq-bind-placeholder.patch`
 - `riffq-pg-arrays.patch`
 - `riffq-mdtpdb-notice.patch`
+- `riffq-session-database.patch`
 
 The last patch adds the MDTPDB modification notice to the modified riffq source
 files. Upstream copyright, patent, trademark and attribution notices are

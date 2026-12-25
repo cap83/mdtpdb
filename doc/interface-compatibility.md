@@ -21,7 +21,7 @@ a command or capability changes.
 | Password authentication | ✅ | ✅ | ✅ | Flight SQL: Basic handshake or Bearer; typed uses the same session. |
 | TLS | ✅ | ✅ | ✅ | Listener-level configuration. |
 | Session per connection | ✅ | ✅ | ✅ | PG connection → Flight session; Flight SQL uses its own session. |
-| Catalog/schema in session context | ✅ | ✅ | 🟡 | PG: database from connection; Flight SQL: `SetSessionOptions`; typed inherits session, no dedicated command. |
+| Catalog/schema in session context | ✅ | ✅ | 🟡 | PG: database from connection or SQL `USE`; Flight SQL: SQL `USE` or `SetSessionOptions`; typed inherits session, no dedicated command. |
 | Cancel running query | ✅ | 🟡 | ✅ | PG: CancelRequest/`mdp_cancel`; Flight SQL: `CancelFlightInfo` (ticket-limited); typed: `CancelQuery`. |
 | Kill session | ✅ | ❌ | ✅ | PG: `mdp_kill`; typed: `KillSession`. |
 | Session resources (memory/threads) | ✅ | ✅ | ✅ | `SET mdp_memory_limit`/`mdp_threads`; typed: `GetSessionResources` / `SetSessionResources`. |

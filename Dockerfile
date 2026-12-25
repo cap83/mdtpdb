@@ -29,6 +29,7 @@ COPY packaging/riffq/riffq-bind-placeholder.patch /tmp/riffq-bind-placeholder.pa
 COPY packaging/riffq/riffq-pg-arrays.patch /tmp/riffq-pg-arrays.patch
 COPY packaging/riffq/pgwire-portal.patch /tmp/pgwire-portal.patch
 COPY packaging/riffq/riffq-mdtpdb-notice.patch /tmp/riffq-mdtpdb-notice.patch
+COPY packaging/riffq/riffq-session-database.patch /tmp/riffq-session-database.patch
 COPY packaging/riffq/pgwire-mdtpdb-notice.patch /tmp/pgwire-mdtpdb-notice.patch
 RUN pip download riffq==0.4.1 --no-deps --no-binary=riffq -d /src \
  && tar -xzf /src/riffq-0.4.1.tar.gz -C /src \
@@ -42,6 +43,7 @@ RUN pip download riffq==0.4.1 --no-deps --no-binary=riffq -d /src \
  && patch -p1 < /tmp/riffq-bind-placeholder.patch \
  && patch -p1 < /tmp/riffq-pg-arrays.patch \
  && patch -p1 < /tmp/riffq-mdtpdb-notice.patch \
+ && patch -p1 < /tmp/riffq-session-database.patch \
  && curl -fsSL https://static.crates.io/crates/pgwire/pgwire-0.42.1.crate -o /tmp/pgwire.crate \
  && tar -xzf /tmp/pgwire.crate -C /src \
  && patch -p1 -d /src/pgwire-0.42.1 < /tmp/pgwire-portal.patch \

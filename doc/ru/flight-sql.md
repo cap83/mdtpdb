@@ -26,7 +26,9 @@ Arrow-нативных нагрузок: он проектировался сп�
 Сессия, созданная Basic handshake, использует настроенную базу по умолчанию.
 Стандартные session actions `SetSessionOptions`, `GetSessionOptions` и
 `CloseSession` поддерживаются; опции `catalog` и `schema` меняют контекст
-запросов сессии.
+запросов сессии. SQL `USE <database>` (и `USE DATABASE <database>`)
+переключает текущую базу в существующей сессии как update-команда, например
+через JDBC `Statement.executeUpdate("USE analytics")`.
 
 JDBC-клиенты могут выбрать стартовую базу параметром подключения `catalog`,
 например

@@ -26,7 +26,9 @@ Standard header-based authentication is also supported:
 The session created by the Basic handshake uses the configured default
 database. Standard session actions `SetSessionOptions`, `GetSessionOptions`
 and `CloseSession` are supported; `catalog` and `schema` options update the
-session query context.
+session query context. SQL `USE <database>` (and `USE DATABASE <database>`)
+switches the current database in an existing session as an update command, for
+example through JDBC `Statement.executeUpdate("USE analytics")`.
 
 JDBC clients can select the initial database with the `catalog` connection
 parameter, for example

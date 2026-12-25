@@ -43,6 +43,7 @@ class MdtpPostgresServer:
         backend_port = _free_loopback_port()
         backend_address = f"127.0.0.1:{backend_port}"
         self._server = riffq.RiffqServer(backend_address, connection_cls)
+        connection_cls.riffq_server = self._server
         on_client = getattr(server, "register_pg_client", None)
         on_client_closed = getattr(server, "unregister_pg_client", None)
         if server.config.tls.enabled:

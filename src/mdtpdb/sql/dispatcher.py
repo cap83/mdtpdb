@@ -36,6 +36,7 @@ from mdtpdb.runtime.resources import (
 from mdtpdb.sql.admin import (
     AdminSqlExecutor,
     parse_role_command,
+    parse_use_database,
     parse_user_command,
 )
 from mdtpdb.sql.rewrite import RewriteError
@@ -164,6 +165,19 @@ class SqlCommandDispatcher:
         text = strip_leading_comments(sql).strip()
         if not text:
             raise RewriteError("empty update statement", "42601")
+        use_database = parse_use_database(text)
+        if use_database is not None:
+            if not context.session_id:
+                raise RewriteError(
+                    "USE requires an active session",
+                    "08003",
+                )
+            self.server.use_session_database(
+                context.session_id,
+                use_database,
+                requester=context.user,
+            )
+            return 0
         user_command = parse_user_command(text)
         if user_command is not None:
             self._admin.execute_user(user_command, user=context.user)

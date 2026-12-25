@@ -53,7 +53,11 @@ from mdtpdb.protocols.postgres.text import empty_reader as _empty_reader
 from mdtpdb.protocols.postgres.text import first_line as _first_line
 from mdtpdb.protocols.postgres.text import redact_sql as _redact_sql
 from mdtpdb.protocols.postgres.text import split_sqlstate as _split_sqlstate
-from mdtpdb.sql.admin import AdminSqlCall, parse_admin_call
+from mdtpdb.sql.admin import (
+    AdminSqlCall,
+    parse_admin_call,
+    parse_use_database,
+)
 from mdtpdb.sql.rewrite import RewriteError
 
 
@@ -101,6 +105,19 @@ def handle_pg_query(
             ),
             is_error=True,
         )
+        return
+
+    try:
+        use_database = parse_use_database(sql)
+    except RewriteError as exc:
+        connection.server.record_error()
+        callback(("ERROR", exc.code, str(exc)), is_error=True)
+        return
+    if use_database is not None:
+        if kwargs.get("do_describe"):
+            connection.send_reader(_empty_reader(), callback)
+            return
+        connection._handle_use_database(use_database, callback)
         return
 
     role_command = _role_command(sql)

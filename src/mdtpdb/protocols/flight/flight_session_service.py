@@ -28,7 +28,11 @@ from mdtpdb.protocols.mdtp_flight.service import MdtpFlightService
 from mdtpdb.protocols.postgres.text import first_line as _first_line
 from mdtpdb.protocols.postgres.text import split_sqlstate as _split_sqlstate
 from mdtpdb.session.sql_session_worker import SQLSessionWorker
-from mdtpdb.sql.admin import AdminSqlExecutor, parse_admin_call
+from mdtpdb.sql.admin import (
+    AdminSqlExecutor,
+    parse_admin_call,
+    parse_use_database,
+)
 from mdtpdb.sql.info import info_value, parse_info_calls
 from mdtpdb.sql.text import strip_leading_comments
 from mdtpdb.system_views.sessions import is_system_query
@@ -462,6 +466,9 @@ class FlightSessionService:
         cleaned_sql = strip_leading_comments(sql).strip()
         if parse_info_calls(cleaned_sql) is not None:
             return self.query_start(session_id, token, sql, peer=peer)["schema"]
+        if parse_use_database(cleaned_sql) is not None:
+            # GetSchema must not execute a session-changing statement.
+            return pa.schema([])
         admin_call = parse_admin_call(cleaned_sql)
         if admin_call is not None:
             return self._admin_sql.schema(admin_call)
@@ -672,6 +679,22 @@ class FlightSessionService:
             )
 
         cleaned_sql = strip_leading_comments(sql).strip()
+        use_database = parse_use_database(cleaned_sql)
+        if use_database is not None:
+            self._clear_active_queries(worker)
+            self.server.use_session_database(
+                worker.session.session_id,
+                use_database,
+                requester=worker.session.user,
+            )
+            table = pa.table({})
+            return {
+                "schema": table.schema,
+                "ticket": str(uuid.uuid4()),
+                "empty": False,
+                "first_slot": None,
+                "table": table,
+            }
         info_calls = parse_info_calls(cleaned_sql)
         if info_calls is not None:
             columns = {}

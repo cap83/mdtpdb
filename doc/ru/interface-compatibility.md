@@ -21,7 +21,7 @@ Flight SQL и типизированный MDTPDB API `mdtpdb.flight`.
 | Парольная аутентификация | ✅ | ✅ | ✅ | Flight SQL: Basic handshake или Bearer; typed использует ту же сессию. |
 | TLS | ✅ | ✅ | ✅ | Настраивается на listener. |
 | Сессия на соединение | ✅ | ✅ | ✅ | PostgreSQL connection → Flight session; Flight SQL session отдельная. |
-| Catalog/schema в контексте сессии | ✅ | ✅ | 🟡 | PG: база из подключения; Flight SQL: `SetSessionOptions`; typed API наследует сессию, отдельной команды нет. |
+| Catalog/schema в контексте сессии | ✅ | ✅ | 🟡 | PG: база из подключения или SQL `USE`; Flight SQL: SQL `USE` или `SetSessionOptions`; typed API наследует сессию, отдельной команды нет. |
 | Cancel running query | ✅ | 🟡 | ✅ | PG: CancelRequest/`mdp_cancel`; Flight SQL: `CancelFlightInfo` (ограничен ticket); typed: `CancelQuery`. |
 | Kill session | ✅ | ❌ | ✅ | PG: `mdp_kill`; typed: `KillSession`. |
 | Session resources (memory/threads) | ✅ | ✅ | ✅ | `SET mdp_memory_limit`/`mdp_threads`; typed: `GetSessionResources` / `SetSessionResources`. |

@@ -10,13 +10,17 @@ import re
 from dataclasses import dataclass
 
 import pyarrow as pa
+import sqlglot
+from sqlglot import exp
 
 from mdtpdb.catalog.api.errors import CatalogError
 from mdtpdb.runtime.session_settings import (
     SessionSettingError,
     canonical_session_setting,
 )
+from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import RewriteError
+from mdtpdb.sql.text import strip_leading_comments
 
 _USER_NAME = r'(?:"(?P<quoted>[^"]+)"|(?P<plain>[A-Za-z_][A-Za-z0-9_.-]*))'
 _CREATE_USER = re.compile(
@@ -180,6 +184,38 @@ def _decode_literal(value: str | None) -> str | None:
 
 def _ident(value: str) -> str:
     return value.strip().strip('"')
+
+
+def parse_use_database(sql: str) -> str | None:
+    """Decode ``USE [DATABASE] <database>`` for the current session."""
+    text = strip_leading_comments(sql).strip().rstrip(";").strip()
+    if not text or not re.match(r"^use\b", text, re.IGNORECASE):
+        return None
+    try:
+        expression = sqlglot.parse_one(text, read=MdtpDuckDB)
+    except Exception as exc:
+        raise RewriteError(
+            "USE syntax: USE <database>",
+            "42601",
+        ) from exc
+    if not isinstance(expression, exp.Use):
+        raise RewriteError("USE syntax: USE <database>", "42601")
+    kind = expression.args.get("kind")
+    if kind is not None:
+        kind_name = getattr(kind, "name", None) or str(kind)
+        if str(kind_name).upper() != "DATABASE":
+            raise RewriteError("USE syntax: USE <database>", "42601")
+    target = expression.this
+    if (
+        not isinstance(target, exp.Table)
+        or target.args.get("catalog") is not None
+        or target.args.get("db") is not None
+    ):
+        raise RewriteError("USE syntax: USE <database>", "42601")
+    name = target.name
+    if not name:
+        raise RewriteError("USE syntax: USE <database>", "42601")
+    return str(name)
 
 
 def parse_user_command(sql: str) -> dict | None:

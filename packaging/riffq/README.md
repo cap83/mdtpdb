@@ -46,6 +46,9 @@ the Arrow-to-PG cases that are unambiguously wrong:
   `text[]`, `uuid[]`, `json[]`, etc.) from the `mdtpdb.pg_array` marker;
   nested lists are rendered as multidimensional array literals; array rows are
   always sent in PG text format;
+- session database — `set_connection_database` rebuilds one live connection's
+  catalog context so `USE` updates `information_schema`/`pg_catalog` without a
+  reconnect;
 - `TIMETZ` — `mdtpdb.timetz` marker -> PostgreSQL `timetz` OID `1266`; the
   worker supplies the value as text with its offset. Queries with this type
   may be slower because the worker wraps the result to cast `TIMETZ` to text.
@@ -82,6 +85,7 @@ git apply /path/to/riffq-param-wait.patch
 git apply /path/to/riffq-bind-placeholder.patch
 git apply /path/to/riffq-pg-arrays.patch
 git apply /path/to/riffq-mdtpdb-notice.patch
+git apply /path/to/riffq-session-database.patch
 
 # pgwire is vendored and patched by the Docker build as well:
 curl -fsSL https://static.crates.io/crates/pgwire/pgwire-0.42.1.crate -o /tmp/pgwire.crate

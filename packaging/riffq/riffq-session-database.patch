@@ -1,0 +1,132 @@
+diff --git a/src/lib.rs b/src/lib.rs
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -4215,6 +4215,11 @@
+     lazy_catalog_source: Arc<Mutex<Option<Py<PyAny>>>>,
+     connection_metadata: ConnectionMetadataStore,
+     connection_contexts: ConnectionContextStore,
++    /// Live catalog contexts, used to rebuild one connection's context after
++    /// the host switches the session database.
++    catalog: Arc<Mutex<Option<Arc<CatalogContexts>>>>,
++    /// Tokio runtime handle for rebuilding a connection's catalog context.
++    runtime_handle: Arc<Mutex<Option<tokio::runtime::Handle>>>,
+     /// Send user queries straight to the host instead of DataFusion planning.
+     query_passthrough: bool,
+ }
+@@ -4241,6 +4246,8 @@
+             lazy_catalog_source: Arc::new(Mutex::new(None)),
+             connection_metadata: Arc::new(Mutex::new(HashMap::new())),
+             connection_contexts: Arc::new(Mutex::new(HashMap::new())),
++            catalog: Arc::new(Mutex::new(None)),
++            runtime_handle: Arc::new(Mutex::new(None)),
+             query_passthrough: false,
+         }
+     }
+@@ -4347,6 +4354,63 @@
+             .into_iter()
+             .map(|entry| (entry.key, entry.value.unwrap_or_default()))
+             .collect())
++    }
++
++    /// Rebuild a live connection's catalog context for another database.
++    ///
++    /// The host calls this after changing the session database, so
++    /// `information_schema` and `pg_catalog` queries resolve against the new
++    /// database without reconnecting the client.
++    fn set_connection_database(
++        &self,
++        py: Python<'_>,
++        connection_id: u64,
++        database: String,
++        user: Option<String>,
++    ) -> PyResult<()> {
++        let catalog = self.catalog.lock().unwrap().clone().ok_or_else(|| {
++            pyo3::exceptions::PyRuntimeError::new_err(
++                "server has no catalog context",
++            )
++        })?;
++        let runtime = self.runtime_handle.lock().unwrap().clone().ok_or_else(|| {
++            pyo3::exceptions::PyRuntimeError::new_err(
++                "server runtime is not active",
++            )
++        })?;
++        let handle = self
++            .connection_contexts
++            .lock()
++            .unwrap()
++            .get(&connection_id)
++            .cloned()
++            .ok_or_else(|| {
++                PyKeyError::new_err(format!(
++                    "no such connection: {connection_id}"
++                ))
++            })?;
++        let username = user.unwrap_or_default();
++        py.detach(|| -> PyResult<()> {
++            let base = runtime
++                .block_on(catalog.base_context(&database, &username))
++                .map_err(|error| {
++                    pyo3::exceptions::PyRuntimeError::new_err(
++                        error.to_string(),
++                    )
++                })?;
++            let conn_ctx = Arc::new(SessionContext::new_with_state(
++                base.state().clone(),
++            ));
++            if !username.is_empty() {
++                set_session_user(&conn_ctx, &username).map_err(|error| {
++                    pyo3::exceptions::PyRuntimeError::new_err(
++                        error.to_string(),
++                    )
++                })?;
++            }
++            *handle.lock().unwrap() = Some(conn_ctx);
++            Ok(())
++        })
+     }
+ 
+     /// Install the disconnect handler, called as `cb(connection_id, ip, port)`
+@@ -4611,6 +4675,7 @@
+             .enable_all()
+             .build()
+             .unwrap();
++        *self.runtime_handle.lock().unwrap() = Some(rt.handle().clone());
+ 
+         rt.block_on(async move {
+             let py_worker = Arc::new(PythonWorker::new(
+@@ -4624,6 +4689,7 @@
+             let catalog = self
+                 .catalog_to_serve(catalog_emulation, oid_registry_path.as_deref())
+                 .map_err(|error| std::io::Error::other(error.to_string()))?;
++            *self.catalog.lock().unwrap() = catalog.clone();
+ 
+             let listener = bind_listener(&addr)?;
+             info!("Listening on {addr}");
+diff --git a/pysrc/riffq/connection.py b/pysrc/riffq/connection.py
+--- a/pysrc/riffq/connection.py
++++ b/pysrc/riffq/connection.py
+@@ -197,6 +197,24 @@
+         """
+         self._server.set_query_passthrough(enabled)
+ 
++    def set_connection_database(
++        self,
++        connection_id: int,
++        database: str,
++        user: Optional[str] = None,
++    ) -> None:
++        """Switch one live connection's catalog context to another database.
++
++        The host calls this after changing the session database, so
++        ``pg_catalog`` and ``information_schema`` reflect the new database
++        without reconnecting the PostgreSQL client.
++        """
++        self._server.set_connection_database(
++            int(connection_id),
++            str(database),
++            user,
++        )
++
+     def set_lazy_catalog(self, source: Any) -> None:
+         """Install a lazy (callback-driven) catalog source for catalog emulation.
+ 
