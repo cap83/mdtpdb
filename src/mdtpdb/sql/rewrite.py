@@ -45,6 +45,7 @@ from mdtpdb.catalog.enum_types import enum_labels_from_type
 from mdtpdb.catalog.partitioning import partition_may_match
 from mdtpdb.sql.text import lookup_name
 from mdtpdb.sql.dialect import MdtpDuckDB
+from mdtpdb.runtime.trace import trace_stage
 from mdtpdb.sql.pg_array_types import rewrite_postgres_array_type_aliases
 from mdtpdb.sql.pg_uint_types import rewrite_pg_uint_type_aliases
 from mdtpdb.storage.type_codecs import (
@@ -1025,6 +1026,7 @@ def rewrite_sql(
     enforce_permissions: bool = True,
     implicit_alias: bool = False,
     partition_log: list | None = None,
+    trace=None,
 ) -> str:
     """
     Rewrite a query against the catalog.
@@ -1044,16 +1046,36 @@ def rewrite_sql(
         validate_unbounded_string_types,
     )
 
-    try:
-        validate_unbounded_string_types(text)
-    except StringTypeGateError as exc:
-        raise RewriteError(str(exc), "0A000") from exc
+    with trace_stage(trace, "parse"):
+        try:
+            validate_unbounded_string_types(text)
+        except StringTypeGateError as exc:
+            raise RewriteError(str(exc), "0A000") from exc
 
-    # sqlglot's DuckDB dialect reports EXPLAIN as an opaque Command, so rewrite
-    # the explained statement first and put the prefix back. This keeps table
-    # resolution, permission checks and the temp-table rules intact, including
-    # for EXPLAIN ANALYZE.
-    explain = _EXPLAIN.match(text)
+        # sqlglot's DuckDB dialect reports EXPLAIN as an opaque Command, so
+        # rewrite the explained statement first and put the prefix back. This
+        # keeps table resolution, permission checks and the temp-table rules
+        # intact, including for EXPLAIN ANALYZE.
+        explain = _EXPLAIN.match(text)
+        if explain is None:
+            try:
+                statements = [
+                    statement
+                    for statement in sqlglot.parse(text, read=MdtpDuckDB)
+                    if statement is not None
+                    and not isinstance(statement, exp.Semicolon)
+                ]
+            except SqlglotError as exc:
+                raise RewriteError(f"syntax error: {exc}", "42601") from exc
+
+            if len(statements) != 1:
+                raise RewriteError(
+                    "only one statement per query is supported",
+                    "42601",
+                )
+
+            expression = statements[0]
+
     if explain is not None:
         inner = rewrite_sql(
             explain.group("query"),
@@ -1063,56 +1085,44 @@ def rewrite_sql(
             enforce_permissions=enforce_permissions,
             implicit_alias=implicit_alias,
             partition_log=partition_log,
+            trace=trace,
         )
         return f"{explain.group('prefix')} {inner}"
 
-    try:
-        statements = [
-            statement
-            for statement in sqlglot.parse(text, read=MdtpDuckDB)
-            if statement is not None
-            and not isinstance(statement, exp.Semicolon)
-        ]
-    except SqlglotError as exc:
-        raise RewriteError(f"syntax error: {exc}", "42601") from exc
+    with trace_stage(trace, "rewrite"):
+        rewrite_postgres_array_type_aliases(expression)
+        rewrite_pg_uint_type_aliases(expression)
 
-    if len(statements) != 1:
-        raise RewriteError("only one statement per query is supported", "42601")
+        # DESCRIBE <table> cannot point at read_parquet(...) directly; rewrite
+        # it to DESCRIBE SELECT * FROM <table> so the table replacement is valid.
+        if isinstance(expression, exp.Describe) and isinstance(
+            expression.this, exp.Table
+        ):
+            table = expression.this.copy()
+            select = exp.Select(
+                expressions=[exp.Star()],
+                from_=exp.From(this=table),
+            )
+            expression.set("this", select)
 
-    expression = statements[0]
-    rewrite_postgres_array_type_aliases(expression)
-    rewrite_pg_uint_type_aliases(expression)
+        _persist_temp_create(expression)
+        _check_statement(expression, temp)
+        _check_functions(expression)
 
-    # DESCRIBE <table> cannot point at read_parquet(...) directly; rewrite it
-    # to DESCRIBE SELECT * FROM <table> so the table replacement is valid.
-    if isinstance(expression, exp.Describe) and isinstance(
-        expression.this, exp.Table
-    ):
-        table = expression.this.copy()
-        select = exp.Select(
-            expressions=[exp.Star()],
-            from_=exp.From(this=table),
+        permissions = (
+            PermissionChecker(metadata, context.user)
+            if enforce_permissions
+            else PermissionChecker(metadata, None)
         )
-        expression.set("this", select)
+        resolver = TableResolver(
+            metadata,
+            context,
+            permissions,
+            temp,
+            implicit_alias=implicit_alias,
+            partition_log=partition_log,
+        )
 
-    _persist_temp_create(expression)
-    _check_statement(expression, temp)
-    _check_functions(expression)
+        _rewrite_tables(expression, resolver)
 
-    permissions = (
-        PermissionChecker(metadata, context.user)
-        if enforce_permissions
-        else PermissionChecker(metadata, None)
-    )
-    resolver = TableResolver(
-        metadata,
-        context,
-        permissions,
-        temp,
-        implicit_alias=implicit_alias,
-        partition_log=partition_log,
-    )
-
-    _rewrite_tables(expression, resolver)
-
-    return expression.sql(dialect=MdtpDuckDB)
+        return expression.sql(dialect=MdtpDuckDB)
