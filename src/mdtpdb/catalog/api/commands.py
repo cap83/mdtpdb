@@ -35,6 +35,9 @@ from sqlglot.errors import SqlglotError
 from mdtpdb.runtime.idempotency import extract_request_id
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.dialect import RegisterTable as RegisterTableExpression
+from mdtpdb.sql.pg_array_types import (
+    rewrite_postgres_array_type_aliases,
+)
 from mdtpdb.sql.string_type_gate import (
     StringTypeGateError,
     validate_unbounded_string_types,
@@ -480,6 +483,8 @@ def parse_create_table_as(sql: str) -> Optional[CreateTableAs]:
     except SqlglotError:
         return None
 
+    rewrite_postgres_array_type_aliases(expression)
+
     if not isinstance(expression, exp.Create):
         return None
     if (expression.kind or "").upper() != "TABLE":
@@ -817,6 +822,8 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
         if _CATALOG_CREATE.match(text):
             raise CommandError(f"cannot parse catalog command: {exc}") from exc
         return None
+
+    rewrite_postgres_array_type_aliases(expression)
 
     if isinstance(expression, RegisterTableExpression):
         return RegisterTable(

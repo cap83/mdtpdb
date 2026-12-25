@@ -206,6 +206,15 @@ DBeaver — тестируемый GUI/SQL-интерфейс. Ручные пр
 данных. См. [руководство пользователя](user-guide.md) и раздел
 [«Большие таблицы в DBeaver»](user-guide.md#большие-таблицы-в-dbeaver).
 
+DBeaver при генерации PostgreSQL DDL использует внутренние имена array-типов
+PostgreSQL (`_bool`, `_int4`, `_numeric`). MDTPDB принимает их в
+`CREATE TABLE` и `CREATE TEMP TABLE` как алиасы `BOOLEAN[]`, `INTEGER[]`,
+`DECIMAL[]` и других поддерживаемых array-типов. DBeaver может терять
+модификаторы элемента и дополнительные размерности в сгенерированном DDL; для
+точного скрипта используйте `mdp_get_ddl`. Flight SQL JDBC-драйвер показывает
+массивы только как общий `ARRAY`, поэтому для этого подключения ограничение
+DBeaver такое же.
+
 ## Power BI DirectQuery
 
 Power BI Desktop подключается через встроенный PostgreSQL-коннектор. Проверены

@@ -449,6 +449,14 @@ SELECT * FROM mdp_get_ddl('public.sales') AS ddl;
 `mdp_script_ddl(...)` is an alias. The function works through PostgreSQL and
 Flight SQL. It requires `SELECT` on the object (or ownership/superuser); a
 view definition is returned only to a caller allowed to select the view.
+
+DBeaver's PostgreSQL DDL generator writes array types with PostgreSQL internal
+names, for example `bools _bool` and `ints _int4`. Those are valid PostgreSQL
+aliases, and MDTPDB accepts them in `CREATE TABLE` and `CREATE TEMP TABLE` as
+`BOOLEAN[]`, `INTEGER[]`, `TEXT[]`, `TIMESTAMPTZ[]` and the other supported
+array types. DBeaver may still drop array element modifiers and extra
+dimensions (for example, `DECIMAL(10,2)[]` can become `_numeric`); use
+`mdp_get_ddl` when the exact catalog type is required.
 Table scripts include columns, `NOT NULL`, partition key, partition
 interval/retention policies; existing partition data and rows are not
 included. Registered external tables script as `REGISTER TABLE ... FROM ...

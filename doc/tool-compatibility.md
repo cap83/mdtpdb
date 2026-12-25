@@ -204,6 +204,14 @@ metadata, DDL, the SQL editor, transactions and single-row data editing. See the
 [user guide](user-guide.md#large-tables-in-dbeaver) for the tested behavior and
 large-table guidance.
 
+DBeaver's PostgreSQL DDL generator uses PostgreSQL internal array type names
+(`_bool`, `_int4`, `_numeric`). MDTPDB accepts these in `CREATE TABLE` and
+`CREATE TEMP TABLE` as aliases for `BOOLEAN[]`, `INTEGER[]`, `DECIMAL[]` and
+other supported array types. DBeaver may drop element modifiers and extra
+dimensions in generated DDL; use `mdp_get_ddl` for the exact catalog script.
+The Flight SQL JDBC driver exposes arrays only as generic `ARRAY`, so the same
+DBeaver array-DDL limitation applies to that connection type.
+
 ## Power BI DirectQuery
 
 Power BI Desktop connects through its built-in PostgreSQL connector. The basic

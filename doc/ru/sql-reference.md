@@ -455,7 +455,16 @@ SELECT * FROM mdp_get_ddl('public.sales') AS ddl;
 
 `mdp_script_ddl(...)` — алиас. Функция работает через PostgreSQL и Flight SQL.
 Нужен `SELECT` на объект (либо владение/суперпользователь); определение view
-возвращается только тому, кому разрешён select на view. В скрипт таблицы
+возвращается только тому, кому разрешён select на view.
+
+DBeaver при генерации PostgreSQL DDL пишет массивы внутренними именами
+PostgreSQL, например `bools _bool`, `ints _int4`. Это допустимые алиасы
+PostgreSQL, и MDTPDB теперь принимает их в `CREATE TABLE` и
+`CREATE TEMP TABLE` как `BOOLEAN[]`, `INTEGER[]`, `TEXT[]`, `TIMESTAMPTZ[]`
+и остальные поддерживаемые array-типы. При этом DBeaver может терять
+модификаторы элемента массива и дополнительные размерности (например,
+`DECIMAL(10,2)[]` превращается в `_numeric`); для точного типа используйте
+`mdp_get_ddl`. В скрипт таблицы
 входят колонки, `NOT NULL`, partition key, interval/retention-политики;
 существующие партиции и строки не включаются. Зарегистрированные внешние
 таблицы скриптуются как `REGISTER TABLE ... FROM ... [TAGS (...)]`.
