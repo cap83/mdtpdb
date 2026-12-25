@@ -1,167 +1,121 @@
-# Benchmark: Loading and Queries
+# Benchmark: TPC-H SF10
 
-Measurements on synthetic data: `tools/benchmark.py`.
+Current query benchmark for MDTPDB 0.7.3: the standard 22-query TPC-H query
+set at scale factor 10, measured over the PostgreSQL wire protocol on
+2026-12-26 (MSK). The benchmark tool is
+[`tools/tpch_benchmark.py`](../tools/tpch_benchmark.py).
 
-> **Historical snapshot, not a performance guarantee.** Numbers depend on
-> hardware, DuckDB version, parquet layout, cache state and concurrent load.
-> Re-run `tools/benchmark.py` on your deployment before making capacity decisions.
+> **TPC-H query benchmark, not a certified TPC-H result.** This run uses the
+> standard query set and data generator, but not the official refresh
+> functions, the TPC-H throughput-test stream set, or an audited result
+> validation. It is intended for regression comparisons on the stated
+> hardware; it is not a performance guarantee.
 
-## CI performance gate
+## Method
 
-`tools/perf_gate.py` is a broad CI smoke gate: it loads 500,000 rows through
-Flight, verifies `snappy` managed-file compression and measures three read
-queries. Default thresholds are at least 50,000 rows/s and at most 5 s per
-query; they can be overridden with arguments. The CI Docker job runs the gate
-inside the container next to the server. It protects against order-of-magnitude
-regressions and compression-policy breakage, not microbenchmark noise.
-`--stream-compression none|lz4|zstd` controls Flight stream compression
-independently of the checked `parquet.compression` file setting.
+- **Data:** TPC-H SF10 generated with DuckDB 1.5.4's `tpch` extension
+  (`CALL dbgen(sf=10)`) on the benchmark host: 8 tables, 86,586,082 rows,
+  2,669,948,928 bytes in the DuckDB source file. `lineitem` has 59,986,052
+  rows.
+- **Import:** `mdp_import_duckdb('/tmp/tpch-sf10.db', 'bench_tpch_sf10')`
+  imported the 8 tables in **14.6 s**. The resulting MDTPDB database occupies
+  **3.3 GiB** in 8 parquet files. Data generation took 66.1 s; both setup times
+  are informational and are not part of the query times below.
+- **Query set:** the 22 queries returned by DuckDB's
+  `tpch_queries()` function, executed in query-number order.
+- **Client:** `psycopg` 3.3.10 on the benchmark host, over `localhost` to
+  PostgreSQL port 55450; SQL execution and client-side `fetchall()` are timed.
+- **Schedule:** one warm-up stream of all 22 queries, then three measured
+  streams. Every value in the table is the **median of the three measured
+  runs**; the total is the median of the three whole-stream times.
+- **State:** MDTPDB 0.7.3, DuckDB 1.5.4, patched riffq 0.4.1, OS page cache
+  warm after the warm-up stream, no concurrent workload.
+- **Result check:** all 22 queries completed successfully and their result row
+  counts matched a direct DuckDB 1.5.4 run on the same source database. This is
+  a row-count check, not a full value-level TPC-H validation.
 
+## Test bench
 
-## Test Bench
+- AMD Ryzen 9 5900X 12-Core Processor, 24 logical CPUs;
+- 31 GiB RAM, no swap; local SSD;
+- Linux 6.18.68-1 (Manjaro);
+- MDTPDB 0.7.3 native systemd service at `192.168.0.147`, PostgreSQL port
+  55450;
+- `sessions.max_sessions: 50`; per-session threads and memory are automatic
+  (`threads_per_session: 0`, `memory_per_session_mb: 0`);
+- worker limits configured as `process_memory_mb: 4096` and
+  `cgroup_memory_mb: 24576`.
 
-- Windows, 12 CPU, 23.8 GiB RAM, local SSD;
-- Python 3.12, DuckDB 1.5.4, pyarrow 24.0.0;
-- server local (`127.0.0.1`), compaction disabled;
-- `sessions`: `max_sessions: 8`; this is the historical share model with
-  `resource_shares: 5` / `memory_fraction: 0.8` (both settings have since been
-  removed), so the numbers below predate the physical-core auto model:
-  share ≈ 2 cores (12 // 5), `share` mode;
-- data: `bench_events` — 3,000,000 rows, 8 columns
-  (`id`, `ts`, `category`, `region`, `amount`, `qty`, `flag`, `user_id`);
-  12 parquet files, **57.7 MB** (compressed parquet);
-  `bench_users` — 100,000 rows, 0.6 MB (for the JOIN).
+## Results
 
-Loading — Flight (`do_put`, append) in chunks of 250,000 rows; queries — via
-PostgreSQL. Parallel measurements: all connections open a session in advance
-(`select 1`), then wait for a barrier and start simultaneously — session creation
-time is not included in the wall clock.
+Warm-cache, single-stream TPC-H SF10 query medians:
 
-## Insertion
+| Query | Median, s | Rows | | Query | Median, s | Rows |
+|---:|---:|---:|---|---:|---:|---:|
+| 1 | 0.586 | 4 | | 12 | 0.318 | 2 |
+| 2 | 0.220 | 100 | | 13 | 0.834 | 45 |
+| 3 | 0.436 | 10 | | 14 | 0.365 | 1 |
+| 4 | 0.320 | 5 | | 15 | 0.346 | 1 |
+| 5 | 0.522 | 5 | | 16 | 0.253 | 27,840 |
+| 6 | 0.247 | 1 | | 17 | 0.496 | 1 |
+| 7 | 0.509 | 4 | | 18 | 0.849 | 100 |
+| 8 | 0.602 | 2 | | 19 | 0.504 | 1 |
+| 9 | 1.309 | 175 | | 20 | 0.466 | 1,804 |
+| 10 | 0.544 | 20 | | 21 | 1.439 | 100 |
+| 11 | 0.116 | 0 | | 22 | 0.215 | 7 |
 
-| Mode | Time | Speed | Speedup |
-|---|---:|---:|---:|
-| single thread, 12 chunks | 3.16 s | 948,000 rows/s | — |
-| 4 parallel writers (750k each, different tables) | 3.00 s | 1,001,000 rows/s | **1.06x** |
-
-Before the optimization, 4 writers gave 0.69x (656,000 rows/s): the parquet write
-happened under the catalog lock. Now the file is written outside the lock (to a temporary file
-followed by `os.replace`), and under the lock there is only the manifest update and
-snapshot publication. The remaining limit is the serialization of catalog saving
-(`save` + `publish` on every append) and data transfer by the client.
-
-## Queries
-
-The `bench_events` table (3M rows), single thread — the median of 3 runs after
-warm-up; "cold" — the very first run (reading parquet from disk).
-
-| Query | Cold | Single thread (warm) |
-|---|---:|---:|
-| `count(*)` | 0.68 s | 0.011 s |
-| `group by category` (count/sum/avg, top-10) | 0.058 s | 0.053 s |
-| `filter amount > 500` + group by user_id (top-10) | 0.116 s | 0.121 s |
-| `join users` + group by segment | 0.195 s | 0.202 s |
-
-Only `count(*)` turned out to be cold: the first query reads the footers of all
-parquet files; the rest already ran on a warmed OS cache (the 57 MB fit
-entirely).
-
-### Parallel, 4 Connections (within 5 shares)
-
-12 executions of each query (4 connections × 3).
-
-| Query | wall | mean | p95 | qps | slowdown |
-|---|---:|---:|---:|---:|---:|
-| `count(*)` | 0.05 s | 0.017 s | 0.020 s | 221.6 | 1.56x |
-| `group by` | 0.23 s | 0.075 s | 0.084 s | 51.4 | 1.41x |
-| `filter+group` | 0.49 s | 0.162 s | 0.172 s | 24.4 | 1.33x |
-| `join` | 0.87 s | 0.287 s | 0.306 s | 13.8 | 1.42x |
-
-Within the number of shares, scaling is almost linear: latency grows by
-1.3–1.6 times with 4 connections.
-
-### Parallel, 8 Connections (more than 5 shares → `os` mode)
-
-| Query | wall | mean | p95 | qps | slowdown |
-|---|---:|---:|---:|---:|---:|
-| `count(*)` | 0.11 s | 0.032 s | 0.044 s | 225.4 | 2.94x |
-| `group by` | 0.42 s | 0.126 s | 0.144 s | 57.5 | 2.18x |
-| `filter+group` | 0.97 s | 0.294 s | 0.326 s | 24.7 | 2.61x |
-| `join` | 1.76 s | 0.535 s | 0.604 s | 13.7 | 2.85x |
-
-In `os` mode each session gets `threads = cpus // active_queries`
-(for 8 queries — 1 thread), so the total thread pool does not exceed the number of
-cores. Throughput is limited by the 12 cores: join gives the same ~13.7 qps
-as with 4 connections, while latency grows by 2.2–2.9 times.
-
-## Conclusions
-
-1. Single-threaded loading — ~950k rows/s; parallel loading is now ~1.0M rows/s
-   (1.06x instead of 0.69x).
-2. Aggregates over 3M rows — tens of ms, JOIN — ~0.2 s on a warmed cache.
-3. Below `resource_shares`, parallel queries scale almost linearly.
-4. After the shares are exceeded, `os` mode divides the cores between active queries
-   without inflating the number of threads; further growth is limited by the physical cores.
-5. The reserve for loading is catalog saving and snapshot publication on every
-   append (can be batched) and data transfer by the client.
-
-## Large partitioned dataset (Ryzen 5900X + 32 Gb + SSD + Manjaro linux, 0.4-dev)
-
-Separate manual run on the Ryzen 5900X + 32 Gb + SSD + Manjaro linux development stand, not the Windows 3M-row
-benchmark above. The server is the 0.3.4 image with a read-only source overlay
-from `feature/partitioning-040`; `mdp_version()` reports `0.3.4`.
-
-**Stand:** 24 CPU, 31.2 GiB RAM, 466 GiB disk; container sessions use 4 threads
-and 5 GiB each.
-
-**Data:** `events_facts` has 1,000,000,000 rows and 15 columns (`BIGINT`,
-`TIMESTAMP`, `DATE`, `VARCHAR`, `DOUBLE`, `INTEGER`, `BOOLEAN`,
-`DECIMAL(10,2)`). It is RANGE-partitioned by `event_date` into 60 monthly
-partitions (`2022-01`..`2026-12`), one parquet file per partition, total
-36,310,239,782 bytes (36.3 GB, about 605 MB per partition). Additional tables:
-`users_dim` 5M rows, `products_dim` 1M rows, and `events_probe` 5M rows
-(one partition, five files).
-
-### Loading
-
-| Operation | Rows | Time | Throughput |
-|---|---:|---:|---:|
-| Flight 1M-row batch (generate + `do_put`) | 1M | ~5.4 s | ~185k rows/s |
-| Server-side flat CTAS | 1B | 794.4 s | 1.26M rows/s |
-| In-place monthly repartition | 1B | 311.2 s | 3.21M rows/s |
-| CTAS + repartition | 1B | 1105.6 s (~18.4 min) | ~905k rows/s |
-
-A 10M-row check took 7.94 s for CTAS plus 2.40 s for repartitioning. The
-`users_dim` 5M CTAS took 4.42 s; the `products_dim` 1M CTAS took 0.52 s.
-Extrapolating the Flight rate to 1B gives about 1.5 h, which is why the
-server-side CTAS path was used for the large table.
-
-### Queries
-
-Single session, warmed OS cache, one warm-up run followed by the median of
-three measurements; no concurrent load.
-
-| Query | Rows matched | First run | Warm median |
-|---|---:|---:|---:|
-| `count(*)` for one day | 604,800 | 0.650 s | 0.012 s |
-| `count(*)` for one month | 16,666,666 | 0.069 s | 0.051 s |
-| `count(*)` for the whole table | 1,000,000,000 | 0.085 s | 0.092 s |
-| one-day JOIN with `users_dim`, grouped by country | 604,800 | — | 0.046 s |
-
-`count(*)` benefits from parquet metadata. The day filter prunes to one
-partition (`EXPLAIN` reports `p2023_06` and one file). The numbers are
-indicative rather than a guarantee; re-run on the target hardware and data
-layout.
+The three measured whole-stream times were 11.481 s, 11.487 s and 11.601 s;
+the median total was **11.487 s**. The slowest median query was Q21
+(1.439 s) and the fastest was Q11 (0.116 s).
 
 ## Reproduction
 
-```powershell
-# server
-.\\.venv\\Scripts\\python.exe -m mdtpdb.server --config .runtime\\server.yaml
+Generate the SF10 DuckDB source on the benchmark host, then import it into a
+throwaway MDTPDB database:
 
-# measurement: loading + queries, 4 readers
-.\\.venv\\Scripts\\python.exe tools\\benchmark.py --pg-port 55447 --flight-port 58830
+```bash
+/opt/mdtpdb/.venv/bin/python - <<'PY'
+import duckdb
+con = duckdb.connect("/tmp/tpch-sf10.db")
+con.execute("INSTALL tpch")
+con.execute("LOAD tpch")
+con.execute("CALL dbgen(sf=10)")
+con.close()
+PY
 
-# queries only on already loaded data, 8 readers
-.\\.venv\\Scripts\\python.exe tools\\benchmark.py --skip-insert --readers 8 --pg-port 55447 --flight-port 58830
+psql "postgresql://admin@127.0.0.1:55450/main" \
+  -c "SELECT * FROM mdp_import_duckdb('/tmp/tpch-sf10.db', 'bench_tpch_sf10')"
 ```
+
+Run the query benchmark from a host with DuckDB and psycopg (the tool obtains
+the 22 queries from the DuckDB `tpch` extension):
+
+```bash
+python tools/tpch_benchmark.py \
+  --host 127.0.0.1 --pg-port 55450 --user admin --password secret \
+  --database bench_tpch_sf10 --runs 3 --warmup 1 \
+  --json-out tpch-sf10.json
+```
+
+On a host without DuckDB, generate `[{"query": 1, "sql": "..."}, ...]` from
+`tpch_queries()` elsewhere and pass it with `--queries-json`; the query set is
+the only reason the tool needs DuckDB.
+
+## CI performance gate
+
+`tools/perf_gate.py` remains a broad CI smoke gate: it loads 500,000 rows
+through Flight, verifies `snappy` managed-file compression and measures three
+read queries. Default thresholds are at least 50,000 rows/s and at most 5 s per
+query; they can be overridden with arguments. It protects against
+order-of-magnitude regressions and compression-policy breakage, not TPC-H
+microbenchmark noise. `--stream-compression none|lz4|zstd` controls Flight
+stream compression independently of the checked `parquet.compression` file
+setting.
+
+## Historical measurements
+
+The earlier synthetic Windows snapshot (3M rows) and the 1B-row partitioned dev
+run (0.3.4 image) were removed from this page: they predated the current
+storage/session model and are not comparable to MDTPDB 0.7.3.
+`tools/benchmark.py` remains available for rough non-standard load/query
+checks, but its output is not a TPC-H result.
