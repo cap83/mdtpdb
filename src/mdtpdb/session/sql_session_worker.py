@@ -47,6 +47,7 @@ from mdtpdb.protocols.postgres.pg_enums import (
     annotate_enum_schema,
     enum_field_markers,
 )
+from mdtpdb.catalog.pg_uint_types import uint_field_markers
 from mdtpdb.protocols.postgres.pg_types import (
     annotate_bit_batch,
     annotate_bit_schema,
@@ -1334,6 +1335,7 @@ class SQLSessionWorker:
                         metadata.enum_types,
                         database_name=context.database,
                     )
+                    uint_markers = uint_field_markers(description)
                     pg_array_markers = {}
                     if getattr(self.session, "protocol", "flight") == "pg":
                         for index, (_, data_type, *_rest) in enumerate(
@@ -1419,6 +1421,9 @@ class SQLSessionWorker:
                     empty_schema = annotate_enum_schema(
                         empty_schema, enum_markers
                     )
+                    empty_schema = annotate_enum_schema(
+                        empty_schema, uint_markers
+                    )
 
                     for batch in reader:
                         produced = True
@@ -1431,6 +1436,7 @@ class SQLSessionWorker:
                             batch, pg_array_markers
                         )
                         batch = annotate_enum_batch(batch, enum_markers)
+                        batch = annotate_enum_batch(batch, uint_markers)
                         self.write_slot(slot, batch)
                         ready_queue.put(slot)
                 finally:

@@ -269,10 +269,10 @@ gate нужно решить:
 
 ## P2-9. Кандидаты на расширение v1
 
-Нужно принять решение по каждому кандидату: `UTINYINT`, `USMALLINT`,
-`UINTEGER`, `UBIGINT`, `UHUGEINT`, `HUGEINT`, `TIMETZ`, `TIMESTAMP_S`,
-`TIMESTAMP_MS`, `TIMESTAMP_NS`, `INTERVAL`, `BIT`. Для каждого нужно
-понять:
+Решение принято по: `UTINYINT`, `USMALLINT`, `UINTEGER`, `UBIGINT` — они
+покрыты pguint-слоем в `mdp`. Остаются кандидаты `UHUGEINT`, `HUGEINT`,
+`TIMETZ`, `TIMESTAMP_S`, `TIMESTAMP_MS`, `TIMESTAMP_NS`, `INTERVAL`, `BIT`.
+Для каждого нужно понять:
 
 - будет ли он в v1 и с какими операциями;
 - какие storage/load paths его сохраняют;

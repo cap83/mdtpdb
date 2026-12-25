@@ -799,7 +799,10 @@ def test_show_commands(catalog, workdir):
     service.execute(RegisterTable(parts=["orders"], location=str(folder)))
 
     assert service.execute(ShowDatabases()).to_pylist() == [{"database_name": "db1"}]
-    assert service.execute(ShowSchemas()).to_pylist() == [{"schema_name": "public"}]
+    assert service.execute(ShowSchemas()).to_pylist() == [
+        {"schema_name": "mdp"},
+        {"schema_name": "public"},
+    ]
     assert service.execute(ShowTables()).to_pylist() == [{"table_name": "orders"}]
 
 

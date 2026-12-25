@@ -38,6 +38,7 @@ from mdtpdb.sql.dialect import RegisterTable as RegisterTableExpression
 from mdtpdb.sql.pg_array_types import (
     rewrite_postgres_array_type_aliases,
 )
+from mdtpdb.sql.pg_uint_types import rewrite_pg_uint_type_aliases
 from mdtpdb.sql.string_type_gate import (
     StringTypeGateError,
     validate_unbounded_string_types,
@@ -557,6 +558,7 @@ def parse_create_table_as(sql: str) -> Optional[CreateTableAs]:
         return None
 
     rewrite_postgres_array_type_aliases(expression)
+    rewrite_pg_uint_type_aliases(expression)
 
     if not isinstance(expression, exp.Create):
         return None
@@ -940,6 +942,7 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
         return None
 
     rewrite_postgres_array_type_aliases(expression)
+    rewrite_pg_uint_type_aliases(expression)
 
     if isinstance(expression, RegisterTableExpression):
         return RegisterTable(

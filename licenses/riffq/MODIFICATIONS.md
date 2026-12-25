@@ -22,10 +22,12 @@ The patched files are identified by the patch files in `packaging/riffq/`:
 - `riffq-session-database.patch`
 - `riffq-enum.patch`
 - `riffq-pg-operator.patch`
+- `riffq-pg-uint.patch`
 
-The last patch adds the MDTPDB modification notice to the modified riffq source
-files. Upstream copyright, patent, trademark and attribution notices are
-retained in the patched distribution.
+`riffq-pg-uint.patch` adds pguint-compatible custom type mapping for unsigned
+Arrow columns. The notice patch adds the MDTPDB modification notice to the
+modified riffq source files. Upstream copyright, patent, trademark and
+attribution notices are retained in the patched distribution.
 
 The patched wheel is built from the upstream riffq sdist; it is not the
 official upstream wheel. The upstream project is at

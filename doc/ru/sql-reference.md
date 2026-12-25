@@ -23,8 +23,8 @@
 | `CREATE DATABASE [IF NOT EXISTS] <name> [LOCATION '<path>']` | `CREATE DATABASE demo;` | При настроенных пользователях — только суперпользователь |
 | `DROP DATABASE [IF EXISTS] <name>` | `DROP DATABASE demo;` | Владелец или superuser; нельзя удалить текущую или последнюю базу; каталог и managed-данные удаляются |
 | `CREATE SCHEMA [IF NOT EXISTS] <name>` | `CREATE SCHEMA sales;` | Нужен `CREATE` на базе |
-| `DROP SCHEMA [IF EXISTS] [db.]<name> [CASCADE\|RESTRICT]` | `DROP SCHEMA sales CASCADE;` | Владелец или superuser; по умолчанию RESTRICT; CASCADE удаляет таблицы/view схемы и managed-файлы |
-| `CREATE TYPE [IF NOT EXISTS] <name> AS ENUM ('label', ...)` | `CREATE TYPE mood AS ENUM ('sad', 'ok');` | Именованный enum-тип с PostgreSQL-идентичностью `pg_type`/`pg_enum` и автоматическим array-типом; нужен `CREATE` на схеме; метки уникальны |
+| `DROP SCHEMA [IF EXISTS] [db.]<name> [CASCADE\|RESTRICT]` | `DROP SCHEMA sales CASCADE;` | Владелец или superuser; по умолчанию RESTRICT; CASCADE удаляет таблицы/view схемы и managed-файлы; системную схему `mdp` удалить нельзя |
+| `CREATE TYPE [IF NOT EXISTS] <name> AS ENUM ('label', ...)` | `CREATE TYPE mood AS ENUM ('sad', 'ok');` | Именованный enum-тип с PostgreSQL-идентичностью `pg_type`/`pg_enum` и автоматическим array-типом; всегда создаётся в системной схеме `mdp`; нужен `CREATE` на ней; метки уникальны |
 | `ALTER TYPE <name> ADD VALUE [IF NOT EXISTS] '<label>' [BEFORE\|AFTER '<label>']` | `ALTER TYPE mood ADD VALUE 'happy' AFTER 'ok';` | Владелец или superuser; обновляет тип и все колонки, которые его используют |
 | `DROP TYPE [IF EXISTS] <name>` | `DROP TYPE mood;` | Владелец или superuser; отклоняется, пока тип используется колонкой таблицы |
 | `CREATE VIEW <name> AS <select>` | `CREATE VIEW sales.big AS SELECT ...` | Создатель должен читать все базовые таблицы/view |
@@ -52,9 +52,23 @@
 `CREATE VIEW`, `CREATE EXTERNAL TABLE`, `REGISTER TABLE`, `DROP EXTERNAL TABLE`
 и `DROP USER` доступны на PostgreSQL-порту. Колонка с inline `ENUM('a', 'b')`
 автоматически регистрирует именованный тип каталога (`enum_<hash>`), поэтому
-DBeaver и pgJDBC видят нативный PostgreSQL enum-тип. OID PG enum-типов
-динамические OID каталога; ссылки на scalar enum используют OID типа, а
-`ENUM[]` — сгенерированный array OID.
+DBeaver и pgJDBC видят нативный PostgreSQL enum-тип. Именованные enum-типы
+хранятся в системной схеме `mdp`, поэтому `pg_type.typnamespace`/`udt_schema`
+— `mdp`, а DBeaver DDL пишет `mdp.<type>`. OID PG enum-типов — динамические
+OID каталога; ссылки на scalar enum используют OID типа, а `ENUM[]` —
+сгенерированный array OID.
+
+Беззнаковые целые DuckDB используют pguint-совместимые PostgreSQL-типы в
+`mdp`: `uint1` для `UTINYINT`, `uint2` для `USMALLINT`, `uint4` для
+`UINTEGER` и `uint8` для `UBIGINT` (массивы `_uint1`…`_uint8`). SQL/DDL
+принимает как PostgreSQL-имена, так и нативные имена DuckDB; серверная
+функция скриптования возвращает имена DuckDB. Значения передаются точным
+десятичным текстом, потому что стандартные PostgreSQL-клиенты не знают эти
+custom OID. Типы всегда доступны в `mdp`; `CREATE EXTENSION uint` не нужен
+и не выполняется, потому что MDTPDB эмулирует PostgreSQL-каталог, а не
+загружает C-расширение PostgreSQL. Имена `uint1`, `uint2`, `uint4`, `uint8`
+и их array-формы `_uint*` зарезервированы и не могут использоваться для
+ENUM-типа.
 
 ## 2. Запросы и изменение данных
 

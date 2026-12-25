@@ -24,8 +24,8 @@ below.
 | `CREATE DATABASE [IF NOT EXISTS] <name> [LOCATION '<path>']` | `CREATE DATABASE demo;` | Superuser when users are configured |
 | `DROP DATABASE [IF EXISTS] <name>` | `DROP DATABASE demo;` | Owner or superuser; cannot drop the current or last database; catalog and managed data are removed |
 | `CREATE SCHEMA [IF NOT EXISTS] <name>` | `CREATE SCHEMA sales;` | Requires `CREATE` on the database |
-| `DROP SCHEMA [IF EXISTS] [db.]<name> [CASCADE\|RESTRICT]` | `DROP SCHEMA sales CASCADE;` | Owner or superuser; RESTRICT is the default; CASCADE removes the schema's tables/views and managed data |
-| `CREATE TYPE [IF NOT EXISTS] <name> AS ENUM ('label', ...)` | `CREATE TYPE mood AS ENUM ('sad', 'ok');` | Named enum type with a PostgreSQL `pg_type`/`pg_enum` identity and automatic array type; requires `CREATE` on the schema; labels are unique |
+| `DROP SCHEMA [IF EXISTS] [db.]<name> [CASCADE\|RESTRICT]` | `DROP SCHEMA sales CASCADE;` | Owner or superuser; RESTRICT is the default; CASCADE removes the schema's tables/views and managed data; the `mdp` system schema cannot be dropped |
+| `CREATE TYPE [IF NOT EXISTS] <name> AS ENUM ('label', ...)` | `CREATE TYPE mood AS ENUM ('sad', 'ok');` | Named enum type with a PostgreSQL `pg_type`/`pg_enum` identity and automatic array type; always created in the `mdp` system schema; requires `CREATE` on that schema; labels are unique |
 | `ALTER TYPE <name> ADD VALUE [IF NOT EXISTS] '<label>' [BEFORE\|AFTER '<label>']` | `ALTER TYPE mood ADD VALUE 'happy' AFTER 'ok';` | Owner or superuser; updates the type and all columns using it |
 | `DROP TYPE [IF EXISTS] <name>` | `DROP TYPE mood;` | Owner or superuser; rejected while a table column uses the type |
 | `CREATE VIEW <name> AS <select>` | `CREATE VIEW sales.big AS SELECT ...` | Base tables/views must be readable by the creator |
@@ -54,8 +54,21 @@ SCHEMA`, `CREATE VIEW`, `CREATE EXTERNAL TABLE`, `REGISTER TABLE`,
 `DROP EXTERNAL TABLE` and `DROP USER` are available on the PostgreSQL port.
 A column declared with an inline `ENUM('a', 'b')` automatically registers a
 named catalog type (`enum_<hash>`), so DBeaver and pgJDBC see a native
-PostgreSQL enum type. The PG enum OIDs are dynamic catalog OIDs; scalar enum
+PostgreSQL enum type. Named enum types are stored in the `mdp` system schema,
+so `pg_type.typnamespace`/`udt_schema` is `mdp`; DBeaver DDL uses
+`mdp.<type>`. The PG enum OIDs are dynamic catalog OIDs; scalar enum
 references use the enum OID and `ENUM[]` uses its generated array OID.
+
+Unsigned DuckDB integers use pguint-compatible PostgreSQL types in `mdp`:
+`uint1` for `UTINYINT`, `uint2` for `USMALLINT`, `uint4` for `UINTEGER` and
+`uint8` for `UBIGINT` (arrays `_uint1`…`_uint8`). SQL/DDL accepts both the
+PostgreSQL names and the native DuckDB names; the server's own script function
+returns the DuckDB names. Values are sent as exact decimal text because
+standard PostgreSQL clients do not know these custom type OIDs. The types
+are always present in `mdp`; `CREATE EXTENSION uint` is neither required nor
+executed because MDTPDB emulates the PostgreSQL catalog rather than loading a
+PostgreSQL C extension. The names `uint1`, `uint2`, `uint4`, `uint8` and their
+`_uint*` array forms are reserved and cannot be used for an ENUM type.
 
 ## 2. Queries and data modification
 

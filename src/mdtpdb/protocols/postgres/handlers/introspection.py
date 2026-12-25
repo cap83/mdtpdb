@@ -21,6 +21,11 @@ from mdtpdb.protocols.postgres.pg_complex import (
     is_map_or_struct_array_type,
     is_map_or_struct_type,
 )
+from mdtpdb.catalog.pg_uint_types import (
+    PG_UINT_PG_NAMES,
+    PG_UINT_TYPES,
+    uint_type_for_duckdb,
+)
 
 _PG_TYPE_OIDS = {
     "BOOLEAN": 16,
@@ -29,10 +34,10 @@ _PG_TYPE_OIDS = {
     "INTEGER": 23,
     "BIGINT": 20,
     "HUGEINT": 1700,
-    "UTINYINT": 21,
-    "USMALLINT": 23,
-    "UINTEGER": 20,
-    "UBIGINT": 20,
+    "UTINYINT": PG_UINT_TYPES["UTINYINT"].oid,
+    "USMALLINT": PG_UINT_TYPES["USMALLINT"].oid,
+    "UINTEGER": PG_UINT_TYPES["UINTEGER"].oid,
+    "UBIGINT": PG_UINT_TYPES["UBIGINT"].oid,
     "REAL": 700,
     "FLOAT": 700,
     "DOUBLE": 701,
@@ -73,6 +78,7 @@ _PG_TYPE_NAMES = {
     2950: "uuid",
 }
 _PG_TYPE_NAMES.update(PG_ARRAY_TYPE_NAMES)
+_PG_TYPE_NAMES.update(PG_UINT_PG_NAMES)
 
 _VIEWDEF_CALL = re.compile(
     r"^\s*select\s+(?:pg_catalog\.)?pg_get_viewdef\s*\(\s*"
@@ -84,6 +90,10 @@ _VIEWDEF_CALL = re.compile(
 )
 
 def _pg_type_oid(data_type: str) -> int:
+    uint_info = uint_type_for_duckdb(data_type)
+    if uint_info is not None:
+        type_info, is_array = uint_info
+        return type_info.array_oid if is_array else type_info.oid
     array_type = array_type_for_duckdb(data_type)
     if array_type is not None:
         return array_type.array_oid
@@ -316,12 +326,13 @@ class IntrospectionCommandMixin:
                 callback,
             )
             return
+        nspname = "mdp" if oid in PG_UINT_PG_NAMES else "pg_catalog"
         self.send_reader(
             self._arrow_reader(
                 pa.table(
                     {
                         "in_schema": [True],
-                        "nspname": ["pg_catalog"],
+                        "nspname": [nspname],
                         "typname": [name],
                     }
                 )

@@ -18,11 +18,18 @@ from mdtpdb.catalog.enum_types import (
     replace_enum_in_type,
 )
 from mdtpdb.catalog.metadata.model import (
+    SYSTEM_SCHEMA,
     EnumTypeMetadata,
     Metadata,
     MetadataObject,
+    SchemaMetadata,
 )
 from mdtpdb.catalog.metadata.sequence_manager import SequenceManager
+from mdtpdb.catalog.pg_uint_types import PG_UINT_RESERVED_NAMES
+from mdtpdb.catalog.operations.system_schema import (
+    SYSTEM_SCHEMA_OWNER_OID,
+    ensure_system_types,
+)
 from mdtpdb.sql.text import lookup_name
 
 
@@ -33,18 +40,60 @@ class CatalogEnumTypeService:
         self.catalog = catalog
 
     def _scope(self, parts, database_hint):
-        return self.catalog._table_scope(parts, database_hint)
+        """All named enum types live in the ``mdp`` system schema."""
+        md = Metadata.get()
+        if len(parts) == 3:
+            database = md.get_database(parts[0])
+            if database is None:
+                raise CatalogError(f"database '{parts[0]}' not found")
+            name = parts[2]
+        elif len(parts) == 2:
+            database = self.catalog._database(database_hint)
+            name = parts[1]
+        elif len(parts) == 1:
+            database = self.catalog._database(database_hint)
+            name = parts[0]
+        else:
+            raise CatalogError(
+                "expected name, schema.name or db.schema.name"
+            )
+        return database, self._system_schema(database), name
+
+    def _system_schema(self, database):
+        schema = database.schemas.get(SYSTEM_SCHEMA)
+        if schema is None:
+            schema = database.add_schema(
+                SchemaMetadata(
+                    database_id=0,
+                    name=SYSTEM_SCHEMA,
+                    owner_oid=SYSTEM_SCHEMA_OWNER_OID,
+                )
+            )
+        return schema
+
+    def _find(self, database, name):
+        found = None
+        for schema in database.schemas.values():
+            enum_type = lookup_name(schema.enum_types, name)
+            if enum_type is not None:
+                found = enum_type
+        return found
 
     def _owner_oid(self, user):
         owner = self.catalog._user(user)
         return owner.oid if owner is not None else 0
 
     def create(self, command: CreateEnumType, database_hint, user=None):
+        ensure_system_types(self.catalog)
         database, schema, name = self._scope(command.parts, database_hint)
         self.catalog._authorize(user, ("CREATE",), database, schema)
         labels = list(command.labels)
         self._validate_labels(labels)
-        existing = lookup_name(schema.enum_types, name)
+        if name.lower() in PG_UINT_RESERVED_NAMES:
+            raise CatalogError(
+                f"type name '{name}' is reserved for a pguint type"
+            )
+        existing = self._find(database, name)
         if existing is not None:
             if command.if_not_exists:
                 return None
@@ -62,6 +111,7 @@ class CatalogEnumTypeService:
         return None
 
     def drop(self, command: DropEnumType, database_hint, user=None):
+        ensure_system_types(self.catalog)
         database, schema, name = self._scope(command.parts, database_hint)
         enum_type = lookup_name(schema.enum_types, name)
         if enum_type is None:
@@ -78,6 +128,7 @@ class CatalogEnumTypeService:
         return None
 
     def add_value(self, command: AlterEnumTypeAddValue, database_hint, user=None):
+        ensure_system_types(self.catalog)
         database, schema, name = self._scope(command.parts, database_hint)
         enum_type = lookup_name(schema.enum_types, name)
         if enum_type is None:
@@ -115,6 +166,7 @@ class CatalogEnumTypeService:
 
         created = False
         changed = False
+        system_schema = self._system_schema(database)
         for column in table.columns:
             parsed = enum_labels_from_type(column.data_type)
             if parsed is None:
@@ -124,7 +176,7 @@ class CatalogEnumTypeService:
             if enum_type is None:
                 enum_type = self._create_inline(
                     database,
-                    schema,
+                    system_schema,
                     labels,
                     owner_oid=getattr(table, "owner_oid", 0),
                 )
@@ -148,7 +200,10 @@ class CatalogEnumTypeService:
         if enum_type is not None:
             return enum_type
         enum_type = self._create_inline(
-            database, schema, labels, owner_oid=owner_oid
+            database,
+            self._system_schema(database),
+            labels,
+            owner_oid=owner_oid,
         )
         if persist:
             self.catalog._persist()

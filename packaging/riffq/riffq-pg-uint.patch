@@ -1,0 +1,58 @@
+--- a/src/pg/arrow_map.rs
++++ b/src/pg/arrow_map.rs
+@@ -29,6 +29,9 @@
+ #[must_use]
+ pub fn field_to_pgwire(field: &Field) -> Type {
+     if let Some(type_) = enum_field_to_pgwire(field) {
++        return type_;
++    }
++    if let Some(type_) = custom_type_field_to_pgwire(field) {
+         return type_;
+     }
+     if let Some(marker) = field.metadata().get("mdtpdb.pg_array") {
+@@ -108,6 +111,37 @@
+     None
+ }
+ 
++/// Map an MDTPDB-annotated pguint-compatible unsigned type.
++///
++/// Scalar metadata uses `mdtpdb.pg_type_oid`; array metadata additionally
++/// carries `mdtpdb.pg_type_array_oid`. The session worker sets name/schema so
++/// the PostgreSQL type description remains self-contained.
++#[must_use]
++fn custom_type_field_to_pgwire(field: &Field) -> Option<Type> {
++    let metadata = field.metadata();
++    let oid = metadata
++        .get("mdtpdb.pg_type_oid")
++        .and_then(|value| value.parse::<u32>().ok())?;
++    let array_oid = metadata
++        .get("mdtpdb.pg_type_array_oid")
++        .and_then(|value| value.parse::<u32>().ok());
++    let name = metadata.get("mdtpdb.pg_type_name")?;
++    let schema = metadata
++        .get("mdtpdb.pg_type_schema")
++        .cloned()
++        .unwrap_or_else(|| "mdp".to_string());
++    let element = Type::new(name.clone(), oid, Kind::Simple, schema.clone());
++    if let Some(array_oid) = array_oid {
++        return Some(Type::new(
++            format!("_{name}"),
++            array_oid,
++            Kind::Array(element),
++            schema,
++        ));
++    }
++    Some(element)
++}
++
+ /// Return whether a field carries an MDTPDB PostgreSQL array marker or is an
+ /// Arrow list. Array rows are always sent in PostgreSQL text format because
+ /// the shared encoder formats array elements as text.
+@@ -115,6 +149,7 @@
+ pub fn field_has_pg_array(field: &Field) -> bool {
+     field.metadata().contains_key("mdtpdb.pg_array")
+         || field.metadata().contains_key("mdtpdb.pg_enum_oid")
++        || field.metadata().contains_key("mdtpdb.pg_type_oid")
+         || matches!(
+             field.data_type(),
+             DataType::List(_)

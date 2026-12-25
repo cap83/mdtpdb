@@ -55,6 +55,9 @@ the Arrow-to-PG cases that are unambiguously wrong:
 - pgJDBC 42.7.15 catalog lookups use `OPERATOR(pg_catalog.=)`; riffq
   normalizes the built-in operator spellings before DataFusion plans them, so
   `TypeInfoCache.getPGType` works for custom enum OIDs.
+- pguint-compatible unsigned types — `UTINYINT`/`USMALLINT`/`UINTEGER`/`UBIGINT`
+  map to `mdp.uint1`/`uint2`/`uint4`/`uint8` custom OIDs; enum-like metadata
+  carries scalar/array OIDs and fields use text format.
 - ENUM types — the lazy Python source reports catalog enum types
   (`enum_types()`); the patched `datafusion_pg_catalog` crate emits `pg_type`
   and `pg_enum` rows; `mdtpdb.pg_enum*` field metadata maps scalar and array
@@ -79,7 +82,8 @@ MDTPDB modification notice required by Apache-2.0 section 4(b); it is applied
 after all functional patches. The corresponding license texts and modification
 notices are in `licenses/riffq/`, `licenses/pgwire/` and
 `licenses/pg_catalog/`. The enum patch requires the separately patched
-`datafusion_pg_catalog` crate from `packaging/pg_catalog/`.
+`datafusion_pg_catalog` crate from `packaging/pg_catalog/`; the pguint patch
+(`riffq-pg-uint.patch`) relies on that crate's fixed `mdp.uint*` type rows.
 
 ```bash
 git clone https://github.com/ybrs/riffq.git
@@ -97,6 +101,7 @@ git apply /path/to/riffq-mdtpdb-notice.patch
 git apply /path/to/riffq-session-database.patch
 git apply /path/to/riffq-enum.patch
 git apply /path/to/riffq-pg-operator.patch
+git apply /path/to/riffq-pg-uint.patch
 
 # pgwire is vendored and patched by the Docker build as well:
 curl -fsSL https://static.crates.io/crates/pgwire/pgwire-0.42.1.crate -o /tmp/pgwire.crate

@@ -28,10 +28,10 @@ Legend:
 | `INTEGER` | `int32` | 23 | `int` | exact |
 | `BIGINT` | `int64` | 20 | `int` | exact |
 | `HUGEINT` | `decimal128` | 1700 | `Decimal` | exact |
-| `UTINYINT` | `uint8` | 21 | `int` | exact |
-| `USMALLINT` | `uint16` | 23 | `int` | exact |
-| `UINTEGER` | `uint32` | 20 | `int` | exact |
-| `UBIGINT` | `uint64` | 1700 | `Decimal` | exact with patched riffq |
+| `UTINYINT` | `uint8` | `mdp.uint1` (1900000001) | `str` | exact decimal; pguint-compatible type |
+| `USMALLINT` | `uint16` | `mdp.uint2` (1900000003) | `str` | exact decimal; pguint-compatible type |
+| `UINTEGER` | `uint32` | `mdp.uint4` (1900000005) | `str` | exact decimal; pguint-compatible type |
+| `UBIGINT` | `uint64` | `mdp.uint8` (1900000007) | `str` | exact decimal; full unsigned range |
 | `FLOAT` / `REAL` | `float32` | 700 | `float` | exact |
 | `DOUBLE` | `float64` | 701 | `float` | exact |
 | `DECIMAL(p,s)` | `decimal128` | 1700 | `Decimal` | exact |
@@ -58,9 +58,15 @@ Legend:
 
 ## Notes
 
-- The `TIME`/`INTERVAL`/`UBIGINT` rows require the patched riffq wheel built
-  from `packaging/riffq/riffq-type-compat.patch`. The official `riffq 0.4.1`
-  wheel returns NULL for time/interval and wraps `UBIGINT`.
+- The `TIME`/`INTERVAL`/unsigned rows require the patched riffq wheel built
+  from the packaging patches. The official `riffq 0.4.1` wheel returns NULL
+  for time/interval and widens unsigned values to signed/numeric built-ins.
+- Unsigned types are exposed as pguint-compatible PostgreSQL types in the
+  `mdp` system schema: `uint1`, `uint2`, `uint4`, `uint8` (and their `_uint*`
+  arrays). They use fixed high OIDs (1900000001…1900000008) and text wire
+  format; clients without pguint awareness receive the decimal string, while
+  `pg_type`/`pg_attribute`/`information_schema` keep the unsigned identity.
+  `UHUGEINT`/`uint16` remains outside this layer for now.
 - `TIMETZ` now uses PostgreSQL `timetz` OID `1266` through a private
   `mdtpdb.timetz` marker. The worker re-executes read-only results with the
   `TIMETZ` columns cast to text, so queries returning this type may be slower.
@@ -95,7 +101,9 @@ Legend:
   (`enum_<hash>`), so every managed enum column has a real PostgreSQL enum
   type. `pg_type` (`typtype = 'e'`), `pg_enum`, `information_schema.columns`
   and the array type (`_name`) expose it; result and attribute OIDs use the
-  catalog enum OID. `ENUM[]` values use the generated array OID.
+  catalog enum OID. `ENUM[]` values use the generated array OID. All named
+  enum types live in the `mdp` system schema; `CREATE TYPE mood` defaults
+  there, and `pg_type.typnamespace` points at `mdp`.
 - ENUM labels are validated by SQL DML; reads cast the parquet text back to the
   catalog ENUM type, preserving declaration order. `mdp_get_ddl` emits the
   complete inline label list, so the script round-trips the values and labels

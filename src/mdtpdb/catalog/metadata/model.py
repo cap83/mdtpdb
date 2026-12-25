@@ -37,6 +37,8 @@ AUTO_ID = AutoID()
 
 # Default schema for new databases and for connection context.
 DEFAULT_SCHEMA = "public"
+# System schema holding MDTPDB compatibility types (ENUM and pguint types).
+SYSTEM_SCHEMA = "mdp"
 
 
 def _snake_case(name: str) -> str:

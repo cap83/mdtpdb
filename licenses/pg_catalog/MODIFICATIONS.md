@@ -6,14 +6,17 @@ https://github.com/ybrs/pg_catalog. Upstream license texts are included in
 this directory as `LICENSE-APACHE` and `LICENSE-MIT`.
 
 MDTPDB redistributes a patched copy of the crate while building riffq. The
-modifications add user-defined ENUM types to the lazy catalog emulation:
+modifications add user-defined ENUM types and pguint-compatible unsigned
+types to the lazy catalog emulation:
 
 - `EnumTypeDef` and the `LazyCatalogSource::enum_types` callback;
 - `pg_type` rows for enum types and their automatic array types;
+- `pg_type` rows for the fixed `mdp.uint1`/`uint2`/`uint4`/`uint8` types and
+  their `_uint*` array types;
 - a lazy `pg_enum` provider with labels in declaration order;
 - enum delegation in `CombinedCatalogSource`;
 - `format_type` registration after the lazy providers are installed, so
-  user-defined enum OIDs resolve to their names.
+  user-defined enum and unsigned OIDs resolve to their names.
 
 The changes are in `packaging/pg_catalog/pg-catalog-enums.patch`. A separate
 `pg-catalog-mdtpdb-notice.patch` adds the MDTPDB modification notice to the

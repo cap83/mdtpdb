@@ -37,7 +37,7 @@ def _type_info(admin, name: str):
         "SELECT t.oid, t.typtype, t.typcategory, t.typarray "
         "FROM pg_catalog.pg_type t "
         "JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace "
-        "WHERE n.nspname = 'public' AND t.typname = %s",
+        "WHERE n.nspname = 'mdp' AND t.typname = %s",
         (name,),
     ).fetchone()
     assert row is not None
@@ -111,7 +111,7 @@ def test_named_enum_metadata_oids_arrays_and_dml(live_server):
             "ORDER BY ordinal_position",
             (table,),
         ).fetchall()
-        assert info[1] == ("USER-DEFINED", enum_name, "public")
+        assert info[1] == ("USER-DEFINED", enum_name, "mdp")
         assert info[2][0] == "ARRAY"
         assert info[2][1] == f"_{enum_name}"
 
@@ -139,7 +139,7 @@ def test_named_enum_metadata_oids_arrays_and_dml(live_server):
         try:
             admin.execute(
                 f"CREATE TABLE public.{dbeaver_table} "
-                f"(m public.{enum_name}, ms _{enum_name})"
+                f"(m mdp.{enum_name}, ms _{enum_name})"
             )
             ddl = admin.execute(
                 f"SELECT mdp_get_ddl('public.{dbeaver_table}')"

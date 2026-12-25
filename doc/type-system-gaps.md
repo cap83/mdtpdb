@@ -270,9 +270,10 @@ unreadable.
 
 ## P2-9. Candidates for v1 extension
 
-Decide on each candidate: `UTINYINT`, `USMALLINT`, `UINTEGER`, `UBIGINT`,
-`UHUGEINT`, `HUGEINT`, `TIMETZ`, `TIMESTAMP_S`, `TIMESTAMP_MS`,
-`TIMESTAMP_NS`, `INTERVAL`, `BIT`. For each:
+Decision on each candidate: `UHUGEINT`, `HUGEINT`, `TIMETZ`, `TIMESTAMP_S`,
+`TIMESTAMP_MS`, `TIMESTAMP_NS`, `INTERVAL`, `BIT`. `UTINYINT`, `USMALLINT`,
+`UINTEGER` and `UBIGINT` are now covered by the pguint-compatible layer in
+`mdp`. For each remaining candidate:
 
 - whether it belongs to v1 and with which operations;
 - which storage/load paths preserve it;

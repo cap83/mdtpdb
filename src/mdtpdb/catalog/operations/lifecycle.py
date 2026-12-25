@@ -14,6 +14,7 @@ import duckdb
 
 from mdtpdb.catalog.api.errors import CatalogError
 from mdtpdb.catalog.metadata.model import (
+    SYSTEM_SCHEMA,
     DefaultPrivilegeMetadata,
     GrantMetadata,
     Metadata,
@@ -361,6 +362,11 @@ class CatalogLifecycleService:
             raise CatalogError(
                 f"schema '{schema_name}' does not exist in database "
                 f"'{database.name}'"
+            )
+        if schema.name.lower() == SYSTEM_SCHEMA:
+            raise CatalogError(
+                f"schema '{SYSTEM_SCHEMA}' is the MDTPDB system schema "
+                "and cannot be dropped"
             )
 
         self.catalog._require_object_owner(user, schema, "DROP SCHEMA")

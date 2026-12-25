@@ -79,6 +79,10 @@ type into a supported one.
 | `SMALLINT` | 16-bit signed integer. |
 | `INTEGER` | 32-bit signed integer. |
 | `BIGINT` | 64-bit signed integer. |
+| `UTINYINT` | 8-bit unsigned integer; PostgreSQL pguint-compatible type `mdp.uint1`. |
+| `USMALLINT` | 16-bit unsigned integer; PostgreSQL pguint-compatible type `mdp.uint2`. |
+| `UINTEGER` | 32-bit unsigned integer; PostgreSQL pguint-compatible type `mdp.uint4`. |
+| `UBIGINT` | 64-bit unsigned integer; PostgreSQL pguint-compatible type `mdp.uint8`. |
 | `FLOAT` | 32-bit IEEE floating point. |
 | `DOUBLE` | 64-bit IEEE floating point. |
 | `DECIMAL(p,s)` | Exact decimal, `1 <= p <= 38`, `0 <= s <= p`; precision and scale are part of the type. |
@@ -112,8 +116,9 @@ All supported types support:
 - `SELECT`, `NULL`, and assignment/storage of values;
 - the type-specific operations below.
 
-Numeric types (`TINYINT`, `SMALLINT`, `INTEGER`, `BIGINT`, `FLOAT`, `DOUBLE`,
-`DECIMAL`) support arithmetic, comparison, ordering, grouping, aggregates and
+Numeric types (`TINYINT`, `SMALLINT`, `INTEGER`, `BIGINT`, `UTINYINT`,
+`USMALLINT`, `UINTEGER`, `UBIGINT`, `FLOAT`, `DOUBLE`, `DECIMAL`) support
+arithmetic, comparison, ordering, grouping, aggregates and
 numeric casts. Integer overflow and numeric invalid operations must raise an
 error; they must not silently wrap.
 
@@ -143,7 +148,7 @@ The following types are candidates for a later contract extension. They are not
 part of the v1 guarantee and endpoints may reject them or expose incomplete
 behavior:
 
-- unsigned integers: `UTINYINT`, `USMALLINT`, `UINTEGER`, `UBIGINT`, `UHUGEINT`;
+- `UHUGEINT`;
 - `HUGEINT`;
 - `TIMETZ` and `TIME WITH TIME ZONE`;
 - `TIMESTAMP_S`, `TIMESTAMP_MS`, `TIMESTAMP_NS`;
@@ -162,6 +167,10 @@ PostgreSQL wire types, OIDs, `format_type` and Arrow schemas are client-facing
 representations, not the definition of a supported type. A client must not
 derive product support from a particular transport mapping. Type compatibility
 details are kept separately in [type compatibility](type-compatibility.md).
+
+Named types (ENUM and the pguint-compatible unsigned types) live in the `mdp`
+system schema. The catalog wire OIDs for unsigned types are fixed high OIDs;
+clients that do not know pguint still receive the exact decimal text.
 
 A client that generates DDL from PostgreSQL catalog metadata must receive a
 representation that either reproduces the MDTPDB type or explicitly marks it

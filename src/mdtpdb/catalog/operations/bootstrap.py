@@ -13,6 +13,7 @@ from mdtpdb.catalog.metadata.model import (
     SchemaMetadata,
     UserMetadata,
 )
+from mdtpdb.catalog.operations.system_schema import ensure_system_types
 from mdtpdb.runtime.auth import hash_password
 from mdtpdb.runtime.logger import log
 from mdtpdb.runtime.paths import ensure_writable_dir
@@ -140,6 +141,9 @@ class CatalogBootstrapService:
                         ):
                             schema.owner_oid = owner.oid
                             changed = True
+
+            if ensure_system_types(self.catalog):
+                changed = True
 
             if changed:
                 self.catalog._persist()

@@ -139,6 +139,13 @@ def register_enum_types(connection, refs: Iterable[EnumTypeRef]) -> None:
         connection.execute(
             f"CREATE OR REPLACE TYPE {schema_name}.{type_name} AS {enum_type}"
         )
+        # Compatibility alias for DDL generated before named types moved to
+        # the mdp system schema (for example public.mood).
+        if ref.schema_name.lower() != "public":
+            connection.execute("CREATE SCHEMA IF NOT EXISTS \"public\"")
+            connection.execute(
+                f"CREATE OR REPLACE TYPE \"public\".{type_name} AS {enum_type}"
+            )
         connection.execute(
             f"CREATE OR REPLACE TYPE {type_name} AS {enum_type}"
         )

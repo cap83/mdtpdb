@@ -422,7 +422,7 @@ def test_pgjdbc_qualified_operator_type_lookup(live_server):
                 "JOIN pg_catalog.pg_namespace n ON t.typnamespace = n.oid "
                 "WHERE t.oid OPERATOR(pg_catalog.=) %s",
                 (oid,),
-            ).fetchall() == [(True, "public", name)]
+            ).fetchall() == [(True, "mdp", name)]
             assert conn.execute(
                 "SELECT typinput OPERATOR(pg_catalog.=) "
                 "'pg_catalog.array_in'::regproc AS is_array, "

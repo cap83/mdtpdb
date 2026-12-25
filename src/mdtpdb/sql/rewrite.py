@@ -46,6 +46,7 @@ from mdtpdb.catalog.partitioning import partition_may_match
 from mdtpdb.sql.text import lookup_name
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.pg_array_types import rewrite_postgres_array_type_aliases
+from mdtpdb.sql.pg_uint_types import rewrite_pg_uint_type_aliases
 from mdtpdb.storage.files.s3 import is_s3_uri, s3_glob
 
 # Function names that read/write files, execute dynamic SQL, or otherwise
@@ -1060,6 +1061,7 @@ def rewrite_sql(
 
     expression = statements[0]
     rewrite_postgres_array_type_aliases(expression)
+    rewrite_pg_uint_type_aliases(expression)
 
     # DESCRIBE <table> cannot point at read_parquet(...) directly; rewrite it
     # to DESCRIBE SELECT * FROM <table> so the table replacement is valid.

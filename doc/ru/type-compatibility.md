@@ -28,10 +28,10 @@ PostgreSQL wire. Таблица описывает фактический Postgr
 | `INTEGER` | `int32` | 23 | `int` | exact |
 | `BIGINT` | `int64` | 20 | `int` | exact |
 | `HUGEINT` | `decimal128` | 1700 | `Decimal` | exact |
-| `UTINYINT` | `uint8` | 21 | `int` | exact |
-| `USMALLINT` | `uint16` | 23 | `int` | exact |
-| `UINTEGER` | `uint32` | 20 | `int` | exact |
-| `UBIGINT` | `uint64` | 1700 | `Decimal` | exact с патчем riffq |
+| `UTINYINT` | `uint8` | `mdp.uint1` (1900000001) | `str` | exact decimal; тип, совместимый с pguint |
+| `USMALLINT` | `uint16` | `mdp.uint2` (1900000003) | `str` | exact decimal; тип, совместимый с pguint |
+| `UINTEGER` | `uint32` | `mdp.uint4` (1900000005) | `str` | exact decimal; тип, совместимый с pguint |
+| `UBIGINT` | `uint64` | `mdp.uint8` (1900000007) | `str` | exact decimal; полный unsigned-диапазон |
 | `FLOAT` / `REAL` | `float32` | 700 | `float` | exact |
 | `DOUBLE` | `float64` | 701 | `float` | exact |
 | `DECIMAL(p,s)` | `decimal128` | 1700 | `Decimal` | exact |
@@ -58,9 +58,15 @@ PostgreSQL wire. Таблица описывает фактический Postgr
 
 ## Примечания
 
-- Строки `TIME`/`INTERVAL`/`UBIGINT` требуют пропатченного riffq из
-  `packaging/riffq/riffq-type-compat.patch`. Официальный `riffq 0.4.1`
-  возвращает NULL для time/interval и переполняет `UBIGINT`.
+- Строки `TIME`/`INTERVAL`/unsigned требуют пропатченного riffq из
+  packaging-патчей. Официальный `riffq 0.4.1` возвращает NULL для
+  time/interval, а unsigned-значения расширяет до знаковых/numeric.
+- Unsigned-типы отдаются как pguint-совместимые PostgreSQL-типы в системной
+  схеме `mdp`: `uint1`, `uint2`, `uint4`, `uint8` (и массивы `_uint*`).
+  Используются фиксированные старшие OID (1900000001…1900000008) и текстовый
+  wire-формат; клиент без поддержки pguint получает десятичную строку, а
+  `pg_type`/`pg_attribute`/`information_schema` сохраняют unsigned-идентичность.
+  `UHUGEINT`/`uint16` пока остаётся вне этого слоя.
 - `TIMETZ` использует `timetz` OID 1266; worker повторно выполняет read-only
   результат, поэтому запросы могут быть медленнее. Новые CTAS сохраняют offset;
   старые parquet-таблицы могут содержать UTC.
@@ -75,7 +81,9 @@ PostgreSQL wire. Таблица описывает фактический Postgr
   настоящий PostgreSQL enum-тип. В `pg_type` (`typtype = 'e'`), `pg_enum`,
   `information_schema.columns` и массиве (`_name`) он виден; OID результата и
   `pg_attribute` берутся из каталога. `ENUM[]` использует сгенерированный
-  array OID.
+  array OID. Все именованные enum-типы живут в системной схеме `mdp`;
+  `CREATE TYPE mood` по умолчанию создаёт тип там, а `pg_type.typnamespace`
+  указывает на `mdp`.
 - Метки ENUM проверяются при SQL DML; чтение приводит parquet-текст обратно к
   ENUM-типу каталога с сохранением порядка объявления. `mdp_get_ddl` выдаёт
   полный inline-список меток, поэтому скрипт сохраняет значения и метки

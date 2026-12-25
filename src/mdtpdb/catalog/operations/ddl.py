@@ -28,6 +28,7 @@ from mdtpdb.catalog.enum_types import (
     register_enum_types,
 )
 from mdtpdb.catalog.metadata.model import (
+    SYSTEM_SCHEMA,
     ColumnMetadata,
     DatabaseMetadata,
     Metadata,
@@ -35,6 +36,7 @@ from mdtpdb.catalog.metadata.model import (
     TableMetadata,
     ViewMetadata,
 )
+from mdtpdb.catalog.operations.system_schema import SYSTEM_SCHEMA_OWNER_OID
 from mdtpdb.runtime.logger import log
 from mdtpdb.catalog.partitioning import is_supported_type
 from mdtpdb.sql.text import lookup_name
@@ -99,6 +101,13 @@ class CatalogDDLService:
                 database_id=0,
                 name=self.catalog.default_schema,
                 owner_oid=owner.oid if owner is not None else 0,
+            )
+        )
+        db.add_schema(
+            SchemaMetadata(
+                database_id=0,
+                name=SYSTEM_SCHEMA,
+                owner_oid=SYSTEM_SCHEMA_OWNER_OID,
             )
         )
 
