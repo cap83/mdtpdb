@@ -205,9 +205,11 @@ The first practical set for a general analytical server is:
 - `fts` — full-text search indexes and functions;
 - `avro` — Avro input files.
 
-`spatial` and `inet` are useful, but they introduce extension types
-(`GEOMETRY`, `INET`) that are outside the current MDTPDB type contract. Do not
-enable them until those types are supported end to end.
+`spatial` is useful and its `GEOMETRY` type is covered by the current MDTPDB
+type contract when the runtime provides it; Flight returns geoarrow `.wkb`,
+and PostgreSQL exposes the generic text type `mdp.geometry`. The `inet`
+extension introduces `INET`, which remains outside the current type contract;
+do not enable it until that type is supported end to end.
 
 Delta, Iceberg, DuckLake, Unity Catalog, PostgreSQL/MySQL/SQLite/ODBC scanners
 and other network-backed extensions are intended for a later

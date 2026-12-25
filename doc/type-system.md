@@ -2,33 +2,53 @@
 
 This is the product type contract for MDTPDB. It defines the SQL types that
 MDTPDB supports, the operations included in that support, and the types that
-are outside the initial contract.
+remain outside the contract. All built-in DuckDB 1.5.4 types are covered.
 
 Storage engines, Arrow schemas, Parquet encodings and PostgreSQL wire OIDs are
 implementation details. They are not the product type contract and may change
 without changing the supported types below.
 
-## Support rules
+## Support levels
 
-A type is **supported** only when it works across the complete MDTPDB lifecycle:
+The contract has two lifecycle levels:
 
-- declaration with `CREATE TABLE` and `CREATE TABLE AS SELECT`;
-- loading with Arrow Flight `do_put` (create, append and overwrite);
-- `INSERT`, `UPDATE` and `DELETE` through SQL DML;
-- `SELECT`, `NULL` handling and the type-specific operations listed below;
-- reading through SQL and Arrow Flight;
-- type identity preserved by catalog metadata and DDL round-trips.
+- **Core types** support the complete MDTPDB lifecycle: SQL `CREATE TABLE` and
+  `CREATE TABLE AS SELECT`, Flight `do_put` create/append/overwrite, SQL
+  `INSERT`/`UPDATE`/`DELETE`, `SELECT` and `NULL`, SQL and Flight reads, and
+  catalog metadata/DDL round-trips.
+- **Extended types** support the minimum lifecycle needed for analytical
+  loading: SQL `CREATE TABLE` (and CTAS where DuckDB supports the type), Flight
+  `do_put` append/overwrite into an existing table, `SELECT` and `NULL`,
+  Flight and PostgreSQL reads, persistent Parquet storage, and catalog
+  metadata/DDL round-trips. SQL DML and Flight `do_put` creation of a new
+  table are DuckDB-dependent and are not part of the extended minimum.
+
+The extended types are `HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`, `TIME_NS`,
+`TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`, `INTERVAL`, `BIT`,
+`UNION`, `GEOMETRY` and `VARIANT`. Everything else in the tables below is a
+core type.
+
+Known transport exception: creating a new table from an Arrow dictionary in
+Flight `do_put` materializes the dictionary as strings (VARCHAR), not as a
+named ENUM. Create ENUM tables with SQL DDL and load into the existing table;
+see [type compatibility](type-compatibility.md).
 
 A type accepted only in an expression, or stored by one path but not another,
-is not supported. Unsupported or incomplete types must fail explicitly rather
-than silently changing value or type.
+is not supported to the claimed level. Unsupported or incomplete types must
+fail explicitly rather than silently changing value or type.
 
-Current implementation gaps are tracked separately in [type system gaps](type-system-gaps.md).
+Remaining boundaries and historical gap status are recorded in
+[type system gaps](type-system-gaps.md).
 
 ## Typing gates
 
-A type outside v1 must be rejected on every boundary where it could become
-visible to a user or persisted:
+The gates below define the requirement for a type outside the current
+contract. All built-in DuckDB 1.5.4 types are covered by the tables above;
+general enforcement for unknown third-party extension types remains a tracked
+boundary in [type system gaps](type-system-gaps.md).
+
+A type outside the contract must be rejected on every boundary where it could
+become visible to a user or persisted:
 
 - column types in `CREATE TABLE`, `ALTER TABLE`, `CREATE VIEW` and temporary
   tables;
@@ -173,6 +193,69 @@ defined by the SQL semantics, storage, Flight loading and DML. Aggregate and
 ordering behavior for structured values is only guaranteed where explicitly
 documented in the SQL reference.
 
+## Example: extended types
+
+```sql
+CREATE TABLE public.extended_demo (
+    id BIGINT,
+    h HUGEINT,
+    uh UHUGEINT,
+    b BIGNUM,
+    tn TIME_NS,
+    ts_ns TIMESTAMP_NS,
+    tz TIMETZ,
+    span INTERVAL,
+    bits BIT,
+    u UNION(i INTEGER, v VARCHAR),
+    g GEOMETRY,
+    var VARIANT
+);
+```
+
+Flight input normally uses the Arrow representations from the compatibility
+matrix. Textual target values are also accepted for convenience: decimal
+strings for `UHUGEINT`/`BIGNUM`, JSON objects with the union member name for
+`UNION`, WKT for `GEOMETRY`, and JSON for `VARIANT`.
+
+```python
+import pyarrow as pa
+from mdtpdb_client import MdtpFlightClient
+
+client = MdtpFlightClient("grpc://127.0.0.1:8815")
+client.login(user="admin", password="...", database="main", schema="public")
+data = pa.table({
+    "id": [1],
+    "h": ["170141183460469231731687303715884105727"],
+    "uh": ["340282366920938463463374607431768211455"],
+    "b": ["123456789012345678901234567890"],
+    "tn": ["12:34:56.123456789"],
+    "ts_ns": ["2026-01-02 12:34:56.123456789"],
+    "tz": ["12:34:56.123456+03"],
+    "span": ["1 day 02:03:04.123456"],
+    "bits": ["1010"],
+    "u": ['{"i": 7}'],
+    "g": ["POINT (0 0)"],
+    "var": ['{"a": 1}'],
+})
+client.put(data, "extended_demo", mode="append")
+result = client.query("SELECT * FROM public.extended_demo")
+print(result.schema)
+```
+
+Flight returns `decimal128(38,0)` for `HUGEINT`, native temporal/interval/union
+and geoarrow geometry values, and explicit string extensions for `UHUGEINT`,
+`BIGNUM`/`VARINT`, `TIMETZ`, `BIT` and `VARIANT`. Through PostgreSQL the same
+columns are user-defined types in `mdp` and arrive as exact text, except for
+the types that keep a built-in PostgreSQL mapping. Use
+
+```sql
+SELECT mdp_get_ddl('public.extended_demo');
+```
+
+for executable DuckDB DDL. `mdp.union` and `mdp.geometry` are display types;
+the native `UNION(...)` and `GEOMETRY` signatures are restored by
+`mdp_get_ddl`.
+
 ## Types outside the v1 contract
 
 All built-in scalar and structured types advertised by DuckDB 1.5.4 in the
@@ -202,8 +285,11 @@ generic `mdp.union` text type.
 
 A client that generates DDL from PostgreSQL catalog metadata must receive a
 representation that either reproduces the MDTPDB type or explicitly marks it
-as unsupported. Silent downgrade of a supported type is a conformance bug.
-For executable object DDL use `SELECT mdp_get_ddl('<object>')`: the server
-returns the catalog type names (for example `INTEGER[]`, `UUID[]`,
-`INTEGER[][]`), avoiding lossy reconstruction from PostgreSQL OIDs/`udt_name`
-or Arrow schema fields.
+as unsupported. Silent downgrade of a supported value type is a conformance
+bug. `UNION` and `GEOMETRY` are the documented exception at the PostgreSQL
+display boundary: their native signatures are not encoded in the generic
+`mdp.union`/`mdp.geometry` type names. For executable object DDL use
+`SELECT mdp_get_ddl('<object>')`: the server returns the catalog type names
+(for example `INTEGER[]`, `UUID[]`, `INTEGER[][]`, `UNION(...)`, `GEOMETRY`),
+avoiding lossy reconstruction from PostgreSQL OIDs/`udt_name` or Arrow schema
+fields.

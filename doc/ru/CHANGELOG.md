@@ -3,6 +3,28 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
+## [Unreleased]
+
+- Завершён контракт типов DuckDB 1.5.4: `HUGEINT`, `UHUGEINT`,
+  `BIGNUM`/`VARINT`, `TIME_NS`, `TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/
+  `TIMESTAMP_NS`, `INTERVAL`, `BIT`, `UNION`, `GEOMETRY` и `VARIANT` теперь
+  работают через SQL DDL, загрузку/чтение Arrow Flight и чтение PostgreSQL.
+  Durable-хранение использует текст/JSON для типов, теряющих логический тип в
+  Parquet, и восстанавливает тип при чтении.
+- Добавлены фиксированные PostgreSQL-типы в `mdp` (`uint16`, `time_ns`,
+  `timestamp_ns`, `bignum`, `union`, `geometry`, `variant`) с метаданными
+  `pg_type` и текстовыми значениями; все именованные ENUM перенесены в `mdp`.
+- Добавлены pguint-совместимые PostgreSQL-типы `uint1`/`uint2`/`uint4`/`uint8`
+  и DDL-алиасы для unsigned-типов DuckDB.
+- Завершена поддержка PostgreSQL-массивов: нативные array OID и типы
+  элементов, вложенные массивы, `UUID[]`/`JSON[]`, array-имена DBeaver и
+  DDL-алиасы.
+- Добавлены серверная функция DDL-скриптинга `mdp_get_ddl()` и команда
+  `USE database`.
+- Логический тип JSON сохраняется при `CREATE TABLE`, CTAS, SQL DML и Flight;
+  `MAP`/`STRUCT` и их массивы отдаются как PostgreSQL JSON OID.
+- Нормализованы запросы к каталогу pgJDBC 42.7.15 с `OPERATOR(pg_catalog.=<op>)`.
+
 ## [0.7.1] — 2026-12-24
 
 Патч для совместимости prepared statements в Arrow Flight SQL.

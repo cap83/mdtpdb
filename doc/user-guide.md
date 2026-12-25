@@ -750,8 +750,12 @@ commands, the type table (DuckDB → PostgreSQL → Arrow/parquet), and every
 DuckDB 1.5.4 function with its restrictions
 ([DuckDB 1.5 function documentation](https://duckdb.org/docs/1.5/sql/functions/overview)).
 
-In short: DuckDB types and functions are available; permanent tables accept
-queued DML, but bulk loading should use Arrow Flight. File functions are blocked. With the patched riffq wheel,
+In short: all built-in DuckDB 1.5.4 types are covered by the
+[type system contract](type-system.md), including the extended types
+`HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`, `TIME_NS`, `TIMETZ`,
+`TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`, `INTERVAL`, `BIT`, `UNION`,
+`GEOMETRY` and `VARIANT`; permanent tables accept queued DML, but bulk loading
+should use Arrow Flight. File functions are blocked. With the patched riffq wheel,
 `TIME`/`INTERVAL` are returned as proper PostgreSQL types; `TIMETZ` uses
 PostgreSQL `timetz` and keeps the offset for expressions, views, and managed
 CTAS tables. Older parquet tables written before the roundtrip fix may still
@@ -777,6 +781,11 @@ contain UTC-normalized values. The conversion may slow `TIMETZ` queries; see
 | `GEOMETRY` | `mdp.geometry` (OID 1900000021), text WKT | `geoarrow.wkb` |
 | `VARIANT` | `mdp.variant` (OID 1900000023), text JSON | `string` + `mdtpdb.variant` |
 | `STRUCT` | JSON OID **114**; psycopg decodes to `dict` | native `struct` |
+
+`mdp.union` and `mdp.geometry` are generic display types; use
+`mdp_get_ddl()` for executable DDL that preserves the native union signature
+and geometry type. Extended types need SQL `CREATE TABLE` before Flight
+ingestion. See the [type system contract](type-system.md).
 | `MAP` | JSON OID **114**; psycopg decodes to `dict` | native `map` |
 | `STRUCT[]` / `MAP[]` | `json[]` OID **199**; list of JSON values | native lists of `struct`/`map` |
 | `JSON` | JSON OID **114**; psycopg decodes to `dict` | `string` + extension metadata |

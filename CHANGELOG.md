@@ -3,6 +3,26 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [Unreleased]
+
+- Completed the DuckDB 1.5.4 type contract: `HUGEINT`, `UHUGEINT`,
+  `BIGNUM`/`VARINT`, `TIME_NS`, `TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/
+  `TIMESTAMP_NS`, `INTERVAL`, `BIT`, `UNION`, `GEOMETRY` and `VARIANT` now
+  work through SQL DDL, Arrow Flight ingestion/reads and PostgreSQL reads.
+  Durable storage uses text/JSON for Parquet-lossy types and restores the
+  logical type on read.
+- Added fixed PostgreSQL system types in `mdp` (`uint16`, `time_ns`,
+  `timestamp_ns`, `bignum`, `union`, `geometry`, `variant`) with `pg_type`
+  metadata and text wire values; all named ENUM types moved to `mdp`.
+- Added pguint-compatible `uint1`/`uint2`/`uint4`/`uint8` PostgreSQL types and
+  DDL aliases for the unsigned DuckDB types.
+- Completed PostgreSQL array support: native array OIDs and element types,
+  nested arrays, `UUID[]`/`JSON[]`, DBeaver array type names and DDL aliases.
+- Added server-side `mdp_get_ddl()` DDL scripting and the `USE` database command.
+- Preserved managed JSON types across `CREATE TABLE`, CTAS, SQL DML and Flight;
+  exposed `MAP`/`STRUCT` and their arrays as PostgreSQL JSON OIDs.
+- Normalized pgJDBC 42.7.15 `OPERATOR(pg_catalog.=<op>)` catalog lookups.
+
 ## [0.7.1] — 2026-12-24
 
 Patch release for Arrow Flight SQL prepared-statement interoperability.

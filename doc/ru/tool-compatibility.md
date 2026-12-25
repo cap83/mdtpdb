@@ -160,7 +160,7 @@ Apache Airflow 3.4.1 использует опциональный пакет `m
 Загрузка через Airflow не использует PostgreSQL DML. Целевая база должна
 существовать; таблица создаётся Flight-загрузкой при первом `do_put`. Upsert/
 merge через Flight не поддерживается. См. [поддержку Airflow](airflow.md) и
-[пример](../examples/airflow/README.md).
+[пример](../../examples/airflow/README.md).
 
 ## Kafka
 
@@ -177,7 +177,7 @@ Apache Kafka 4.4.0 используется с Kafka Connect 4.4.0 и опцио
 
 Загрузка не использует PostgreSQL DML. Вложенные схемы в этой версии не
 поддерживаются. См. [поддержку Kafka](kafka.md),
-[пример](../examples/kafka/README.md),
+[пример](../../examples/kafka/README.md),
 [результаты теста на 10 млн записей](kafka-performance.md) и
 [скрипты воспроизведения](../../examples/kafka/perf/README.md).
 
@@ -211,7 +211,10 @@ PostgreSQL (`_bool`, `_int4`, `_numeric`). MDTPDB принимает их в
 `CREATE TABLE` и `CREATE TEMP TABLE` как алиасы `BOOLEAN[]`, `INTEGER[]`,
 `DECIMAL[]` и других поддерживаемых array-типов. DBeaver может терять
 модификаторы элемента и дополнительные размерности в сгенерированном DDL; для
-точного скрипта используйте `mdp_get_ddl`. Flight SQL JDBC-драйвер показывает
+точного скрипта используйте `mdp_get_ddl`. Для расширенных типов
+PostgreSQL-типы отображения `mdp.union` и `mdp.geometry` обобщённые:
+сгенерированный DDL может потерять сигнатуру union и CRS геометрии. Для таких
+колонок также используйте `mdp_get_ddl`. Flight SQL JDBC-драйвер показывает
 массивы только как общий `ARRAY`, поэтому для этого подключения ограничение
 DBeaver такое же.
 

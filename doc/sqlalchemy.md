@@ -68,7 +68,11 @@ that the catalog does not contain.
 ## Checked type set
 
 The checked path uses SQLAlchemy 2.1.10 and psycopg 3.3.9. The integration test
-creates a managed table and verifies both reflected types and Python values:
+creates a managed table and verifies both reflected types and Python values.
+The table below is the checked set, not an exhaustive list of MDTPDB types;
+the current wire mapping is in [type compatibility](type-compatibility.md).
+Custom `mdp` types (ENUM, pguint and the extended system types) are outside
+this checked reflection set.
 
 | Declared type | Reflected SQLAlchemy type | Python value | Note |
 |---|---|---|---|

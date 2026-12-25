@@ -4,7 +4,7 @@
 > product type contract. Supported types and their guarantees are defined in
 > [the type system contract](type-system.md).
 
-**Status:** current for `0.4.1` (with the patched riffq wheel)
+**Status:** current for `0.7.1` (with the patched riffq wheel)
 **Executable source of truth:** [`tests/integration_sql/test_type_matrix.py`](../tests/integration_sql/test_type_matrix.py)
 
 MDTPDB receives DuckDB results as Arrow and sends them through riffq to the
@@ -120,7 +120,9 @@ Legend:
   `CAST('happy' AS ENUM('happy', 'sad'))`, remains a string (OID 25). A named
   type registered by `CREATE TYPE` is required for a custom PostgreSQL OID.
 - Flight still materializes Arrow dictionaries to strings; it exposes enum
-  values as plain strings and enum arrays as string lists.
+  values as plain strings and enum arrays as string lists. Creating a new
+  table from a Flight dictionary column therefore creates `VARCHAR`, not a
+  named ENUM; create ENUM tables with SQL DDL and load into them.
 - Managed CTAS tables preserve `HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`,
   `TIME_NS`, `TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`,
   `INTERVAL`, `BIT`, `UNION`, `GEOMETRY`, `VARIANT`, and `UUID` by storing a

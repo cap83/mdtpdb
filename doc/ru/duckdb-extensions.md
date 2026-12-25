@@ -207,9 +207,11 @@ Catalog и session worker’ы будут использовать предус�
 - `fts` — полнотекстовые индексы и функции;
 - `avro` — чтение Avro.
 
-`spatial` и `inet` полезны, но добавляют extension-типы (`GEOMETRY`, `INET`),
-которые сейчас вне контракта типов MDTPDB. Не включайте их до сквозной
-поддержки этих типов.
+`spatial` полезен, и его тип `GEOMETRY` входит в текущий контракт типов
+MDTPDB, когда runtime предоставляет этот тип: Flight возвращает `geoarrow.wkb`,
+а PostgreSQL отдаёт обобщённый текстовый тип `mdp.geometry`. Расширение `inet`
+добавляет тип `INET`, который остаётся вне текущего контракта типов; не
+включайте его до сквозной поддержки этого типа.
 
 Delta, Iceberg, DuckLake, Unity Catalog, PostgreSQL/MySQL/SQLite/ODBC scanners
 и прочие network-backed расширения относятся к следующему

@@ -11,8 +11,8 @@ Statuses:
 - ❌ — not available;
 - — — not applicable to this interface.
 
-This matrix describes the current `feature/ansodp-api` branch. Update it when
-a command or capability changes.
+This matrix describes the current `main` build. Update it when a command or
+capability changes.
 
 ## Connection and session
 

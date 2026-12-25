@@ -209,8 +209,11 @@ DBeaver's PostgreSQL DDL generator uses PostgreSQL internal array type names
 `CREATE TEMP TABLE` as aliases for `BOOLEAN[]`, `INTEGER[]`, `DECIMAL[]` and
 other supported array types. DBeaver may drop element modifiers and extra
 dimensions in generated DDL; use `mdp_get_ddl` for the exact catalog script.
-The Flight SQL JDBC driver exposes arrays only as generic `ARRAY`, so the same
-DBeaver array-DDL limitation applies to that connection type.
+For extended types, the PostgreSQL display types `mdp.union` and
+`mdp.geometry` are generic: generated DDL can lose the union signature and
+geometry CRS. Use `mdp_get_ddl` for those columns as well. The Flight SQL JDBC
+driver exposes arrays only as generic `ARRAY`, so the same DBeaver array-DDL
+limitation applies to that connection type.
 
 ## Power BI DirectQuery
 

@@ -77,6 +77,15 @@ SELECT queries follow DuckDB SQL. DML is extended with MDTP's own partition-awar
 and async semantics. The permission model and commands mirror PostgreSQL: roles,
 `GRANT`/`REVOKE`, ownership and default privileges.
 
+### Type system
+
+All built-in DuckDB 1.5.4 types are covered, including `HUGEINT`, `UHUGEINT`,
+`BIGNUM`/`VARINT`, `TIME_NS`, `TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/
+`TIMESTAMP_NS`, `INTERVAL`, `BIT`, `UNION`, `GEOMETRY`, `VARIANT`, arrays,
+`STRUCT`, `MAP` and named `ENUM`. The contract is in
+[the type system document](doc/type-system.md); PostgreSQL/Arrow wire details
+are in [type compatibility](doc/type-compatibility.md).
+
 ### Arrow Flight and Flight SQL
 
 The Arrow Flight endpoint is the primary programmatic interface. It supports

@@ -4,7 +4,7 @@
 > типов MDTPDB. Поддерживаемые типы и их гарантии определены в
 > [контракте системы типов](type-system.md).
 
-**Статус:** актуально для `0.4.1` (с пропатченным riffq)
+**Статус:** актуально для `0.7.1` (с пропатченным riffq)
 **Исполняемый источник истины:** [`tests/integration_sql/test_type_matrix.py`](../../tests/integration_sql/test_type_matrix.py)
 
 MDTPDB получает результат DuckDB в Arrow и отправляет его через riffq в
@@ -102,7 +102,9 @@ PostgreSQL wire. Таблица описывает фактический Postgr
   `CAST('happy' AS ENUM('happy', 'sad'))`), остаётся строкой (OID 25). Для
   собственного PostgreSQL OID нужен именованный тип из `CREATE TYPE`.
 - Flight по-прежнему материализует Arrow dictionary в строки: значения ENUM
-  отдаются строками, массивы — списками строк.
+  отдаются строками, массивы — списками строк. Поэтому новая таблица,
+  созданная из Flight dictionary-колонки, получает `VARCHAR`, а не именованный
+  ENUM; создавайте ENUM-таблицы через SQL DDL и загружайте данные в них.
 - NULL внутри `LIST` сохраняется. Списки используют PostgreSQL array OID с
   нативным типом элемента: `boolean[]` 1000, `smallint[]` 1005, `integer[]` 1007,
   `text[]` 1009, `bigint[]` 1016, `real[]` 1021, `double precision[]` 1022,

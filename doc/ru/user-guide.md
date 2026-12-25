@@ -700,9 +700,13 @@ print(flight.health())
 каталога, таблица типов (DuckDB → PostgreSQL → Arrow/parquet) и все функции
 DuckDB 1.5.4 с ограничениями ([документация функций DuckDB 1.5](https://duckdb.org/docs/1.5/sql/functions/overview)).
 
-Коротко: доступны типы и функции DuckDB; постоянные таблицы принимают очередь
-DML, но массовую загрузку лучше делать через Arrow Flight. Файловые функции
-заблокированы. С пропатченным riffq
+Коротко: все встроенные типы DuckDB 1.5.4 покрыты
+[контрактом системы типов](type-system.md), включая расширенные `HUGEINT`,
+`UHUGEINT`, `BIGNUM`/`VARINT`, `TIME_NS`, `TIMETZ`,
+`TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`, `INTERVAL`, `BIT`, `UNION`,
+`GEOMETRY` и `VARIANT`; постоянные таблицы принимают очередь DML, но массовую
+загрузку лучше делать через Arrow Flight. Файловые функции заблокированы.
+С пропатченным riffq
 `TIME`/`INTERVAL` возвращаются как нормальные PostgreSQL-типы; `TIMETZ`
 использует PostgreSQL `timetz` и сохраняет offset для выражений, view и managed CTAS-таблиц.
 Старые parquet-таблицы до roundtrip-фикса могут содержать UTC; конвертация может замедлять запросы,
@@ -721,6 +725,11 @@ DML, но массовую загрузку лучше делать через A
 | `GEOMETRY` | `mdp.geometry` (OID 1900000021), text WKT | `geoarrow.wkb` |
 | `VARIANT` | `mdp.variant` (OID 1900000023), text JSON | `string` + `mdtpdb.variant` |
 | `STRUCT` | JSON OID **114**; psycopg декодирует в `dict` | нативный `struct` |
+
+`mdp.union` и `mdp.geometry` — обобщённые типы отображения; для исполняемого
+DDL, сохраняющего нативную сигнатуру union и тип геометрии, используйте
+`mdp_get_ddl()`. Расширенным типам нужен SQL `CREATE TABLE` перед
+Flight-загрузкой. См. [контракт системы типов](type-system.md).
 | `MAP` | JSON OID **114**; psycopg декодирует в `dict` | нативный `map` |
 | `STRUCT[]` / `MAP[]` | `json[]` OID **199**; список JSON-значений | нативные списки `struct`/`map` |
 | `JSON` | JSON OID **114**; psycopg декодирует в `dict` | `string` + extension metadata |

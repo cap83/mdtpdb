@@ -30,12 +30,21 @@ CREATE DATABASE demo;
 ### Преимущества
 
 - данные передаются в Arrow, без промежуточного CSV/JSON;
+- временные типы, decimal, списки, структуры и расширенные типы MDTPDB
+  сохраняются при передаче; см. [совместимость типов](type-compatibility.md);
 - сервер сам пишет parquet и обновляет manifest;
 - `append` добавляет файл, `overwrite` атомарно заменяет содержимое;
 - старые файлы после `overwrite` удаляются compactor’ом с учётом
   `grace_seconds`;
 - работают те же права и аутентификация, что и для SQL;
 - подходит любой Arrow Flight-клиент: PyArrow, pandas, Polars.
+
+Для новой таблицы Flight `do_put` создаёт колонки по Arrow-схеме. Для
+расширенных типов MDTPDB (`HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`, `TIME_NS`,
+`TIMETZ`, `TIMESTAMP_S/MS/NS`, `INTERVAL`, `BIT`, `UNION`, `GEOMETRY`,
+`VARIANT`) сначала создайте таблицу через SQL `CREATE TABLE`, затем
+добавляйте или заменяйте данные через Flight. Минимальный жизненный цикл
+описан в [контракте системы типов](type-system.md).
 
 ### Пример
 

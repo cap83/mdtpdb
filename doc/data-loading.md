@@ -45,8 +45,8 @@ A superuser has all privileges.
 ### Why Flight
 
 - **Columnar end to end.** Arrow data is sent without converting to CSV or
-  JSON. Types such as timestamps, decimals, lists and structs survive the
-  transfer.
+  JSON. Types such as timestamps, decimals, lists, structs and the extended
+  MDTPDB types survive the transfer; see [type compatibility](type-compatibility.md).
 - **Server-side parquet.** The client never needs a local DuckDB installation
   or direct access to the data directory. The server writes a parquet part,
   updates the manifest and publishes a catalog snapshot.
@@ -59,6 +59,13 @@ A superuser has all privileges.
   authentication and auditing apply to Flight as well.
 - **Standard clients.** PyArrow, pandas, Polars and any Arrow Flight
   implementation can talk to the server.
+
+For a new table, Flight `do_put` creates columns from the Arrow schema. For
+the extended MDTPDB types (`HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`, `TIME_NS`,
+`TIMETZ`, `TIMESTAMP_S/MS/NS`, `INTERVAL`, `BIT`, `UNION`, `GEOMETRY`,
+`VARIANT`) create the table with SQL `CREATE TABLE` first, then append or
+overwrite with Flight. The minimum lifecycle is defined in the
+[type system contract](type-system.md).
 
 Typical Flow:
 
