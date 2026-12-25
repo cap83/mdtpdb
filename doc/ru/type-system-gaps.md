@@ -1,6 +1,6 @@
 # Разрывы контракта системы типов MDTPDB
 
-**Статус:** актуально для main после `0.7.2` (2026-12-25).
+**Статус:** актуально для `0.7.3` (2026-12-25).
 **Контракт:** [type-system.md](type-system.md)
 **Wire-матрица:** [type-compatibility.md](type-compatibility.md)
 **Проверка:** [`tests/integration_sql/test_type_matrix.py`](../../tests/integration_sql/test_type_matrix.py) и

@@ -3,7 +3,11 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## [Unreleased]
+## [0.7.3] — 2026-12-25
+
+Patch release closing client type-support gaps, adding extended-type array
+support and documenting per-client type behavior. MDTPDB remains beta until
+1.0. Server and `mdtpdb-client` are both 0.7.3.
 
 - Python client `execute()` now handles `TIME_NS` (string) and `UNION`
   (tag-preserving JSON string) in pandas results; `query()` keeps native Arrow.

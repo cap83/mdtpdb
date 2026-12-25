@@ -31,6 +31,7 @@ Examples:
 - `0.7.0` — minor: SQL query log with retention and host/client IP fields, `ALTER TABLE ... REORDER BY`, DML control-plane timeout hardening and aligned `mdtpdb-client` 0.7.0.
 - `0.7.1` — patch: return Arrow Flight SQL prepared-statement `parameter_schema` so JDBC/DBeaver can bind and execute parameterized INSERT/UPDATE.
 - `0.7.2` — feature patch: complete DuckDB 1.5.4 type contract, named ENUM/pguint types in `mdp`, PostgreSQL arrays/JSON/DDL scripting/USE and related PostgreSQL type compatibility.
+- `0.7.3` — patch: Python client pandas `TIME_NS`/`UNION`, SQLAlchemy/Superset custom-type reflection, extended-type arrays and per-client type documentation; aligned `mdtpdb-client` 0.7.3.
 See [ROADMAP.md](../ROADMAP.md) for release themes.
 
 ## Catalog schema and migrations

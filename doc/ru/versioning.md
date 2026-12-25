@@ -33,6 +33,7 @@ MDTPDB использует версии вида `X.Y.Z`:
 - `0.7.0` — минорная: SQL query log с retention и полями host/client IP, `ALTER TABLE ... REORDER BY`, усиление таймаутов control-plane для DML и синхронизированный `mdtpdb-client` 0.7.0.
 - `0.7.1` — патч: возврат `parameter_schema` для prepared statements Arrow Flight SQL, чтобы JDBC/DBeaver могли привязывать и выполнять параметризованные INSERT/UPDATE.
 - `0.7.2` — функциональный патч: завершён контракт типов DuckDB 1.5.4, именованные ENUM/pguint-типы в `mdp`, PostgreSQL-массивы/JSON/DDL-скриптинг/`USE` и совместимость типов PostgreSQL.
+- `0.7.3` — патч: Python-клиент pandas `TIME_NS`/`UNION`, reflection пользовательских типов SQLAlchemy/Superset, массивы расширенных типов и документация типов по клиентам; синхронизированный `mdtpdb-client` 0.7.3.
 Темы релизов см. в [ROADMAP.md](ROADMAP.md).
 
 ## Схема каталога и миграции
