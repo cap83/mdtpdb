@@ -1,0 +1,163 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -68,8 +68,8 @@
+ use datafusion_pg_catalog::combined_catalog_source::CombinedCatalogSource;
+ use datafusion_pg_catalog::declared_catalog_source::DeclaredCatalogSource;
+ use datafusion_pg_catalog::{
+-    ColumnDef, ColumnSpec, ConfigSettingDef, DatabaseDef, LazyCatalogOptions, LazyCatalogSource,
+-    RelationDef, RelationKind, SchemaDef, SetStatementDisposition, SettingDef,
++    ColumnDef, ColumnSpec, ConfigSettingDef, DatabaseDef, EnumTypeDef, LazyCatalogOptions,
++    LazyCatalogSource, RelationDef, RelationKind, SchemaDef, SetStatementDisposition, SettingDef,
+     classify_set_statement, dispatch_query, get_base_session_context_with_lazy_catalog,
+ };
+ use postgres_types::{FromSql, IsNull, ToSql};
+@@ -4020,6 +4020,28 @@
+         .collect()
+ }
+ 
++/// Parse `enum_types()` rows:
++/// `{oid, array_oid, namespace_oid, name, labels, owner_oid}`.
++fn parse_enum_types(list: &Bound<'_, PyAny>) -> DFResult<Vec<EnumTypeDef>> {
++    row_dicts("enum_types", list)?
++        .iter()
++        .map(|d| {
++            let labels: Vec<String> = match d.get_item("labels").map_err(py_to_df)? {
++                Some(value) => value.extract::<Vec<String>>().map_err(py_to_df)?,
++                None => Vec::new(),
++            };
++            Ok(EnumTypeDef {
++                oid: req_i32(d, "oid")?,
++                array_oid: req_i32(d, "array_oid")?,
++                namespace_oid: req_i32(d, "namespace_oid")?,
++                name: req_str(d, "name")?,
++                labels,
++                owner_oid: opt_i32(d, "owner_oid")?,
++            })
++        })
++        .collect()
++}
++
+ /// Parse `config()` rows: `{name, setting}` -> [`ConfigSettingDef`] (`pg_config`).
+ fn parse_config(list: &Bound<'_, PyAny>) -> DFResult<Vec<ConfigSettingDef>> {
+     row_dicts("config", list)?
+@@ -4154,6 +4176,31 @@
+         let defs = Python::attach(|py| -> DFResult<Vec<ColumnSpec>> {
+             match self.pull(py, "columns", &[database, schema, relation])? {
+                 Some(list) => parse_columns(list.bind(py)),
++                None => Ok(Vec::new()),
++            }
++        })?;
++        callback(defs);
++        Ok(())
++    }
++
++    /// ENUM types in `database`.`schema`, feeding `pg_type` and `pg_enum`.
++    fn enum_types(
++        &self,
++        database: &str,
++        schema: &str,
++        callback: &mut dyn FnMut(Vec<EnumTypeDef>),
++    ) -> DFResult<()> {
++        let defs = Python::attach(|py| -> DFResult<Vec<EnumTypeDef>> {
++            if !self
++                .obj
++                .bind(py)
++                .hasattr("enum_types")
++                .map_err(py_to_df)?
++            {
++                return Ok(Vec::new());
++            }
++            match self.pull(py, "enum_types", &[database, schema])? {
++                Some(list) => parse_enum_types(list.bind(py)),
+                 None => Ok(Vec::new()),
+             }
+         })?;
+@@ -4390,6 +4437,14 @@
+                 ))
+             })?;
+         let username = user.unwrap_or_default();
++        // A fresh context rebuilds the pg_type snapshot used by format_type,
++        // so enum types created on this connection become visible to psql
++        // \\d and similar introspection right away.
++        catalog
++            .contexts
++            .lock()
++            .unwrap()
++            .remove(&(database.clone(), username.clone()));
+         py.detach(|| -> PyResult<()> {
+             let base = runtime
+                 .block_on(catalog.base_context(&database, &username))
+--- a/src/pg/arrow_map.rs
++++ b/src/pg/arrow_map.rs
+@@ -11,6 +11,7 @@
+ 
+ use arrow::datatypes::{DataType, Field};
+ use pgwire::api::Type;
++use postgres_types::Kind;
+ // use arrow_schema::extension::CanonicalExtensionType;
+ 
+ // pub fn arrow_field_to_pgwire(field: &Field) -> Type {
+@@ -27,6 +28,9 @@
+ /// JSON extension marker set by the MDTPDB session worker.
+ #[must_use]
+ pub fn field_to_pgwire(field: &Field) -> Type {
++    if let Some(type_) = enum_field_to_pgwire(field) {
++        return type_;
++    }
+     if let Some(marker) = field.metadata().get("mdtpdb.pg_array") {
+         match marker.as_str() {
+             "bool" => return Type::BOOL_ARRAY,
+@@ -64,12 +68,53 @@
+     arrow_type_to_pgwire(field.data_type())
+ }
+ 
++/// Map an MDTPDB-annotated PostgreSQL ENUM (or enum array) field.
++///
++/// The annotations are attached by the session worker from the catalog's named
++/// enum registry: scalar enum -> `mdtpdb.pg_enum_oid`, array enum ->
++/// `mdtpdb.pg_enum_array_oid`. Both carry name/schema/labels metadata so the
++/// driver receives a real PostgreSQL custom type OID.
++#[must_use]
++fn enum_field_to_pgwire(field: &Field) -> Option<Type> {
++    let metadata = field.metadata();
++    let oid = metadata
++        .get("mdtpdb.pg_enum_oid")
++        .and_then(|value| value.parse::<u32>().ok());
++    let array_oid = metadata
++        .get("mdtpdb.pg_enum_array_oid")
++        .and_then(|value| value.parse::<u32>().ok());
++    let name = metadata.get("mdtpdb.pg_enum_name")?;
++    let schema = metadata
++        .get("mdtpdb.pg_enum_schema")
++        .cloned()
++        .unwrap_or_else(|| "public".to_string());
++    if let Some(oid) = oid {
++        let element = Type::new(
++            name.clone(),
++            oid,
++            Kind::Simple,
++            schema.clone(),
++        );
++        if let Some(array_oid) = array_oid {
++            return Some(Type::new(
++                format!("_{name}"),
++                array_oid,
++                Kind::Array(element),
++                schema,
++            ));
++        }
++        return Some(element);
++    }
++    None
++}
++
+ /// Return whether a field carries an MDTPDB PostgreSQL array marker or is an
+ /// Arrow list. Array rows are always sent in PostgreSQL text format because
+ /// the shared encoder formats array elements as text.
+ #[must_use]
+ pub fn field_has_pg_array(field: &Field) -> bool {
+     field.metadata().contains_key("mdtpdb.pg_array")
++        || field.metadata().contains_key("mdtpdb.pg_enum_oid")
+         || matches!(
+             field.data_type(),
+             DataType::List(_)

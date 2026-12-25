@@ -306,6 +306,27 @@ class TableMetadata(MetadataEntity):
 
 
 @dataclass
+class EnumTypeMetadata(MetadataEntity):
+    """A named ENUM type owned by a schema.
+
+    ``oid`` is the PostgreSQL enum type OID; ``array_oid`` is the OID of its
+    automatic array type.  ``labels`` preserves declaration order.
+    """
+
+    schema_id: int
+    name: str
+    labels: list[str] = field(
+        default_factory=list, metadata={"storage": "json"}
+    )
+    array_oid: int = 0
+
+    def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.array_oid:
+            SequenceManager.sync_oid(self.array_oid)
+
+
+@dataclass
 class ViewMetadata(MetadataEntity):
     schema_id: int
     name: str
@@ -335,6 +356,14 @@ class SchemaMetadata(MetadataEntity):
     functions: dict[str, FunctionMetadata] = field(
         default_factory=dict, metadata={"storage": False}
     )
+    enum_types: dict[str, EnumTypeMetadata] = field(
+        default_factory=dict, metadata={"storage": False}
+    )
+
+    def add_enum_type(self, enum_type: EnumTypeMetadata) -> EnumTypeMetadata:
+        enum_type.schema_id = self.id
+        self.enum_types[enum_type.name] = enum_type
+        return enum_type
 
     def add_table(self, table: TableMetadata) -> TableMetadata:
         table.schema_id = self.id
@@ -385,6 +414,7 @@ class Metadata:
     role_users: list = field(default_factory=list)
     grants: list = field(default_factory=list)
     default_privileges: list = field(default_factory=list)
+    enum_types: list = field(default_factory=list)
 
     @classmethod
     def get(cls) -> "Metadata":
@@ -464,6 +494,13 @@ class Metadata:
             sch = catalog.get(SchemaMetadata, obj.schema_id)
             if sch is not None:
                 sch.add_function(obj)
+
+        for obj in catalog.get_all(EnumTypeMetadata):
+            sch = catalog.get(SchemaMetadata, obj.schema_id)
+            if sch is not None:
+                sch.add_enum_type(obj)
+
+        self.enum_types = catalog.get_all(EnumTypeMetadata)
 
         # Users, roles and grants also go into the snapshot: the session
         # process checks privileges against its own copy, without the catalog.

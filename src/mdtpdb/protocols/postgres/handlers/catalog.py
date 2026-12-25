@@ -9,7 +9,14 @@ from typing import Callable
 
 import pyarrow as pa
 
-from mdtpdb.catalog.api.commands import Drop
+from mdtpdb.catalog.api.commands import (
+    AlterEnumTypeAddValue,
+    CreateEnumType,
+    CreateTable,
+    CreateTableAs,
+    Drop,
+    DropEnumType,
+)
 from mdtpdb.catalog.api.errors import CatalogError
 from mdtpdb.runtime.logger import log
 from mdtpdb.protocols.postgres.text import empty_reader as _empty_reader
@@ -94,7 +101,40 @@ class CatalogCommandMixin:
             return
 
         reader = _empty_reader() if table is None else self._arrow_reader(table)
+        if self._needs_enum_context_refresh(command, sql):
+            self._refresh_enum_catalog_context()
         self.send_reader(reader, callback)
+
+    def _needs_enum_context_refresh(self, command, sql: str | None) -> bool:
+        if isinstance(
+            command,
+            (CreateEnumType, DropEnumType, AlterEnumTypeAddValue),
+        ):
+            return True
+        if isinstance(command, (CreateTable, CreateTableAs)):
+            text = sql or getattr(command, "select_sql", "") or ""
+            return "ENUM(" in text.upper()
+        return False
+
+    def _refresh_enum_catalog_context(self) -> None:
+        """Rebuild this connection's catalog snapshot after enum DDL.
+
+        `format_type` and function-definition helpers snapshot `pg_type` when
+        the DataFusion context is built. A new enum type needs a rebuilt context
+        for psql `\\d` and similar clients; the lazy `pg_type`/`pg_enum`
+        providers themselves reflect new rows immediately.
+        """
+        riffq_server = getattr(self, "riffq_server", None)
+        switch_context = getattr(
+            riffq_server, "set_connection_database", None
+        )
+        if not callable(switch_context) or not self.database:
+            return
+        log.debug("pg: refreshing catalog context after enum DDL")
+        try:
+            switch_context(self.conn_id, str(self.database), self.user)
+        except Exception:
+            log.exception("pg: failed to refresh catalog context after enum DDL")
 
     def _handle_create_table_as(self, command, callback) -> None:
         try:
@@ -136,6 +176,10 @@ class CatalogCommandMixin:
             callback(("ERROR", code, message), is_error=True)
             return
 
+        if self._needs_enum_context_refresh(
+            command, getattr(command, "select_sql", None)
+        ):
+            self._refresh_enum_catalog_context()
         self.send_reader(_empty_reader(), callback)
 
     def _handle_default_privileges(self, command, callback) -> None:

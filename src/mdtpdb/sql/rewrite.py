@@ -41,6 +41,7 @@ from mdtpdb.catalog.metadata.model import (
     TableMetadata,
     UserMetadata,
 )
+from mdtpdb.catalog.enum_types import enum_labels_from_type
 from mdtpdb.catalog.partitioning import partition_may_match
 from mdtpdb.sql.text import lookup_name
 from mdtpdb.sql.dialect import MdtpDuckDB
@@ -344,6 +345,8 @@ def _read_cast_type(data_type: str) -> str | None:
     if storage is not None:
         return storage
     name = (data_type or "").strip()
+    if enum_labels_from_type(name) is not None:
+        return name
     if _ARRAY_TYPE_RE.search(name.upper()):
         # Preserve the catalog spelling: type keywords are case-insensitive,
         # but STRUCT field names are not and must keep their original case.

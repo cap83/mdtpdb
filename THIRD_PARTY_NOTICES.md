@@ -13,6 +13,7 @@ distributions.
 |---|---|---|---|
 | [riffq](https://github.com/ybrs/riffq) — modified | 0.4.1 | Apache-2.0 / MIT | `licenses/riffq/` |
 | [pgwire](https://github.com/sunng87/pgwire) — modified | 0.42.1 | Apache-2.0 / MIT | `licenses/pgwire/` |
+| [datafusion_pg_catalog](https://github.com/ybrs/pg_catalog) — modified | b39f8bc | Apache-2.0 / MIT | `licenses/pg_catalog/` |
 | [DuckDB](https://duckdb.org/) | 1.5.4 | MIT | `licenses/duckdb/` |
 | [NumPy](https://numpy.org/) | 2.5.5 | BSD-3-Clause (plus bundled notices) | `licenses/numpy/` |
 | [Apache Arrow / pyarrow](https://arrow.apache.org/) | 24.0.0 | Apache-2.0 | `licenses/pyarrow/` |
@@ -32,7 +33,7 @@ the Cargo.lock used by the build.
 
 ## Modified components
 
-MDTPDB redistributes modified versions of `riffq` and `pgwire`. The changes are
+MDTPDB redistributes modified versions of `riffq`, `pgwire` and `datafusion_pg_catalog`. The changes are
 made by MDTPDB, Copyright 2026 Anton Kocherin, and are provided under the
 Apache License 2.0; they are not endorsed by the upstream authors. Upstream
 copyright, patent, trademark and attribution notices are retained. The
@@ -40,9 +41,11 @@ modification notices are:
 
 - `licenses/riffq/MODIFICATIONS.md`
 - `licenses/pgwire/MODIFICATIONS.md`
+- `licenses/pg_catalog/MODIFICATIONS.md`
 
-The actual changes are in `packaging/riffq/*.patch`, and the modified source
-files carry a notice added by the `*-mdtpdb-notice.patch` files.
+The actual changes are in `packaging/riffq/*.patch` and
+`packaging/pg_catalog/*.patch`, and the modified source files carry a notice
+added by the `*-mdtpdb-notice.patch` files.
 
 ## Redistribution
 

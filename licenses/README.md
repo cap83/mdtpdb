@@ -13,6 +13,7 @@ Modified third-party components have separate modification notices:
 
 - `licenses/riffq/MODIFICATIONS.md`
 - `licenses/pgwire/MODIFICATIONS.md`
+- `licenses/pg_catalog/MODIFICATIONS.md`
 
 The `licenses/rust/` directory contains license texts for the transitive Rust
 crates in the patched riffq wheel; see `licenses/rust/INVENTORY.md`.

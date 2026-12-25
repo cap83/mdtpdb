@@ -24,6 +24,9 @@
 | `DROP DATABASE [IF EXISTS] <name>` | `DROP DATABASE demo;` | Владелец или superuser; нельзя удалить текущую или последнюю базу; каталог и managed-данные удаляются |
 | `CREATE SCHEMA [IF NOT EXISTS] <name>` | `CREATE SCHEMA sales;` | Нужен `CREATE` на базе |
 | `DROP SCHEMA [IF EXISTS] [db.]<name> [CASCADE\|RESTRICT]` | `DROP SCHEMA sales CASCADE;` | Владелец или superuser; по умолчанию RESTRICT; CASCADE удаляет таблицы/view схемы и managed-файлы |
+| `CREATE TYPE [IF NOT EXISTS] <name> AS ENUM ('label', ...)` | `CREATE TYPE mood AS ENUM ('sad', 'ok');` | Именованный enum-тип с PostgreSQL-идентичностью `pg_type`/`pg_enum` и автоматическим array-типом; нужен `CREATE` на схеме; метки уникальны |
+| `ALTER TYPE <name> ADD VALUE [IF NOT EXISTS] '<label>' [BEFORE\|AFTER '<label>']` | `ALTER TYPE mood ADD VALUE 'happy' AFTER 'ok';` | Владелец или superuser; обновляет тип и все колонки, которые его используют |
+| `DROP TYPE [IF EXISTS] <name>` | `DROP TYPE mood;` | Владелец или superuser; отклоняется, пока тип используется колонкой таблицы |
 | `CREATE VIEW <name> AS <select>` | `CREATE VIEW sales.big AS SELECT ...` | Создатель должен читать все базовые таблицы/view |
 | `CREATE EXTERNAL TABLE <name> STORED AS PARQUET LOCATION '<path>'` | `CREATE EXTERNAL TABLE events STORED AS PARQUET LOCATION '/data/events';` | Нужен `CREATE` на схеме; read-only; Hive-папки `key=value` выводятся как колонки партиций |
 | `REGISTER TABLE <name> FROM '<path>'` | `REGISTER TABLE events FROM '/data/events';` | Регистрирует существующую parquet-папку |
@@ -47,7 +50,11 @@
 
 `CREATE DATABASE` создаёт запись каталога и папку данных. `CREATE SCHEMA`,
 `CREATE VIEW`, `CREATE EXTERNAL TABLE`, `REGISTER TABLE`, `DROP EXTERNAL TABLE`
-и `DROP USER` доступны на PostgreSQL-порту.
+и `DROP USER` доступны на PostgreSQL-порту. Колонка с inline `ENUM('a', 'b')`
+автоматически регистрирует именованный тип каталога (`enum_<hash>`), поэтому
+DBeaver и pgJDBC видят нативный PostgreSQL enum-тип. OID PG enum-типов
+динамические OID каталога; ссылки на scalar enum используют OID типа, а
+`ENUM[]` — сгенерированный array OID.
 
 ## 2. Запросы и изменение данных
 

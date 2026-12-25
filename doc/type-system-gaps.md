@@ -62,7 +62,9 @@ baseline, not the current mapping.
 ### P2 — candidates and documentation
 
 9. Decide which candidates (`HUGEINT`, unsigned types, `TIMETZ`,
-   `TIMESTAMP_S/MS/NS`, `INTERVAL`, `BIT`, `ENUM`) will be promoted to v1.
+   `TIMESTAMP_S/MS/NS`, `INTERVAL`, `BIT`) will be promoted to v1.
+   ENUM is now supported as a named type (`CREATE TYPE ... AS ENUM`, native
+   `pg_type`/`pg_enum`, scalar and array OIDs).
 10. The old [`type-compatibility.md`](type-compatibility.md) document describes
     result wire OIDs, not the type contract; it must be maintained separately or
     rewritten.
@@ -78,7 +80,7 @@ check in `rewrite`/the planner.
 Examples that the contract should not allow today:
 
 - explicit `CAST` to `INTERVAL`, `HUGEINT`, unsigned types, `TIMETZ`, `BIT`,
-  `TIMESTAMP_NS`, `ENUM`;
+  `TIMESTAMP_NS`;
 - functions and operators returning those types;
 - CTAS, `INSERT ... SELECT`, views and temporary tables with such columns;
 - table functions and aggregates producing unsupported types.
@@ -117,6 +119,8 @@ Observed on 0.6.0:
 | `INTERVAL` | empty-parquet write error |
 | `UNION(...)` | empty-parquet write error |
 
+The ENUM row is historical: current `CREATE TABLE` preserves the ENUM labels,
+auto-registers a named catalog type, and reads cast parquet text back to it.
 For `UUID` and `JSON` this violates v1: they are supported types, but direct
 `CREATE TABLE` does not preserve them.
 
@@ -268,7 +272,7 @@ unreadable.
 
 Decide on each candidate: `UTINYINT`, `USMALLINT`, `UINTEGER`, `UBIGINT`,
 `UHUGEINT`, `HUGEINT`, `TIMETZ`, `TIMESTAMP_S`, `TIMESTAMP_MS`,
-`TIMESTAMP_NS`, `INTERVAL`, `BIT`, `ENUM`. For each:
+`TIMESTAMP_NS`, `INTERVAL`, `BIT`. For each:
 
 - whether it belongs to v1 and with which operations;
 - which storage/load paths preserve it;

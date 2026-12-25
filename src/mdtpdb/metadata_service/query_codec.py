@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+from mdtpdb.catalog.enum_types import EnumTypeRef
 from mdtpdb.catalog.metadata.codec import decode_entity, encode_entity
 from mdtpdb.metadata_service.subset import (
     QueryDatabase,
@@ -77,6 +78,17 @@ def encode_query_metadata(metadata: QueryMetadata) -> dict:
         "default_privileges": [
             encode_entity(item) for item in metadata.default_privileges
         ],
+        "enum_types": [
+            {
+                "database_name": item.database_name,
+                "schema_name": item.schema_name,
+                "name": item.name,
+                "oid": item.oid,
+                "array_oid": item.array_oid,
+                "labels": list(item.labels),
+            }
+            for item in getattr(metadata, "enum_types", [])
+        ],
     }
 
 
@@ -128,5 +140,16 @@ def decode_query_metadata(payload: dict) -> QueryMetadata:
         default_privileges=[
             decode_entity(item)
             for item in payload.get("default_privileges") or []
+        ],
+        enum_types=[
+            EnumTypeRef(
+                database_name=item["database_name"],
+                schema_name=item["schema_name"],
+                name=item["name"],
+                oid=int(item["oid"]),
+                array_oid=int(item["array_oid"]),
+                labels=tuple(item.get("labels") or []),
+            )
+            for item in payload.get("enum_types") or []
         ],
     )

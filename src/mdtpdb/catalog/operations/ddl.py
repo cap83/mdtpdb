@@ -22,6 +22,11 @@ from mdtpdb.catalog.api.commands import (
     RegisterTable,
 )
 from mdtpdb.catalog.api.errors import CatalogError
+from mdtpdb.catalog.enum_types import (
+    enum_labels_from_type,
+    enum_refs_from_metadata,
+    register_enum_types,
+)
 from mdtpdb.catalog.metadata.model import (
     ColumnMetadata,
     DatabaseMetadata,
@@ -147,6 +152,9 @@ class CatalogDDLService:
 
         connection = duckdb.connect(":memory:")
         try:
+            register_enum_types(
+                connection, enum_refs_from_metadata(Metadata.get())
+            )
             connection.execute(
                 'CREATE TABLE "__mdtp_empty" ('
                 + command.columns_sql
@@ -229,6 +237,9 @@ class CatalogDDLService:
                     )
                 )
             schema.add_table(table)
+            self.catalog.enums.ensure_for_table(
+                db, schema, table, persist=False
+            )
             self.catalog._apply_default_privileges(db, schema, table, "table", user)
             self.catalog._persist()
             return None
@@ -257,14 +268,22 @@ class CatalogDDLService:
                 data_type = described_types.get(column.name.lower())
                 if (
                     data_type
-                    and is_list_data_type(data_type)
+                    and (
+                        is_list_data_type(data_type)
+                        or enum_labels_from_type(data_type) is not None
+                    )
                     and column.data_type != data_type
                 ):
                     column.data_type = data_type
                     changed = True
-        if changed:
-            self.catalog._touch(table)
-            self.catalog._persist()
+            if table is not None:
+                if self.catalog.enums.ensure_for_table(
+                    db, schema_after, table, persist=False
+                ):
+                    changed = True
+            if changed:
+                self.catalog._touch(table)
+                self.catalog._persist()
         return None
     def _register_table(
         self,
@@ -310,6 +329,7 @@ class CatalogDDLService:
 
         schema.add_table(table)
         self.catalog._apply_default_privileges(db, schema, table, "table", user)
+        self.catalog.enums.ensure_for_table(db, schema, table, persist=False)
 
         self.catalog._persist()
         return None

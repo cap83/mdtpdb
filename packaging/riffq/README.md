@@ -52,6 +52,10 @@ the Arrow-to-PG cases that are unambiguously wrong:
 - `TIMETZ` — `mdtpdb.timetz` marker -> PostgreSQL `timetz` OID `1266`; the
   worker supplies the value as text with its offset. Queries with this type
   may be slower because the worker wraps the result to cast `TIMETZ` to text.
+- ENUM types — the lazy Python source reports catalog enum types
+  (`enum_types()`); the patched `datafusion_pg_catalog` crate emits `pg_type`
+  and `pg_enum` rows; `mdtpdb.pg_enum*` field metadata maps scalar and array
+  results to the custom PostgreSQL enum OIDs. Enum fields use text format.
 
 `TIMETZ` preserves the offset when DuckDB still has it; old parquet tables can
 already contain UTC-normalized values. `TIMESTAMP_NS` is text by default; set
@@ -70,7 +74,9 @@ required modification notice to every modified source file.
 The patches target riffq `release-0.4.1`. The final notice patch adds the
 MDTPDB modification notice required by Apache-2.0 section 4(b); it is applied
 after all functional patches. The corresponding license texts and modification
-notices are in `licenses/riffq/` and `licenses/pgwire/`.
+notices are in `licenses/riffq/`, `licenses/pgwire/` and
+`licenses/pg_catalog/`. The enum patch requires the separately patched
+`datafusion_pg_catalog` crate from `packaging/pg_catalog/`.
 
 ```bash
 git clone https://github.com/ybrs/riffq.git
@@ -86,6 +92,7 @@ git apply /path/to/riffq-bind-placeholder.patch
 git apply /path/to/riffq-pg-arrays.patch
 git apply /path/to/riffq-mdtpdb-notice.patch
 git apply /path/to/riffq-session-database.patch
+git apply /path/to/riffq-enum.patch
 
 # pgwire is vendored and patched by the Docker build as well:
 curl -fsSL https://static.crates.io/crates/pgwire/pgwire-0.42.1.crate -o /tmp/pgwire.crate

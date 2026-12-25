@@ -181,28 +181,74 @@ def _json_value(value, data_type):
     )
 
 
+def _contains_dictionary(data_type) -> bool:
+    if pa.types.is_dictionary(data_type):
+        return True
+    if _is_list(data_type):
+        return _contains_dictionary(data_type.value_type)
+    if pa.types.is_struct(data_type):
+        return any(_contains_dictionary(field.type) for field in data_type)
+    if pa.types.is_map(data_type):
+        return _contains_dictionary(data_type.key_type) or _contains_dictionary(
+            data_type.item_type
+        )
+    return False
+
+
+def _materialized_dictionary_type(data_type):
+    if pa.types.is_dictionary(data_type):
+        return pa.string()
+    if pa.types.is_list(data_type):
+        return pa.list_(_materialized_dictionary_type(data_type.value_type))
+    if pa.types.is_large_list(data_type):
+        return pa.large_list(
+            _materialized_dictionary_type(data_type.value_type)
+        )
+    if pa.types.is_fixed_size_list(data_type):
+        return pa.list_(
+            pa.field(
+                _materialized_dictionary_type(data_type.value_type),
+                name=data_type.value_field.name,
+            ),
+            data_type.list_size,
+        )
+    if pa.types.is_struct(data_type):
+        return pa.struct(
+            [
+                field.with_type(
+                    _materialized_dictionary_type(field.type)
+                )
+                for field in data_type
+            ]
+        )
+    if pa.types.is_map(data_type):
+        return pa.map_(
+            data_type.key_type,
+            _materialized_dictionary_type(data_type.item_type),
+        )
+    return data_type
+
+
 def materialize_dictionaries(batch: pa.RecordBatch) -> pa.RecordBatch:
-    """Replace top-level Arrow dictionary columns with plain strings.
+    """Replace Arrow dictionary columns (including nested ENUM arrays) with strings.
 
     The shared-memory IPC stream used by session workers does not carry the
     dictionary batches that a dictionary-column schema advertises, so DuckDB
     ENUM results fail before they reach the PG encoder. Materializing them in
     the worker also gives Flight clients a usable value instead of an IPC
-    error.
+    error. Nested dictionaries (for example ``ENUM[]``) need the same
+    treatment because Arrow IPC carries dictionary batches only at top level.
     """
-    if not any(pa.types.is_dictionary(field.type) for field in batch.schema):
+    if not any(_contains_dictionary(field.type) for field in batch.schema):
         return batch
 
     fields = []
     arrays = []
     for field, column in zip(batch.schema, batch.columns):
-        if pa.types.is_dictionary(field.type):
-            fields.append(field.with_type(pa.string()))
-            values = [
-                None if value is None else str(value)
-                for value in column.to_pylist()
-            ]
-            arrays.append(pa.array(values, pa.string()))
+        if _contains_dictionary(field.type):
+            target = _materialized_dictionary_type(field.type)
+            fields.append(field.with_type(target))
+            arrays.append(pa.array(column.to_pylist(), type=target))
         else:
             fields.append(field)
             arrays.append(column)

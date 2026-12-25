@@ -40,3 +40,12 @@ def test_unknown_user_defined_type_is_not_rewritten():
     command = parse_command("CREATE TABLE public.t (value my_custom_type)")
     assert isinstance(command, CreateTable)
     assert "my_custom_type" in command.columns_sql.lower()
+
+
+def test_underbar_user_type_names_become_arrays():
+    command = parse_command(
+        "CREATE TABLE public.t (m _mood, ms public._mood)"
+    )
+    assert isinstance(command, CreateTable)
+    assert "m mood[]" in command.columns_sql
+    assert "ms public.mood[]" in command.columns_sql

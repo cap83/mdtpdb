@@ -1,0 +1,264 @@
+--- a/src/lazy_catalog.rs
++++ b/src/lazy_catalog.rs
+@@ -546,6 +546,27 @@
+     }
+ }
+ 
++/// One user-defined ENUM type fed into `pg_type` and `pg_enum`.
++///
++/// `type_oid` is the enum's own `pg_type.oid`; `array_oid` is the automatic
++/// array type (`_name`) OID. `labels` are in declaration order and therefore
++/// in `enumsortorder` order.
++#[derive(Clone, Debug)]
++pub struct EnumTypeDef {
++    /// The enum type's OID (`pg_type.oid`).
++    pub oid: i32,
++    /// The enum's automatic array type OID.
++    pub array_oid: i32,
++    /// The owning schema's OID (`typnamespace`).
++    pub namespace_oid: i32,
++    /// The enum type name (`pg_type.typname`).
++    pub name: String,
++    /// Enum labels in declaration order.
++    pub labels: Vec<String>,
++    /// Owning role OID, if the source has ownership.
++    pub owner_oid: Option<i32>,
++}
++
+ /// Abstract source of *user* catalog metadata, backend-agnostic and
+ /// connection-free. Each method takes a `callback` and calls it with the objects
+ /// it found. How the implementor produces them (SQL engine, service, file,
+@@ -656,6 +677,18 @@
+     /// Returns whatever error an overriding implementor hits while reading its
+     /// build settings; the default implementation reports none and never fails.
+     fn config(&self, _callback: &mut dyn FnMut(Vec<ConfigSettingDef>)) -> DFResult<()> {
++        Ok(())
++    }
++
++    /// User-defined ENUM types in `database`.`schema` -> `pg_type` + `pg_enum`.
++    ///
++    /// The default contributes nothing, so existing implementors keep working.
++    fn enum_types(
++        &self,
++        _database: &str,
++        _schema: &str,
++        _callback: &mut dyn FnMut(Vec<EnumTypeDef>),
++    ) -> DFResult<()> {
+         Ok(())
+     }
+ 
+@@ -688,6 +721,8 @@
+     PgClass,
+     /// `pg_catalog.pg_type`.
+     PgType,
++    /// `pg_catalog.pg_enum`.
++    PgEnum,
+     /// `pg_catalog.pg_attribute`.
+     PgAttribute,
+     /// `pg_catalog.pg_index`.
+@@ -735,6 +770,7 @@
+             CatalogTable::PgNamespace => ("pg_catalog", "pg_namespace"),
+             CatalogTable::PgClass => ("pg_catalog", "pg_class"),
+             CatalogTable::PgType => ("pg_catalog", "pg_type"),
++            CatalogTable::PgEnum => ("pg_catalog", "pg_enum"),
+             CatalogTable::PgAttribute => ("pg_catalog", "pg_attribute"),
+             CatalogTable::PgIndex => ("pg_catalog", "pg_index"),
+             CatalogTable::PgConstraint => ("pg_catalog", "pg_constraint"),
+@@ -766,6 +802,7 @@
+             CatalogTable::PgNamespace | CatalogTable::PgConstraint => &["oid"],
+             CatalogTable::PgClass => &["relnamespace", "relname"],
+             CatalogTable::PgType => &["typnamespace", "typname"],
++            CatalogTable::PgEnum => &["oid"],
+             CatalogTable::PgAttribute => &["attrelid", "attname"],
+             CatalogTable::PgIndex => &["indexrelid"],
+             CatalogTable::PgAttrdef => &["adrelid", "adnum"],
+@@ -885,6 +922,17 @@
+ fn fetch_settings(source: &dyn LazyCatalogSource) -> DFResult<Vec<SettingDef>> {
+     let mut out = Vec::new();
+     source.settings(&mut |rows| out.extend(rows))?;
++    Ok(out)
++}
++
++/// Pull the ENUM types of `database`.`schema` from `source`.
++fn fetch_enum_types(
++    source: &dyn LazyCatalogSource,
++    database: &str,
++    schema: &str,
++) -> DFResult<Vec<EnumTypeDef>> {
++    let mut out = Vec::new();
++    source.enum_types(database, schema, &mut |rows| out.extend(rows))?;
+     Ok(out)
+ }
+ 
+@@ -1277,6 +1325,86 @@
+     row
+ }
+ 
++/// Build `pg_type` rows for an ENUM type and its automatic array type.
++#[must_use]
++pub fn build_pg_enum_type_rows(def: &EnumTypeDef) -> Vec<Row> {
++    let owner = def.owner_oid.unwrap_or(DEFAULT_OWNER_ROLE_OID);
++    let mut enum_row = Row::new();
++    enum_row.insert("oid".to_string(), json!(def.oid));
++    enum_row.insert("typname".to_string(), json!(def.name));
++    enum_row.insert("typnamespace".to_string(), json!(def.namespace_oid));
++    enum_row.insert("typowner".to_string(), json!(owner));
++    enum_row.insert("typlen".to_string(), json!(4));
++    enum_row.insert("typbyval".to_string(), json!(true));
++    enum_row.insert("typtype".to_string(), json!("e"));
++    enum_row.insert("typcategory".to_string(), json!("E"));
++    enum_row.insert("typispreferred".to_string(), json!(false));
++    enum_row.insert("typisdefined".to_string(), json!(true));
++    enum_row.insert("typdelim".to_string(), json!(","));
++    enum_row.insert("typrelid".to_string(), json!(0));
++    enum_row.insert("typelem".to_string(), json!(0));
++    enum_row.insert("typarray".to_string(), json!(def.array_oid));
++    enum_row.insert("typinput".to_string(), json!("enum_in"));
++    enum_row.insert("typoutput".to_string(), json!("enum_out"));
++    enum_row.insert("typreceive".to_string(), json!("enum_recv"));
++    enum_row.insert("typsend".to_string(), json!("enum_send"));
++    enum_row.insert("typalign".to_string(), json!("i"));
++    enum_row.insert("typstorage".to_string(), json!("p"));
++    enum_row.insert("typnotnull".to_string(), json!(false));
++    enum_row.insert("typbasetype".to_string(), json!(0));
++    enum_row.insert("typtypmod".to_string(), json!(-1));
++    enum_row.insert("typndims".to_string(), json!(0));
++    enum_row.insert("typcollation".to_string(), json!(0));
++
++    let mut array_row = Row::new();
++    array_row.insert("oid".to_string(), json!(def.array_oid));
++    array_row.insert("typname".to_string(), json!(format!("_{}", def.name)));
++    array_row.insert("typnamespace".to_string(), json!(def.namespace_oid));
++    array_row.insert("typowner".to_string(), json!(owner));
++    array_row.insert("typlen".to_string(), json!(-1));
++    array_row.insert("typbyval".to_string(), json!(false));
++    array_row.insert("typtype".to_string(), json!("b"));
++    array_row.insert("typcategory".to_string(), json!("A"));
++    array_row.insert("typispreferred".to_string(), json!(false));
++    array_row.insert("typisdefined".to_string(), json!(true));
++    array_row.insert("typdelim".to_string(), json!(","));
++    array_row.insert("typrelid".to_string(), json!(0));
++    array_row.insert("typelem".to_string(), json!(def.oid));
++    array_row.insert("typarray".to_string(), json!(0));
++    array_row.insert("typinput".to_string(), json!("array_in"));
++    array_row.insert("typoutput".to_string(), json!("array_out"));
++    array_row.insert("typreceive".to_string(), json!("array_recv"));
++    array_row.insert("typsend".to_string(), json!("array_send"));
++    array_row.insert("typalign".to_string(), json!("i"));
++    array_row.insert("typstorage".to_string(), json!("x"));
++    array_row.insert("typnotnull".to_string(), json!(false));
++    array_row.insert("typbasetype".to_string(), json!(0));
++    array_row.insert("typtypmod".to_string(), json!(-1));
++    array_row.insert("typndims".to_string(), json!(0));
++    array_row.insert("typcollation".to_string(), json!(0));
++    vec![enum_row, array_row]
++}
++
++/// Build `pg_enum` rows in declaration order.
++#[must_use]
++pub fn build_pg_enum_label_rows(def: &EnumTypeDef) -> Vec<Row> {
++    def.labels
++        .iter()
++        .enumerate()
++        .map(|(index, label)| {
++            let mut row = Row::new();
++            row.insert(
++                "oid".to_string(),
++                json!(def.oid.wrapping_mul(1024).wrapping_add(index as i32)),
++            );
++            row.insert("enumtypid".to_string(), json!(def.oid));
++            row.insert("enumsortorder".to_string(), json!(index as f64));
++            row.insert("enumlabel".to_string(), json!(label));
++            row
++        })
++        .collect()
++}
++
+ /// The physical storage attributes a `pg_type` OID implies for `pg_attribute`:
+ /// `(attlen, attbyval, attalign, attstorage)`. Covers the common scalar types a
+ /// user table exposes; unknown OIDs fall back to a variable-length,
+@@ -1497,6 +1625,7 @@
+         CatalogTable::PgNamespace => collect_pg_namespace_rows(source, database),
+         CatalogTable::PgClass => collect_pg_class_rows(source, database),
+         CatalogTable::PgType => collect_pg_type_rows(source, database),
++        CatalogTable::PgEnum => collect_pg_enum_rows(source, database),
+         CatalogTable::PgAttribute => collect_pg_attribute_rows(source, database),
+         CatalogTable::PgIndex => collect_pg_index_rows(source, database),
+         CatalogTable::PgConstraint => collect_pg_constraint_rows(source, database),
+@@ -1579,6 +1708,19 @@
+     for schema in fetch_schemas(source, database)? {
+         for rel in fetch_relations(source, database, &schema.name)? {
+             rows.push(build_pg_type_rowtype_row(&rel, schema.oid));
++        }
++        for enum_type in fetch_enum_types(source, database, &schema.name)? {
++            rows.extend(build_pg_enum_type_rows(&enum_type));
++        }
++    }
++    Ok(rows)
++}
++
++fn collect_pg_enum_rows(source: &dyn LazyCatalogSource, database: &str) -> DFResult<Vec<Row>> {
++    let mut rows = Vec::new();
++    for schema in fetch_schemas(source, database)? {
++        for enum_type in fetch_enum_types(source, database, &schema.name)? {
++            rows.extend(build_pg_enum_label_rows(&enum_type));
+         }
+     }
+     Ok(rows)
+@@ -1926,6 +2068,7 @@
+                 CatalogTable::PgNamespace,
+                 CatalogTable::PgClass,
+                 CatalogTable::PgType,
++                CatalogTable::PgEnum,
+                 CatalogTable::PgAttribute,
+                 CatalogTable::PgIndex,
+                 CatalogTable::PgConstraint,
+--- a/src/combined_catalog_source.rs
++++ b/src/combined_catalog_source.rs
+@@ -55,8 +55,8 @@
+ use datafusion::error::{DataFusionError, Result as DFResult};
+ 
+ use crate::lazy_catalog::{
+-    ColumnSpec, ConfigSettingDef, ConstraintDef, DatabaseDef, IndexDef, LazyCatalogSource,
+-    RelationDef, SchemaDef, SettingDef,
++    ColumnSpec, ConfigSettingDef, ConstraintDef, DatabaseDef, EnumTypeDef, IndexDef,
++    LazyCatalogSource, RelationDef, SchemaDef, SettingDef,
+ };
+ 
+ /// An ordered union over any number of [`LazyCatalogSource`]s: every method
+@@ -168,6 +168,22 @@
+                 callback(specs);
+                 return Ok(());
+             }
++        }
++        Ok(())
++    }
++
++    /// Every source's ENUM types in `database`.`schema`, deduplicated by OID.
++    fn enum_types(
++        &self,
++        database: &str,
++        schema: &str,
++        callback: &mut dyn FnMut(Vec<EnumTypeDef>),
++    ) -> DFResult<()> {
++        let mut seen = HashSet::new();
++        for source in &self.sources {
++            let mut defs = collected(|cb| source.enum_types(database, schema, cb))?;
++            defs.retain(|def| seen.insert(def.oid));
++            callback(defs);
+         }
+         Ok(())
+     }
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -2775,6 +2775,10 @@
+     // catalog views plan against the lazy providers and reflect their rows.
+     if let Some((source, options, database)) = lazy_catalog {
+         register_lazy_catalog(&ctx, source, options, &database).await?;
++        // format_type caches pg_type.typname at registration time. Re-register
++        // it after the lazy providers are installed so user-defined enum types
++        // participate in format_type(oid, ...).
++        register_scalar_format_type(&ctx).await?;
+     }
+     log_phase("register_lazy_catalog");
+ 

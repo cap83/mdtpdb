@@ -48,7 +48,7 @@ PostgreSQL wire. Таблица описывает фактический Postgr
 | `INTERVAL` | `month_day_nano_interval` | 1186 | `timedelta` | exact с патчем riffq |
 | `UUID` | `string` + extension `mdtpdb.uuid` | 2950 | `uuid.UUID` | exact |
 | `JSON` | `string` + extension `arrow.json` | 114 | `dict` / JSON | точный тип и значение |
-| `ENUM` | dictionary → string | 25 | `str` | значение точное, нативный enum теряется |
+| `ENUM` | dictionary, материализуется в строку после разметки именем/OID каталога | OID enum-типа из каталога | `str` | точно; нативный PostgreSQL enum в `pg_type`/`pg_enum`; `ENUM[]` использует сгенерированный array OID |
 | `LIST` / array | `list` | array OID по элементу, например 1007 для `integer[]`, 1009 для `text[]` | native list | значение точное; тип элемента PostgreSQL сохраняется |
 | `LIST` с NULL | `list` | array OID по элементу | native list | значение точное; NULL сохраняется |
 | `STRUCT` | `struct` + `arrow.json` | 114 (JSON) | `dict` | JSON-объект; типы полей lossy |
@@ -68,8 +68,23 @@ PostgreSQL wire. Таблица описывает фактический Postgr
   `MDTPDB_TIMESTAMP_NS_AS_TEXT=0` включает lossy `timestamp` OID 1114.
 - `TIMESTAMPTZ` сохраняет момент времени, но отдаёт его в UTC; исходный offset
   сессии не хранится на wire.
-- Значения `ENUM` материализуются из Arrow dictionary в session worker.
-  Нативный enum-тип в PostgreSQL не выставляется — приходит строка.
+- Именованные ENUM-типы создаются через `CREATE TYPE ... AS ENUM (...)`,
+  изменяются через `ALTER TYPE ... ADD VALUE` и удаляются через `DROP TYPE`.
+  Inline `ENUM('a', 'b')` в колонках автоматически регистрирует именованный
+  тип каталога (`enum_<hash>`), поэтому у каждой managed enum-колонки есть
+  настоящий PostgreSQL enum-тип. В `pg_type` (`typtype = 'e'`), `pg_enum`,
+  `information_schema.columns` и массиве (`_name`) он виден; OID результата и
+  `pg_attribute` берутся из каталога. `ENUM[]` использует сгенерированный
+  array OID.
+- Метки ENUM проверяются при SQL DML; чтение приводит parquet-текст обратно к
+  ENUM-типу каталога с сохранением порядка объявления. `mdp_get_ddl` выдаёт
+  полный inline-список меток, поэтому скрипт сохраняет значения и метки
+  (каталог заново генерирует то же авто-имя по набору меток).
+- Прямой inline-cast, не зарегистрированный в каталоге (например
+  `CAST('happy' AS ENUM('happy', 'sad'))`), остаётся строкой (OID 25). Для
+  собственного PostgreSQL OID нужен именованный тип из `CREATE TYPE`.
+- Flight по-прежнему материализует Arrow dictionary в строки: значения ENUM
+  отдаются строками, массивы — списками строк.
 - NULL внутри `LIST` сохраняется. Списки используют PostgreSQL array OID с
   нативным типом элемента: `boolean[]` 1000, `smallint[]` 1005, `integer[]` 1007,
   `text[]` 1009, `bigint[]` 1016, `real[]` 1021, `double precision[]` 1022,

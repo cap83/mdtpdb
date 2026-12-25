@@ -207,6 +207,12 @@ class CatalogWriteService:
                                 ordinal=index,
                             )
                         )
+                self.catalog.enums.ensure_for_table(
+                    self.catalog._database(state["database"]),
+                    schema,
+                    existing,
+                    persist=False,
+                )
                 self.catalog._persist()
                 created = False
             else:

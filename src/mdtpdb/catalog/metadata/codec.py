@@ -24,6 +24,7 @@ from .model import (
     ColumnMetadata,
     DatabaseMetadata,
     DefaultPrivilegeMetadata,
+    EnumTypeMetadata,
     FunctionMetadata,
     GrantMetadata,
     Metadata,
@@ -145,6 +146,8 @@ def iter_metadata_entities(metadata: Metadata) -> list[MetadataEntity]:
                 add(view)
             for function in schema.functions.values():
                 add(function)
+            for enum_type in schema.enum_types.values():
+                add(enum_type)
 
     for items in (
         metadata.users,
@@ -245,6 +248,7 @@ def _tree_copy(entity):
         clone.tables = {}
         clone.views = {}
         clone.functions = {}
+        clone.enum_types = {}
     elif isinstance(clone, TableMetadata):
         clone.columns = []
         clone.partitions = []
@@ -300,6 +304,10 @@ def build_metadata(
     partitions = _by_id(grouped.get(PartitionMetadata, []))
     views = _by_id(grouped.get(ViewMetadata, []))
     functions = _by_id(grouped.get(FunctionMetadata, []))
+    enum_types = {
+        obj.id: _tree_copy(obj)
+        for obj in grouped.get(EnumTypeMetadata, [])
+    }
 
     for database in databases.values():
         metadata.add_database(database)
@@ -327,7 +335,12 @@ def build_metadata(
         schema = schemas.get(function.schema_id)
         if schema is not None:
             schema.add_function(function)
+    for enum_type in enum_types.values():
+        schema = schemas.get(enum_type.schema_id)
+        if schema is not None:
+            schema.add_enum_type(enum_type)
 
+    metadata.enum_types = list(enum_types.values())
     metadata.users = list(grouped.get(UserMetadata, []))
     metadata.roles = list(grouped.get(RoleMetadata, []))
     metadata.role_users = list(grouped.get(RoleUserMetadata, []))

@@ -19,6 +19,8 @@ from sqlglot import exp
 from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.scope import traverse_scope
 
+from mdtpdb.catalog.enum_types import EnumTypeRef
+from mdtpdb.catalog.enum_types import enum_refs_from_metadata
 from mdtpdb.catalog.metadata.model import (
     DefaultPrivilegeMetadata,
     GrantMetadata,
@@ -64,6 +66,7 @@ class QueryMetadata:
     role_users: list[RoleUserMetadata] = field(default_factory=list)
     grants: list[GrantMetadata] = field(default_factory=list)
     default_privileges: list[DefaultPrivilegeMetadata] = field(default_factory=list)
+    enum_types: list[EnumTypeRef] = field(default_factory=list)
 
 
 def _table_parts(table: exp.Table) -> list[str] | None:
@@ -231,6 +234,7 @@ def build_query_metadata(
         result.grants,
         result.default_privileges,
     ) = _rights(metadata, user)
+    result.enum_types = enum_refs_from_metadata(metadata)
 
     visited: set[tuple[str, str, str]] = set()
 

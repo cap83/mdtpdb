@@ -48,7 +48,7 @@ Legend:
 | `INTERVAL` | `month_day_nano_interval` | 1186 | `timedelta` | exact with patched riffq |
 | `UUID` | `string` + `mdtpdb.uuid` extension | 2950 | `uuid.UUID` | exact |
 | `JSON` | `string` + `arrow.json` extension | 114 | `dict` / JSON | exact type and value |
-| `ENUM` | dictionary, materialized to string | 25 | `str` | value exact, native enum type lost |
+| `ENUM` | dictionary, materialized to string after catalog name/OID annotation | catalog enum type OID | `str` | exact; native PostgreSQL enum type in `pg_type`/`pg_enum`; `ENUM[]` uses its generated array OID |
 | `LIST` / array | `list` | array OID by element, e.g. 1007 for `integer[]`, 1009 for `text[]` | native list | value exact; PostgreSQL element type preserved |
 | `LIST` with NULL element | `list` | array OID by element | native list | value exact; NULL preserved |
 | `STRUCT` | `struct` + `arrow.json` | 114 (JSON) | `dict` | JSON object; field types are lossy |
@@ -89,8 +89,22 @@ Legend:
   Arrow/PyArrow has no nested UUID/JSON extension vector.
 - `TIMESTAMPTZ` preserves the instant but renders it in UTC; the original
   session offset is not stored on the wire.
-- `ENUM` values are materialized from Arrow dictionaries in the session worker.
-  The native enum type is not exposed to PostgreSQL; the value is a string.
+- Named ENUM types are created with `CREATE TYPE ... AS ENUM (...)`,
+  changed with `ALTER TYPE ... ADD VALUE`, and removed with `DROP TYPE`.
+  Inline `ENUM('a', 'b')` columns automatically register a named catalog type
+  (`enum_<hash>`), so every managed enum column has a real PostgreSQL enum
+  type. `pg_type` (`typtype = 'e'`), `pg_enum`, `information_schema.columns`
+  and the array type (`_name`) expose it; result and attribute OIDs use the
+  catalog enum OID. `ENUM[]` values use the generated array OID.
+- ENUM labels are validated by SQL DML; reads cast the parquet text back to the
+  catalog ENUM type, preserving declaration order. `mdp_get_ddl` emits the
+  complete inline label list, so the script round-trips the values and labels
+  (the catalog regenerates the same auto type name from the label set).
+- A direct inline cast that was never registered in the catalog, such as
+  `CAST('happy' AS ENUM('happy', 'sad'))`, remains a string (OID 25). A named
+  type registered by `CREATE TYPE` is required for a custom PostgreSQL OID.
+- Flight still materializes Arrow dictionaries to strings; it exposes enum
+  values as plain strings and enum arrays as string lists.
 - Managed CTAS tables preserve `TIMETZ`, `INTERVAL`, `BIT`, `UUID`, and
   `TIMESTAMP_NS` by storing a text representation for parquet and casting it
   back on read. Tables created before this change cannot recover values already

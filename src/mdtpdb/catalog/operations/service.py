@@ -28,6 +28,7 @@ from mdtpdb.catalog.persistence.move_journal import CatalogMoveJournal
 from mdtpdb.catalog.persistence.orphans import sweep_orphans
 from mdtpdb.catalog.operations.partitions import CatalogPartitionService
 from mdtpdb.catalog.operations.permissions import CatalogPermissionsService
+from mdtpdb.catalog.operations.enums import CatalogEnumTypeService
 from mdtpdb.catalog.operations.scripting import CatalogScriptingService
 from mdtpdb.catalog.operations.transfer import CatalogTransferService
 from mdtpdb.catalog.operations.writes import CatalogWriteService
@@ -40,18 +41,21 @@ from mdtpdb.sql.text import lookup_name
 
 from mdtpdb.catalog.api.commands import (
     AlterDefaultPrivileges,
+    AlterEnumTypeAddValue,
     AlterObjectSchema,
     AlterObjectRename,
     AlterOwner,
     AlterPartition,
     AlterPartitionPolicy,
     CreateDatabase,
+    CreateEnumType,
     PartitionTable,
     CreateSchema,
     CreateTable,
     CreateView,
     DetachTable,
     Drop,
+    DropEnumType,
     Grant,
     RegisterTable,
     ReassignOwned,
@@ -65,6 +69,7 @@ from mdtpdb.catalog.metadata.model import (
     ColumnMetadata,
     DatabaseMetadata,
     DefaultPrivilegeMetadata,
+    EnumTypeMetadata,
     GrantMetadata,
     Metadata,
     MetadataObject,
@@ -139,6 +144,7 @@ class CatalogService:
         self.identity = CatalogIdentityService(self)
         self.permissions = CatalogPermissionsService(self)
         self.partitions = CatalogPartitionService(self)
+        self.enums = CatalogEnumTypeService(self)
         self.writes = CatalogWriteService(self)
         self.ddl = CatalogDDLService(self)
         self.scripting = CatalogScriptingService(self)
@@ -363,6 +369,12 @@ class CatalogService:
                 return self._create_database(command, user)
             if isinstance(command, CreateSchema):
                 return self._create_schema(command, database_hint, user)
+            if isinstance(command, CreateEnumType):
+                return self.enums.create(command, database_hint, user)
+            if isinstance(command, DropEnumType):
+                return self.enums.drop(command, database_hint, user)
+            if isinstance(command, AlterEnumTypeAddValue):
+                return self.enums.add_value(command, database_hint, user)
             if isinstance(command, CreateTable):
                 return self._create_table(command, database_hint, user)
             if isinstance(command, RegisterTable):
@@ -866,6 +878,7 @@ class CatalogService:
         metadata.default_privileges = catalog.get_all(
             DefaultPrivilegeMetadata
         )
+        metadata.enum_types = catalog.get_all(EnumTypeMetadata)
 
     def _touch(self, obj) -> None:
         """Mark an object dirty after an in-place list/dict mutation."""

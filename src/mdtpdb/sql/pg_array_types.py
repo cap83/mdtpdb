@@ -12,6 +12,7 @@ asking DuckDB to resolve a type named ``_int4``.
 
 from __future__ import annotations
 
+import sqlglot
 from sqlglot import exp
 
 from mdtpdb.sql.dialect import MdtpDuckDB
@@ -48,7 +49,23 @@ def rewrite_postgres_array_type_aliases(expression: exp.Expression) -> None:
             name = str(kind)
         target = POSTGRES_ARRAY_TYPE_ALIASES.get((name or "").lower())
         if target is None:
+            # PostgreSQL names the array type of a user-defined type with an
+            # underscore prefix (`_mood` is `mood[]`). DBeaver emits that
+            # internal spelling in generated table DDL; map it to the array
+            # type so the catalog enum type can be resolved normally.
+            parts = name.rsplit(".", 1) if name else []
+            leaf = parts[-1] if parts else ""
+            if leaf.startswith("_"):
+                if len(parts) == 2:
+                    target = f"{parts[0]}.{leaf[1:]}[]"
+                else:
+                    target = f"{leaf[1:]}[]"
+            else:
+                continue
+        replacement = sqlglot.parse_one(
+            f"CAST(NULL AS {target})",
+            read=MdtpDuckDB,
+        ).args.get("to")
+        if replacement is None:
             continue
-        data_type.replace(
-            exp.DataType.build(target, dialect=MdtpDuckDB)
-        )
+        data_type.replace(replacement)

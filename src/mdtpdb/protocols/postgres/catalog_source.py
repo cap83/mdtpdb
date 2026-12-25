@@ -5,6 +5,11 @@
 
 from __future__ import annotations
 
+from mdtpdb.catalog.enum_types import (
+    enum_labels_from_type,
+    enum_refs_from_metadata,
+    find_enum_ref,
+)
 from mdtpdb.sql.text import lookup_name
 from mdtpdb.protocols.postgres.handlers.introspection import _pg_type_oid, _view_column_rows
 from mdtpdb.sql.rewrite import PermissionChecker, RewriteError
@@ -62,6 +67,26 @@ class _PgCatalogSource:
                     "owner_oid": schema.owner_oid,
                 }
                 for schema in (db.schemas.values() if db else [])
+            ]
+        )
+
+    def enum_types(self, database, schema, callback) -> None:
+        metadata = self.server.snapshot()
+        db = lookup_name(metadata.databases, database) if metadata else None
+        schema_obj = lookup_name(db.schemas, schema) if db else None
+        callback(
+            [
+                {
+                    "oid": enum_type.oid,
+                    "array_oid": enum_type.array_oid,
+                    "namespace_oid": schema_obj.oid,
+                    "name": enum_type.name,
+                    "labels": list(enum_type.labels),
+                    "owner_oid": enum_type.owner_oid or None,
+                }
+                for enum_type in (
+                    schema_obj.enum_types.values() if schema_obj else []
+                )
             ]
         )
 
@@ -139,11 +164,25 @@ class _PgCatalogSource:
         else:
             columns = []
 
+        enum_refs = enum_refs_from_metadata(metadata) if metadata else []
+
+        def _column_oid(data_type: str) -> int:
+            parsed = enum_labels_from_type(data_type)
+            if parsed is not None:
+                ref = find_enum_ref(
+                    enum_refs,
+                    parsed[0],
+                    database_name=db.name if db else None,
+                )
+                if ref is not None:
+                    return ref.array_oid if parsed[1] else ref.oid
+            return _pg_type_oid(data_type)
+
         callback(
             [
                 {
                     "name": name,
-                    "type_oid": _pg_type_oid(data_type),
+                    "type_oid": _column_oid(data_type),
                     "nullable": nullable,
                 }
                 for name, data_type, nullable in columns

@@ -1,0 +1,33 @@
+--- a/src/lazy_catalog.rs
++++ b/src/lazy_catalog.rs
+@@ -1,3 +1,8 @@
++// MDTPDB modification notice:
++// Modified by MDTPDB from datafusion_pg_catalog (commit b39f8bc).
++// Modifications Copyright 2026 Anton Kocherin; Apache-2.0.
++// See THIRD_PARTY_NOTICES.md and licenses/pg_catalog/MODIFICATIONS.md.
++
+ //! Lazy, callback-driven catalog definitions.
+ //!
+ //! Instead of eagerly pre-registering every database/schema/relation/column,
+--- a/src/combined_catalog_source.rs
++++ b/src/combined_catalog_source.rs
+@@ -1,3 +1,8 @@
++// MDTPDB modification notice:
++// Modified by MDTPDB from datafusion_pg_catalog (commit b39f8bc).
++// Modifications Copyright 2026 Anton Kocherin; Apache-2.0.
++// See THIRD_PARTY_NOTICES.md and licenses/pg_catalog/MODIFICATIONS.md.
++
+ //! A [`LazyCatalogSource`] merging the answers of several sources.
+ //!
+ //! WHY THIS EXISTS
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -1,3 +1,8 @@
++// MDTPDB modification notice:
++// Modified by MDTPDB from datafusion_pg_catalog (commit b39f8bc).
++// Modifications Copyright 2026 Anton Kocherin; Apache-2.0.
++// See THIRD_PARTY_NOTICES.md and licenses/pg_catalog/MODIFICATIONS.md.
++
+ // Session management utilities.
+ // Loads YAML schemas into MemTables, registers UDFs and executes rewritten queries using DataFusion.
+ // Separated to encapsulate DataFusion setup and query execution behaviour.

@@ -72,6 +72,29 @@ class CreateTable:
 
 
 @dataclass
+class CreateEnumType:
+    parts: list[str] = field(default_factory=list)
+    labels: list[str] = field(default_factory=list)
+    if_not_exists: bool = False
+
+
+@dataclass
+class DropEnumType:
+    parts: list[str] = field(default_factory=list)
+    if_exists: bool = False
+    cascade: bool = False
+
+
+@dataclass
+class AlterEnumTypeAddValue:
+    parts: list[str] = field(default_factory=list)
+    value: str = ""
+    if_not_exists: bool = False
+    position: Optional[str] = None
+    relative: Optional[str] = None
+
+
+@dataclass
 class RegisterTable:
     parts: list[str] = field(default_factory=list)
     location: str = ""
@@ -218,6 +241,9 @@ class ShowTables:
 CatalogCommand = Union[
     CreateDatabase,
     CreateSchema,
+    CreateEnumType,
+    DropEnumType,
+    AlterEnumTypeAddValue,
     CreateTable,
     CreateView,
     RegisterTable,
@@ -243,6 +269,31 @@ _CREATE_TABLE = re.compile(
     r"^create\s+(?:or\s+replace\s+)?(?:temp(?:orary)?\s+)?table\b",
     re.IGNORECASE,
 )
+_OWNER_NAME = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_.-]*)'
+_OBJECT_NAME = rf'{_OWNER_NAME}(?:\.{_OWNER_NAME})*'
+_CREATE_ENUM_TYPE = re.compile(
+    rf"^\s*create\s+type\s+"
+    rf"(?P<if_not_exists>if\s+not\s+exists\s+)?"
+    rf"(?P<name>{_OBJECT_NAME})\s+as\s+enum\s*"
+    rf"\((?P<labels>.*)\)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_DROP_ENUM_TYPE = re.compile(
+    rf"^\s*drop\s+type\s+"
+    rf"(?P<if_exists>if\s+exists\s+)?"
+    rf"(?P<name>{_OBJECT_NAME})"
+    rf"(?:\s+(?P<cascade>cascade))?\s*;?\s*$",
+    re.IGNORECASE,
+)
+_ALTER_ENUM_TYPE_ADD = re.compile(
+    rf"^\s*alter\s+type\s+(?P<name>{_OBJECT_NAME})\s+"
+    rf"add\s+value\s+"
+    rf"(?P<if_not_exists>if\s+not\s+exists\s+)?"
+    rf"(?P<value>'(?:[^']|'')*')"
+    rf"(?:\s+(?P<position>before|after)\s+"
+    rf"(?P<relative>'(?:[^']|'')*'))?\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
 _DEFAULT_PRIVILEGES = re.compile(
     r"^\s*alter\s+default\s+privileges\b",
     re.IGNORECASE,
@@ -262,8 +313,6 @@ _DEFAULT_PRIVILEGES_SYNTAX = re.compile(
 )
 
 
-_OWNER_NAME = r'(?:"[^"]+"|[A-Za-z_][A-Za-z0-9_.-]*)'
-_OBJECT_NAME = rf'{_OWNER_NAME}(?:\.{_OWNER_NAME})*'
 _DROP_EXTERNAL = re.compile(
     rf"^\s*drop\s+external\s+table\s+"
     rf"(?P<if_exists>if\s+exists\s+)?"
@@ -283,6 +332,30 @@ _REASSIGN_OWNED = re.compile(
     r"\s*;?\s*$",
     re.IGNORECASE,
 )
+
+
+def _parse_enum_labels(raw: str) -> list[str]:
+    try:
+        expression = sqlglot.parse_one(
+            f"CAST(NULL AS ENUM({raw}))",
+            read=MdtpDuckDB,
+        )
+    except Exception as exc:
+        raise CommandError("CREATE TYPE ENUM syntax: AS ENUM ('label', ...)") from exc
+    for data_type in expression.find_all(exp.DataType):
+        if data_type.this != exp.DataType.Type.ENUM:
+            continue
+        labels: list[str] = []
+        for item in data_type.expressions:
+            if not isinstance(item, exp.Literal) or not item.is_string:
+                raise CommandError(
+                    "CREATE TYPE ENUM labels must be string literals"
+                )
+            labels.append(str(item.this))
+        if not labels:
+            raise CommandError("ENUM type requires at least one label")
+        return labels
+    raise CommandError("CREATE TYPE ENUM syntax: AS ENUM ('label', ...)")
 
 
 def _unquote_identifier(value: str) -> str:
@@ -721,6 +794,49 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
         )
     except StringTypeGateError as exc:
         raise CommandError(str(exc)) from exc
+
+    create_enum = _CREATE_ENUM_TYPE.match(text)
+    if create_enum is not None:
+        return CreateEnumType(
+            parts=[
+                _unquote_identifier(part)
+                for part in create_enum.group("name").split(".")
+            ],
+            labels=_parse_enum_labels(create_enum.group("labels")),
+            if_not_exists=bool(create_enum.group("if_not_exists")),
+        )
+
+    drop_enum = _DROP_ENUM_TYPE.match(text)
+    if drop_enum is not None:
+        return DropEnumType(
+            parts=[
+                _unquote_identifier(part)
+                for part in drop_enum.group("name").split(".")
+            ],
+            if_exists=bool(drop_enum.group("if_exists")),
+            cascade=bool(drop_enum.group("cascade")),
+        )
+
+    alter_enum = _ALTER_ENUM_TYPE_ADD.match(text)
+    if alter_enum is not None:
+        return AlterEnumTypeAddValue(
+            parts=[
+                _unquote_identifier(part)
+                for part in alter_enum.group("name").split(".")
+            ],
+            value=_literal_text(alter_enum.group("value")),
+            if_not_exists=bool(alter_enum.group("if_not_exists")),
+            position=(
+                alter_enum.group("position").lower()
+                if alter_enum.group("position")
+                else None
+            ),
+            relative=(
+                _literal_text(alter_enum.group("relative"))
+                if alter_enum.group("relative")
+                else None
+            ),
+        )
 
     move = _ALTER_SET_SCHEMA.match(text)
     if move is not None:

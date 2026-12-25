@@ -19,6 +19,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.flight as flight
 import zmq
+from mdtpdb.catalog.enum_types import register_enum_types
 from mdtpdb.catalog.metadata.model import DEFAULT_SCHEMA
 from mdtpdb.storage.parquet import (
     DEFAULT_PARQUET_COMPRESSION,
@@ -41,6 +42,11 @@ from mdtpdb.runtime.session_settings import (
 )
 from mdtpdb.metadata_service import MetadataServiceClient, MetadataServiceError
 from mdtpdb.protocols.postgres.pg_arrays import array_type_for_duckdb
+from mdtpdb.protocols.postgres.pg_enums import (
+    annotate_enum_batch,
+    annotate_enum_schema,
+    enum_field_markers,
+)
 from mdtpdb.protocols.postgres.pg_types import (
     annotate_bit_batch,
     annotate_bit_schema,
@@ -1280,6 +1286,7 @@ class SQLSessionWorker:
                     raise RewriteError("catalog is not ready", "57P03")
 
                 partition_log: list = []
+                register_enum_types(conn, metadata.enum_types)
                 sql = rewrite_sql(
                     command,
                     metadata,
@@ -1322,6 +1329,11 @@ class SQLSessionWorker:
                         )
                         if str(data_type).strip().upper() == "BIT"
                     }
+                    enum_markers = enum_field_markers(
+                        description,
+                        metadata.enum_types,
+                        database_name=context.database,
+                    )
                     pg_array_markers = {}
                     if getattr(self.session, "protocol", "flight") == "pg":
                         for index, (_, data_type, *_rest) in enumerate(
@@ -1404,6 +1416,9 @@ class SQLSessionWorker:
                     empty_schema = annotate_pg_array_schema(
                         empty_schema, pg_array_markers
                     )
+                    empty_schema = annotate_enum_schema(
+                        empty_schema, enum_markers
+                    )
 
                     for batch in reader:
                         produced = True
@@ -1415,6 +1430,7 @@ class SQLSessionWorker:
                         batch = annotate_pg_array_batch(
                             batch, pg_array_markers
                         )
+                        batch = annotate_enum_batch(batch, enum_markers)
                         self.write_slot(slot, batch)
                         ready_queue.put(slot)
                 finally:

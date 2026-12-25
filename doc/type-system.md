@@ -90,6 +90,7 @@ type into a supported one.
 | `TIMESTAMPTZ` | Timestamp with time zone; values denote instants normalized to UTC. |
 | `UUID` | 128-bit UUID. |
 | `JSON` | Valid JSON value. |
+| `ENUM('label', ...)` / named `CREATE TYPE ... AS ENUM` | Ordered set of string labels; a named PostgreSQL enum type with `pg_type`/`pg_enum` metadata and an array type. |
 
 ### Structured types
 
@@ -126,7 +127,10 @@ truncation, text casts and conversions between compatible temporal types.
 
 `UUID` supports comparison, ordering, grouping and text casts. `JSON` supports
 storage, JSON extraction/path operations and text casts; JSON ordering is not
-part of the contract.
+part of the contract. `ENUM` supports storage, label validation, comparison
+and ordering in declaration order, arrays, CTAS and DML. Inline enum columns
+auto-register a named catalog type; `CREATE TYPE`, `DROP TYPE` and
+`ALTER TYPE ... ADD VALUE` manage named types explicitly.
 
 `ARRAY`, `STRUCT` and `MAP` support element/field/key access, equality where
 defined by the SQL semantics, storage, Flight loading and DML. Aggregate and
@@ -144,14 +148,13 @@ behavior:
 - `TIMETZ` and `TIME WITH TIME ZONE`;
 - `TIMESTAMP_S`, `TIMESTAMP_MS`, `TIMESTAMP_NS`;
 - `INTERVAL`;
-- `BIT` / `VARBIT`;
-- native named `ENUM` types.
+- `BIT` / `VARBIT`.
 
 These are not supported by the v1 contract:
 
 - `UNION` types;
 - DuckDB extension types such as geometry or variant types;
-- `CREATE TYPE` and user-defined type DDL.
+- user-defined type DDL other than named ENUM types (`CREATE TYPE ... AS ENUM`).
 
 ## Wire representation
 

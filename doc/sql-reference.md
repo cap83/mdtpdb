@@ -25,6 +25,9 @@ below.
 | `DROP DATABASE [IF EXISTS] <name>` | `DROP DATABASE demo;` | Owner or superuser; cannot drop the current or last database; catalog and managed data are removed |
 | `CREATE SCHEMA [IF NOT EXISTS] <name>` | `CREATE SCHEMA sales;` | Requires `CREATE` on the database |
 | `DROP SCHEMA [IF EXISTS] [db.]<name> [CASCADE\|RESTRICT]` | `DROP SCHEMA sales CASCADE;` | Owner or superuser; RESTRICT is the default; CASCADE removes the schema's tables/views and managed data |
+| `CREATE TYPE [IF NOT EXISTS] <name> AS ENUM ('label', ...)` | `CREATE TYPE mood AS ENUM ('sad', 'ok');` | Named enum type with a PostgreSQL `pg_type`/`pg_enum` identity and automatic array type; requires `CREATE` on the schema; labels are unique |
+| `ALTER TYPE <name> ADD VALUE [IF NOT EXISTS] '<label>' [BEFORE\|AFTER '<label>']` | `ALTER TYPE mood ADD VALUE 'happy' AFTER 'ok';` | Owner or superuser; updates the type and all columns using it |
+| `DROP TYPE [IF EXISTS] <name>` | `DROP TYPE mood;` | Owner or superuser; rejected while a table column uses the type |
 | `CREATE VIEW <name> AS <select>` | `CREATE VIEW sales.big AS SELECT ...` | Base tables/views must be readable by the creator |
 | `CREATE EXTERNAL TABLE <name> STORED AS PARQUET LOCATION '<path>'` | `CREATE EXTERNAL TABLE events STORED AS PARQUET LOCATION '/data/events';` | Requires `CREATE` on the schema; read-only; Hive `key=value` folders become inferred partition columns |
 | `REGISTER TABLE <name> FROM '<path>'` | `REGISTER TABLE events FROM '/data/events';` | Registers an existing parquet folder |
@@ -49,6 +52,10 @@ below.
 `CREATE DATABASE` creates the catalog entry and the data folder. `CREATE
 SCHEMA`, `CREATE VIEW`, `CREATE EXTERNAL TABLE`, `REGISTER TABLE`,
 `DROP EXTERNAL TABLE` and `DROP USER` are available on the PostgreSQL port.
+A column declared with an inline `ENUM('a', 'b')` automatically registers a
+named catalog type (`enum_<hash>`), so DBeaver and pgJDBC see a native
+PostgreSQL enum type. The PG enum OIDs are dynamic catalog OIDs; scalar enum
+references use the enum OID and `ENUM[]` uses its generated array OID.
 
 ## 2. Queries and data modification
 

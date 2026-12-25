@@ -59,7 +59,9 @@ NULL-элементы сохраняются. Managed DDL/DML и Flight ingest �
 ### P2 — кандидаты и документация
 
 9. Нужно решить, какие кандидаты (`HUGEINT`, unsigned, `TIMETZ`,
-   `TIMESTAMP_S/MS/NS`, `INTERVAL`, `BIT`, `ENUM`) будут переведены в v1.
+   `TIMESTAMP_S/MS/NS`, `INTERVAL`, `BIT`) будут переведены в v1.
+   ENUM теперь поддерживается как именованный тип (`CREATE TYPE ... AS ENUM`,
+   нативные `pg_type`/`pg_enum`, OID scalar и массива).
 10. Старый документ [`type-compatibility.md`](type-compatibility.md) описывает
     wire-OID результата, а не контракт типов; его нужно поддерживать отдельно
     или переписать.
@@ -75,7 +77,7 @@ v1, а также позволяет использовать их в CTAS/по�
 Примеры, которые сейчас не должны быть разрешены контрактом:
 
 - явные `CAST` к `INTERVAL`, `HUGEINT`, unsigned-типам, `TIMETZ`, `BIT`,
-  `TIMESTAMP_NS`, `ENUM`;
+  `TIMESTAMP_NS`;
 - функции и операторы, возвращающие эти типы;
 - CTAS, `INSERT ... SELECT`, view и временные таблицы с такими колонками;
 - табличные функции и агрегаты, выдающие неподдерживаемые типы.
@@ -113,8 +115,10 @@ v1, а также позволяет использовать их в CTAS/по�
 | `INTERVAL` | ошибка записи пустого parquet |
 | `UNION(...)` | ошибка записи пустого parquet |
 
-Для `UUID` и `JSON` это нарушает контракт v1: типы считаются
-поддерживаемыми, но прямое `CREATE TABLE` их не сохраняет.
+Строка ENUM историческая: сейчас `CREATE TABLE` сохраняет метки ENUM,
+автоматически регистрирует именованный тип каталога, а чтение приводит
+parquet-текст обратно к нему. Для `UUID` и `JSON` это нарушает контракт v1:
+типы считаются поддерживаемыми, но прямое `CREATE TABLE` их не сохраняет.
 
 **Где смотреть.** `src/mdtpdb/catalog/api/commands.py`,
 `src/mdtpdb/catalog/operations/ddl.py`,
@@ -267,7 +271,7 @@ gate нужно решить:
 
 Нужно принять решение по каждому кандидату: `UTINYINT`, `USMALLINT`,
 `UINTEGER`, `UBIGINT`, `UHUGEINT`, `HUGEINT`, `TIMETZ`, `TIMESTAMP_S`,
-`TIMESTAMP_MS`, `TIMESTAMP_NS`, `INTERVAL`, `BIT`, `ENUM`. Для каждого нужно
+`TIMESTAMP_MS`, `TIMESTAMP_NS`, `INTERVAL`, `BIT`. Для каждого нужно
 понять:
 
 - будет ли он в v1 и с какими операциями;
