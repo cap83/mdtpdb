@@ -1288,11 +1288,30 @@ class SQLSessionWorker:
                     )
                 if metadata is None:
                     raise RewriteError("catalog is not ready", "57P03")
+                if trace is not None:
+                    trace.update(
+                        metadata_databases=len(metadata.databases),
+                        metadata_users=len(metadata.users),
+                        metadata_roles=len(metadata.roles),
+                        metadata_role_users=len(metadata.role_users),
+                        metadata_grants=len(metadata.grants),
+                        metadata_default_privileges=len(
+                            metadata.default_privileges
+                        ),
+                        metadata_enum_types=len(metadata.enum_types),
+                        metadata_tables=sum(
+                            len(schema.tables)
+                            for database in metadata.databases.values()
+                            for schema in database.schemas.values()
+                        ),
+                    )
 
                 with trace_stage(trace, "setup"):
                     partition_log: list = []
-                    register_enum_types(conn, metadata.enum_types)
-                    temp_tables = self._temp_tables(conn)
+                    with trace_stage(trace, "setup_enum"):
+                        register_enum_types(conn, metadata.enum_types)
+                    with trace_stage(trace, "setup_temp_tables"):
+                        temp_tables = self._temp_tables(conn)
                 sql = rewrite_sql(
                     command,
                     metadata,
