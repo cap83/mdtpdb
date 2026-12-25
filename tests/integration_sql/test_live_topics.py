@@ -623,8 +623,8 @@ def test_type_compat_time_interval_and_ubigint(live_server):
     )
 
     uint_cursor = query("18446744073709551615::UBIGINT")
-    assert uint_cursor.description[0].type_code == 1700
-    assert uint_cursor.fetchone()[0] == Decimal("18446744073709551615")
+    assert uint_cursor.description[0].type_code == 1_900_000_007
+    assert uint_cursor.fetchone()[0] == "18446744073709551615"
 
 def test_pg_database_listing_reflects_new_database(live_server):
     admin = live_server.connect_admin()
