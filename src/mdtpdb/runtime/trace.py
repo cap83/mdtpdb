@@ -15,6 +15,7 @@ Stage names are intentionally stable so the external benchmark workspace can
 aggregate them without depending on implementation details:
 
 * ``metadata`` — catalog metadata request.
+* ``setup`` — session temp-table discovery and enum type registration.
 * ``parse`` — sqlglot parse and statement validation.
 * ``rewrite`` — catalog substitution and permission/surface rewrites.
 * ``execute`` — query execute/plan call and result schema preparation.
