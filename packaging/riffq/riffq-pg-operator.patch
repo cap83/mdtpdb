@@ -1,0 +1,55 @@
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -2265,6 +2265,44 @@
+     }
+ }
+ 
++/// Rewrite PostgreSQL's schema-qualified operator syntax used by pgJDBC
++/// 42.7.15 in catalog queries.
++///
++/// pgJDBC writes `typname OPERATOR(pg_catalog.=) ?` and similar forms to make
++/// operator lookup independent of `search_path`. DataFusion parses these as
++/// `PGCustomBinaryOperator` and refuses to plan them, although the backend has
++/// no need for the explicit schema on the built-in operators. Replace only the
++/// known operator spellings; unknown operators are left untouched.
++fn normalize_pg_catalog_operators(query: &str) -> String {
++    let lower = query.to_ascii_lowercase();
++    let mut out = String::with_capacity(query.len());
++    let mut cursor = 0usize;
++    let prefix = "operator(pg_catalog.";
++    while let Some(relative_start) = lower[cursor..].find(prefix) {
++        let start = cursor + relative_start;
++        let operator_start = start + prefix.len();
++        let Some(relative_end) = lower[operator_start..].find(')') else {
++            break;
++        };
++        let end = operator_start + relative_end;
++        let operator = lower[operator_start..end].trim();
++        let supported = matches!(
++            operator,
++            "=" | "<>" | "!=" | "<=" | ">=" | "<" | ">" | "||"
++        );
++        if !supported {
++            out.push_str(&query[cursor..operator_start]);
++            cursor = operator_start;
++            continue;
++        }
++        out.push_str(&query[cursor..start]);
++        out.push_str(operator);
++        cursor = end + 1;
++    }
++    out.push_str(&query[cursor..]);
++    out
++}
++
+ /// Conservative query classifier for the passthrough path.
+ ///
+ /// Everything that may touch PostgreSQL catalogs or session settings stays on
+@@ -2423,6 +2461,7 @@
+         do_describe: bool,
+         connection_id: u64,
+     ) -> datafusion::error::Result<QueryResult> {
++        let query = normalize_pg_catalog_operators(&query);
+         // User SQL that does not depend on PostgreSQL catalog/session plumbing
+         // can go straight to the host; this avoids DataFusion parser/planner
+         // limitations (ASOF, CTE joins, trailing comments, ...).

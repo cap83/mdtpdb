@@ -52,6 +52,9 @@ the Arrow-to-PG cases that are unambiguously wrong:
 - `TIMETZ` — `mdtpdb.timetz` marker -> PostgreSQL `timetz` OID `1266`; the
   worker supplies the value as text with its offset. Queries with this type
   may be slower because the worker wraps the result to cast `TIMETZ` to text.
+- pgJDBC 42.7.15 catalog lookups use `OPERATOR(pg_catalog.=)`; riffq
+  normalizes the built-in operator spellings before DataFusion plans them, so
+  `TypeInfoCache.getPGType` works for custom enum OIDs.
 - ENUM types — the lazy Python source reports catalog enum types
   (`enum_types()`); the patched `datafusion_pg_catalog` crate emits `pg_type`
   and `pg_enum` rows; `mdtpdb.pg_enum*` field metadata maps scalar and array
@@ -93,6 +96,7 @@ git apply /path/to/riffq-pg-arrays.patch
 git apply /path/to/riffq-mdtpdb-notice.patch
 git apply /path/to/riffq-session-database.patch
 git apply /path/to/riffq-enum.patch
+git apply /path/to/riffq-pg-operator.patch
 
 # pgwire is vendored and patched by the Docker build as well:
 curl -fsSL https://static.crates.io/crates/pgwire/pgwire-0.42.1.crate -o /tmp/pgwire.crate

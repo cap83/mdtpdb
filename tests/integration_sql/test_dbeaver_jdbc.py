@@ -400,6 +400,46 @@ def test_dbeaver_interval_type_info(live_server):
         ]
 
 
+def test_pgjdbc_qualified_operator_type_lookup(live_server):
+    admin = _admin(live_server)
+    name = f"enum_operator_{uuid.uuid4().hex[:8]}"
+    try:
+        admin.execute(f"CREATE TYPE {name} AS ENUM ('a', 'b')")
+        oid = admin.execute(
+            "SELECT oid FROM pg_catalog.pg_type WHERE typname = %s",
+            (name,),
+        ).fetchone()[0]
+
+        with live_server.connect() as conn:
+            assert conn.execute(
+                "SELECT pg_type.oid, typname FROM pg_catalog.pg_type "
+                "WHERE typname OPERATOR(pg_catalog.=) %s",
+                (name,),
+            ).fetchall() == [(oid, name)]
+            assert conn.execute(
+                "SELECT pg_catalog.pg_type_is_visible(t.oid), "
+                "n.nspname, t.typname FROM pg_catalog.pg_type t "
+                "JOIN pg_catalog.pg_namespace n ON t.typnamespace = n.oid "
+                "WHERE t.oid OPERATOR(pg_catalog.=) %s",
+                (oid,),
+            ).fetchall() == [(True, "public", name)]
+            assert conn.execute(
+                "SELECT typinput OPERATOR(pg_catalog.=) "
+                "'pg_catalog.array_in'::regproc AS is_array, "
+                "typtype, typname, pg_type.oid FROM pg_catalog.pg_type "
+                "WHERE pg_type.oid OPERATOR(pg_catalog.=) %s "
+                "ORDER BY pg_catalog.pg_type_is_visible(pg_type.oid) DESC, "
+                "pg_type.oid DESC",
+                (oid,),
+            ).fetchall() == [(False, "e", name, oid)]
+    finally:
+        try:
+            admin.execute(f"DROP TYPE IF EXISTS {name}")
+        except Exception:
+            pass
+        admin.close()
+
+
 def test_bootstrap_password_change_allows_dbeaver_editor(monkeypatch):
     if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
         pytest.skip("self-started live server disabled for external-only CI")
