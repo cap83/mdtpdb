@@ -30,6 +30,7 @@ Examples:
 - `0.6.4` — patch: administrator-controlled DuckDB extension loading (including offline installation) and official per-session DuckDB settings (`mdp_set_setting`/`mdp_get_setting`).
 - `0.7.0` — minor: SQL query log with retention and host/client IP fields, `ALTER TABLE ... REORDER BY`, DML control-plane timeout hardening and aligned `mdtpdb-client` 0.7.0.
 - `0.7.1` — patch: return Arrow Flight SQL prepared-statement `parameter_schema` so JDBC/DBeaver can bind and execute parameterized INSERT/UPDATE.
+- `0.7.2` — feature patch: complete DuckDB 1.5.4 type contract, named ENUM/pguint types in `mdp`, PostgreSQL arrays/JSON/DDL scripting/USE and related PostgreSQL type compatibility.
 See [ROADMAP.md](../ROADMAP.md) for release themes.
 
 ## Catalog schema and migrations

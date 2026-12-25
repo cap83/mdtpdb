@@ -3,7 +3,10 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
-## [Unreleased]
+## [0.7.2] — 2026-12-25
+
+Функциональный patch-релиз, завершающий контракт типов DuckDB 1.5.4 и слой
+PostgreSQL-совместимости типов/DDL. MDTPDB остаётся в beta до 1.0.
 
 - Завершён контракт типов DuckDB 1.5.4: `HUGEINT`, `UHUGEINT`,
   `BIGNUM`/`VARINT`, `TIME_NS`, `TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/
@@ -24,6 +27,7 @@
 - Логический тип JSON сохраняется при `CREATE TABLE`, CTAS, SQL DML и Flight;
   `MAP`/`STRUCT` и их массивы отдаются как PostgreSQL JSON OID.
 - Нормализованы запросы к каталогу pgJDBC 42.7.15 с `OPERATOR(pg_catalog.=<op>)`.
+- `mdtpdb-client` остаётся 0.7.0; изменений клиентского API нет.
 
 ## [0.7.1] — 2026-12-24
 

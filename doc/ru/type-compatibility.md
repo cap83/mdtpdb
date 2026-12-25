@@ -4,7 +4,7 @@
 > типов MDTPDB. Поддерживаемые типы и их гарантии определены в
 > [контракте системы типов](type-system.md).
 
-**Статус:** актуально для `0.7.1` (с пропатченным riffq)
+**Статус:** актуально для `0.7.2` (с пропатченным riffq)
 **Исполняемый источник истины:** [`tests/integration_sql/test_type_matrix.py`](../../tests/integration_sql/test_type_matrix.py)
 
 MDTPDB получает результат DuckDB в Arrow и отправляет его через riffq в

@@ -1,12 +1,14 @@
 # Roadmap проекта
 
 **Имя проекта:** TBD — нужно придумать  
-**Статус:** активный beta-релиз, обновлён 2026-12-24 после `0.7.1`
+**Статус:** активный beta-релиз, обновлён 2026-12-25 после `0.7.2`
 
 > `0.7.0` добавил SQL query log с retention, `ALTER TABLE ... REORDER BY` и
-> усиление таймаутов control-plane для DML. `0.7.1` — патч scheme параметров
-> prepared statements для Flight SQL JDBC. API ansodp остаётся следующим
-> этапом серии `0.7.x`.
+> усиление таймаутов control-plane для DML. `0.7.1` исправил scheme параметров
+> prepared statements для Flight SQL JDBC. `0.7.2` завершил контракт типов
+> DuckDB 1.5.4 и слой PostgreSQL-совместимости типов/DDL. API ansodp остаётся
+> следующим этапом серии `0.7.x`; `0.8` остаётся за Backup API и ревью
+> достаточности операций.
 **Цель:** production-usable аналитическая СУБД для одного узла с PostgreSQL
 frontend, parquet-хранилищем и выполнением в DuckDB.
 
@@ -329,7 +331,7 @@ API из 0.7 — фундамент. После 1.0 `ansodp` может стат
 8. **Стратегия riffq:** поддерживать fork и pinning или отдавать type/viewdef
    исправления в upstream?
 
-## Ближайшие шаги после 0.7.1
+## Ближайшие шаги после 0.7.2
 
 1. Завершить API ansodp и модель capability/versioning для серии 0.7.x.
 2. Описать Backup API и матрицу достаточности операций для 0.8.

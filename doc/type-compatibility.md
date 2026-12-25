@@ -4,7 +4,7 @@
 > product type contract. Supported types and their guarantees are defined in
 > [the type system contract](type-system.md).
 
-**Status:** current for `0.7.1` (with the patched riffq wheel)
+**Status:** current for `0.7.2` (with the patched riffq wheel)
 **Executable source of truth:** [`tests/integration_sql/test_type_matrix.py`](../tests/integration_sql/test_type_matrix.py)
 
 MDTPDB receives DuckDB results as Arrow and sends them through riffq to the

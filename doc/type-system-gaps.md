@@ -1,6 +1,6 @@
 # MDTPDB type-system gaps
 
-**Status:** current for `0.7.1` (2026-12-25).
+**Status:** current for `0.7.2` (2026-12-25).
 **Contract:** [type-system.md](type-system.md)
 **Wire matrix:** [type-compatibility.md](type-compatibility.md)
 **Verification:** [`tests/integration_sql/test_type_matrix.py`](../tests/integration_sql/test_type_matrix.py) and

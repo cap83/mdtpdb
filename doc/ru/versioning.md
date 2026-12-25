@@ -32,6 +32,7 @@ MDTPDB использует версии вида `X.Y.Z`:
 - `0.6.4` — патч: загрузка расширений DuckDB под управлением администратора (включая offline-установку) и официальный API настроек DuckDB-сессии (`mdp_set_setting`/`mdp_get_setting`).
 - `0.7.0` — минорная: SQL query log с retention и полями host/client IP, `ALTER TABLE ... REORDER BY`, усиление таймаутов control-plane для DML и синхронизированный `mdtpdb-client` 0.7.0.
 - `0.7.1` — патч: возврат `parameter_schema` для prepared statements Arrow Flight SQL, чтобы JDBC/DBeaver могли привязывать и выполнять параметризованные INSERT/UPDATE.
+- `0.7.2` — функциональный патч: завершён контракт типов DuckDB 1.5.4, именованные ENUM/pguint-типы в `mdp`, PostgreSQL-массивы/JSON/DDL-скриптинг/`USE` и совместимость типов PostgreSQL.
 Темы релизов см. в [ROADMAP.md](ROADMAP.md).
 
 ## Схема каталога и миграции
