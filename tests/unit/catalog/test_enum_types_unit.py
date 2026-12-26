@@ -8,6 +8,7 @@ import pytest
 
 from mdtpdb.catalog.api.commands import CreateDatabase, parse_command
 from mdtpdb.catalog.api.errors import CatalogError
+from mdtpdb.catalog.enum_types import EnumTypeRef, EnumTypeRegistrar
 from mdtpdb.catalog.metadata.model import Metadata
 from mdtpdb.catalog.operations.service import CatalogService
 from mdtpdb.catalog.persistence.duckdb_repository import (
@@ -138,3 +139,68 @@ def test_legacy_public_enum_moves_to_system_schema(catalog):
     assert ensure_system_types(catalog) is True
     assert "legacy_mood" in system.enum_types
     assert "legacy_mood" not in public.enum_types
+
+class _RecordingConnection:
+    def __init__(self):
+        self.statements = []
+
+    def execute(self, sql):
+        self.statements.append(sql)
+
+
+def _enum_ref(name="mood", labels=("sad", "ok", "happy")):
+    return EnumTypeRef(
+        database_name="main",
+        schema_name="mdp",
+        name=name,
+        oid=16384,
+        array_oid=16385,
+        labels=tuple(labels),
+    )
+
+
+def test_enum_registrar_skips_unchanged_slice():
+    connection = _RecordingConnection()
+    registrar = EnumTypeRegistrar()
+    refs = [_enum_ref()]
+
+    assert registrar.ensure(connection, refs) is True
+    installed = list(connection.statements)
+    assert installed
+
+    assert registrar.ensure(connection, refs) is False
+    assert connection.statements == installed
+
+    changed = [_enum_ref(labels=("sad", "ok", "happy", "ecstatic"))]
+    assert registrar.ensure(connection, changed) is True
+    assert len(connection.statements) > len(installed)
+
+
+def test_enum_registrar_reinstalls_for_new_connection():
+    refs = [_enum_ref()]
+    registrar = EnumTypeRegistrar()
+    first = _RecordingConnection()
+    second = _RecordingConnection()
+
+    assert registrar.ensure(first, refs) is True
+    assert registrar.ensure(first, refs) is False
+    assert registrar.ensure(second, refs) is True
+
+
+def test_enum_registrar_detects_removed_or_reordered_types():
+    connection = _RecordingConnection()
+    registrar = EnumTypeRegistrar()
+    first = _enum_ref("mood", ("sad", "ok"))
+    second = _enum_ref("size", ("small", "large"))
+
+    assert registrar.ensure(connection, [first, second]) is True
+    assert registrar.ensure(connection, [second, first]) is True
+    assert registrar.ensure(connection, [first]) is True
+
+def test_enum_registrar_accepts_single_pass_iterable():
+    connection = _RecordingConnection()
+    registrar = EnumTypeRegistrar()
+    refs = [_enum_ref()]
+
+    assert registrar.ensure(connection, (item for item in refs)) is True
+    assert registrar.ensure(connection, (item for item in refs)) is False

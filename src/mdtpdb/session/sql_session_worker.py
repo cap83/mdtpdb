@@ -19,7 +19,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.flight as flight
 import zmq
-from mdtpdb.catalog.enum_types import register_enum_types
+from mdtpdb.catalog.enum_types import EnumTypeRegistrar
 from mdtpdb.catalog.metadata.model import DEFAULT_SCHEMA
 from mdtpdb.storage.parquet import (
     DEFAULT_PARQUET_COMPRESSION,
@@ -980,6 +980,7 @@ class SQLSessionWorker:
 
         shm = shared_memory.SharedMemory(name=shm_name)
         conn = duckdb.connect(database=db_path)
+        enum_registrar = EnumTypeRegistrar()
 
         # Never autoload/autoinstall DuckDB extensions on function use: an
         # unknown name (sqlite_scan, read_xlsx, ...) could otherwise pull in
@@ -1309,7 +1310,7 @@ class SQLSessionWorker:
                 with trace_stage(trace, "setup"):
                     partition_log: list = []
                     with trace_stage(trace, "setup_enum"):
-                        register_enum_types(conn, metadata.enum_types)
+                        enum_registrar.ensure(conn, metadata.enum_types)
                     with trace_stage(trace, "setup_temp_tables"):
                         temp_tables = self._temp_tables(conn)
                 sql = rewrite_sql(
