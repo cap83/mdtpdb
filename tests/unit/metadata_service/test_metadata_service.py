@@ -9,6 +9,7 @@ import pytest
 from mdtpdb.catalog.metadata.model import (
     ColumnMetadata,
     DatabaseMetadata,
+    EnumTypeMetadata,
     GrantMetadata,
     Metadata,
     MetadataObject,
@@ -18,6 +19,7 @@ from mdtpdb.catalog.metadata.model import (
     ViewMetadata,
 )
 from mdtpdb.metadata_service import MetadataService, MetadataServiceClient
+from mdtpdb.metadata_service.query_index import build_query_metadata_index
 from mdtpdb.metadata_service.subset import build_query_metadata
 
 
@@ -328,6 +330,18 @@ def _add_table(metadata, database, schema, name):
     return table
 
 
+def _add_enum(metadata, database, schema, name, labels):
+    database_obj = metadata.get_database(database)
+    schema_obj = database_obj.schemas[schema]
+    enum_type = EnumTypeMetadata(
+        schema_id=schema_obj.id,
+        name=name,
+        labels=list(labels),
+    )
+    schema_obj.add_enum_type(enum_type)
+    return enum_type
+
+
 def test_subset_join_and_multi_schema(metadata):
     _add_table(metadata, "main", "public", "other")
     subset = build_query_metadata(
@@ -485,3 +499,64 @@ def test_metadata_snapshot_persists_across_service_restart(metadata, tmp_path):
         client.stop()
         client.close()
         thread.join(timeout=3)
+
+def test_enum_payload_is_scoped_to_current_and_referenced_databases(metadata):
+    _add_enum(metadata, "main", "public", "main_mood", ["sad", "ok"])
+    analytics = metadata.add_database(
+        DatabaseMetadata(name="analytics", location="/tmp/analytics")
+    )
+    events = analytics.add_schema(
+        SchemaMetadata(database_id=analytics.id, name="events")
+    )
+    _add_enum(metadata, "analytics", "events", "analytics_mood", ["a", "b"])
+    clicks = TableMetadata(
+        schema_id=events.id,
+        name="clicks",
+        location="/tmp/analytics/events/clicks",
+    )
+    events.add_table(clicks)
+
+    current_only = build_query_metadata(
+        metadata,
+        "select * from orders",
+        database="main",
+        schema="public",
+        user="alice",
+    )
+    assert {item.database_name for item in current_only.enum_types} == {"main"}
+
+    cross_db = build_query_metadata(
+        metadata,
+        "select * from analytics.events.clicks",
+        database="main",
+        schema="public",
+        user="alice",
+    )
+    assert {item.database_name for item in cross_db.enum_types} == {
+        "main",
+        "analytics",
+    }
+
+    cast_only = build_query_metadata(
+        metadata,
+        "select cast('sad' as main_mood)",
+        database="main",
+        schema="public",
+        user="alice",
+    )
+    assert {item.database_name for item in cast_only.enum_types} == {"main"}
+
+
+def test_query_metadata_index_groups_rights_and_names(metadata):
+    index = build_query_metadata_index(metadata)
+    assert index.users_by_name["alice"] is metadata.users[0]
+    assert index.grants_by_subject_oid[metadata.users[0].oid]
+    assert index.lookup(metadata.get_database("main").schemas, "PUBLIC") is not None
+
+
+def test_query_index_is_reused_per_snapshot(metadata):
+    service = MetadataService()
+    service.metadata = metadata
+    first = service._query_index_for(metadata)
+    second = service._query_index_for(metadata)
+    assert first is second

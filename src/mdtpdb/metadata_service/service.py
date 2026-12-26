@@ -21,6 +21,7 @@ from mdtpdb.runtime.process_watchdog import start_parent_watchdog
 
 from .client import MetadataServiceClient
 from .query_codec import encode_query_metadata
+from .query_index import QueryMetadataIndex, build_query_metadata_index
 from .read_model import MetadataReadModel
 from .subset import build_query_metadata
 
@@ -50,6 +51,9 @@ class MetadataService:
         self.version = 0
         self._read_model = MetadataReadModel()
         self._snapshot_lock = threading.Lock()
+        self._index_lock = threading.Lock()
+        self._query_index: QueryMetadataIndex | None = None
+        self._query_index_source = None
         self._stop = threading.Event()
         self._state_path = Path(state_path) if state_path else None
         self._load_state()
@@ -173,6 +177,23 @@ class MetadataService:
             return {"ok": True, "version": self.version}
         return {"ok": False, "error": f"unknown metadata operation: {op}"}
 
+    def _query_index_for(self, metadata) -> QueryMetadataIndex:
+        """Return the lookup index for this snapshot, building it once."""
+
+        if (
+            self._query_index is not None
+            and self._query_index_source is metadata
+        ):
+            return self._query_index
+        with self._index_lock:
+            if (
+                self._query_index is None
+                or self._query_index_source is not metadata
+            ):
+                self._query_index = build_query_metadata_index(metadata)
+                self._query_index_source = metadata
+            return self._query_index
+
     def _handle_resolve(self, request: dict) -> dict:
         if request.get("op") != "resolve":
             return {
@@ -191,6 +212,7 @@ class MetadataService:
                 database=request.get("database"),
                 schema=request.get("schema"),
                 user=request.get("user"),
+                index=self._query_index_for(metadata),
             )
         except Exception as exc:
             return {"ok": False, "error": f"metadata resolve failed: {exc}"}
