@@ -108,7 +108,7 @@ def test_typed_read_commands_and_system_views(live_server):
     client = _login(live_server)
     try:
         info = _read(client, api.GetServerInfoRequest()).to_pylist()[0]
-        assert info["product_name"] == "ModeTopDB"
+        assert info["product_name"] == "ModiTopDB"
         assert info["server_version"] == __version__
         assert info["api_version"] == __version__
         assert info["wire_protocol"] == "mdtpdb.flight"

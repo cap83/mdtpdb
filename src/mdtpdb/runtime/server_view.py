@@ -40,7 +40,7 @@ SERVER_INFO_SCHEMA = pa.schema(
 def server_info_row(server) -> dict:
     health = server.health()
     return {
-        "product_name": "ModeTopDB",
+        "product_name": "ModiTopDB",
         "server_version": __version__,
         "api_version": __version__,
         "wire_protocol": "mdtpdb.flight",

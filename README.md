@@ -1,12 +1,12 @@
-# ModeTopDB
+# ModiTopDB
 
-<img src="assets/mascot-3.1.webp" alt="ModeTopDB mascot" width="420" align="right">
+<img src="assets/mascot-3.1.webp" alt="ModiTopDB mascot" width="420" align="right">
 
-**ModeTopDB is an OLAP DBMS powered by the DuckDB engine with
+**ModiTopDB is an OLAP DBMS powered by the DuckDB engine with
 managed Parquet storage.**
 
 It is built for fast analytical SQL over billion-row tables. Columnar storage
-keeps scans, filters, joins and aggregations fast and interactive. ModeTopDB is
+keeps scans, filters, joins and aggregations fast and interactive. ModiTopDB is
 designed for dashboards, ad-hoc analysis, reporting and data-processing
 workloads.
 
@@ -20,19 +20,19 @@ patch = partially implemented functionality or bug fixes
 ([details](doc/versioning.md)).
 
 > [!NOTE]
-> **ModeTopDB is in beta, but the core analytical functionality is already
+> **ModiTopDB is in beta, but the core analytical functionality is already
 > implemented. Feel free to try it!**
 >
 > PostgreSQL wire access, Arrow Flight SQL, Arrow Flight ingestion, managed
 > Parquet storage, catalog and permissions, and SQL execution are usable.
-> ModeTopDB is not a drop-in PostgreSQL replacement, and some features remain
+> ModiTopDB is not a drop-in PostgreSQL replacement, and some features remain
 > limited; APIs, the catalog schema, SQL behavior and on-disk formats may still
 > change before 1.0.
 >
 > Feedback, bug reports and compatibility findings are welcome:
 > <https://github.com/cap83/mdtpdb/issues>.
 >
-> **Name note.** `ModeTopDB` is the product name; in prose it may be shortened
+> **Name note.** `ModiTopDB` is the product name; in prose it may be shortened
 > to `MDTP`, `mdtpdb` or `mdtp`. The repository, Python packages, Docker image,
 > `MDTPDB_*` environment variables and installer names retain the `mdtpdb`
 > identifier.
@@ -217,7 +217,7 @@ documentation below.
 
 ## License
 
-ModeTopDB is licensed under the **Apache License 2.0**. See [LICENSE](LICENSE),
+ModiTopDB is licensed under the **Apache License 2.0**. See [LICENSE](LICENSE),
 [NOTICE](NOTICE), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) and the full
 third-party license texts in [`licenses/`](licenses/).
 
