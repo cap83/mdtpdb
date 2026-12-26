@@ -4,7 +4,7 @@
 > product type contract. Supported types and their guarantees are defined in
 > [the type system contract](type-system.md).
 
-**Status:** current for `0.7.3` (with the patched riffq wheel)
+**Status:** current for `0.7.4` (with the patched riffq wheel)
 **Executable source of truth:** [`tests/integration_sql/test_type_matrix.py`](../tests/integration_sql/test_type_matrix.py)
 **Per-client behavior:** [client type behavior](clients/README.md)
 

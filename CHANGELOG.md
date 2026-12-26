@@ -3,6 +3,23 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.7.4] — 2026-12-26
+
+Patch release updating the product display name and adding benchmark
+documentation and tooling. MDTPDB remains beta until 1.0. Server is 0.7.4;
+`mdtpdb-client` remains 0.7.3 (no client changes).
+
+- Renamed the product display name from ModeTopDB to ModiTopDB. The repository,
+  Python packages, Docker image, `MDTPDB_*` environment variables and installer
+  identifiers retain the `mdtpdb` name.
+- Added the benchmark report (EN/RU) with matched-resource DuckDB and
+  ClickHouse comparisons, plus the benchmark scripts, ClickHouse schema assets
+  and selected raw results under `tools/benchmark/`.
+- Documented the query-performance interpretation and reproduction details.
+- Cleaned official documentation and examples: removed personal host/path
+  examples, private test addresses and real test credentials.
+- No client API changes; `mdtpdb-client` remains 0.7.3.
+
 ## [0.7.3] — 2026-12-25
 
 Patch release closing client type-support gaps, adding extended-type array

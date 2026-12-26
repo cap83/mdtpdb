@@ -64,8 +64,8 @@ the tarball.
 ## Install
 
 ```bash
-tar -xzf mdtpdb-0.7.3-linux-x86_64.tar.gz
-cd mdtpdb-0.7.3
+tar -xzf mdtpdb-0.7.4-linux-x86_64.tar.gz
+cd mdtpdb-0.7.4
 sudo ./install.sh
 ```
 

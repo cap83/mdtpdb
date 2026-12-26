@@ -1,14 +1,16 @@
 # Project Roadmap
 
-**Project name:** TBD — to be chosen  
-**Status:** active beta, updated 2026-12-25 after `0.7.3`
+**Project name:** ModiTopDB  
+**Status:** active beta, updated 2026-12-26 after `0.7.4`
 
 > `0.7.0` delivered the SQL query log with retention, `ALTER TABLE ... REORDER BY`
 > and DML control-plane timeout hardening. `0.7.1` fixed Flight SQL JDBC
 > prepared-statement parameter schemas. `0.7.2` completed the DuckDB 1.5.4 type
 > contract and the PostgreSQL type/DDL compatibility layer. `0.7.3` closed
 > client type gaps (Python pandas, SQLAlchemy/Superset reflection) and added
-> extended-type array support and per-client behavior documentation. The ansodp API
+> extended-type array support and per-client behavior documentation. `0.7.4`
+> added benchmark documentation/tooling, updated the product display name and
+> cleaned official documentation. The ansodp API
 > remains a subsequent `0.7.x` milestone; `0.8` remains reserved for the Backup
 > API and operations sufficiency review.
 **Goal:** a production-usable, single-node analytical database with a PostgreSQL
@@ -318,7 +320,7 @@ are moved here intentionally; none is a current release commitment.
 
 ## Open decisions
 
-1. **Name:** public project name is TBD; define shortlist, criteria and owner.
+1. **Name:** public product name is `ModiTopDB`; prepare naming/positioning materials.
 2. **Technical rename:** when to rename `mdtpdb` package/image/env, if at all.
    Do not perform a half-rename.
 3. **Target workload:** BI/analytics first, or moderate OLTP-style writes too?
@@ -332,7 +334,7 @@ are moved here intentionally; none is a current release commitment.
 8. **riffq strategy:** keep the fork and pin releases, or upstream the
    type/viewdef fixes?
 
-## Immediate next steps after 0.7.3
+## Immediate next steps after 0.7.4
 
 1. Complete the 0.7.x ansodp API surface and capability/versioning model.
 2. Draft the 0.8 backup API and operations sufficiency matrix.
