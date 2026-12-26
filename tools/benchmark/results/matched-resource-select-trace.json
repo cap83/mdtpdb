@@ -9,7 +9,7 @@
   },
   "session_warmup": "SELECT 42 after setting resources; then one warmup pass of each selected query",
   "database": "bench_tpch_flight_1m",
-  "parquet_layout": "60 lineitem files + other tables under /home/anton/mdtpdb-data/bench_tpch_flight_1m/public",
+  "parquet_layout": "60 lineitem files + other tables under /srv/mdtpdb-data/bench_tpch_flight_1m/public",
   "queries": {
     "1": {
       "mdtpdb_client_seconds": [

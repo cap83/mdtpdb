@@ -10,7 +10,7 @@
 |---|---|
 | Стабильная версия | Docker `cap83/mdtpdb:0.4.1`, digest `15aacab68181d50466aa93443118ac16d6ace0273db6940a791a0a51527d9be6` |
 | Новая версия | та же image + overlay `feature/process-isolation` commit `3ab0c19` (во время тестов ветка `test/stabilization` не меняла runtime-код, кроме `4d6d517`) |
-| 4070 | Manjaro, 24 CPU, 31.2 GiB RAM, диск 466 GiB (свободно ~155 GiB на старте) |
+| тестовый стенд | Manjaro, 24 CPU, 31.2 GiB RAM, диск 466 GiB (свободно ~155 GiB на старте) |
 | Windows-хост | unit/self-started integration, подготовка отчёта |
 | Большой датасет | `bigdata.public.events_facts`: 999 999 900 строк после удаления пользователя, 60 месячных партиций, 15 колонок |
 | Stable read-only стенд | отдельный контейнер `mdtpdb-stable-read`: metadata-only backup каталога, read-only mount данных, отдельный `metadata_db` |
@@ -171,7 +171,7 @@ throughput. Партиционный путь new, наоборот, быстр�
 - Windows pyd пересобран из patched riffq и установлен в локальный `.venv`;
   `test_async_dml.py` — **12 passed**, `test_temp_vs_permanent.py` — **5 passed**.
   Docker image `cap83/mdtpdb:param-wait` собран; внутри него оба набора —
-  **17 passed**. Тестовый сервер на 4070 обновлён на этот image.
+  **17 passed**. Тестовый сервер на тестовом стенде обновлён на этот image.
 - Обход (SQL-литералы или DML без `WAIT` + polling `mdp.dml_queue`) больше не
   требуется.
 
@@ -268,8 +268,8 @@ rollback через полную резервную копию, без in-place 
 ## 6. Воспроизведение
 
 Скрипты: [`tools/stabilization/`](../../tools/stabilization/).
-Сырые результаты бенчмарков сохранены на 4070 в
-`/home/anton/mdtpdb-stabilization/` (ingest_*.json, read-results.jsonl,
+Сырые результаты бенчмарков сохранены на тестовом стенде в
+`/srv/mdtpdb-stabilization/` (ingest_*.json, read-results.jsonl,
 stress_*.json).
 
 Основные команды:
@@ -283,13 +283,13 @@ $env:MDTPDB_TEST_RUN='1'
 .\.venv\Scripts\python.exe -m pytest tests\integration_sql\test_dml_wal_recovery.py -q
 ```
 
-Для 4070 benchmark-контейнеров использовались:
+Для тестового стенда benchmark-контейнеров использовались:
 `mdtpdb-bench-stable`, `mdtpdb-bench-new`, `mdtpdb-stress-new`,
 `mdtpdb-stable-read`; конфиги и скрипты лежат в
-`/home/anton/mdtpdb-stabilization/` (не входят в git).
+`/srv/mdtpdb-stabilization/` (не входят в git).
 Сырые результаты follow-up-профилирования (ingest_*_runs.jsonl,
-stage*_*.json, perf_gate_*.json) сохранены на 4070 в
-`/home/anton/mdtpdb-perf/`.
+stage*_*.json, perf_gate_*.json) сохранены на тестовом стенде в
+`/srv/mdtpdb-perf/`.
 
 ## 7. Follow-up: compression policy, schema migration, perf gate и fault injection
 
@@ -362,7 +362,7 @@ partitioned Flight ingest, INSERT/UPDATE/DELETE, CTAS и compaction; у всех
 
 ### 7.3. Профилирование read/ingest и CI perf-gate
 
-Замеры ingestion на 4070 (4 × 5M строк, 2 колонки, 3 повтора; медианы):
+Замеры ingestion на тестовом стенде (4 × 5M строк, 2 колонки, 3 повтора; медианы):
 
 | Версия/политика | Время, s | rows/s | Размер файла (5M строк) |
 |---|---:|---:|---:|
@@ -389,7 +389,7 @@ CI perf-gate: [perf_gate.py](../../tools/perf_gate.py) загружает 500 00
 через Flight, проверяет compression policy и измеряет три read-запроса; порог
 по умолчанию — не ниже 50 000 строк/с и не дольше 5 с на запрос. Джоба Docker
 в CI запускает gate внутри контейнера после SQL regression (пароль
-`secret123`). Локальная проверка на 4070: passed, ingest ~1.1M rows/s,
+`secret123`). Локальная проверка на тестовом стенде: passed, ingest ~1.1M rows/s,
 count/filtered/aggregate — единицы миллисекунд. Это широкий smoke-гейт, а не
 точный microbenchmark; стабильный/новый замер на фиксированном стенде остаётся
 ручным (раздел 7.3 выше).
@@ -443,12 +443,12 @@ count/filtered/aggregate — единицы миллисекунд. Это ши�
 
 ### 8.1. Стенд и сеть
 
-- Windows-клиент и сервер 4070; прямой TCP (без SSH), 24 CPU, 31.2 GiB RAM.
-- Сырой TCP Windows → 4070: 256 MiB за 2.290 с = **111.8 MiB/s**
+- Windows-клиент и тестовый сервер; прямой TCP (без SSH), 24 CPU, 31.2 GiB RAM.
+- Сырой TCP Windows → тестовый стенд: 256 MiB за 2.290 с = **111.8 MiB/s**
   (~940 Mbit/s, линк 1GbE).
 - Один Flight-батч в замерах — 5 000 000 строк, 2 колонки, 80 MB
   несжатых Arrow-данных; загрузка — 4 таких батча подряд (20M строк,
-  320 MB). Для сетевых замеров использовался прямой порт 4070.
+  320 MB). Для сетевых замеров использовался прямой порт тестового стенда.
 
 ### 8.2. Где терялось время
 
@@ -504,7 +504,7 @@ count/filtered/aggregate — единицы миллисекунд. Это ши�
 - `snappy` добавляет ~3.0% времени к локальной записи при ~48% экономии
   размера; сжатие потока на localhost не использовалось.
 
-**Сетевой ingestion** (локальный Windows-клиент → 4070, 4 × 5M строк, 3
+**Сетевой ingestion** (локальный Windows-клиент → тестовый стенд, 4 × 5M строк, 3
 прогона, медиана; время в секундах):
 
 | Сборка / файлы | Поток `none` | Поток `lz4` | Поток `zstd` |
@@ -528,7 +528,7 @@ count/filtered/aggregate — единицы миллисекунд. Это ши�
   `none` — 80.0 MB / 0.036 с, `lz4` — 20.18 MB / 0.062 с,
   `zstd` — 5.08 MB / 0.132 с. Данные синтетические и хорошо сжимаются;
   на реальных данных коэффициент будет другим.
-- `perf_gate.py --stream-compression zstd` на 4070 (250k строк, файлы `none`)
+- `perf_gate.py --stream-compression zstd` на тестовом стенде (250k строк, файлы `none`)
   прошёл: 612,704 строк/с, read-запросы 6.9–9.2 мс.
 
 ### 8.5. Предложения по дальнейшему ускорению
@@ -585,4 +585,4 @@ readers, `2BP01` — непустая схема/пользователь вла
 **14 passed**; новый live-тест проверяет `DROP SCHEMA ... CASCADE`,
 `DROP EXTERNAL TABLE`, `DROP USER`, запрет удаления текущей базы и удаление
 базы с папкой данных. В образе `cap83/mdtpdb:test-1fcd126` live-тест DROP
-также проходит; сервер на 4070 переключён на этот образ.
+также проходит; сервер на тестовом стенде переключён на этот образ.

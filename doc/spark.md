@@ -64,10 +64,10 @@ The repository contains a PySpark example in
 [`examples/spark`](../examples/spark/README.md) and a recipe for building the
 shaded JAR. The 1-million-row read/transform/write benchmark is documented in
 [Spark performance results](spark-performance.md); the reproduction script is
-in [`examples/spark/perf`](../examples/spark/perf/README.md). On the 4070 test
+in [`examples/spark/perf`](../examples/spark/perf/README.md). On the test
 host Spark 3.5.10 is installed at
-`/home/anton/tools/spark-3.5.10-bin-hadoop3`; the environment is loaded with
-`/home/anton/spark-dev/env.sh`.
+`/srv/tools/spark-3.5.10-bin-hadoop3`; the environment is loaded with
+`/srv/spark-dev/env.sh`.
 
 The functional check covers:
 

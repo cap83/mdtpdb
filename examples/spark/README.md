@@ -15,11 +15,11 @@ sink. The connector uses Arrow Flight `do_put`, not PostgreSQL DML.
 CREATE DATABASE spark_demo;
 ```
 
-For the 4070 test host the Spark tooling is installed at:
+For the test host the Spark tooling is installed at:
 
-- Spark: `/home/anton/tools/spark-3.5.10-bin-hadoop3`;
-- environment: `/home/anton/spark-dev/env.sh`;
-- connector source/build: `/home/anton/mdtpdb-spark`;
+- Spark: `/srv/tools/spark-3.5.10-bin-hadoop3`;
+- environment: `/srv/spark-dev/env.sh`;
+- connector source/build: `/srv/mdtpdb-spark`;
 - test database/table: `spark_demo.public.spark_orders`.
 
 ## Build and run
@@ -48,11 +48,11 @@ spark-submit \
 On the test host:
 
 ```bash
-source /home/anton/spark-dev/env.sh
+source /srv/spark-dev/env.sh
 spark-submit \
   --master 'local[2]' \
-  --jars /home/anton/mdtpdb-spark/target/mdtpdb-spark-0.1.0.jar \
-  /home/anton/spark-smoke.py
+  --jars /srv/mdtpdb-spark/target/mdtpdb-spark-0.1.0.jar \
+  /srv/spark-smoke.py
 ```
 
 The example writes 100 rows to `spark_demo.public.spark_orders`.

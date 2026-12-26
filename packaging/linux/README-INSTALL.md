@@ -38,8 +38,8 @@ locks, timeouts or compaction/ingestion failures. Typical Linux exclusions:
 /var/lib/mdtpdb             # catalog, managed parquet, sessions and WAL
 /data/parquet               # external parquet folder, if used
 /opt/mdtpdb-python          # standalone Python 3.12, if installed
-/home/anton/mdtpdb-data     # custom data directory used on this host
-/home/anton/mdtpdb-parquet  # custom external parquet directory
+/srv/mdtpdb-data     # custom data directory used on this host
+/srv/mdtpdb-parquet  # custom external parquet directory
 ```
 
 If the product supports process exclusions, exclude the Python runtime and
@@ -148,8 +148,8 @@ files manually. The install does not need to copy the data directories.
 
 ```bash
 docker stop mdtpdb
-sudo mkdir -p /home/anton/mdtpdb-catalog-backups/systemd-$(date -u +%Y%m%dT%H%M%SZ)
-sudo cp -a /home/anton/mdtpdb-data/system.db* /home/anton/mdtpdb-catalog-backups/systemd-*/
+sudo mkdir -p /srv/mdtpdb-catalog-backups/systemd-$(date -u +%Y%m%dT%H%M%SZ)
+sudo cp -a /srv/mdtpdb-data/system.db* /srv/mdtpdb-catalog-backups/systemd-*/
 ```
 
 2. Create the host service account with the same UID/GID as the container
@@ -162,11 +162,11 @@ sudo useradd --system --uid 10001 --gid mdtpdb --home-dir /opt/mdtpdb \
   --shell /usr/sbin/nologin --no-create-home mdtpdb
 ```
 
-3. If the data is under a private home directory, allow the service account to
-   traverse it (not list it):
+3. If the data directory's parent is not traversable by the service account,
+   allow it to traverse that parent (not list it):
 
 ```bash
-sudo setfacl -m u:mdtpdb:x /home/anton
+sudo setfacl -m u:mdtpdb:x /srv
 ```
 
 4. Make the old catalog paths available on the host. For the standard Docker
@@ -174,8 +174,8 @@ sudo setfacl -m u:mdtpdb:x /home/anton
 
 ```bash
 sudo mkdir -p /app /data
-sudo ln -sfn /home/anton/mdtpdb-data /app/data
-sudo ln -sfn /home/anton/mdtpdb-parquet /data/parquet
+sudo ln -sfn /srv/mdtpdb-data /app/data
+sudo ln -sfn /srv/mdtpdb-parquet /data/parquet
 ```
 
 5. Prepare `/etc/mdtpdb/server.yaml` from the old config before running the
@@ -203,7 +203,7 @@ above are those compatibility paths.
 6. Install with the existing data directory, then start the service:
 
 ```bash
-sudo MDTPDB_DATA_DIR=/home/anton/mdtpdb-data \
+sudo MDTPDB_DATA_DIR=/srv/mdtpdb-data \
   MDTPDB_WORKING_DIR=/app \
   MDTPDB_PYTHON=/opt/mdtpdb-python/cpython-3.12*/bin/python3.12 \
   ./install.sh --no-start

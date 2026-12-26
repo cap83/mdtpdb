@@ -56,28 +56,28 @@ Hook использует стандартные поля Airflow connection:
 [`examples/airflow`](../../examples/airflow/README.md). Пример использует
 `mode="overwrite"` и загружает данные в `airflow_demo.public.orders`.
 
-На тестовом 4070 Airflow установлен в venv `/home/anton/airflow-venv`,
-`AIRFLOW_HOME=/home/anton/airflow`, DAG-файлы — в
-`/home/anton/airflow-dags`. `psql` там не установлен; проверенные команды
+На тестовом стенде Airflow установлен в venv `/srv/airflow-venv`,
+`AIRFLOW_HOME=/srv/airflow`, DAG-файлы — в
+`/srv/airflow-dags`. `psql` там не установлен; проверенные команды
 проверки через Python/psycopg для этого стенда — в
 [README примера](../../examples/airflow/README.md).
 
 Создайте базу:
 
 ```bash
-PGPASSWORD='AdminTest2026!' psql -h 127.0.0.1 -p 55450 -U admin -d main \
+PGPASSWORD='secret' psql -h 127.0.0.1 -p 55450 -U admin -d main \
   -c 'CREATE DATABASE airflow_demo'
 ```
 
 Зарегистрируйте Flight-подключение:
 
 ```bash
-/home/anton/airflow-venv/bin/airflow connections add mdtpdb_default \
+/srv/airflow-venv/bin/airflow connections add mdtpdb_default \
   --conn-type mdtpdb \
   --conn-host 127.0.0.1 \
   --conn-port 58850 \
   --conn-login admin \
-  --conn-password 'AdminTest2026!' \
+  --conn-password 'secret' \
   --conn-schema main \
   --conn-extra '{"schema":"public","tls":false}'
 ```
@@ -85,16 +85,16 @@ PGPASSWORD='AdminTest2026!' psql -h 127.0.0.1 -p 55450 -U admin -d main \
 Запустите DAG:
 
 ```bash
-export AIRFLOW_HOME=/home/anton/airflow
-export AIRFLOW__CORE__DAGS_FOLDER=/home/anton/airflow-dags
+export AIRFLOW_HOME=/srv/airflow
+export AIRFLOW__CORE__DAGS_FOLDER=/srv/airflow-dags
 export AIRFLOW__CORE__LOAD_EXAMPLES=False
-/home/anton/airflow-venv/bin/airflow dags test mdtpdb_flight_load 2026-01-01
+/srv/airflow-venv/bin/airflow dags test mdtpdb_flight_load 2026-01-01
 ```
 
 Проверьте результат:
 
 ```bash
-PGPASSWORD='AdminTest2026!' psql -h 127.0.0.1 -p 55450 -U admin \
+PGPASSWORD='secret' psql -h 127.0.0.1 -p 55450 -U admin \
   -d airflow_demo -c 'SELECT * FROM public.orders ORDER BY id'
 ```
 

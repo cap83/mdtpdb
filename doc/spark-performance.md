@@ -1,6 +1,6 @@
 # Spark ETL performance test
 
-Measured on the 4070 test host with:
+Measured on the test host with:
 
 - MDTPDB 0.5.3, Apache Spark 3.5.10, Scala 2.12.18, Java 17;
 - `mdtpdb-spark` 0.1.0;
@@ -90,7 +90,7 @@ command was:
 spark-submit \
   --master local[4] \
   --conf spark.driver.memory=2g \
-  --jars /home/anton/mdtpdb-spark/target/mdtpdb-spark-0.1.0.jar,/home/anton/spark-dev/postgresql-42.7.15.jar \
+  --jars /srv/mdtpdb-spark/target/mdtpdb-spark-0.1.0.jar,/srv/spark-dev/postgresql-42.7.15.jar \
   examples/spark/perf/run_etl.py
 ```
 

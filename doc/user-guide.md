@@ -21,7 +21,7 @@ Two ports:
 ## 1. Quick start
 
 ```powershell
-cd C:\code\mdtpdb
+cd <repository>
 .\.venv\Scripts\python.exe -m mdtpdb.server
 ```
 

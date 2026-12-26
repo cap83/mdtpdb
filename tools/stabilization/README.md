@@ -27,7 +27,7 @@ docker exec <container> python /tmp/bench_ingest.py \
 
 ```powershell
 .\.venv\Scripts\python.exe tools\stabilization\bench_ingest.py `
-  --host 192.168.0.147 --pg-port 55575 --flight-port 58885 `
+  --host test-host --pg-port 55575 --flight-port 58885 `
   --password '...' --rows-per-batch 5000000 --batches 4 `
   --stream-compression zstd
 ```

@@ -2,13 +2,13 @@
 # Produce the Kafka records for the MDTPDB Kafka Connect load test.
 set -euo pipefail
 
-if [[ -z "${KAFKA_HOME:-}" && -f /home/anton/kafka-dev/env.sh ]]; then
+if [[ -z "${KAFKA_HOME:-}" && -f /srv/kafka-dev/env.sh ]]; then
   # Test-host convenience; override KAFKA_HOME/BOOTSTRAP_SERVER for other hosts.
   # shellcheck disable=SC1091
-  source /home/anton/kafka-dev/env.sh
+  source /srv/kafka-dev/env.sh
 fi
 
-KAFKA_HOME="${KAFKA_HOME:-/home/anton/kafka}"
+KAFKA_HOME="${KAFKA_HOME:-/srv/kafka}"
 BOOTSTRAP_SERVER="${BOOTSTRAP_SERVER:-127.0.0.1:9092}"
 TOPIC="${TOPIC:-kafka_perf_orders}"
 RECORDS="${RECORDS:-10000000}"

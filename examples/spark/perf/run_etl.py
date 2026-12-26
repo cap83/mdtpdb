@@ -20,7 +20,7 @@ parser.add_argument("--schema", default="public")
 parser.add_argument("--source-table", default="orders_source")
 parser.add_argument("--target-table", default="orders_transformed")
 parser.add_argument("--user", default="admin")
-parser.add_argument("--password", default="AdminTest2026!")
+parser.add_argument("--password", default="secret")
 args = parser.parse_args()
 
 spark = SparkSession.builder.appName("mdtpdb-spark-etl").config(

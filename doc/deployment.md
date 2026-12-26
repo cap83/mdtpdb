@@ -266,10 +266,10 @@ Stop the Docker container, back up the catalog, and keep those host paths
 available with compatibility symlinks (or equivalent mount points):
 
 ```bash
-sudo setfacl -m u:mdtpdb:x /home/anton   # only needed if data is under a home directory
+sudo setfacl -m u:mdtpdb:x /srv   # only needed if the parent directory is not traversable
 sudo mkdir -p /app /data
-sudo ln -sfn /home/anton/mdtpdb-data /app/data
-sudo ln -sfn /home/anton/mdtpdb-parquet /data/parquet
+sudo ln -sfn /srv/mdtpdb-data /app/data
+sudo ln -sfn /srv/mdtpdb-parquet /data/parquet
 ```
 
 Create the host service account with the container's UID/GID (`10001`) when
@@ -280,7 +280,7 @@ the published `pg_port`/`flight_port` values, set `workers.cgroup_root` to
 existing data directory:
 
 ```bash
-sudo MDTPDB_DATA_DIR=/home/anton/mdtpdb-data MDTPDB_WORKING_DIR=/app \
+sudo MDTPDB_DATA_DIR=/srv/mdtpdb-data MDTPDB_WORKING_DIR=/app \
   ./install.sh --no-start
 sudo systemctl start mdtpdb
 ```

@@ -36,10 +36,10 @@ For the direct-buffer Arrow requirement:
 export JAVA_TOOL_OPTIONS="--add-opens=java.base/java.nio=ALL-UNNAMED"
 ```
 
-On the 4070 host the test JARs are:
+On the test host the test JARs are:
 
-- `/home/anton/mdtpdb-spark/target/mdtpdb-spark-0.1.0.jar`;
-- `/home/anton/spark-dev/postgresql-42.7.15.jar`.
+- `/srv/mdtpdb-spark/target/mdtpdb-spark-0.1.0.jar`;
+- `/srv/spark-dev/postgresql-42.7.15.jar`.
 
 ## Run
 
@@ -53,14 +53,14 @@ spark-submit \
   run_etl.py
 ```
 
-On 4070:
+On the test host:
 
 ```bash
-source /home/anton/spark-dev/env.sh
+source /srv/spark-dev/env.sh
 spark-submit \
   --master local[4] \
   --conf spark.driver.memory=2g \
-  --jars /home/anton/mdtpdb-spark/target/mdtpdb-spark-0.1.0.jar,/home/anton/spark-dev/postgresql-42.7.15.jar \
+  --jars /srv/mdtpdb-spark/target/mdtpdb-spark-0.1.0.jar,/srv/spark-dev/postgresql-42.7.15.jar \
   examples/spark/perf/run_etl.py
 ```
 

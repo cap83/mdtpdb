@@ -56,7 +56,7 @@ base_options = {
     "mdtpdb.database": "spark_demo",
     "mdtpdb.schema": "public",
     "mdtpdb.user": "admin",
-    "mdtpdb.password": "AdminTest2026!",
+    "mdtpdb.password": "secret",
     "mdtpdb.table": "spark_orders",
     "mdtpdb.batch.size": "30",
 }

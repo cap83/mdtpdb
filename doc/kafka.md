@@ -53,15 +53,15 @@ benchmark is documented in [Kafka performance results](kafka-performance.md);
 the producer, polling scripts and connector configuration are in
 [`examples/kafka/perf`](../examples/kafka/perf/README.md).
 
-On the 4070 test host Kafka and Connect run from `/home/anton/kafka-dev`:
+On the test host Kafka and Connect run from `/srv/kafka-dev`:
 
 ```bash
-source /home/anton/kafka-dev/env.sh
-/home/anton/kafka-dev/status.sh
+source /srv/kafka-dev/env.sh
+/srv/kafka-dev/status.sh
 ```
 
 The connector JAR is installed in
-`/home/anton/kafka-plugins/mdtpdb-kafka-connect`. Kafka Connect listens on
+`/srv/kafka-plugins/mdtpdb-kafka-connect`. Kafka Connect listens on
 `127.0.0.1:8083`; the broker is on `127.0.0.1:9092`.
 
 Expected smoke result: topic `orders_events` contains schemaful JSON messages

@@ -11,15 +11,15 @@ Files:
 
 The operator and hook live in [`packages/mdtpdb-airflow`](../../packages/mdtpdb-airflow/README.md).
 
-## Local setup on the 4070 test host
+## Local setup on the test host
 
 The test environment is a Python 3.12 virtualenv with Airflow 3.4.1:
 
 ```bash
-AIRFLOW_HOME=/home/anton/airflow
-AIRFLOW_DAGS=/home/anton/airflow-dags
-AIRFLOW_PY=/home/anton/airflow-venv/bin/python
-AIRFLOW_BIN=/home/anton/airflow-venv/bin
+AIRFLOW_HOME=/srv/airflow
+AIRFLOW_DAGS=/srv/airflow-dags
+AIRFLOW_PY=/srv/airflow-venv/bin/python
+AIRFLOW_BIN=/srv/airflow-venv/bin
 
 export AIRFLOW_HOME AIRFLOW_DAGS
 export AIRFLOW__CORE__DAGS_FOLDER="$AIRFLOW_DAGS"
@@ -31,11 +31,11 @@ The package is installed editable into the Airflow virtualenv. The database
 installed, so use the Airflow venv's `psycopg` (installed for verification):
 
 ```bash
-/home/anton/airflow-venv/bin/python - <<'PY'
+/srv/airflow-venv/bin/python - <<'PY'
 import psycopg
 
 with psycopg.connect(
-    "postgresql://admin:AdminTest2026!@127.0.0.1:55450/main?sslmode=disable",
+    "postgresql://admin:secret@127.0.0.1:55450/main?sslmode=disable",
     autocommit=True,
 ) as conn:
     conn.execute("CREATE DATABASE airflow_demo")
@@ -50,17 +50,17 @@ Connection registration:
   --conn-host 127.0.0.1 \
   --conn-port 58850 \
   --conn-login admin \
-  --conn-password 'AdminTest2026!' \
+  --conn-password 'secret' \
   --conn-schema main \
   --conn-extra '{"schema":"public","tls":false}'
 ```
 
-The DAG reads `/home/anton/airflow-data/orders.csv` by default. Copy the sample
+The DAG reads `/srv/airflow-data/orders.csv` by default. Copy the sample
 there, or set `MDTPDB_AIRFLOW_SOURCE_PATH` before starting Airflow:
 
 ```bash
-mkdir -p /home/anton/airflow-data
-cp data/orders.csv /home/anton/airflow-data/orders.csv
+mkdir -p /srv/airflow-data
+cp data/orders.csv /srv/airflow-data/orders.csv
 ```
 
 ## Manual verification
@@ -75,11 +75,11 @@ The DAG task must finish successfully. Check the result in MDTPDB and confirm
 that the load did not pass through the DML queue:
 
 ```bash
-/home/anton/airflow-venv/bin/python - <<'PY'
+/srv/airflow-venv/bin/python - <<'PY'
 import psycopg
 
 with psycopg.connect(
-    "postgresql://admin:AdminTest2026!@127.0.0.1:55450/airflow_demo?sslmode=disable",
+    "postgresql://admin:secret@127.0.0.1:55450/airflow_demo?sslmode=disable",
     autocommit=True,
 ) as conn:
     print(
@@ -89,7 +89,7 @@ with psycopg.connect(
     )
 
 with psycopg.connect(
-    "postgresql://admin:AdminTest2026!@127.0.0.1:55450/main?sslmode=disable",
+    "postgresql://admin:secret@127.0.0.1:55450/main?sslmode=disable",
     autocommit=True,
 ) as conn:
     print(

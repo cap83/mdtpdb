@@ -256,10 +256,10 @@ containment; CPU, I/O и PIDs он не ограничивает.
 доступными на хосте через symlink или mount point:
 
 ```bash
-sudo setfacl -m u:mdtpdb:x /home/anton   # только если данные лежат в home
+sudo setfacl -m u:mdtpdb:x /srv   # только если родительский каталог недоступен на проход
 sudo mkdir -p /app /data
-sudo ln -sfn /home/anton/mdtpdb-data /app/data
-sudo ln -sfn /home/anton/mdtpdb-parquet /data/parquet
+sudo ln -sfn /srv/mdtpdb-data /app/data
+sudo ln -sfn /srv/mdtpdb-parquet /data/parquet
 ```
 
 Создайте системного пользователя с UID/GID контейнера (`10001`), если данные
@@ -270,7 +270,7 @@ sudo ln -sfn /home/anton/mdtpdb-parquet /data/parquet
 установщик с существующим каталогом данных:
 
 ```bash
-sudo MDTPDB_DATA_DIR=/home/anton/mdtpdb-data MDTPDB_WORKING_DIR=/app \
+sudo MDTPDB_DATA_DIR=/srv/mdtpdb-data MDTPDB_WORKING_DIR=/app \
   ./install.sh --no-start
 sudo systemctl start mdtpdb
 ```

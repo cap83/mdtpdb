@@ -110,7 +110,7 @@ journalctl -u mdtpdb --since "5 minutes ago" |
     grep -E 'pg: query user=|pg: query failed|describe failed'
 ```
 
-For the test server at `192.168.0.147`, inspect its journal after running the
+For the test server at `test-host`, inspect its journal after running the
 harness. DAX that Power BI evaluates locally will not produce a server query; a
 `PASS` means only that the DAX query succeeded, not that every function reached
 MDTPDB.

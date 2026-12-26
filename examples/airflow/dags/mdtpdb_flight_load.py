@@ -11,7 +11,7 @@ from mdtpdb_airflow.operators.mdtpdb import MdtpdbFlightLoadOperator
 
 SOURCE_PATH = os.environ.get(
     "MDTPDB_AIRFLOW_SOURCE_PATH",
-    "/home/anton/airflow-data/orders.csv",
+    "/srv/airflow-data/orders.csv",
 )
 
 with DAG(

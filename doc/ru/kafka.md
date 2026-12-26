@@ -52,15 +52,15 @@ Connect коммитит offsets после принятия батча серв
 скрипты и конфигурация — в
 [`examples/kafka/perf`](../../examples/kafka/perf/README.md).
 
-На тестовом 4070 Kafka и Connect запускаются из `/home/anton/kafka-dev`:
+На тестовом стенде Kafka и Connect запускаются из `/srv/kafka-dev`:
 
 ```bash
-source /home/anton/kafka-dev/env.sh
-/home/anton/kafka-dev/status.sh
+source /srv/kafka-dev/env.sh
+/srv/kafka-dev/status.sh
 ```
 
 JAR коннектора установлен в
-`/home/anton/kafka-plugins/mdtpdb-kafka-connect`. Kafka Connect слушает
+`/srv/kafka-plugins/mdtpdb-kafka-connect`. Kafka Connect слушает
 `127.0.0.1:8083`, broker — `127.0.0.1:9092`.
 
 Ожидаемый результат smoke-проверки: topic `orders_events` содержит

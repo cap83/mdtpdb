@@ -21,7 +21,7 @@ SQL (диалект DuckDB); данные загружаются по Arrow Flig
 ## 1. Быстрый старт
 
 ```powershell
-cd C:\code\mdtpdb
+cd <repository>
 .\.venv\Scripts\python.exe -m mdtpdb.server
 ```
 

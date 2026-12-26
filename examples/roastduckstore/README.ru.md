@@ -46,8 +46,8 @@ RoastDuckStore (магазин жареной утки) — вымышленны
 
 ```powershell
 .\.venv\Scripts\python.exe examples\roastduckstore\load_demo.py `
-    --pg-host 192.168.0.147 --pg-port 55450 `
-    --flight-uri grpc://192.168.0.147:58850 `
+    --pg-host test-host --pg-port 55450 `
+    --flight-uri grpc://test-host:58850 `
     --user admin --password '***' `
     --reset --with-web-events
 ```

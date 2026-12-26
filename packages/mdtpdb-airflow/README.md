@@ -59,7 +59,7 @@ with DAG(
     MdtpdbFlightLoadOperator(
         task_id="load_orders",
         mdtpdb_conn_id="mdtpdb_default",
-        source_path="/home/anton/airflow-data/orders.csv",
+        source_path="/srv/airflow-data/orders.csv",
         table="orders",
         database="airflow_demo",
         mode="append",

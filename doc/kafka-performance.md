@@ -1,6 +1,6 @@
 # Kafka Connect performance test
 
-Measured on the 4070 test host on 2026-12-21 with:
+Measured on the test host on 2026-12-21 with:
 
 - MDTPDB 0.5.3, Kafka 4.4.0, Kafka Connect 4.4.0, Java 17;
 - connector `mdtpdb-kafka-connect` 0.1.0;
@@ -94,4 +94,4 @@ Scripts and setup instructions are in
 - `mdtpdb-perf-sink.json` is the connector configuration.
 
 The test artifacts (topic, connector and `kafka_perf.perf_orders`) were left on
-the 4070 host for inspection.
+the test host for inspection.

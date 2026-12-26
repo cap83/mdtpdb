@@ -56,28 +56,28 @@ The hook uses the standard Airflow connection fields:
 The repository contains an example DAG and CSV in [`examples/airflow`](../examples/airflow/README.md).
 The example uses `mode="overwrite"` and loads into `airflow_demo.public.orders`.
 
-On the 4070 test host, the Airflow virtualenv is
-`/home/anton/airflow-venv`, with `AIRFLOW_HOME=/home/anton/airflow` and DAGs in
-`/home/anton/airflow-dags`. `psql` is not installed there; the
+On the test host, the Airflow virtualenv is
+`/srv/airflow-venv`, with `AIRFLOW_HOME=/srv/airflow` and DAGs in
+`/srv/airflow-dags`. `psql` is not installed there; the
 [example README](../examples/airflow/README.md) has the tested Python/psycopg
 verification commands for that host.
 
 Create the database:
 
 ```bash
-PGPASSWORD='AdminTest2026!' psql -h 127.0.0.1 -p 55450 -U admin -d main \
+PGPASSWORD='secret' psql -h 127.0.0.1 -p 55450 -U admin -d main \
   -c 'CREATE DATABASE airflow_demo'
 ```
 
 Register the Flight connection:
 
 ```bash
-/home/anton/airflow-venv/bin/airflow connections add mdtpdb_default \
+/srv/airflow-venv/bin/airflow connections add mdtpdb_default \
   --conn-type mdtpdb \
   --conn-host 127.0.0.1 \
   --conn-port 58850 \
   --conn-login admin \
-  --conn-password 'AdminTest2026!' \
+  --conn-password 'secret' \
   --conn-schema main \
   --conn-extra '{"schema":"public","tls":false}'
 ```
@@ -85,16 +85,16 @@ Register the Flight connection:
 Run the DAG:
 
 ```bash
-export AIRFLOW_HOME=/home/anton/airflow
-export AIRFLOW__CORE__DAGS_FOLDER=/home/anton/airflow-dags
+export AIRFLOW_HOME=/srv/airflow
+export AIRFLOW__CORE__DAGS_FOLDER=/srv/airflow-dags
 export AIRFLOW__CORE__LOAD_EXAMPLES=False
-/home/anton/airflow-venv/bin/airflow dags test mdtpdb_flight_load 2026-01-01
+/srv/airflow-venv/bin/airflow dags test mdtpdb_flight_load 2026-01-01
 ```
 
 Check the result:
 
 ```bash
-PGPASSWORD='AdminTest2026!' psql -h 127.0.0.1 -p 55450 -U admin \
+PGPASSWORD='secret' psql -h 127.0.0.1 -p 55450 -U admin \
   -d airflow_demo -c 'SELECT * FROM public.orders ORDER BY id'
 ```
 

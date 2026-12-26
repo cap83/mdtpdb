@@ -16,13 +16,13 @@
 | Стенд | Назначение | Ограничения |
 |---|---|---|
 | Windows-хост (текущая машина) | unit, self-started integration, локальные stress harness, отчёты | не запускать тяжёлые 1B-тесты в Windows-сессии |
-| 4070 (`192.168.0.147`) | live 4070, stable read-only контейнер, fresh benchmark-контейнеры, большие данные | `bigdata` только read-only; DML/DDL — только в throwaway БД; перед рестартом продакшн-подобного контейнера делать backup каталога |
+| test-host | live test host, stable read-only контейнер, fresh benchmark-контейнеры, большие данные | `bigdata` только read-only; DML/DDL — только в throwaway БД; перед рестартом продакшн-подобного контейнера делать backup каталога |
 | Docker images | `cap83/mdtpdb:0.4.1` — stable; та же image + overlay текущей ветки — new | не смешивать данные stable/new контейнеров |
 
 Правила:
 
 1. Не выполнять `DELETE`/`UPDATE`/`DROP` по `bigdata.public.events_facts` и другим
-   рабочим таблицам 4070. Для destructive-тестов создавать отдельные БД/таблицы.
+   рабочим таблицам тестового стенда. Для destructive-тестов создавать отдельные БД/таблицы.
 2. Stable-контейнер для чтения использует **копию каталога** и read-only mount
    данных; нельзя запускать stable и new на одном записываемом `system.db`.
 3. Benchmark-контейнеры stable/new имеют отдельные data-каталоги, порты и
@@ -72,7 +72,7 @@
 | Повторные запросы | многократные retry с/без request_id, переполнение истории queue | нет утечки памяти/дублей; история ограничена |
 | Metrics/log storm | нагрузка + ошибки | логи не растут бесконечно; health отвечает |
 
-## 5. Большие данные (4070)
+## 5. Большие данные (тестовый стенд)
 
 1. Только чтение `bigdata.public.events_facts` (1B строк):
    - `COUNT(*)` по всей таблице;
@@ -92,7 +92,7 @@
 
 - Stable: контейнер `cap83/mdtpdb:0.4.1`, read-only mount данных, отдельная
   копия metadata-каталога и отдельный `metadata_db`.
-- New: текущий 4070 (или fresh new-контейнер) на том же read-only датасете.
+- New: текущий тестовый стенд (или fresh new-контейнер) на том же read-only датасете.
 - Последовательно, чередуя порядок, одинаковые SQL-запросы, 3 повтора,
   фиксировать wall time, rows, CPU/RSS, ошибки.
 - Сравнивать медиану и разброс; результат считать регрессией только при
@@ -129,7 +129,7 @@
 - `health()`: статус, версия, форматы, sessions/resources/compaction;
 - `mdp.dml_queue`, `mdp.dml_wal`, `mdp.active_queries`, `mdp.system_metrics`,
   `mdp.backup_manifest`;
-- Prometheus metrics endpoint (на 4070 metrics недоступен снаружи; проверять
+- Prometheus metrics endpoint (на тестовом стенде metrics недоступен снаружи; проверять
   внутри контейнера/localhost);
 - логи: ошибки с traceback, отсутствие секретов, ротация/объём.
 
