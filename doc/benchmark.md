@@ -103,6 +103,26 @@ faster** than MDTPDB. Storage remains different (ClickHouse MergeTree vs
 MDTPDB Parquet), and the ClickHouse tables intentionally have no primary key
 or sort order; this is not a ranking of ClickHouse's best-tuned schema.
 
+### How to read the ClickHouse gap
+
+This is a synthetic, small-scale comparison: TPC-H SF10, four selected
+queries, one stream, warm cache, and one test host. It is not a scaling study.
+The 1.6-2.5x ratio observed here cannot be extrapolated to large data volumes
+or turned into a general conclusion that ClickHouse is twice as fast as
+DuckDB / MDTPDB.
+
+In practice, performance is driven primarily by how well the specific query
+is optimized and by the storage and data-access design: partitioning, sorting
+or clustering, compression, data pruning, join strategy, and concurrency.
+
+Analysts are unlikely to base decisions on microsecond-level differences;
+even a few hundred milliseconds in a sub-second query is often not decisive.
+The defensible conclusion from this measurement is that both systems are in
+the same order of magnitude by speed, and the 1.6-2.5x factor is a property of
+this configuration, not a universal ClickHouse advantage. If the goal is
+maximum heavy-analysis throughput, ClickHouse may be the right choice, but not
+on the strength of extrapolating this microbenchmark.
+
 ## 3. INSERT: MDTPDB Flight vs ClickHouse HTTP API (ArrowStream)
 
 **Goal:** compare comparable batch/API ingestion paths, without Parquet input
