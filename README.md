@@ -212,6 +212,7 @@ documentation below.
 - [Changelog](CHANGELOG.md)
 - [License](LICENSE)
 - [Third-party notices](THIRD_PARTY_NOTICES.md)
+- [Benchmark](doc/benchmark.md)
 - [Russian documentation](doc/ru/README.md)
 
 ## License

@@ -1,0 +1,75 @@
+{
+  "protocol": "ClickHouse HTTP API, FORMAT ArrowStream",
+  "database": "tpch_arrow_4t2g",
+  "source": "/tmp/tpch-sf10.db",
+  "client_duckdb": {
+    "threads": 4,
+    "memory_limit": "2GiB"
+  },
+  "batch_rows": 1000000,
+  "settings": {
+    "database": "tpch_arrow_4t2g",
+    "max_threads": "4",
+    "max_insert_threads": "1",
+    "max_threads_for_indexes": "4",
+    "max_memory_usage": "2147483648",
+    "async_insert": "0",
+    "max_insert_block_size": "1000000",
+    "min_insert_block_size_rows": "1000000",
+    "min_insert_block_size_bytes": "0"
+  },
+  "rows": 86586082,
+  "batches": 90,
+  "seconds": 87.84911874399404,
+  "rows_per_second": 985622.6589173339,
+  "tables": [
+    {
+      "table": "nation",
+      "rows": 25,
+      "batches": 1,
+      "seconds": 0.007391378021566197
+    },
+    {
+      "table": "region",
+      "rows": 5,
+      "batches": 1,
+      "seconds": 0.002666176005732268
+    },
+    {
+      "table": "part",
+      "rows": 2000000,
+      "batches": 2,
+      "seconds": 1.502212972001871
+    },
+    {
+      "table": "supplier",
+      "rows": 100000,
+      "batches": 1,
+      "seconds": 0.08170830400194973
+    },
+    {
+      "table": "partsupp",
+      "rows": 8000000,
+      "batches": 8,
+      "seconds": 6.084081490000244
+    },
+    {
+      "table": "customer",
+      "rows": 1500000,
+      "batches": 2,
+      "seconds": 1.625809068995295
+    },
+    {
+      "table": "orders",
+      "rows": 15000000,
+      "batches": 15,
+      "seconds": 10.76798452201183
+    },
+    {
+      "table": "lineitem",
+      "rows": 59986052,
+      "batches": 60,
+      "seconds": 67.77711803599959
+    }
+  ]
+}

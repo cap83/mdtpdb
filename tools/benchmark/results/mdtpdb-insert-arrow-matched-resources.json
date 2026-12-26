@@ -1,0 +1,65 @@
+{
+  "protocol": "Arrow Flight put",
+  "database": "bench_insert_arrow_4t2g",
+  "source": "/tmp/tpch-sf10.db",
+  "client_duckdb": {
+    "threads": 4,
+    "memory_limit": "2GiB"
+  },
+  "server_workers_process_memory_mb": 2048,
+  "batch_rows": 1000000,
+  "rows": 86586082,
+  "batches": 90,
+  "seconds": 71.29506045999005,
+  "rows_per_second": 1214475.1886225145,
+  "tables": [
+    {
+      "table": "nation",
+      "rows": 25,
+      "batches": 1,
+      "seconds": 0.13312829998903908
+    },
+    {
+      "table": "region",
+      "rows": 5,
+      "batches": 1,
+      "seconds": 0.0849836970155593
+    },
+    {
+      "table": "part",
+      "rows": 2000000,
+      "batches": 2,
+      "seconds": 1.6544695979973767
+    },
+    {
+      "table": "supplier",
+      "rows": 100000,
+      "batches": 1,
+      "seconds": 0.20599713499541394
+    },
+    {
+      "table": "partsupp",
+      "rows": 8000000,
+      "batches": 8,
+      "seconds": 5.824437128001591
+    },
+    {
+      "table": "customer",
+      "rows": 1500000,
+      "batches": 2,
+      "seconds": 1.5507171759963967
+    },
+    {
+      "table": "orders",
+      "rows": 15000000,
+      "batches": 15,
+      "seconds": 9.366796921007335
+    },
+    {
+      "table": "lineitem",
+      "rows": 59986052,
+      "batches": 60,
+      "seconds": 52.21958520900807
+    }
+  ]
+}

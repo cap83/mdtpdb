@@ -1,0 +1,50 @@
+{
+  "protocol": "ClickHouse HTTP API, same SQL, FORMAT TSV",
+  "database": "tpch_select_ch_4t2g",
+  "settings": {
+    "database": "tpch_select_ch_4t2g",
+    "join_use_nulls": "1",
+    "max_threads": "4",
+    "max_threads_for_indexes": "4",
+    "max_memory_usage": "2147483648",
+    "default_format": "TSV"
+  },
+  "queries": {
+    "1": {
+      "seconds": [
+        0.5404075519763865,
+        0.5348216069978662,
+        0.5498532509955112
+      ],
+      "median_seconds": 0.5404075519763865,
+      "rows": 4
+    },
+    "3": {
+      "seconds": [
+        0.23791273197275586,
+        0.23806038999464363,
+        0.2391724030021578
+      ],
+      "median_seconds": 0.23806038999464363,
+      "rows": 10
+    },
+    "6": {
+      "seconds": [
+        0.20825549101573415,
+        0.20838379301130772,
+        0.20696164498804137
+      ],
+      "median_seconds": 0.20825549101573415,
+      "rows": 1
+    },
+    "9": {
+      "seconds": [
+        0.7377581390028354,
+        0.7659843449946493,
+        0.7402711280155927
+      ],
+      "median_seconds": 0.7402711280155927,
+      "rows": 175
+    }
+  }
+}

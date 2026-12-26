@@ -1,0 +1,523 @@
+{
+  "protocols": {
+    "mdtpdb": "Arrow Flight",
+    "duckdb": "direct DuckDB over same Parquet files"
+  },
+  "resources": {
+    "threads": 4,
+    "memory_limit_bytes": 2147483648
+  },
+  "session_warmup": "SELECT 42 after setting resources; then one warmup pass of each selected query",
+  "database": "bench_tpch_flight_1m",
+  "parquet_layout": "60 lineitem files + other tables under /home/anton/mdtpdb-data/bench_tpch_flight_1m/public",
+  "queries": {
+    "1": {
+      "mdtpdb_client_seconds": [
+        0.855024004005827,
+        0.8651090240164194,
+        0.8624252300069202
+      ],
+      "mdtpdb_client_median_seconds": 0.8624252300069202,
+      "duckdb_seconds": [
+        0.8090097999956924,
+        0.8002363919804338,
+        0.8060161739995237
+      ],
+      "duckdb_median_seconds": 0.8060161739995237,
+      "rows": 4,
+      "mdtpdb_trace_median_total_seconds": 0.8574614450044464,
+      "mdtpdb_trace_stage_medians_seconds": {
+        "metadata": 0.001935,
+        "setup": 0.036768,
+        "setup_enum": 0.03638,
+        "setup_temp_tables": 0.00036,
+        "parse": 0.001469,
+        "rewrite": 0.001017,
+        "execute": 0.815636,
+        "result_return": 0.000491
+      },
+      "metadata_counts": {
+        "metadata_databases": 1,
+        "metadata_tables": 1,
+        "metadata_users": 1,
+        "metadata_roles": 0,
+        "metadata_grants": 0,
+        "metadata_default_privileges": 0,
+        "metadata_enum_types": 2
+      },
+      "mdtpdb_trace_measured": [
+        {
+          "id": "tr_317a41cc75ae",
+          "kind": "select",
+          "protocol": "flight",
+          "total_seconds": 0.8501197510049678,
+          "stages": {
+            "metadata": 0.001953,
+            "setup_enum": 0.035827,
+            "setup_temp_tables": 0.000354,
+            "setup": 0.036192,
+            "parse": 0.001469,
+            "rewrite": 0.000935,
+            "execute": 0.809035,
+            "result_return": 0.000491
+          },
+          "user": "admin",
+          "database": "bench_tpch_flight_1m",
+          "schema": "public",
+          "sql": "SELECT\n    l_returnflag,\n    l_linestatus,\n    sum(l_quantity) AS sum_qty,\n    sum(l_extendedprice) AS sum_base_price,\n    sum(l_extendedprice * (1 - l_discount)) AS sum_disc_price,\n    sum(l_extendedprice * (1 - l_discount) * (1 + l_tax)) AS sum_charge,\n    avg(l_quantity) AS avg_qty,\n    avg(l_extendedprice) AS avg_price,\n    avg(l_discount) AS avg_disc,\n    count(*) AS count_order\nFROM\n    lineitem\nWHERE\n    l_shipdate <= CAST('1998-09-02' AS date)\nGROUP BY\n    l_returnflag,\n    l_linestatus\nORDER BY\n    l_returnflag,\n    l_linestatus;\n",
+          "metadata_databases": 1,
+          "metadata_users": 1,
+          "metadata_roles": 0,
+          "metadata_role_users": 0,
+          "metadata_grants": 0,
+          "metadata_default_privileges": 0,
+          "metadata_enum_types": 2,
+          "metadata_tables": 1,
+          "rows": 4,
+          "batches": 1
+        },
+        {
+          "id": "tr_3df4f3cd3a1f",
+          "kind": "select",
+          "protocol": "flight",
+          "total_seconds": 0.8603643709793687,
+          "stages": {
+            "metadata": 0.001893,
+            "setup_enum": 0.03638,
+            "setup_temp_tables": 0.000377,
+            "setup": 0.036768,
+            "parse": 0.001524,
+            "rewrite": 0.001017,
+            "execute": 0.818653,
+            "result_return": 0.000464
+          },
+          "user": "admin",
+          "database": "bench_tpch_flight_1m",
+          "schema": "public",
+          "sql": "SELECT\n    l_returnflag,\n    l_linestatus,\n    sum(l_quantity) AS sum_qty,\n    sum(l_extendedprice) AS sum_base_price,\n    sum(l_extendedprice * (1 - l_discount)) AS sum_disc_price,\n    sum(l_extendedprice * (1 - l_discount) * (1 + l_tax)) AS sum_charge,\n    avg(l_quantity) AS avg_qty,\n    avg(l_extendedprice) AS avg_price,\n    avg(l_discount) AS avg_disc,\n    count(*) AS count_order\nFROM\n    lineitem\nWHERE\n    l_shipdate <= CAST('1998-09-02' AS date)\nGROUP BY\n    l_returnflag,\n    l_linestatus\nORDER BY\n    l_returnflag,\n    l_linestatus;\n",
+          "metadata_databases": 1,
+          "metadata_users": 1,
+          "metadata_roles": 0,
+          "metadata_role_users": 0,
+          "metadata_grants": 0,
+          "metadata_default_privileges": 0,
+          "metadata_enum_types": 2,
+          "metadata_tables": 1,
+          "rows": 4,
+          "batches": 1
+        },
+        {
+          "id": "tr_c3f1b3c3e856",
+          "kind": "select",
+          "protocol": "flight",
+          "total_seconds": 0.8574614450044464,
+          "stages": {
+            "metadata": 0.001935,
+            "setup_enum": 0.036576,
+            "setup_temp_tables": 0.00036,
+            "setup": 0.036948,
+            "parse": 0.001331,
+            "rewrite": 0.001062,
+            "execute": 0.815636,
+            "result_return": 0.000506
+          },
+          "user": "admin",
+          "database": "bench_tpch_flight_1m",
+          "schema": "public",
+          "sql": "SELECT\n    l_returnflag,\n    l_linestatus,\n    sum(l_quantity) AS sum_qty,\n    sum(l_extendedprice) AS sum_base_price,\n    sum(l_extendedprice * (1 - l_discount)) AS sum_disc_price,\n    sum(l_extendedprice * (1 - l_discount) * (1 + l_tax)) AS sum_charge,\n    avg(l_quantity) AS avg_qty,\n    avg(l_extendedprice) AS avg_price,\n    avg(l_discount) AS avg_disc,\n    count(*) AS count_order\nFROM\n    lineitem\nWHERE\n    l_shipdate <= CAST('1998-09-02' AS date)\nGROUP BY\n    l_returnflag,\n    l_linestatus\nORDER BY\n    l_returnflag,\n    l_linestatus;\n",
+          "metadata_databases": 1,
+          "metadata_users": 1,
+          "metadata_roles": 0,
+          "metadata_role_users": 0,
+          "metadata_grants": 0,
+          "metadata_default_privileges": 0,
+          "metadata_enum_types": 2,
+          "metadata_tables": 1,
+          "rows": 4,
+          "batches": 1
+        }
+      ]
+    },
+    "3": {
+      "mdtpdb_client_seconds": [
+        0.5965550389955752,
+        0.611442290013656,
+        0.6048342790163588
+      ],
+      "mdtpdb_client_median_seconds": 0.6048342790163588,
+      "duckdb_seconds": [
+        0.5420727720193099,
+        0.5558881539909635,
+        0.5604599930229597
+      ],
+      "duckdb_median_seconds": 0.5558881539909635,
+      "rows": 10,
+      "mdtpdb_trace_median_total_seconds": 0.5997709759976715,
+      "mdtpdb_trace_stage_medians_seconds": {
+        "metadata": 0.001859,
+        "setup": 0.036989,
+        "setup_enum": 0.036619,
+        "setup_temp_tables": 0.000359,
+        "parse": 0.001148,
+        "rewrite": 0.001213,
+        "execute": 0.558096,
+        "result_return": 0.000511
+      },
+      "metadata_counts": {
+        "metadata_databases": 1,
+        "metadata_tables": 3,
+        "metadata_users": 1,
+        "metadata_roles": 0,
+        "metadata_grants": 0,
+        "metadata_default_privileges": 0,
+        "metadata_enum_types": 2
+      },
+      "mdtpdb_trace_measured": [
+        {
+          "id": "tr_70f08c2f9eb0",
+          "kind": "select",
+          "protocol": "flight",
+          "total_seconds": 0.5915229360107332,
+          "stages": {
+            "metadata": 0.00184,
+            "setup_enum": 0.035973,
+            "setup_temp_tables": 0.000353,
+            "setup": 0.036337,
+            "parse": 0.001269,
+            "rewrite": 0.001213,
+            "execute": 0.550311,
+            "result_return": 0.000508
+          },
+          "user": "admin",
+          "database": "bench_tpch_flight_1m",
+          "schema": "public",
+          "sql": "SELECT\n    l_orderkey,\n    sum(l_extendedprice * (1 - l_discount)) AS revenue,\n    o_orderdate,\n    o_shippriority\nFROM\n    customer,\n    orders,\n    lineitem\nWHERE\n    c_mktsegment = 'BUILDING'\n    AND c_custkey = o_custkey\n    AND l_orderkey = o_orderkey\n    AND o_orderdate < CAST('1995-03-15' AS date)\n    AND l_shipdate > CAST('1995-03-15' AS date)\nGROUP BY\n    l_orderkey,\n    o_orderdate,\n    o_shippriority\nORDER BY\n    revenue DESC,\n    o_orderdate\nLIMIT 10;\n",
+          "metadata_databases": 1,
+          "metadata_users": 1,
+          "metadata_roles": 0,
+          "metadata_role_users": 0,
+          "metadata_grants": 0,
+          "metadata_default_privileges": 0,
+          "metadata_enum_types": 2,
+          "metadata_tables": 3,
+          "rows": 10,
+          "batches": 1
+        },
+        {
+          "id": "tr_ab1629412a82",
+          "kind": "select",
+          "protocol": "flight",
+          "total_seconds": 0.6068458769877907,
+          "stages": {
+            "metadata": 0.001859,
+            "setup_enum": 0.036724,
+            "setup_temp_tables": 0.000368,
+            "setup": 0.037105,
+            "parse": 0.001148,
+            "rewrite": 0.002457,
+            "execute": 0.563717,
+            "result_return": 0.000511
+          },
+          "user": "admin",
+          "database": "bench_tpch_flight_1m",
+          "schema": "public",
+          "sql": "SELECT\n    l_orderkey,\n    sum(l_extendedprice * (1 - l_discount)) AS revenue,\n    o_orderdate,\n    o_shippriority\nFROM\n    customer,\n    orders,\n    lineitem\nWHERE\n    c_mktsegment = 'BUILDING'\n    AND c_custkey = o_custkey\n    AND l_orderkey = o_orderkey\n    AND o_orderdate < CAST('1995-03-15' AS date)\n    AND l_shipdate > CAST('1995-03-15' AS date)\nGROUP BY\n    l_orderkey,\n    o_orderdate,\n    o_shippriority\nORDER BY\n    revenue DESC,\n    o_orderdate\nLIMIT 10;\n",
+          "metadata_databases": 1,
+          "metadata_users": 1,
+          "metadata_roles": 0,
+          "metadata_role_users": 0,
+          "metadata_grants": 0,
+          "metadata_default_privileges": 0,
+          "metadata_enum_types": 2,
+          "metadata_tables": 3,
+          "rows": 10,
+          "batches": 1
+        },
+        {
+          "id": "tr_f99408ae2c5f",
+          "kind": "select",
+          "protocol": "flight",
+          "total_seconds": 0.5997709759976715,
+          "stages": {
+            "metadata": 0.001866,
+            "setup_enum": 0.036619,
+            "setup_temp_tables": 0.000359,
+            "setup": 0.036989,
+            "parse": 0.001124,
+            "rewrite": 0.001129,
+            "execute": 0.558096,
+            "result_return": 0.000523
+          },
+          "user": "admin",
+          "database": "bench_tpch_flight_1m",
+          "schema": "public",
+          "sql": "SELECT\n    l_orderkey,\n    sum(l_extendedprice * (1 - l_discount)) AS revenue,\n    o_orderdate,\n    o_shippriority\nFROM\n    customer,\n    orders,\n    lineitem\nWHERE\n    c_mktsegment = 'BUILDING'\n    AND c_custkey = o_custkey\n    AND l_orderkey = o_orderkey\n    AND o_orderdate < CAST('1995-03-15' AS date)\n    AND l_shipdate > CAST('1995-03-15' AS date)\nGROUP BY\n    l_orderkey,\n    o_orderdate,\n    o_shippriority\nORDER BY\n    revenue DESC,\n    o_orderdate\nLIMIT 10;\n",
+          "metadata_databases": 1,
+          "metadata_users": 1,
+          "metadata_roles": 0,
+          "metadata_role_users": 0,
+          "metadata_grants": 0,
+          "metadata_default_privileges": 0,
+          "metadata_enum_types": 2,
+          "metadata_tables": 3,
+          "rows": 10,
+          "batches": 1
+        }
+      ]
+    },
+    "6": {
+      "mdtpdb_client_seconds": [
+        0.35781740801758133,
+        0.3707564269716386,
+        0.3607845130027272
+      ],
+      "mdtpdb_client_median_seconds": 0.3607845130027272,
+      "duckdb_seconds": [
+        0.3146911390067544,
+        0.3142570220225025,
+        0.31643842899939045
+      ],
+      "duckdb_median_seconds": 0.3146911390067544,
+      "rows": 1,
+      "mdtpdb_trace_median_total_seconds": 0.35667316199396737,
+      "mdtpdb_trace_stage_medians_seconds": {
+        "metadata": 0.001309,
+        "setup": 0.036708,
+        "setup_enum": 0.036196,
+        "setup_temp_tables": 0.000412,
+        "parse": 0.000784,
+        "rewrite": 0.000791,
+        "execute": 0.316777,
+        "result_return": 0.000362
+      },
+      "metadata_counts": {
+        "metadata_databases": 1,
+        "metadata_tables": 1,
+        "metadata_users": 1,
+        "metadata_roles": 0,
+        "metadata_grants": 0,
+        "metadata_default_privileges": 0,
+        "metadata_enum_types": 2
+      },
+      "mdtpdb_trace_measured": [
+        {
+          "id": "tr_f7797f217dd8",
+          "kind": "select",
+          "protocol": "flight",
+          "total_seconds": 0.35378939399379306,
+          "stages": {
+            "metadata": 0.001452,
+            "setup_enum": 0.036154,
+            "setup_temp_tables": 0.000367,
+            "setup": 0.036533,
+            "parse": 0.000784,
+            "rewrite": 0.000893,
+            "execute": 0.31372,
+            "result_return": 0.000362
+          },
+          "user": "admin",
+          "database": "bench_tpch_flight_1m",
+          "schema": "public",
+          "sql": "SELECT\n    sum(l_extendedprice * l_discount) AS revenue\nFROM\n    lineitem\nWHERE\n    l_shipdate >= CAST('1994-01-01' AS date)\n    AND l_shipdate < CAST('1995-01-01' AS date)\n    AND l_discount BETWEEN 0.05\n    AND 0.07\n    AND l_quantity < 24;\n",
+          "metadata_databases": 1,
+          "metadata_users": 1,
+          "metadata_roles": 0,
+          "metadata_role_users": 0,
+          "metadata_grants": 0,
+          "metadata_default_privileges": 0,
+          "metadata_enum_types": 2,
+          "metadata_tables": 1,
+          "rows": 1,
+          "batches": 1
+        },
+        {
+          "id": "tr_6f2c04684c84",
+          "kind": "select",
+          "protocol": "flight",
+          "total_seconds": 0.36647992601501755,
+          "stages": {
+            "metadata": 0.001309,
+            "setup_enum": 0.036442,
+            "setup_temp_tables": 0.000412,
+            "setup": 0.036864,
+            "parse": 0.00079,
+            "rewrite": 0.000717,
+            "execute": 0.326393,
+            "result_return": 0.000362
+          },
+          "user": "admin",
+          "database": "bench_tpch_flight_1m",
+          "schema": "public",
+          "sql": "SELECT\n    sum(l_extendedprice * l_discount) AS revenue\nFROM\n    lineitem\nWHERE\n    l_shipdate >= CAST('1994-01-01' AS date)\n    AND l_shipdate < CAST('1995-01-01' AS date)\n    AND l_discount BETWEEN 0.05\n    AND 0.07\n    AND l_quantity < 24;\n",
+          "metadata_databases": 1,
+          "metadata_users": 1,
+          "metadata_roles": 0,
+          "metadata_role_users": 0,
+          "metadata_grants": 0,
+          "metadata_default_privileges": 0,
+          "metadata_enum_types": 2,
+          "metadata_tables": 1,
+          "rows": 1,
+          "batches": 1
+        },
+        {
+          "id": "tr_741ae714c8c2",
+          "kind": "select",
+          "protocol": "flight",
+          "total_seconds": 0.35667316199396737,
+          "stages": {
+            "metadata": 0.001254,
+            "setup_enum": 0.036196,
+            "setup_temp_tables": 0.000501,
+            "setup": 0.036708,
+            "parse": 0.000711,
+            "rewrite": 0.000791,
+            "execute": 0.316777,
+            "result_return": 0.000387
+          },
+          "user": "admin",
+          "database": "bench_tpch_flight_1m",
+          "schema": "public",
+          "sql": "SELECT\n    sum(l_extendedprice * l_discount) AS revenue\nFROM\n    lineitem\nWHERE\n    l_shipdate >= CAST('1994-01-01' AS date)\n    AND l_shipdate < CAST('1995-01-01' AS date)\n    AND l_discount BETWEEN 0.05\n    AND 0.07\n    AND l_quantity < 24;\n",
+          "metadata_databases": 1,
+          "metadata_users": 1,
+          "metadata_roles": 0,
+          "metadata_role_users": 0,
+          "metadata_grants": 0,
+          "metadata_default_privileges": 0,
+          "metadata_enum_types": 2,
+          "metadata_tables": 1,
+          "rows": 1,
+          "batches": 1
+        }
+      ]
+    },
+    "9": {
+      "mdtpdb_client_seconds": [
+        1.434841572016012,
+        1.425479476019973,
+        1.4002303279994521
+      ],
+      "mdtpdb_client_median_seconds": 1.425479476019973,
+      "duckdb_seconds": [
+        1.365859924000688,
+        1.373448162979912,
+        1.3958351530018263
+      ],
+      "duckdb_median_seconds": 1.373448162979912,
+      "rows": 175,
+      "mdtpdb_trace_median_total_seconds": 1.420636166993063,
+      "mdtpdb_trace_stage_medians_seconds": {
+        "metadata": 0.002559,
+        "setup": 0.036882,
+        "setup_enum": 0.036484,
+        "setup_temp_tables": 0.000386,
+        "parse": 0.001314,
+        "rewrite": 0.00142,
+        "execute": 1.377591,
+        "result_return": 0.000618
+      },
+      "metadata_counts": {
+        "metadata_databases": 1,
+        "metadata_tables": 6,
+        "metadata_users": 1,
+        "metadata_roles": 0,
+        "metadata_grants": 0,
+        "metadata_default_privileges": 0,
+        "metadata_enum_types": 2
+      },
+      "mdtpdb_trace_measured": [
+        {
+          "id": "tr_73e1d1c02fd2",
+          "kind": "select",
+          "protocol": "flight",
+          "total_seconds": 1.4301031999930274,
+          "stages": {
+            "metadata": 0.002559,
+            "setup_enum": 0.035666,
+            "setup_temp_tables": 0.000767,
+            "setup": 0.036445,
+            "parse": 0.001274,
+            "rewrite": 0.001467,
+            "execute": 1.387606,
+            "result_return": 0.000707
+          },
+          "user": "admin",
+          "database": "bench_tpch_flight_1m",
+          "schema": "public",
+          "sql": "SELECT\n    nation,\n    o_year,\n    sum(amount) AS sum_profit\nFROM (\n    SELECT\n        n_name AS nation,\n        extract(year FROM o_orderdate) AS o_year,\n        l_extendedprice * (1 - l_discount) - ps_supplycost * l_quantity AS amount\n    FROM\n        part,\n        supplier,\n        lineitem,\n        partsupp,\n        orders,\n        nation\n    WHERE\n        s_suppkey = l_suppkey\n        AND ps_suppkey = l_suppkey\n        AND ps_partkey = l_partkey\n        AND p_partkey = l_partkey\n        AND o_orderkey = l_orderkey\n        AND s_nationkey = n_nationkey\n        AND p_name LIKE '%green%') AS profit\nGROUP BY\n    nation,\n    o_year\nORDER BY\n    nation,\n    o_year DESC;\n",
+          "metadata_databases": 1,
+          "metadata_users": 1,
+          "metadata_roles": 0,
+          "metadata_role_users": 0,
+          "metadata_grants": 0,
+          "metadata_default_privileges": 0,
+          "metadata_enum_types": 2,
+          "metadata_tables": 6,
+          "rows": 175,
+          "batches": 1
+        },
+        {
+          "id": "tr_a9215048be17",
+          "kind": "select",
+          "protocol": "flight",
+          "total_seconds": 1.420636166993063,
+          "stages": {
+            "metadata": 0.002794,
+            "setup_enum": 0.036484,
+            "setup_temp_tables": 0.000386,
+            "setup": 0.036882,
+            "parse": 0.001314,
+            "rewrite": 0.001393,
+            "execute": 1.377591,
+            "result_return": 0.000618
+          },
+          "user": "admin",
+          "database": "bench_tpch_flight_1m",
+          "schema": "public",
+          "sql": "SELECT\n    nation,\n    o_year,\n    sum(amount) AS sum_profit\nFROM (\n    SELECT\n        n_name AS nation,\n        extract(year FROM o_orderdate) AS o_year,\n        l_extendedprice * (1 - l_discount) - ps_supplycost * l_quantity AS amount\n    FROM\n        part,\n        supplier,\n        lineitem,\n        partsupp,\n        orders,\n        nation\n    WHERE\n        s_suppkey = l_suppkey\n        AND ps_suppkey = l_suppkey\n        AND ps_partkey = l_partkey\n        AND p_partkey = l_partkey\n        AND o_orderkey = l_orderkey\n        AND s_nationkey = n_nationkey\n        AND p_name LIKE '%green%') AS profit\nGROUP BY\n    nation,\n    o_year\nORDER BY\n    nation,\n    o_year DESC;\n",
+          "metadata_databases": 1,
+          "metadata_users": 1,
+          "metadata_roles": 0,
+          "metadata_role_users": 0,
+          "metadata_grants": 0,
+          "metadata_default_privileges": 0,
+          "metadata_enum_types": 2,
+          "metadata_tables": 6,
+          "rows": 175,
+          "batches": 1
+        },
+        {
+          "id": "tr_3d2dfd5beb5e",
+          "kind": "select",
+          "protocol": "flight",
+          "total_seconds": 1.3950930460123345,
+          "stages": {
+            "metadata": 0.002554,
+            "setup_enum": 0.03687,
+            "setup_temp_tables": 0.000373,
+            "setup": 0.037255,
+            "parse": 0.001341,
+            "rewrite": 0.00142,
+            "execute": 1.351859,
+            "result_return": 0.000618
+          },
+          "user": "admin",
+          "database": "bench_tpch_flight_1m",
+          "schema": "public",
+          "sql": "SELECT\n    nation,\n    o_year,\n    sum(amount) AS sum_profit\nFROM (\n    SELECT\n        n_name AS nation,\n        extract(year FROM o_orderdate) AS o_year,\n        l_extendedprice * (1 - l_discount) - ps_supplycost * l_quantity AS amount\n    FROM\n        part,\n        supplier,\n        lineitem,\n        partsupp,\n        orders,\n        nation\n    WHERE\n        s_suppkey = l_suppkey\n        AND ps_suppkey = l_suppkey\n        AND ps_partkey = l_partkey\n        AND p_partkey = l_partkey\n        AND o_orderkey = l_orderkey\n        AND s_nationkey = n_nationkey\n        AND p_name LIKE '%green%') AS profit\nGROUP BY\n    nation,\n    o_year\nORDER BY\n    nation,\n    o_year DESC;\n",
+          "metadata_databases": 1,
+          "metadata_users": 1,
+          "metadata_roles": 0,
+          "metadata_role_users": 0,
+          "metadata_grants": 0,
+          "metadata_default_privileges": 0,
+          "metadata_enum_types": 2,
+          "metadata_tables": 6,
+          "rows": 175,
+          "batches": 1
+        }
+      ]
+    }
+  }
+}

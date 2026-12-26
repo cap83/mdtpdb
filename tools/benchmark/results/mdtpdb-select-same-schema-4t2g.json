@@ -1,0 +1,55 @@
+{
+  "protocol": "Arrow Flight",
+  "database": "bench_select_ch_4t2g",
+  "set_resources": {
+    "memory_limit_bytes": 2147483648,
+    "threads": 4,
+    "resource_mode": "requested",
+    "requested_memory_bytes": 2147483648,
+    "requested_threads": 4
+  },
+  "settings_before": [
+    {
+      "threads": 4,
+      "memory_limit": "2.0 GiB"
+    }
+  ],
+  "queries": {
+    "1": {
+      "seconds": [
+        0.8569876610126812,
+        0.8569100639724638,
+        0.856582750013331
+      ],
+      "median_seconds": 0.8569100639724638,
+      "rows": 4
+    },
+    "3": {
+      "seconds": [
+        0.593956271011848,
+        0.6047534829995129,
+        0.5962979969917797
+      ],
+      "median_seconds": 0.5962979969917797,
+      "rows": 10
+    },
+    "6": {
+      "seconds": [
+        0.355962676985655,
+        0.3459528459934518,
+        0.3468977650045417
+      ],
+      "median_seconds": 0.3468977650045417,
+      "rows": 1
+    },
+    "9": {
+      "seconds": [
+        1.5009865940082818,
+        1.473211655014893,
+        1.4879225739859976
+      ],
+      "median_seconds": 1.4879225739859976,
+      "rows": 175
+    }
+  }
+}

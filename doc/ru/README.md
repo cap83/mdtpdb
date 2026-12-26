@@ -42,6 +42,7 @@
 - [Лицензия](../../LICENSE)
 - [Уведомления сторонних компонентов](../../THIRD_PARTY_NOTICES.md)
 - [Тексты лицензий сторонних компонентов](../../licenses/)
+- [Бенчмарк](benchmark.md)
 - [English documentation](../README.md)
 
 ## Черновики
