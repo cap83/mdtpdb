@@ -42,6 +42,8 @@
 - [Лицензия](../../LICENSE)
 - [Уведомления сторонних компонентов](../../THIRD_PARTY_NOTICES.md)
 - [Тексты лицензий сторонних компонентов](../../licenses/)
+- [FAQ](faq.md)
+- [FAQ (English)](../faq.md)
 - [Бенчмарк](benchmark.md)
 - [English documentation](../README.md)
 

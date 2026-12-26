@@ -42,5 +42,6 @@
 - [License](../LICENSE)
 - [Third-party notices](../THIRD_PARTY_NOTICES.md)
 - [Third-party license texts](../licenses/)
+- [FAQ](faq.md)
 - [Benchmark](benchmark.md)
 - [Russian documentation](ru/README.md)
