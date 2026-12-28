@@ -807,17 +807,22 @@ def _check_functions(expression: exp.Expression) -> None:
             )
 
 
-def temp_table_ddl(sql: str) -> tuple[str, str] | None:
+def temp_table_ddl(
+    sql: str,
+    *,
+    expression=None,
+) -> tuple[str, str] | None:
     """Return ("create"|"drop", lowercase name) for unqualified TEMP DDL."""
 
-    text = re.sub(r"/\*.*?\*/", "", sql, flags=re.DOTALL)
-    text = re.sub(r"--[^\n]*", "", text).strip().rstrip(";").strip()
-    if not text:
-        return None
-    try:
-        expression = sqlglot.parse_one(text, read=MdtpDuckDB)
-    except SqlglotError:
-        return None
+    if expression is None:
+        text = re.sub(r"/\*.*?\*/", "", sql, flags=re.DOTALL)
+        text = re.sub(r"--[^\n]*", "", text).strip().rstrip(";").strip()
+        if not text:
+            return None
+        try:
+            expression = sqlglot.parse_one(text, read=MdtpDuckDB)
+        except SqlglotError:
+            return None
 
     if isinstance(expression, exp.Create) and (expression.kind or "").upper() == "TABLE":
         properties = expression.args.get("properties")

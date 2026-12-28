@@ -13,12 +13,12 @@ from mdtpdb.sql.admin import parse_role_command, parse_user_command
 from mdtpdb.sql.rewrite import RewriteError
 
 
-def _role_command(sql: str) -> dict | None:
-    return parse_role_command(sql)
+def _role_command(sql: str, *, text: str | None = None) -> dict | None:
+    return parse_role_command(sql, text=text)
 
 
-def _user_command(sql: str) -> dict | None:
-    return parse_user_command(sql)
+def _user_command(sql: str, *, text: str | None = None) -> dict | None:
+    return parse_user_command(sql, text=text)
 
 
 class RoleCommandMixin:

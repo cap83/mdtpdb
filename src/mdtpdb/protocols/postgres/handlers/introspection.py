@@ -129,8 +129,14 @@ def _pg_type_oid(data_type: str) -> int:
 
     return _PG_TYPE_OIDS.get(name, 25)
 
-def _type_info_oid(sql: str, query_args=None) -> int | None:
+def _type_info_oid(
+    sql: str,
+    query_args=None,
+    *,
+    text: str | None = None,
+) -> int | None:
     """Recognize pgJDBC's pg_type TypeInfoCache query and return its OID."""
+    sql = text if text is not None else sql
     lower = sql.lower()
     if "pg_catalog.pg_type" not in lower or "current_schemas" not in lower:
         return None
@@ -153,8 +159,8 @@ def _type_info_oid(sql: str, query_args=None) -> int | None:
         return int(value)
     return None
 
-def _viewdef_call(sql: str):
-    match = _VIEWDEF_CALL.match(sql)
+def _viewdef_call(sql: str, *, text: str | None = None):
+    match = _VIEWDEF_CALL.match(text if text is not None else sql)
     if match is None:
         return None
     return match.group("arg"), match.group("alias")

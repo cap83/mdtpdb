@@ -52,9 +52,16 @@ def _strip_comments(sql: str) -> str:
     return re.sub(r"--[^\n]*", "", text)
 
 
-def before_password_change_allowed(sql: str) -> bool:
+def before_password_change_allowed(
+    sql: str,
+    *,
+    text: str | None = None,
+    expression=None,
+) -> bool:
     """True only for session setup and catalog metadata before ALTER USER."""
-    text = _strip_comments(sql).strip().rstrip(";").strip().lower()
+    text = (
+        text if text is not None else _strip_comments(sql)
+    ).strip().rstrip(";").strip().lower()
     if not text:
         return True
     if text.startswith("alter user"):
@@ -64,10 +71,11 @@ def before_password_change_allowed(sql: str) -> bool:
     if not text.startswith("select "):
         return False
 
-    try:
-        expression = sqlglot.parse_one(text, read=MdtpDuckDB)
-    except Exception:
-        return False
+    if expression is None:
+        try:
+            expression = sqlglot.parse_one(text, read=MdtpDuckDB)
+        except Exception:
+            return False
 
     for table in expression.find_all(exp.Table):
         name = (table.name or "").lower()

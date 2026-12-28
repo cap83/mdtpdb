@@ -88,12 +88,13 @@ def settings_table() -> pa.Table:
     return pa.Table.from_pylist(rows, schema=SETTINGS_SCHEMA)
 
 
-def _settings_only_expression(sql: str):
+def _settings_only_expression(sql: str, *, expression=None):
     """Return a parsed SELECT if every referenced table is pg_settings."""
-    try:
-        expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
-    except Exception:
-        return None
+    if expression is None:
+        try:
+            expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
+        except Exception:
+            return None
     if not isinstance(expression, exp.Select):
         return None
     tables = list(expression.find_all(exp.Table))
@@ -108,11 +109,17 @@ def _settings_only_expression(sql: str):
     return expression
 
 
-def settings_query(sql: str) -> pa.Table | None:
+def settings_query(sql: str, *, expression=None) -> pa.Table | None:
     """Execute a catalog-only pg_settings query, or return None."""
-    expression = _settings_only_expression(sql)
+    expression = _settings_only_expression(
+        sql,
+        expression=expression,
+    )
     if expression is None:
         return None
+    # The rewrite below mutates the AST. Keep the shared query expression
+    # untouched for the remaining PG classifiers.
+    expression = expression.copy()
 
     for table in expression.find_all(exp.Table):
         table.set("this", exp.to_identifier("__mdtpdb_pg_settings"))

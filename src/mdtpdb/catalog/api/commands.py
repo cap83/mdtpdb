@@ -540,7 +540,11 @@ def _grant_command(expression) -> Grant:
     )
 
 
-def parse_create_table_as(sql: str) -> Optional[CreateTableAs]:
+def parse_create_table_as(
+    sql: str,
+    *,
+    expression: exp.Expression | None = None,
+) -> Optional[CreateTableAs]:
     """
     Parse `CREATE [OR REPLACE] TABLE ... AS SELECT ...`.
 
@@ -552,10 +556,11 @@ def parse_create_table_as(sql: str) -> Optional[CreateTableAs]:
     if not text:
         return None
 
-    try:
-        expression = sqlglot.parse_one(text, read=MdtpDuckDB)
-    except SqlglotError:
-        return None
+    if expression is None:
+        try:
+            expression = sqlglot.parse_one(text, read=MdtpDuckDB)
+        except SqlglotError:
+            return None
 
     rewrite_postgres_array_type_aliases(expression)
     rewrite_pg_uint_type_aliases(expression)
@@ -778,7 +783,11 @@ def _parse_alter_partition(text: str) -> Optional[AlterPartition]:
     return command
 
 
-def parse_command(sql: str) -> Optional[CatalogCommand]:
+def parse_command(
+    sql: str,
+    *,
+    expression: exp.Expression | None = None,
+) -> Optional[CatalogCommand]:
     """
     A catalog command, or None for regular SQL.
 
@@ -929,17 +938,18 @@ def parse_command(sql: str) -> Optional[CatalogCommand]:
     if owner_command is not None:
         return owner_command
 
-    try:
-        expression = sqlglot.parse_one(parse_text, read=MdtpDuckDB)
-    except SqlglotError as exc:
-        if _REGISTER.match(text):
-            raise CommandError(
-                "REGISTER TABLE syntax: "
-                "REGISTER TABLE [db.]schema.name FROM '<folder>' [TAGS ('a', 'b')]"
-            ) from exc
-        if _CATALOG_CREATE.match(text):
-            raise CommandError(f"cannot parse catalog command: {exc}") from exc
-        return None
+    if expression is None or partition_by is not None:
+        try:
+            expression = sqlglot.parse_one(parse_text, read=MdtpDuckDB)
+        except SqlglotError as exc:
+            if _REGISTER.match(text):
+                raise CommandError(
+                    "REGISTER TABLE syntax: "
+                    "REGISTER TABLE [db.]schema.name FROM '<folder>' [TAGS ('a', 'b')]"
+                ) from exc
+            if _CATALOG_CREATE.match(text):
+                raise CommandError(f"cannot parse catalog command: {exc}") from exc
+            return None
 
     rewrite_postgres_array_type_aliases(expression)
     rewrite_pg_uint_type_aliases(expression)

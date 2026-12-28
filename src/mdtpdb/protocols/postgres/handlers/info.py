@@ -37,20 +37,23 @@ _PG_DATABASE_SCHEMA = pa.schema(
     ]
 )
 
-def _info_call(sql: str):
-    return parse_info_calls(strip_sql_comments(sql))
+def _info_call(sql: str, *, text: str | None = None):
+    return parse_info_calls(
+        text if text is not None else strip_sql_comments(sql)
+    )
 
-def _pg_database_only_query(sql: str) -> bool:
+def _pg_database_only_query(sql: str, *, expression=None) -> bool:
     """True for a SELECT whose only relation is pg_database.
 
     This is the query DBeaver uses when "Show all databases" is enabled.
     Serving it from the live snapshot avoids both unqualified pg_catalog
     resolution and riffq's cached catalog context.
     """
-    try:
-        expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
-    except Exception:
-        return False
+    if expression is None:
+        try:
+            expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
+        except Exception:
+            return False
     if not isinstance(expression, exp.Select):
         return False
     tables = list(expression.find_all(exp.Table))

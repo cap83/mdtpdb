@@ -39,8 +39,8 @@ _PLAIN_DML = re.compile(
 
 _RETURNING = re.compile(r"\breturning\b", re.IGNORECASE)
 
-def _is_transaction_control(sql: str) -> bool:
-    statement = sql.strip().lower().rstrip(";")
+def _is_transaction_control(sql: str, *, text: str | None = None) -> bool:
+    statement = (text if text is not None else sql).strip().lower().rstrip(";")
     return any(
         statement == prefix or statement.startswith(prefix + " ")
         for prefix in _TRANSACTION_CONTROL

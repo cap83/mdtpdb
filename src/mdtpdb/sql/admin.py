@@ -186,18 +186,26 @@ def _ident(value: str) -> str:
     return value.strip().strip('"')
 
 
-def parse_use_database(sql: str) -> str | None:
+def parse_use_database(
+    sql: str,
+    *,
+    expression: exp.Expression | None = None,
+    text: str | None = None,
+) -> str | None:
     """Decode ``USE [DATABASE] <database>`` for the current session."""
-    text = strip_leading_comments(sql).strip().rstrip(";").strip()
+    text = (
+        text if text is not None else strip_leading_comments(sql)
+    ).strip().rstrip(";").strip()
     if not text or not re.match(r"^use\b", text, re.IGNORECASE):
         return None
-    try:
-        expression = sqlglot.parse_one(text, read=MdtpDuckDB)
-    except Exception as exc:
-        raise RewriteError(
-            "USE syntax: USE <database>",
-            "42601",
-        ) from exc
+    if expression is None:
+        try:
+            expression = sqlglot.parse_one(text, read=MdtpDuckDB)
+        except Exception as exc:
+            raise RewriteError(
+                "USE syntax: USE <database>",
+                "42601",
+            ) from exc
     if not isinstance(expression, exp.Use):
         raise RewriteError("USE syntax: USE <database>", "42601")
     kind = expression.args.get("kind")
@@ -218,8 +226,12 @@ def parse_use_database(sql: str) -> str | None:
     return str(name)
 
 
-def parse_user_command(sql: str) -> dict | None:
-    text = _strip_comments(sql).strip()
+def parse_user_command(
+    sql: str,
+    *,
+    text: str | None = None,
+) -> dict | None:
+    text = (text if text is not None else _strip_comments(sql)).strip()
     match = _DROP_USER.match(text)
     if match is not None:
         return {
@@ -247,8 +259,12 @@ def parse_user_command(sql: str) -> dict | None:
     return None
 
 
-def parse_role_command(sql: str) -> dict | None:
-    text = _strip_comments(sql).strip()
+def parse_role_command(
+    sql: str,
+    *,
+    text: str | None = None,
+) -> dict | None:
+    text = (text if text is not None else _strip_comments(sql)).strip()
     match = _CREATE_ROLE.match(text)
     if match is not None:
         return {"kind": "create", "role": _ident(match.group("role"))}
@@ -275,8 +291,12 @@ class AdminSqlCall:
     args: dict
 
 
-def parse_admin_call(sql: str) -> AdminSqlCall | None:
-    text = _strip_comments(sql)
+def parse_admin_call(
+    sql: str,
+    *,
+    text: str | None = None,
+) -> AdminSqlCall | None:
+    text = text if text is not None else _strip_comments(sql)
     match = _BACKUP_CALL.match(text)
     if match is not None:
         return AdminSqlCall(

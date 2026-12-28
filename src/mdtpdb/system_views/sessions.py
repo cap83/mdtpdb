@@ -444,12 +444,13 @@ SYSTEM_TABLES = frozenset(
 )
 
 
-def referenced_system_tables(sql: str) -> set[str]:
+def referenced_system_tables(sql: str, *, expression=None) -> set[str]:
     """Names of mdp.* system views referenced by a SQL statement."""
-    try:
-        expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
-    except Exception:
-        return set()
+    if expression is None:
+        try:
+            expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
+        except Exception:
+            return set()
 
     referenced = set()
     for table in expression.find_all(exp.Table):
@@ -462,9 +463,9 @@ def referenced_system_tables(sql: str) -> set[str]:
     return referenced
 
 
-def is_system_query(sql: str) -> bool:
+def is_system_query(sql: str, *, expression=None) -> bool:
     """Does the query reference a mdp.* system view?"""
-    return bool(referenced_system_tables(sql))
+    return bool(referenced_system_tables(sql, expression=expression))
 
 
 def normalize_system_query(sql: str) -> str:

@@ -343,16 +343,21 @@ class ResourceManager:
         return self.plan.snapshot()
 
 
-def parse_resource_setting(sql: str) -> ResourceRequest | None:
+def parse_resource_setting(
+    sql: str,
+    *,
+    expression=None,
+) -> ResourceRequest | None:
     """
     Parse `SET mdp_memory_limit = '2GB'` / `SET mdp_threads = 4`.
 
     Returns None when this is not a resource command.
     """
-    try:
-        expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
-    except Exception:
-        return None
+    if expression is None:
+        try:
+            expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
+        except Exception:
+            return None
 
     if not isinstance(expression, exp.Set):
         return None

@@ -75,9 +75,9 @@ _INFO_FUNCTIONS = frozenset(
 
 
 
-def _is_comment_only(sql: str) -> bool:
+def _is_comment_only(sql: str, *, text: str | None = None) -> bool:
     """True for a statement that contains nothing but SQL comments."""
-    return not strip_sql_comments(sql).strip()
+    return not (text if text is not None else strip_sql_comments(sql)).strip()
 
 
 _CATALOG_SCHEMAS = frozenset({"pg_catalog", "information_schema"})
@@ -123,12 +123,13 @@ _CATALOG_BOOL_COLUMNS = frozenset(
 )
 
 
-def _catalog_only_expression(sql: str):
+def _catalog_only_expression(sql: str, *, expression=None):
     """Parse a SELECT that references only pg_catalog/information_schema."""
-    try:
-        expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
-    except Exception:
-        return None
+    if expression is None:
+        try:
+            expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
+        except Exception:
+            return None
     if not isinstance(expression, exp.Select):
         return None
     tables = list(expression.find_all(exp.Table))
@@ -142,7 +143,7 @@ def _catalog_only_expression(sql: str):
     return expression
 
 
-def catalog_fallback_table(sql: str) -> pa.Table | None:
+def catalog_fallback_table(sql: str, *, expression=None) -> pa.Table | None:
     """Return an empty, typed result for an unsupported catalog query.
 
     This is the last line of defence for DBeaver/JDBC metadata queries: a
@@ -150,7 +151,7 @@ def catalog_fallback_table(sql: str) -> pa.Table | None:
     driver error. The projection names are kept so prepared statements still
     receive a valid row description.
     """
-    expression = _catalog_only_expression(sql)
+    expression = _catalog_only_expression(sql, expression=expression)
     if expression is None:
         return None
     fields = []
@@ -173,9 +174,9 @@ def catalog_fallback_table(sql: str) -> pa.Table | None:
     return pa.table(arrays, names=[name for name, _ in fields])
 
 
-def unknown_catalog_relation(sql: str) -> bool:
+def unknown_catalog_relation(sql: str, *, expression=None) -> bool:
     """True when a catalog-only query references a relation we do not expose."""
-    expression = _catalog_only_expression(sql)
+    expression = _catalog_only_expression(sql, expression=expression)
     if expression is None:
         return False
     for table in expression.find_all(exp.Table):
@@ -192,18 +193,18 @@ def unknown_catalog_relation(sql: str) -> bool:
 
 
 
-def _cancel_target(sql: str) -> str | None:
-    call = parse_admin_call(sql)
+def _cancel_target(sql: str, *, text: str | None = None) -> str | None:
+    call = parse_admin_call(sql, text=text)
     if call is not None and call.name == "mdp_cancel":
         return str(call.args["session_id"])
     return None
 
 
-def _kill_target(sql: str) -> str | None:
-    match = _KILL_QUERY.match(sql)
+def _kill_target(sql: str, *, text: str | None = None) -> str | None:
+    match = _KILL_QUERY.match(text if text is not None else sql)
     if match is not None:
         return match.group(1) or match.group(2)
-    call = parse_admin_call(sql)
+    call = parse_admin_call(sql, text=text)
     if call is not None and call.name == "mdp_kill":
         return str(call.args["session_id"])
     return None
@@ -235,32 +236,32 @@ _QUERY_CALL = re.compile(
 )
 
 
-def _query_call(sql: str) -> str | None:
+def _query_call(sql: str, *, text: str | None = None) -> str | None:
     """Decode the inner SQL of SELECT mdp_query('<sql>')."""
-    match = _QUERY_CALL.match(sql)
+    match = _QUERY_CALL.match(text if text is not None else sql)
     if match is None:
         return None
     return match.group("sql").replace("''", "'")
 
 
-def _import_call(sql: str):
+def _import_call(sql: str, *, text: str | None = None):
     """Decode SELECT mdp_import_duckdb('path'[, 'database'])."""
-    call = parse_admin_call(sql)
+    call = parse_admin_call(sql, text=text)
     if call is None or call.name != "mdp_import_duckdb":
         return None
     return (str(call.args["path"]), call.args.get("name"))
 
 
-def _backup_metadata_call(sql: str) -> str | None:
+def _backup_metadata_call(sql: str, *, text: str | None = None) -> str | None:
     """Decode SELECT mdp_backup_metadata('<server path>')."""
-    call = parse_admin_call(sql)
+    call = parse_admin_call(sql, text=text)
     if call is None or call.name != "mdp_backup_metadata":
         return None
     return str(call.args["path"])
 
 
-def _default_privileges_call(sql: str):
-    match = _DEFAULT_PRIVILEGES_CALL.match(sql)
+def _default_privileges_call(sql: str, *, text: str | None = None):
+    match = _DEFAULT_PRIVILEGES_CALL.match(text if text is not None else sql)
     if match is None:
         return None
 
@@ -303,9 +304,14 @@ def _default_privileges_call(sql: str):
     )
 
 
-def _is_client_setting(sql: str) -> bool:
+def _is_client_setting(
+    sql: str,
+    *,
+    text: str | None = None,
+    expression=None,
+) -> bool:
     """True for PG client settings that should be accepted as no-ops."""
-    text = sql.strip().lower()
+    text = (text if text is not None else sql).strip().lower()
 
     # Forms sqlglot parses as a generic Command.
     if re.match(r"set\s+time\s+zone\b", text):
@@ -317,10 +323,11 @@ def _is_client_setting(sql: str) -> bool:
     if re.match(r"set\s+session\s+authorization\b", text):
         return True
 
-    try:
-        expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
-    except Exception:
-        return False
+    if expression is None:
+        try:
+            expression = sqlglot.parse_one(sql, read=MdtpDuckDB)
+        except Exception:
+            return False
 
     if not isinstance(expression, exp.Set):
         return False
@@ -361,9 +368,9 @@ _SHOW_VALUES = {
 }
 
 
-def _show_setting(sql: str):
+def _show_setting(sql: str, *, text: str | None = None):
     """DBeaver/JDBC reads these PG settings during startup."""
-    match = _SHOW_SETTING.match(sql)
+    match = _SHOW_SETTING.match(text if text is not None else sql)
     if match is None:
         return None
     name = " ".join(match.group("name").lower().split())
@@ -374,13 +381,13 @@ def _show_setting(sql: str):
 
 
 
-def _temp_table_ddl(sql: str):
+def _temp_table_ddl(sql: str, *, expression=None):
     """Return ("create"|"drop", lowercase name) for unqualified TEMP DDL."""
-    return temp_table_ddl(sql)
+    return temp_table_ddl(sql, expression=expression)
 
 
-def _transaction_tag(sql: str) -> str:
-    statement = sql.strip().lower().rstrip(";")
+def _transaction_tag(sql: str, *, text: str | None = None) -> str:
+    statement = (text if text is not None else sql).strip().lower().rstrip(";")
     if statement == "begin" or statement.startswith("start transaction"):
         return "BEGIN"
     if statement == "commit" or statement == "end":
@@ -398,9 +405,14 @@ def _transaction_tag(sql: str) -> str:
     return "BEGIN"
 
 
-def _discard_tag(sql: str) -> str | None:
+def _discard_tag(sql: str, *, text: str | None = None) -> str | None:
     """Return the PostgreSQL command tag for DISCARD, or None."""
-    statement = strip_sql_comments(sql).strip().lower().rstrip(";")
+    statement = (
+        (text if text is not None else strip_sql_comments(sql))
+        .strip()
+        .lower()
+        .rstrip(";")
+    )
     if not statement.startswith("discard "):
         return None
     target = statement[len("discard ") :].strip()
@@ -409,16 +421,21 @@ def _discard_tag(sql: str) -> str | None:
     return f"DISCARD {target.upper()}"
 
 
-def _deallocate_tag(sql: str) -> str | None:
+def _deallocate_tag(sql: str, *, text: str | None = None) -> str | None:
     """Return the PostgreSQL command tag for DEALLOCATE, or None."""
-    statement = strip_sql_comments(sql).strip().lower().rstrip(";")
+    statement = (
+        (text if text is not None else strip_sql_comments(sql))
+        .strip()
+        .lower()
+        .rstrip(";")
+    )
     if statement != "deallocate" and not statement.startswith("deallocate "):
         return None
     return "DEALLOCATE"
 
 
-def _dml_wal_reset_call(sql: str) -> str | None:
-    call = parse_admin_call(sql)
+def _dml_wal_reset_call(sql: str, *, text: str | None = None) -> str | None:
+    call = parse_admin_call(sql, text=text)
     if call is None or call.name != "mdp_dml_wal_reset":
         return None
     return str(call.args["confirm"])
