@@ -22,3 +22,14 @@ def test_quote_string_literal_escapes_quotes():
 def test_quote_identifier_escapes_double_quotes():
     assert quote_identifier('a"b') == '"a""b"'
     assert quote_identifier("plain") == '"plain"'
+
+def test_lookup_name_with_precomputed_folded_map():
+    from mdtpdb.sql.text import folded_name_map
+
+    mapping = {"Orders": "first", "ORDERS": "second", "other": "lower"}
+    folded = folded_name_map(mapping)
+
+    assert folded["orders"] == "first"
+    assert lookup_name(mapping, "Orders", folded=folded) == "first"
+    assert lookup_name(mapping, "orders", folded=folded) == "first"
+    assert lookup_name(mapping, "missing", folded=folded) is None

@@ -19,7 +19,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.flight as flight
 import zmq
-from mdtpdb.catalog.enum_types import register_enum_types
+from mdtpdb.catalog.enum_types import EnumTypeRegistrar
 from mdtpdb.catalog.metadata.model import DEFAULT_SCHEMA
 from mdtpdb.storage.parquet import (
     DEFAULT_PARQUET_COMPRESSION,
@@ -40,6 +40,7 @@ from mdtpdb.runtime.session_settings import (
     canonical_session_setting,
     session_setting_sql,
 )
+from mdtpdb.runtime.trace import start_trace, trace_stage
 from mdtpdb.metadata_service import MetadataServiceClient, MetadataServiceError
 from mdtpdb.protocols.postgres.pg_arrays import array_type_for_duckdb
 from mdtpdb.protocols.postgres.pg_enums import (
@@ -979,6 +980,7 @@ class SQLSessionWorker:
 
         shm = shared_memory.SharedMemory(name=shm_name)
         conn = duckdb.connect(database=db_path)
+        enum_registrar = EnumTypeRegistrar()
 
         # Never autoload/autoinstall DuckDB extensions on function use: an
         # unknown name (sqlite_scan, read_xlsx, ...) could otherwise pull in
@@ -1259,27 +1261,71 @@ class SQLSessionWorker:
             apply_limits()
 
             produced = False
-            try:
-                metadata = metadata_client.resolve(
-                    command,
+            first_word = (
+                command.lstrip().split(None, 1)[0].lower().rstrip(";")
+                if command.strip()
+                else ""
+            )
+            trace = (
+                start_trace(
+                    "select",
+                    protocol=getattr(self.session, "protocol", "flight"),
+                    sql=command,
                     user=context.user,
                     database=context.database,
                     schema=context.schema,
                 )
+                if first_word
+                in {"select", "with", "explain", "describe", "show"}
+                else None
+            )
+            try:
+                with trace_stage(trace, "metadata"):
+                    metadata = metadata_client.resolve(
+                        command,
+                        user=context.user,
+                        database=context.database,
+                        schema=context.schema,
+                    )
                 if metadata is None:
                     raise RewriteError("catalog is not ready", "57P03")
+                if trace is not None:
+                    trace.update(
+                        metadata_databases=len(metadata.databases),
+                        metadata_users=len(metadata.users),
+                        metadata_roles=len(metadata.roles),
+                        metadata_role_users=len(metadata.role_users),
+                        metadata_grants=len(metadata.grants),
+                        metadata_default_privileges=len(
+                            metadata.default_privileges
+                        ),
+                        metadata_enum_types=len(metadata.enum_types),
+                        metadata_tables=sum(
+                            len(schema.tables)
+                            for database in metadata.databases.values()
+                            for schema in database.schemas.values()
+                        ),
+                    )
 
-                partition_log: list = []
-                register_enum_types(conn, metadata.enum_types)
+                with trace_stage(trace, "setup"):
+                    partition_log: list = []
+                    with trace_stage(trace, "setup_enum"):
+                        enum_registrar.ensure(conn, metadata.enum_types)
+                    with trace_stage(trace, "setup_temp_tables"):
+                        temp_tables = self._temp_tables(conn)
                 sql = rewrite_sql(
                     command,
                     metadata,
                     context,
-                    temp_tables=self._temp_tables(conn),
+                    temp_tables=temp_tables,
                     partition_log=partition_log,
                     implicit_alias=True,
+                    trace=trace,
                 )
                 self.query_running.value = 1
+                execute_started = (
+                    time.perf_counter() if trace is not None else None
+                )
                 try:
                     relation = conn.execute(sql)
                     description = relation.description
@@ -1455,9 +1501,21 @@ class SQLSessionWorker:
                     empty_schema = annotate_extension_schema(
                         empty_schema, flight_extension_markers
                     )
+                    if trace is not None:
+                        trace.add(
+                            "execute",
+                            time.perf_counter() - execute_started,
+                        )
+                    result_started = (
+                        time.perf_counter() if trace is not None else None
+                    )
+                    result_batches = 0
+                    result_rows = 0
 
                     for batch in reader:
                         produced = True
+                        result_batches += 1
+                        result_rows += batch.num_rows
                         slot = empty_queue.get()
                         batch = annotate_json_batch(batch, json_indices)
                         batch = annotate_timetz_batch(batch, timetz_indices)
@@ -1474,6 +1532,15 @@ class SQLSessionWorker:
                         )
                         self.write_slot(slot, batch)
                         ready_queue.put(slot)
+                    if trace is not None:
+                        trace.add(
+                            "result_return",
+                            time.perf_counter() - result_started,
+                        )
+                        trace.finish(
+                            rows=result_rows,
+                            batches=result_batches,
+                        )
                 finally:
                     self.query_running.value = 0
 

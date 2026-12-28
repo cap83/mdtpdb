@@ -20,7 +20,6 @@ from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.scope import traverse_scope
 
 from mdtpdb.catalog.enum_types import EnumTypeRef
-from mdtpdb.catalog.enum_types import enum_refs_from_metadata
 from mdtpdb.catalog.metadata.model import (
     DefaultPrivilegeMetadata,
     GrantMetadata,
@@ -31,7 +30,10 @@ from mdtpdb.catalog.metadata.model import (
     UserMetadata,
     ViewMetadata,
 )
-from mdtpdb.sql.text import lookup_name
+from mdtpdb.metadata_service.query_index import (
+    QueryMetadataIndex,
+    build_query_metadata_index,
+)
 from mdtpdb.sql.dialect import MdtpDuckDB
 
 
@@ -170,6 +172,7 @@ def _reference_tables(
 def _rights(
     metadata: Metadata,
     user: str | None,
+    index: QueryMetadataIndex | None = None,
 ) -> tuple[
     list[UserMetadata],
     list[RoleMetadata],
@@ -180,40 +183,30 @@ def _rights(
     """Only the user and grants that can affect this user's permissions."""
     if not user:
         return [], [], [], [], []
+    if index is None:
+        index = build_query_metadata_index(metadata)
 
-    user_obj = next(
-        (
-            candidate
-            for candidate in getattr(metadata, "users", []) or []
-            if candidate.name.lower() == user.lower()
-        ),
-        None,
-    )
+    user_obj = index.users_by_name.get(user.lower())
     if user_obj is None:
         return [], [], [], [], []
 
-    role_users = [
-        member
-        for member in getattr(metadata, "role_users", []) or []
-        if member.user_id == user_obj.id
-    ]
-    role_ids = {member.role_id for member in role_users}
-    roles = [
-        role
-        for role in getattr(metadata, "roles", []) or []
-        if role.id in role_ids
-    ]
+    role_users = list(index.role_users_by_user_id.get(user_obj.id, ()))
+    roles: list[RoleMetadata] = []
+    seen_roles: set[int] = set()
+    for member in role_users:
+        role = index.roles_by_id.get(member.role_id)
+        if role is not None and role.id not in seen_roles:
+            seen_roles.add(role.id)
+            roles.append(role)
+
     subjects = {user_obj.oid} | {role.oid for role in roles}
-    grants = [
-        grant
-        for grant in getattr(metadata, "grants", []) or []
-        if grant.subject_oid in subjects
-    ]
-    defaults = [
-        item
-        for item in getattr(metadata, "default_privileges", []) or []
-        if item.subject_oid in subjects
-    ]
+    grants: list[GrantMetadata] = []
+    defaults: list[DefaultPrivilegeMetadata] = []
+    for subject in subjects:
+        grants.extend(index.grants_by_subject_oid.get(subject, ()))
+        defaults.extend(
+            index.default_privileges_by_subject_oid.get(subject, ())
+        )
     return [user_obj], roles, role_users, grants, defaults
 
 
@@ -224,8 +217,11 @@ def build_query_metadata(
     database: str | None,
     schema: str | None,
     user: str | None,
+    index: QueryMetadataIndex | None = None,
 ) -> QueryMetadata:
     """Return only the tables/views and rights needed by ``sql``."""
+    if index is None:
+        index = build_query_metadata_index(metadata)
     result = QueryMetadata()
     (
         result.users,
@@ -233,8 +229,7 @@ def build_query_metadata(
         result.role_users,
         result.grants,
         result.default_privileges,
-    ) = _rights(metadata, user)
-    result.enum_types = enum_refs_from_metadata(metadata)
+    ) = _rights(metadata, user, index)
 
     visited: set[tuple[str, str, str]] = set()
 
@@ -248,13 +243,13 @@ def build_query_metadata(
             return
         visited.add(key)
 
-        database_obj = lookup_name(
+        database_obj = index.lookup(
             getattr(metadata, "databases", {}) or {},
             db_name,
         )
         if database_obj is None:
             return
-        schema_obj = lookup_name(database_obj.schemas, schema_name)
+        schema_obj = index.lookup(database_obj.schemas, schema_name)
         if schema_obj is None:
             return
 
@@ -276,8 +271,8 @@ def build_query_metadata(
             )
             qdb.schemas[schema_obj.name] = qschema
 
-        table_obj = lookup_name(schema_obj.tables, object_name)
-        view_obj = lookup_name(schema_obj.views, object_name)
+        table_obj = index.lookup(schema_obj.tables, object_name)
+        view_obj = index.lookup(schema_obj.views, object_name)
         if table_obj is None and view_obj is None:
             return
 
@@ -300,5 +295,17 @@ def build_query_metadata(
         schema or "public",
     ):
         add_object(db_name, schema_name, table_name)
+
+    enum_databases = {
+        database.lower() for database in (result.databases or {}) if database
+    }
+    if database:
+        enum_databases.add(database.lower())
+    if enum_databases:
+        result.enum_types = index.enum_refs_for_databases(enum_databases)
+    else:
+        # No database context was provided; keep the full enum slice to avoid
+        # dropping a type needed by a statement in an unknown database.
+        result.enum_types = list(index.enum_refs)
 
     return result

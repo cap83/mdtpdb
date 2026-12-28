@@ -149,3 +149,51 @@ def register_enum_types(connection, refs: Iterable[EnumTypeRef]) -> None:
         connection.execute(
             f"CREATE OR REPLACE TYPE {type_name} AS {enum_type}"
         )
+
+
+def _enum_types_signature(refs: Iterable[EnumTypeRef]) -> tuple:
+    """Order-sensitive identity of the enum slice sent to a session."""
+
+    return tuple(
+        (
+            ref.database_name,
+            ref.schema_name,
+            ref.name,
+            tuple(ref.labels),
+        )
+        for ref in refs
+    )
+
+
+class EnumTypeRegistrar:
+    """Re-register enum DDL only when the metadata enum slice changes.
+
+    A session worker is long-lived and receives the same enum slice on every
+    SELECT. ``CREATE OR REPLACE TYPE`` for every type on every query is the
+    dominant setup cost, so remember the last successful slice per connection.
+    The cache is deliberately per connection: a restarted worker has an empty
+    DuckDB namespace again and must install types from scratch.
+    """
+
+    def __init__(self) -> None:
+        self._signature: tuple | None = None
+        self._connection = None
+
+    def ensure(
+        self,
+        connection,
+        refs: Iterable[EnumTypeRef],
+    ) -> bool:
+        """Install ``refs`` when needed; return True when DDL was executed."""
+
+        refs = tuple(refs)
+        signature = _enum_types_signature(refs)
+        if (
+            signature == self._signature
+            and connection is self._connection
+        ):
+            return False
+        register_enum_types(connection, refs)
+        self._signature = signature
+        self._connection = connection
+        return True
