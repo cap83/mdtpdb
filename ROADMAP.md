@@ -1,7 +1,7 @@
 # Project Roadmap
 
 **Project name:** ModiTopDB  
-**Status:** active beta, updated 2026-12-29 after `0.7.6`
+**Status:** active beta, updated 2026-12-29 after `0.7.7`
 
 > `0.7.0` delivered the SQL query log with retention, `ALTER TABLE ... REORDER BY`
 > and DML control-plane timeout hardening. `0.7.1` fixed Flight SQL JDBC
@@ -13,11 +13,13 @@
 > cleaned official documentation. `0.7.5` added a single-database full backup
 > command, single-database metadata snapshots and offline cross-host restore
 > support. `0.7.6` added asynchronous catalog replication, read-only replicas,
-> manual promotion and the MooseFS-backed HA runbook. The ansodp API remains a
-> subsequent `0.7.x` milestone; `0.8` remains reserved for the broader Backup
-> API and operations sufficiency review.
-**Goal:** a production-usable, single-node analytical database with a PostgreSQL
-frontend, parquet storage and DuckDB execution.
+> manual promotion and the MooseFS-backed HA runbook. `0.7.7` added cancellation
+> of queued/running permanent DML jobs and refreshed the HA architecture
+> documentation. The ansodp API remains a subsequent `0.7.x` milestone; `0.8`
+> remains reserved for the broader Backup API and operations sufficiency review.
+**Goal:** a production-usable analytical database with a single-writer primary,
+optional asynchronous read-only replicas, a PostgreSQL frontend, parquet storage
+and DuckDB execution.
 
 This is a product/engineering roadmap, not a promise of dates. The order matters
 more than the version numbers. Delivered changes are recorded in
@@ -54,8 +56,10 @@ multi-node warehouse in the 1.0 scope.
    BI tools are first-class clients; we test their real workflows.
 3. **Parquet + DuckDB is the architecture.** We do not build a PostgreSQL
    storage engine or a full OLTP engine.
-4. **Single-node first.** Distribution is a post-1.0 decision unless a concrete
-   customer requirement changes that.
+4. **Single-writer first.** Async read-only replicas with manual failover are
+   supported; multi-master, automatic failover, quorum and other broader
+   distribution remain post-1.0 decisions unless a concrete requirement changes
+   that.
 5. **Every data feature needs backup, restore and crash tests.**
 6. **Explicit unsupported > fake supported.** No no-op transactions or
    silently truncated values.
@@ -327,7 +331,8 @@ are moved here intentionally; none is a current release commitment.
 2. **Technical rename:** when to rename `mdtpdb` package/image/env, if at all.
    Do not perform a half-rename.
 3. **Target workload:** BI/analytics first, or moderate OLTP-style writes too?
-4. **Distribution:** confirm single-node as the 1.0 boundary.
+4. **Distribution:** confirm a single-writer primary with async read-only
+   replicas as the 1.0 boundary.
 5. **Security/compliance:** are OIDC/LDAP, RLS and audit required for 1.0, or
    stay in the cloud of thoughts?
 6. **Backup destinations/RPO/RTO:** what is required for the 0.8 API and what
@@ -337,7 +342,7 @@ are moved here intentionally; none is a current release commitment.
 8. **riffq strategy:** keep the fork and pin releases, or upstream the
    type/viewdef fixes?
 
-## Immediate next steps after 0.7.6
+## Immediate next steps after 0.7.7
 
 1. Complete the 0.7.x ansodp API surface and capability/versioning model.
 2. Draft the 0.8 backup API and operations sufficiency matrix.

@@ -1,6 +1,6 @@
 # MDTPDB SQL reference
 
-**Current version: 0.7.6 · DuckDB 1.5.4.**
+**Current version: 0.7.7 · DuckDB 1.5.4.**
 
 MDTPDB has no SQL engine or SQL dialect of its own. Queries are executed by
 DuckDB 1.5.4 inside the session process. The MDTPDB layer adds catalog

@@ -3,7 +3,7 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
-## [Unreleased]
+## [0.7.7] — 2026-12-29
 
 - Добавлена команда `mdp_cancel_dml('<operation_id>')` для отмены queued и
   running permanent DML-задач. Queued-задачи сразу получают статус `cancelled`;
@@ -13,6 +13,7 @@
 - Добавлена кооперативная отмена DuckDB-запросов в DML worker и маршрутизация
   cancel по operation id для INSERT, UPDATE, DELETE, REORDER, partitioned и
   батчевых DML-путей.
+- Обновлён architecture-документ (EN/RU): асинхронная репликация каталога, read-only реплики, ручной failover, data layer на MooseFS и отмена permanent DML.
 
 ## [0.7.6] — 2026-12-29
 

@@ -35,6 +35,7 @@ Examples:
 - `0.7.4` — patch: benchmark documentation and tooling with matched-resource ClickHouse comparisons, product display name update and documentation cleanup; `mdtpdb-client` remains 0.7.3.
 - `0.7.5` — patch: single-database full backup via `mdp_full_backup`, one-database metadata filtering, cross-host restore aliases and `--metadata-backup`; `mdtpdb-client` remains 0.7.3.
 - `0.7.6` — feature patch: server-wide read-only mode, asynchronous catalog replication over a Flight action, read-only replicas, admin replication views, manual promotion and MooseFS-backed HA runbook; `mdtpdb-client` remains 0.7.3.
+- `0.7.7` — feature patch: cancellation of queued/running permanent DML jobs via `mdp_cancel_dml` and refreshed HA/replication architecture documentation; `mdtpdb-client` remains 0.7.3.
 See [ROADMAP.md](../ROADMAP.md) for release themes.
 
 ## Catalog schema and migrations
