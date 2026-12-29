@@ -34,6 +34,7 @@ Examples:
 - `0.7.3` — patch: Python client pandas `TIME_NS`/`UNION`, SQLAlchemy/Superset custom-type reflection, extended-type arrays and per-client type documentation; aligned `mdtpdb-client` 0.7.3.
 - `0.7.4` — patch: benchmark documentation and tooling with matched-resource ClickHouse comparisons, product display name update and documentation cleanup; `mdtpdb-client` remains 0.7.3.
 - `0.7.5` — patch: single-database full backup via `mdp_full_backup`, one-database metadata filtering, cross-host restore aliases and `--metadata-backup`; `mdtpdb-client` remains 0.7.3.
+- `0.7.6` — feature patch: server-wide read-only mode, asynchronous catalog replication over a Flight action, read-only replicas, admin replication views, manual promotion and MooseFS-backed HA runbook; `mdtpdb-client` remains 0.7.3.
 See [ROADMAP.md](../ROADMAP.md) for release themes.
 
 ## Catalog schema and migrations

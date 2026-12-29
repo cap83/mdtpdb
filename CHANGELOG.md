@@ -3,7 +3,7 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## [Unreleased]
+## [0.7.6] — 2026-12-29
 
 - Added a server-wide read-only mode and read-only catalog replicas. Persistent
   DDL/DML, ingestion, compaction, metadata/full backups and background

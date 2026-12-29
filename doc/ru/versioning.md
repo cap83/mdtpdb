@@ -36,6 +36,7 @@ MDTPDB использует версии вида `X.Y.Z`:
 - `0.7.3` — патч: Python-клиент pandas `TIME_NS`/`UNION`, reflection пользовательских типов SQLAlchemy/Superset, массивы расширенных типов и документация типов по клиентам; синхронизированный `mdtpdb-client` 0.7.3.
 - `0.7.4` — патч: benchmark-документация и инструменты со сравнениями ClickHouse на согласованных ресурсах, обновление отображаемого имени продукта и очистка документации; `mdtpdb-client` остаётся 0.7.3.
 - `0.7.5` — патч: full backup одной базы через `mdp_full_backup`, однобазый фильтр metadata, source aliases для восстановления на другом сервере и `--metadata-backup`; `mdtpdb-client` остаётся 0.7.3.
+- `0.7.6` — feature patch: серверный read-only режим, асинхронная репликация каталога через Flight action, read-only реплики, административные view репликации, ручной promote и HA-runbook на MooseFS; `mdtpdb-client` остаётся 0.7.3.
 Темы релизов см. в [ROADMAP.md](ROADMAP.md).
 
 ## Схема каталога и миграции

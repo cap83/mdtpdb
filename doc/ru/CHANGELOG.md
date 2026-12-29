@@ -3,7 +3,7 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
-## [Unreleased]
+## [0.7.6] — 2026-12-29
 
 - Добавлен серверный режим только для чтения и read-only реплики каталога.
   Постоянные DDL/DML, ingestion, compaction, metadata/full backup и фоновые

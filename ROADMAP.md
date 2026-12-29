@@ -1,7 +1,7 @@
 # Project Roadmap
 
 **Project name:** ModiTopDB  
-**Status:** active beta, updated 2026-12-29 after `0.7.5`
+**Status:** active beta, updated 2026-12-29 after `0.7.6`
 
 > `0.7.0` delivered the SQL query log with retention, `ALTER TABLE ... REORDER BY`
 > and DML control-plane timeout hardening. `0.7.1` fixed Flight SQL JDBC
@@ -12,8 +12,10 @@
 > added benchmark documentation/tooling, updated the product display name and
 > cleaned official documentation. `0.7.5` added a single-database full backup
 > command, single-database metadata snapshots and offline cross-host restore
-> support. The ansodp API remains a subsequent `0.7.x` milestone; `0.8` remains
-> reserved for the broader Backup API and operations sufficiency review.
+> support. `0.7.6` added asynchronous catalog replication, read-only replicas,
+> manual promotion and the MooseFS-backed HA runbook. The ansodp API remains a
+> subsequent `0.7.x` milestone; `0.8` remains reserved for the broader Backup
+> API and operations sufficiency review.
 **Goal:** a production-usable, single-node analytical database with a PostgreSQL
 frontend, parquet storage and DuckDB execution.
 
@@ -335,7 +337,7 @@ are moved here intentionally; none is a current release commitment.
 8. **riffq strategy:** keep the fork and pin releases, or upstream the
    type/viewdef fixes?
 
-## Immediate next steps after 0.7.5
+## Immediate next steps after 0.7.6
 
 1. Complete the 0.7.x ansodp API surface and capability/versioning model.
 2. Draft the 0.8 backup API and operations sufficiency matrix.
