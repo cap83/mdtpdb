@@ -6,9 +6,10 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from mdtpdb.replication.client import ReplicationClient
-from mdtpdb.replication.http_server import ReplicationHttpServer
+from mdtpdb.replication.protocol import ReplicationService
 from mdtpdb.replication.worker import ReplicaWorker
 from mdtpdb.runtime.logger import log
 from mdtpdb.sql.readonly import read_only_error
@@ -27,8 +28,9 @@ class ServerReplicationMixin:
 
     def replication_status(self) -> dict:
         state = getattr(self, "replication_state", None)
+        role = getattr(state, "role", None)
         status = {
-            "role": getattr(state, "role", None),
+            "role": role,
             "read_only": self.is_read_only(),
             "cluster_id": getattr(state, "cluster_id", ""),
             "node_id": getattr(state, "node_id", ""),
@@ -39,8 +41,12 @@ class ServerReplicationMixin:
                 else ""
             ),
             "listen": (
-                self.replication_http_server.address
-                if getattr(self, "replication_http_server", None) is not None
+                self.config.flight_location
+                if (
+                    self.config is not None
+                    and role == "primary"
+                    and getattr(self, "replication_service", None) is not None
+                )
                 else ""
             ),
         }
@@ -88,18 +94,16 @@ class ServerReplicationMixin:
             status["last_change_at"] = None
         return status
 
-    def start_primary_replication_endpoint(self) -> None:
+    def start_primary_replication(self) -> None:
         config = getattr(getattr(self, "config", None), "replication", None)
         state = getattr(self, "replication_state", None)
         if config is None or state is None or not config.enabled:
             return
         if state.role != "primary":
             return
-        if getattr(self, "replication_http_server", None) is not None:
+        if getattr(self, "replication_service", None) is not None:
             return
-        http = ReplicationHttpServer(
-            config.listen_host,
-            config.listen_port,
+        self.replication_service = ReplicationService(
             token=config.token,
             identity=self._replication_identity,
             current_version=lambda: self.catalog.current_version(),
@@ -107,14 +111,30 @@ class ServerReplicationMixin:
                 after
             ),
         )
-        http.start()
-        self.replication_http_server = http
         log.info(
-            "replication: primary endpoint listening on %s (cluster=%s, epoch=%s)",
-            http.address,
+            "replication: primary Flight action enabled on %s "
+            "(cluster=%s, epoch=%s)",
+            self.config.flight_location,
             state.cluster_id,
             state.epoch,
         )
+
+    def replication_request(self, payload: dict) -> dict:
+        config = getattr(getattr(self, "config", None), "replication", None)
+        state = getattr(self, "replication_state", None)
+        if (
+            config is None
+            or not config.enabled
+            or state is None
+            or state.role != "primary"
+        ):
+            raise PermissionError(
+                "replication action is only available on a primary"
+            )
+        service = getattr(self, "replication_service", None)
+        if service is None:
+            raise PermissionError("replication action is not enabled")
+        return service.request(payload)
 
     def _replication_identity(self) -> dict:
         state = self.replication_state
@@ -135,9 +155,18 @@ class ServerReplicationMixin:
             return
         if getattr(self, "replica_worker", None) is not None:
             return
+        tls_root_certs = None
+        if getattr(getattr(self, "config", None), "tls", None) is not None:
+            if self.config.tls.enabled:
+                tls_path = (
+                    self.config.tls.ca_file or self.config.tls.cert_file
+                )
+                if tls_path:
+                    tls_root_certs = Path(tls_path).read_bytes()
         client = ReplicationClient(
             config.primary_url,
             config.token,
+            tls_root_certs=tls_root_certs,
         )
         worker = ReplicaWorker(
             server=self,
@@ -160,14 +189,11 @@ class ServerReplicationMixin:
         if worker is not None:
             worker.stop()
             worker.join(timeout=5)
-        http = getattr(self, "replication_http_server", None)
-        if http is not None:
-            try:
-                http.stop()
-            except Exception:
-                log.exception("replication: primary endpoint stop failed")
+        service = getattr(self, "replication_service", None)
+        if service is not None:
+            service.stop()
         self.replica_worker = None
-        self.replication_http_server = None
+        self.replication_service = None
 
     def promote_replica(
         self,
@@ -223,7 +249,7 @@ class ServerReplicationMixin:
         state.epoch = max(1, int(state.epoch or 0)) + 1
         self.replication_state_store.save(state)
         self._start_writer_services()
-        self.start_primary_replication_endpoint()
+        self.start_primary_replication()
         log.warning(
             "replication: node %s promoted to primary at epoch %s",
             state.node_id,

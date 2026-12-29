@@ -9,7 +9,8 @@ HA-решение: primary + одна или несколько read-only реп
 ## Архитектура
 
 - Primary остаётся единственным писателем и отдаёт committed change-set’ы из
-  `catalog_change_log` через внутренний HTTP endpoint.
+  `catalog_change_log` через custom Arrow Flight action `mdtpdb_replication`
+  на обычном Flight-порту. Отдельного HTTP-порта нет.
 - Реплика тянет change-set’ы (pull, long-poll) и применяет их строго по
   порядку версий.
 - `metadata_db` у каждой ноды локальный; data roots должны быть доступны по
@@ -22,13 +23,16 @@ HA-решение: primary + одна или несколько read-only реп
 ## Основные файлы
 
 - `src/mdtpdb/replication/state.py` — персистентное состояние role/epoch.
-- `src/mdtpdb/replication/http_server.py` — authenticated HTTP pull endpoint
-  primary (`/replication/v1/identity`, `/replication/v1/changes`).
-- `src/mdtpdb/replication/client.py` — pull-клиент.
+- `src/mdtpdb/replication/protocol.py` — transport-neutral
+  `ReplicationService` (`identity`/`changes`), token auth и long-poll.
+- `src/mdtpdb/replication/client.py` — pull-клиент через Arrow Flight action.
 - `src/mdtpdb/replication/worker.py` — replica worker, проверка versions/epoch,
   проверка referenced-файлов и применение change-set’ов.
 - `src/mdtpdb/server/components/replication.py` — `is_read_only`,
-  `assert_writable`, запуск/остановка endpoint/worker, `promote_replica`.
+  `assert_writable`, запуск/остановка action-сервиса/worker, `promote_replica`.
+- `src/mdtpdb/protocols/flight/flight_session_service.py` — dispatch
+  `mdtpdb_replication` в coordinator; gateway проксирует через
+  `FlightRpcBackend.action`.
 - `src/mdtpdb/sql/readonly.py` — SQLSTATE `25006` и список mutating admin calls.
 - `src/mdtpdb/catalog/persistence/duckdb_repository.py` —
   `apply_replication_changeset()`: точная версия, атомарный commit, без
@@ -80,10 +84,10 @@ background-mutations отклоняются с SQLSTATE `25006` (PostgreSQL).
 `SELECT * FROM mdp_promote_replica([true])`:
 
 1. при недоступной/ошибочной репликации требуется явный `force=true`;
-2. останавливается worker и primary endpoint;
+2. останавливается worker и primary replication action;
 3. снимается read-only в catalog service и в координаторе;
 4. role=primary, promoted=true, epoch++ и сохраняются в state-файле;
-5. запускаются DML scheduler и compaction, затем primary endpoint.
+5. запускаются DML scheduler и compaction, затем primary replication action.
 
 Старую primary оператор обязан остановить/зафенсить до promote. После promote
 старая primary не должна запускаться writable.
@@ -96,8 +100,8 @@ background-mutations отклоняются с SQLSTATE `25006` (PostgreSQL).
   отстаёт. `verify_files` защищает только новые referenced-файлы.
 - Нет автоматического re-seed при `resync_required`; требуется ручной seed.
 - Нет retention change-log на primary (история хранится целиком).
-- Нет автоматического failover, кворума, TLS termination внутри endpoint и
-  встроенных метрик replication (есть статус-команда).
+- Нет автоматического failover, кворума и встроенных метрик replication
+  (есть статус-команда); TLS для action наследуется от Flight-порта.
 - Нет автоматического seed через endpoint; начальная копия metadata задаётся
   оператором.
 - `catalog_request` и pending move intents не входят в change log; на реплике
@@ -109,5 +113,5 @@ background-mutations отклоняются с SQLSTATE `25006` (PostgreSQL).
   `tests/unit/catalog/test_service.py::test_read_only_catalog_rejects_writes`.
 - Integration: `tests/integration_sql/test_catalog_replication.py` (запускается
   с `MDTPDB_TEST_RUN=1`): seed, DML/DDL/drop, read-only guards, temp tables,
-  promote и рестарт promoted-ноды.
-- Полный unit на момент реализации: `740 passed, 2 skipped`.
+  promote и рестарт promoted-ноды; репликация идёт через Flight action.
+- Полный unit после перевода транспорта на Flight: `742 passed, 2 skipped`.

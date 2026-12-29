@@ -329,21 +329,20 @@ neither case aborts startup.
 
 ## 15. `replication`
 
-Optional catalog change-log replication. Disabled by default. The endpoint
-serves committed catalog metadata only; table data is expected to be available
-at the same paths through a replicated filesystem. See [Replication](replication.md)
+Optional catalog change-log replication. Disabled by default. The primary
+serves committed catalog metadata through a token-authenticated Arrow Flight
+action on its normal Flight port; table data is expected to be available at the
+same paths through a replicated filesystem. See [Replication](replication.md)
 for the topology, seeding and promotion procedure.
 
 | Key | Type | Default | Constraints | Purpose |
 |---|---|---|---:|---|
-| `enabled` | bool | `false` | boolean | Enable the primary endpoint or the replica worker. |
+| `enabled` | bool | `false` | boolean | Enable the primary replication Flight action or the replica worker. |
 | `role` | string | `primary` | `primary`, `replica` | `primary` serves change sets; `replica` pulls and applies them. A replica is always read-only. |
 | `cluster_id` | string | `default` | non-empty string | Logical cluster identity checked by replicas. |
 | `node_id` | string | hostname | non-empty string | This node's identity, reported by status and identity requests. |
-| `listen_host` | string | `127.0.0.1` | non-empty string | Bind address for the primary replication HTTP endpoint. |
-| `listen_port` | port | `9544` | `1..65535` | Bind port for the primary replication endpoint. |
-| `primary_url` | string | empty | URL; required for replica | Base URL of the primary endpoint, e.g. `http://primary:9544`. |
-| `token` | string | empty | required when enabled | Bearer token for the replication HTTP endpoint. Treat it as a secret. |
+| `primary_url` | string | empty | Flight URI; required for replica | Flight target of the primary, e.g. `grpc://primary:8815` or `grpc+tls://primary:8815`. |
+| `token` | string | empty | required when enabled | Shared token for the replication Flight action. Treat it as a secret. |
 | `poll_interval_ms` | int | `250` | `>=10` | Replica retry/poll interval. |
 | `wait_ms` | int | `5000` | `>=0` | Maximum long-poll wait for new changes. |
 | `batch_size` | int | `256` | `>=1` | Maximum number of change sets per request. |

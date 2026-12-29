@@ -1,16 +1,16 @@
 # Copyright 2026 Anton Kocherin
 # SPDX-License-Identifier: Apache-2.0
 
-"""Pull client for the primary catalog replication endpoint."""
+"""Pull client for the primary catalog replication Flight action."""
 
 from __future__ import annotations
 
 import json
-import urllib.error
-import urllib.parse
-import urllib.request
+import threading
 
-from .http_server import PROTOCOL_VERSION
+import pyarrow.flight as flight
+
+from .protocol import PROTOCOL_VERSION, REPLICATION_ACTION
 
 
 class ReplicationClientError(RuntimeError):
@@ -24,63 +24,82 @@ class ReplicationClient:
         token: str,
         *,
         timeout_seconds: float = 10.0,
+        tls_root_certs: bytes | None = None,
     ) -> None:
-        self.base_url = str(base_url).rstrip("/")
+        self.uri = str(base_url).rstrip("/")
         self.token = str(token)
         self.timeout_seconds = float(timeout_seconds)
+        self._tls_root_certs = tls_root_certs
+        self._client = None
+        self._lock = threading.RLock()
 
-    def _get(self, path: str, params: dict | None = None, *, timeout=None) -> dict:
-        url = self.base_url + path
-        if params:
-            url += "?" + urllib.parse.urlencode(params)
-        request = urllib.request.Request(
-            url,
-            headers={
-                "Authorization": f"Bearer {self.token}",
-                "Accept": "application/json",
-            },
-        )
-        try:
-            with urllib.request.urlopen(
-                request,
-                timeout=(
-                    self.timeout_seconds
-                    if timeout is None
-                    else float(timeout)
-                ),
-            ) as response:
-                raw = response.read()
-        except urllib.error.HTTPError as exc:
+    def _ensure_client(self):
+        if self._client is None:
+            kwargs = {}
+            if self._tls_root_certs is not None:
+                kwargs["tls_root_certs"] = self._tls_root_certs
+            self._client = flight.FlightClient(self.uri, **kwargs)
+        return self._client
+
+    def _close_client_locked(self) -> None:
+        client = self._client
+        self._client = None
+        if client is not None:
             try:
-                detail = exc.read().decode("utf-8", errors="replace")
+                client.close()
             except Exception:
-                detail = ""
-            raise ReplicationClientError(
-                f"replication endpoint HTTP {exc.code}: {detail[:500]}"
-            ) from exc
-        except Exception as exc:
-            raise ReplicationClientError(
-                f"replication endpoint request failed: {exc}"
-            ) from exc
+                pass
+
+    def close(self) -> None:
+        with self._lock:
+            self._close_client_locked()
+
+    def _request(self, payload: dict, *, timeout: float) -> dict:
+        body = json.dumps(
+            payload,
+            ensure_ascii=False,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        with self._lock:
+            try:
+                client = self._ensure_client()
+                result = next(
+                    client.do_action(
+                        flight.Action(REPLICATION_ACTION, body),
+                        options=flight.FlightCallOptions(timeout=timeout),
+                    )
+                )
+                raw = result.body.to_pybytes()
+            except Exception as exc:
+                self._close_client_locked()
+                raise ReplicationClientError(
+                    f"replication Flight action failed: {exc}"
+                ) from exc
         try:
-            payload = json.loads(raw.decode("utf-8"))
+            response = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError) as exc:
             raise ReplicationClientError(
                 "replication endpoint returned invalid JSON"
             ) from exc
-        if not isinstance(payload, dict):
+        if not isinstance(response, dict):
             raise ReplicationClientError(
                 "replication endpoint returned a non-object JSON payload"
             )
-        protocol = payload.get("protocol")
-        if protocol != PROTOCOL_VERSION:
+        if response.get("protocol") != PROTOCOL_VERSION:
             raise ReplicationClientError(
-                f"unsupported replication protocol {protocol!r}"
+                "unsupported replication protocol "
+                f"{response.get('protocol')!r}"
             )
-        return payload
+        return response
 
     def identity(self) -> dict:
-        return self._get("/replication/v1/identity")
+        return self._request(
+            {
+                "op": "identity",
+                "token": self.token,
+            },
+            timeout=self.timeout_seconds,
+        )
 
     def changes(
         self,
@@ -89,9 +108,10 @@ class ReplicationClient:
         limit: int,
         wait_ms: int,
     ) -> dict:
-        return self._get(
-            "/replication/v1/changes",
+        return self._request(
             {
+                "op": "changes",
+                "token": self.token,
                 "after": int(after),
                 "limit": int(limit),
                 "wait_ms": int(wait_ms),

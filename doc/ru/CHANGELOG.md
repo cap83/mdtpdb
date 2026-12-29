@@ -9,8 +9,8 @@
   Постоянные DDL/DML, ingestion, compaction, metadata/full backup и фоновые
   изменения отклоняются; SELECT и temporary-таблицы остаются доступны.
 - Добавлена асинхронная репликация каталога через change log: primary отдаёт
-  committed change-set’ы по аутентифицированному HTTP endpoint, реплика забирает
-  и применяет их по порядку.
+  committed change-set’ы через token-authenticated action в обычном Arrow Flight
+  порту, реплика забирает и применяет их по порядку.
 - Добавлены `mdp_replication_status()` и `mdp_promote_replica([force])`,
   сохраняемое локальное состояние role/epoch реплики и ручной promote со снятием
   read-only.

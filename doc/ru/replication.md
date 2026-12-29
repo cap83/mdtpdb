@@ -3,8 +3,8 @@
 MDTPDB поддерживает простую топологию primary/read-only-replica:
 
 - primary принимает все записи и отдаёт committed change-set’ы каталога;
-- одна или несколько реплик забирают change-set’ы по HTTP и применяют их по
-  порядку;
+- одна или несколько реплик забирают change-set’ы через token-authenticated
+  Arrow Flight action в обычном Flight-порту primary и применяют их по порядку;
 - реплики обслуживают SELECT по реплицированному каталогу и данным;
 - Parquet-файлы реплицируются вне MDTPDB через общую или реплицируемую ФС по
   одинаковым путям на обеих нодах;
@@ -43,8 +43,6 @@ replication:
   role: primary
   cluster_id: production
   node_id: primary-1
-  listen_host: 127.0.0.1
-  listen_port: 9544
   token: "<replication-secret>"
 ```
 
@@ -56,7 +54,7 @@ replication:
   role: replica
   cluster_id: production
   node_id: replica-1
-  primary_url: http://primary.example:9544
+  primary_url: grpc://primary.example:8815
   token: "<replication-secret>"
   poll_interval_ms: 250
   wait_ms: 5000
@@ -65,8 +63,10 @@ replication:
 ```
 
 `role: replica` принудительно включает read-only, даже если `read_only: false`.
-`listen_port` на реплике не используется до promote. Отдельный сервер можно
-запустить только для чтения с `read_only: true` и выключенной репликацией.
+Репликация идёт через обычный Flight listener; отдельного HTTP listener’а нет.
+Отдельный сервер можно запустить только для чтения с `read_only: true` и
+выключенной репликацией. `primary_url` должен быть `grpc://` или
+`grpc+tls://` Flight URI.
 
 ## Начальная загрузка
 
@@ -111,8 +111,9 @@ View возвращает одну строку для этой ноды:
 - `primary_version` — последняя известная версия primary;
 - `lag_versions` — разница версий (0 для primary; `NULL` до первого контакта
   на реплике);
-- `primary_url` — настроенный upstream URL реплики;
-- `listen` — адрес primary replication endpoint, если нода его обслуживает;
+- `primary_url` — настроенный upstream Flight URI реплики;
+- `listen` — Flight endpoint primary, обслуживающий replication action, если
+  эта нода является primary;
 - `last_apply_at` — время последнего применённого change-set’а реплики (UTC);
   `NULL` на primary;
 - `last_checked_at` — время последней успешной проверки identity/changes (UTC);
@@ -123,10 +124,12 @@ View возвращает одну строку для этой ноды:
 `read_only`; в `capabilities` добавлен `catalog_replication`.
 `mdp.replication_status` доступен superuser. Временные метки во view — UTC.
 
-Primary endpoint — внутренний HTTP endpoint. Он защищён `replication.token`;
-токен является секретом. Endpoint отдаёт metadata каталога, включая
-пользователей, роли и password hashes, поэтому размещайте его во внутренней
-сети или за доверенным TLS reverse proxy.
+Replication action обслуживается на обычном Flight-порту primary. Он защищён
+`replication.token`; токен является секретом. Action отдаёт metadata каталога,
+включая пользователей, роли и password hashes, поэтому ограничивайте доступ к
+Flight-порту внутренней сетью или включайте TLS и firewall. Подключения реплик
+поддерживают `grpc://` и `grpc+tls://`; TLS использует настроенные TLS
+сертификат/CA.
 
 ## Поведение read-only
 

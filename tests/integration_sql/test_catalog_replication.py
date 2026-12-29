@@ -14,6 +14,8 @@ from pathlib import Path
 import psycopg
 import pytest
 
+from mdtpdb.replication.client import ReplicationClient, ReplicationClientError
+
 pytestmark = pytest.mark.integration
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -77,8 +79,6 @@ replication:
   cluster_id: repltest
   node_id: {replication['node_id']}
   role: {replication['role']}
-  listen_host: 127.0.0.1
-  listen_port: {replication['listen_port']}
   primary_url: '{replication.get('primary_url', '')}'
   token: 'repl-secret'
   poll_interval_ms: 100
@@ -178,7 +178,6 @@ def test_primary_replica_catalog_replication_and_promote(tmp_path):
     primary_flight = _free_port()
     replica_pg = _free_port()
     replica_flight = _free_port()
-    replication_port = _free_port()
     primary_config = primary_dir / "server.yaml"
     replica_config = replica_dir / "server.yaml"
 
@@ -191,7 +190,6 @@ def test_primary_replica_catalog_replication_and_promote(tmp_path):
         replication={
             "node_id": "primary",
             "role": "primary",
-            "listen_port": replication_port,
         },
     )
     _write_config(
@@ -203,8 +201,7 @@ def test_primary_replica_catalog_replication_and_promote(tmp_path):
         replication={
             "node_id": "replica",
             "role": "replica",
-            "listen_port": _free_port(),
-            "primary_url": f"http://127.0.0.1:{replication_port}",
+            "primary_url": f"grpc://127.0.0.1:{primary_flight}",
             "verify_files": True,
         },
     )
@@ -214,6 +211,16 @@ def test_primary_replica_catalog_replication_and_promote(tmp_path):
     try:
         primary = _start(primary_config, bootstrap=True)
         _wait_port(primary_pg, primary, "primary")
+        _wait_port(primary_flight, primary, "primary Flight")
+        bad_client = ReplicationClient(
+            f"grpc://127.0.0.1:{primary_flight}",
+            "wrong",
+        )
+        try:
+            with pytest.raises(ReplicationClientError):
+                bad_client.identity()
+        finally:
+            bad_client.close()
         with _connect(primary_pg) as conn:
             conn.execute(
                 "CREATE TABLE public.repl_events (id INTEGER, note VARCHAR)"

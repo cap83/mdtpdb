@@ -9,8 +9,8 @@ Notable changes in each released version. The same notes are published on the
   DDL/DML, ingestion, compaction, metadata/full backups and background
   mutations are rejected; SELECT and temporary tables remain available.
 - Added asynchronous catalog change-log replication: the primary serves
-  committed change sets over an authenticated HTTP endpoint and a replica pulls
-  and applies them in order.
+  committed change sets over a token-authenticated Arrow Flight action on its
+  normal Flight port, and a replica pulls and applies them in order.
 - Added `mdp_replication_status()` and `mdp_promote_replica([force])`, persisted
   replica role/epoch state, and manual promotion with read-only policy release.
 - Added `replication` configuration and a documented seed/promotion procedure.

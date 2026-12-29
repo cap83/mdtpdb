@@ -23,9 +23,7 @@ read_only: false
 #   role: primary
 #   cluster_id: default
 #   node_id: ""
-#   listen_host: 127.0.0.1
-#   listen_port: 9544
-#   primary_url: ""
+#   primary_url: ""        # replica only: grpc://primary:8815
 #   token: ""
 #   poll_interval_ms: 250
 #   wait_ms: 5000

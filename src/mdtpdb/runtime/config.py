@@ -75,8 +75,6 @@ DEFAULT_METRICS_PORT = 9090
 DEFAULT_REPLICATION_ENABLED = False
 DEFAULT_REPLICATION_ROLE = "primary"
 DEFAULT_REPLICATION_CLUSTER_ID = "default"
-DEFAULT_REPLICATION_LISTEN_HOST = "127.0.0.1"
-DEFAULT_REPLICATION_LISTEN_PORT = 9544
 DEFAULT_REPLICATION_POLL_INTERVAL_MS = 250
 DEFAULT_REPLICATION_WAIT_MS = 5000
 DEFAULT_REPLICATION_BATCH_SIZE = 256
@@ -529,8 +527,6 @@ class ReplicationConfig:
     role: str = DEFAULT_REPLICATION_ROLE
     cluster_id: str = DEFAULT_REPLICATION_CLUSTER_ID
     node_id: str = ""
-    listen_host: str = DEFAULT_REPLICATION_LISTEN_HOST
-    listen_port: int = DEFAULT_REPLICATION_LISTEN_PORT
     primary_url: str = ""
     token: str = ""
     poll_interval_ms: int = DEFAULT_REPLICATION_POLL_INTERVAL_MS
@@ -587,30 +583,12 @@ def _replication_config(data: dict, config_path) -> ReplicationConfig:
             "must be a non-empty string"
         )
 
-    listen_host = str(
-        raw.get("listen_host") or DEFAULT_REPLICATION_LISTEN_HOST
-    ).strip()
-    if not listen_host:
-        raise StartupError(
-            f"Config file '{config_path}': 'replication.listen_host' "
-            "must be a non-empty string"
-        )
-    try:
-        listen_port = int(
-            raw.get("listen_port", DEFAULT_REPLICATION_LISTEN_PORT)
-        )
-    except (TypeError, ValueError) as exc:
-        raise StartupError(
-            f"Config file '{config_path}': 'replication.listen_port' "
-            "must be an integer"
-        ) from exc
-    if not 1 <= listen_port <= 65535:
-        raise StartupError(
-            f"Config file '{config_path}': 'replication.listen_port' "
-            "must be in 1..65535"
-        )
-
     primary_url = str(raw.get("primary_url") or "").strip().rstrip("/")
+    if primary_url and not primary_url.startswith(("grpc://", "grpc+tls://")):
+        raise StartupError(
+            f"Config file '{config_path}': 'replication.primary_url' must "
+            "be a grpc:// or grpc+tls:// Flight URI"
+        )
     token = str(raw.get("token") or "")
     try:
         poll_interval_ms = int(
@@ -655,8 +633,6 @@ def _replication_config(data: dict, config_path) -> ReplicationConfig:
         role=role,
         cluster_id=cluster_id,
         node_id=node_id,
-        listen_host=listen_host,
-        listen_port=listen_port,
         primary_url=primary_url,
         token=token,
         poll_interval_ms=poll_interval_ms,

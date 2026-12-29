@@ -342,20 +342,19 @@ retained-файлы. Поля и примеры — в [Query log](query-log.md)
 ## 15. `replication`
 
 Необязательная логическая репликация каталога через change log. По умолчанию
-выключена. Endpoint отдаёт только committed metadata каталога; табличные данные
-должны быть доступны по тем же путям через реплицируемую ФС. Топология, seed и
-promote описаны в [Репликации](replication.md).
+выключена. Primary отдаёт committed metadata каталога через token-authenticated
+Arrow Flight action в своём обычном Flight-порту; табличные данные должны быть
+доступны по тем же путям через реплицируемую ФС. Топология, seed и promote
+описаны в [Репликации](replication.md).
 
 | Параметр | Тип | По умолчанию | Ограничения | Назначение |
 |---|---|---|---:|---|
-| `enabled` | bool | `false` | boolean | Включить primary endpoint или replica worker. |
+| `enabled` | bool | `false` | boolean | Включить primary replication Flight action или replica worker. |
 | `role` | string | `primary` | `primary`, `replica` | `primary` отдаёт change-set’ы; `replica` тянет и применяет их. Реплика всегда read-only. |
 | `cluster_id` | string | `default` | непустая строка | Идентификатор кластера, проверяемый репликами. |
 | `node_id` | string | hostname | непустая строка | Идентификатор ноды в status и identity. |
-| `listen_host` | string | `127.0.0.1` | непустая строка | Адрес primary HTTP endpoint репликации. |
-| `listen_port` | port | `9544` | `1..65535` | Порт primary endpoint. |
-| `primary_url` | string | пусто | URL; обязателен для replica | Базовый URL primary, например `http://primary:9544`. |
-| `token` | string | пусто | обязателен при enabled | Bearer-токен replication HTTP endpoint. Храните как секрет. |
+| `primary_url` | string | пусто | Flight URI; обязателен для replica | Flight-адрес primary, например `grpc://primary:8815` или `grpc+tls://primary:8815`. |
+| `token` | string | пусто | обязателен при enabled | Общий токен replication Flight action. Храните как секрет. |
 | `poll_interval_ms` | int | `250` | `>=10` | Интервал повторов/опроса реплики. |
 | `wait_ms` | int | `5000` | `>=0` | Максимальное ожидание long-poll. |
 | `batch_size` | int | `256` | `>=1` | Максимум change-set’ов за запрос. |

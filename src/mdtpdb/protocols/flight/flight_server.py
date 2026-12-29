@@ -36,6 +36,7 @@ from mdtpdb.protocols.flight_sql.protocol import (
     unpack_command,
 )
 from mdtpdb.runtime.client_address import normalize_client_ip
+from mdtpdb.replication.protocol import REPLICATION_ACTION
 from mdtpdb.session.slots import read_slot_batch
 from mdtpdb.storage.ingestion.ingest_worker import (
     SHM_BATCH_OVERHEAD_BYTES,
@@ -322,6 +323,10 @@ class MdtpFlightServer(flight.FlightServerBase):
             flight.ActionType(
                 COMMAND_ACTION,
                 "Typed MDTP Flight command. Body: Any(mdtpdb.flight.*Request)",
+            ),
+            flight.ActionType(
+                REPLICATION_ACTION,
+                "Catalog replication pull (token-authenticated). Body: JSON {token, op, ...}",
             ),
         ]
 

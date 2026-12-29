@@ -1,7 +1,6 @@
 import pytest
 
-from mdtpdb.replication.client import ReplicationClient, ReplicationClientError
-from mdtpdb.replication.http_server import ReplicationHttpServer
+from mdtpdb.replication.protocol import ReplicationAheadError, ReplicationService
 from mdtpdb.replication.state import ReplicationState, ReplicationStateStore
 from mdtpdb.runtime.config import ServerConfig
 
@@ -16,9 +15,8 @@ replication:
   role: replica
   cluster_id: cluster-a
   node_id: replica-a
-  primary_url: http://127.0.0.1:9544/
+  primary_url: grpc://127.0.0.1:58850/
   token: secret
-  listen_port: 9555
   poll_interval_ms: 50
   wait_ms: 100
   batch_size: 7
@@ -34,7 +32,7 @@ replication:
     assert config.replication.role == "replica"
     assert config.replication.cluster_id == "cluster-a"
     assert config.replication.node_id == "replica-a"
-    assert config.replication.primary_url == "http://127.0.0.1:9544"
+    assert config.replication.primary_url == "grpc://127.0.0.1:58850"
     assert config.replication.poll_interval_ms == 50
     assert config.replication.wait_ms == 100
     assert config.replication.batch_size == 7
@@ -58,15 +56,13 @@ def test_replication_state_round_trip(tmp_path):
     assert loaded.to_dict()["promoted"] is True
 
 
-def test_replication_http_identity_and_changes():
+def test_replication_service_identity_changes_and_auth():
     current = [2]
     changes = [
         (1, {"format": 1, "entities": [], "deleted": []}),
         (2, {"format": 1, "entities": [], "deleted": []}),
     ]
-    server = ReplicationHttpServer(
-        "127.0.0.1",
-        0,
+    service = ReplicationService(
         token="secret",
         identity=lambda: {
             "cluster_id": "cluster-a",
@@ -79,25 +75,23 @@ def test_replication_http_identity_and_changes():
             item for item in changes if item[0] > after
         ],
     )
-    server.start()
-    try:
-        client = ReplicationClient("http://" + server.address, "secret")
-        identity = client.identity()
-        assert identity["cluster_id"] == "cluster-a"
-        assert identity["epoch"] == 4
-        assert identity["current_version"] == 2
 
-        response = client.changes(after=0, limit=10, wait_ms=0)
-        assert [item["version"] for item in response["changes"]] == [1, 2]
-        assert response["current_version"] == 2
+    identity = service.request({"op": "identity", "token": "secret"})
+    assert identity["cluster_id"] == "cluster-a"
+    assert identity["epoch"] == 4
+    assert identity["current_version"] == 2
 
-        with pytest.raises(ReplicationClientError):
-            ReplicationClient(
-                "http://" + server.address,
-                "wrong",
-            ).identity()
+    response = service.request(
+        {"op": "changes", "token": "secret", "after": 0, "limit": 10, "wait_ms": 0}
+    )
+    assert [item["version"] for item in response["changes"]] == [1, 2]
+    assert response["current_version"] == 2
 
-        with pytest.raises(ReplicationClientError):
-            client.changes(after=3, limit=10, wait_ms=0)
-    finally:
-        server.stop()
+    with pytest.raises(PermissionError):
+        service.request({"op": "identity", "token": "wrong"})
+    with pytest.raises(ReplicationAheadError):
+        service.request(
+            {"op": "changes", "token": "secret", "after": 3, "limit": 10, "wait_ms": 0}
+        )
+    with pytest.raises(ValueError):
+        service.request({"op": "unknown", "token": "secret"})

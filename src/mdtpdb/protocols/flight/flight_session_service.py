@@ -36,6 +36,7 @@ from mdtpdb.sql.admin import (
 from mdtpdb.sql.info import info_value, parse_info_calls
 from mdtpdb.sql.text import strip_leading_comments
 from mdtpdb.system_views.sessions import is_system_query
+from mdtpdb.replication.protocol import REPLICATION_ACTION
 
 
 class _ReaderLease:
@@ -335,6 +336,10 @@ class FlightSessionService:
         session_id: str | None,
         token: str | None,
     ) -> dict | None:
+        if action_type == REPLICATION_ACTION:
+            return self.server.replication_request(
+                self._json_payload(body, "replication")
+            )
         if action_type == "login":
             return self.login(self._json_payload(body, "login"))
         if action_type == "health":

@@ -171,7 +171,7 @@ def test_replication_status_view_has_admin_fields():
                 "applied_version": 10,
                 "primary_version": 12,
                 "lag_versions": 2,
-                "primary_url": "http://primary:9544",
+                "primary_url": "grpc://primary:8815",
                 "listen": "",
                 "last_apply_at": 1700000000.0,
                 "last_checked_at": 1700000001.0,

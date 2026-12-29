@@ -3,7 +3,9 @@
 MDTPDB can run a simple primary/read-only-replica topology:
 
 - the primary accepts all writes and serves committed catalog change sets;
-- one or more replicas pull the change sets over HTTP and apply them in order;
+- one or more replicas pull the change sets through a token-authenticated
+  Arrow Flight action on the primary's normal Flight port and apply them in
+  order;
 - replicas serve read queries from the replicated catalog and data;
 - Parquet files are replicated outside MDTPDB through a shared or replicated
   filesystem at the same paths on both nodes;
@@ -43,8 +45,6 @@ replication:
   role: primary
   cluster_id: production
   node_id: primary-1
-  listen_host: 127.0.0.1
-  listen_port: 9544
   token: "<replication-secret>"
 ```
 
@@ -56,7 +56,7 @@ replication:
   role: replica
   cluster_id: production
   node_id: replica-1
-  primary_url: http://primary.example:9544
+  primary_url: grpc://primary.example:8815
   token: "<replication-secret>"
   poll_interval_ms: 250
   wait_ms: 5000
@@ -64,9 +64,10 @@ replication:
   verify_files: true
 ```
 
-`role: replica` forces read-only mode even if `read_only` is false. `listen_port`
-is unused on a replica until that node is promoted. A dedicated server can also
-be started read-only with `read_only: true` and replication disabled.
+`role: replica` forces read-only mode even if `read_only` is false. Replication
+uses the normal Flight listener; there is no separate HTTP listener. A dedicated
+server can also be started read-only with `read_only: true` and replication
+disabled. `primary_url` must be a `grpc://` or `grpc+tls://` Flight URI.
 
 ## Initial seed
 
@@ -111,8 +112,9 @@ The view returns one row for this node:
 - `primary_version` — last known version reported by the primary;
 - `lag_versions` — version difference (0 for a primary; `NULL` until first
   contact on a replica);
-- `primary_url` — configured upstream URL on a replica;
-- `listen` — primary replication endpoint address when this node serves one;
+- `primary_url` — configured upstream Flight URI on a replica;
+- `listen` — primary's Flight endpoint serving the replication action when this
+  node is primary;
 - `last_apply_at` — last applied replica change-set time (UTC); `NULL` on a
   primary;
 - `last_checked_at` — last successful primary identity/change check (UTC);
@@ -124,10 +126,12 @@ The view returns one row for this node:
 `mdp.replication_status` is available to superusers. Timestamps in the view are
 UTC.
 
-The primary endpoint is an internal HTTP endpoint. It is protected by
-`replication.token`; the token is a secret. The endpoint exposes catalog
-metadata, including users, roles and password hashes, so bind it to an internal
-network or terminate TLS at a trusted reverse proxy.
+The replication action is served on the primary's normal Flight port. It is
+protected by `replication.token`; the token is a secret. The action exposes
+catalog metadata, including users, roles and password hashes, so restrict the
+Flight port to the internal network or enable TLS and firewall rules. Replica
+connections support `grpc://` and `grpc+tls://` targets; TLS uses the configured
+TLS certificate/CA settings.
 
 ## Read-only behavior
 

@@ -389,7 +389,7 @@ def initialize_server(server, config: ServerConfig) -> None:
             if server.replication_state.role == "replica":
                 server.start_replica_worker()
             else:
-                server.start_primary_replication_endpoint()
+                server.start_primary_replication()
         except Exception as exc:
             server.gateway_rpc.close()
             raise StartupError(
