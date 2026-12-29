@@ -209,6 +209,7 @@ documentation below.
 - [Metrics](doc/metrics.md)
 - [S3 external tables](doc/s3.md)
 - [Backup manifest](doc/backup.md)
+- [Catalog replication and read-only replicas](doc/replication.md)
 - [Changelog](CHANGELOG.md)
 - [License](LICENSE)
 - [Third-party notices](THIRD_PARTY_NOTICES.md)

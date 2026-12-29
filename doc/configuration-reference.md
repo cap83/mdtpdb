@@ -69,6 +69,7 @@ Do not run multiple writers against the same `metadata_db` DuckDB file.
 | `metadata_template` | string | `config/catalog_template.duckdb` | non-empty string | Empty-catalog template used only when `metadata_db` does not exist yet. The image provides this file. |
 | `default_db_name` | string | `main` | non-empty string | Name of the database created on first start with an empty catalog. Overridden by the `MDTPDB_DB_NAME`/`MDTPDB_DB_PATH` pair. |
 | `default_db_path` | string | `data/main` | non-empty string | Data directory of the default database. Stored in the catalog as its location; relative to the server working directory. |
+| `read_only` | bool | `false` | boolean | Server-wide read-only policy. A replication replica is also read-only even when this flag is false. Persistent DDL/DML, ingestion, compaction, backups and background mutations are rejected; SELECT and temporary tables remain available. |
 | `temp_root` | string | `data/tmp` | non-empty string | Root for temporary files: session DuckDB files, session spill and spill directories for background DML/compaction workers. May point to a separate disk; must be writable. The corresponding subdirectories are cleared at server startup. |
 | `host` | string | `0.0.0.0` | non-empty string | Bind address for PostgreSQL and Arrow Flight listeners. Metrics has a separate `metrics.host`. |
 | `pg_port` | port | `5432` | `1..65535` | PostgreSQL wire port. With TLS enabled, this port requires TLS. |
@@ -326,7 +327,29 @@ else as false. For DML, unparseable numeric env values fall back to the
 YAML/default value, and values below the minimum are raised to the minimum;
 neither case aborts startup.
 
-## 15. Practical notes
+## 15. `replication`
+
+Optional catalog change-log replication. Disabled by default. The endpoint
+serves committed catalog metadata only; table data is expected to be available
+at the same paths through a replicated filesystem. See [Replication](replication.md)
+for the topology, seeding and promotion procedure.
+
+| Key | Type | Default | Constraints | Purpose |
+|---|---|---|---:|---|
+| `enabled` | bool | `false` | boolean | Enable the primary endpoint or the replica worker. |
+| `role` | string | `primary` | `primary`, `replica` | `primary` serves change sets; `replica` pulls and applies them. A replica is always read-only. |
+| `cluster_id` | string | `default` | non-empty string | Logical cluster identity checked by replicas. |
+| `node_id` | string | hostname | non-empty string | This node's identity, reported by status and identity requests. |
+| `listen_host` | string | `127.0.0.1` | non-empty string | Bind address for the primary replication HTTP endpoint. |
+| `listen_port` | port | `9544` | `1..65535` | Bind port for the primary replication endpoint. |
+| `primary_url` | string | empty | URL; required for replica | Base URL of the primary endpoint, e.g. `http://primary:9544`. |
+| `token` | string | empty | required when enabled | Bearer token for the replication HTTP endpoint. Treat it as a secret. |
+| `poll_interval_ms` | int | `250` | `>=10` | Replica retry/poll interval. |
+| `wait_ms` | int | `5000` | `>=0` | Maximum long-poll wait for new changes. |
+| `batch_size` | int | `256` | `>=1` | Maximum number of change sets per request. |
+| `verify_files` | bool | `true` | boolean | Before applying a change set, wait until referenced local Parquet files exist. |
+
+## 16. Practical notes
 
 - **Secrets.** Prefer env/secret stores for `s3.secret_access_key`, session
   tokens, `metrics.token`, TLS keys and the bootstrap password. User passwords

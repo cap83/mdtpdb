@@ -443,6 +443,9 @@ These functions are served by MDTPDB, not by DuckDB:
 | `mdp_alter_default_privileges(...)` | manage default privileges |
 | `mdp_import_duckdb('<path>'[, '<database>'])` | import a DuckDB file; superuser only |
 | `mdp_backup_metadata('<server-path>')` | copy the catalog to a standalone DuckDB file; superuser only |
+| `mdp_full_backup('<path>', '<database>'[, ttl_seconds])` | single-database metadata backup plus hardlink snapshots; superuser only |
+| `mdp_replication_status()` | replication role, epoch, applied version and last error |
+| `mdp_promote_replica([force])` | promote a read-only replica to primary; superuser only |
 | `mdp_query('<sql>')` | execute inner SQL with rewrite and privileges still applied |
 | `mdp_cancel('<session_id>')` | cancel a running query |
 | `mdp_kill('<session_id>')` | terminate a session and its DuckDB child |

@@ -19,6 +19,7 @@ from mdtpdb.runtime.session_settings import (
     canonical_session_setting,
 )
 from mdtpdb.sql.dialect import MdtpDuckDB
+from mdtpdb.sql.readonly import MUTATING_ADMIN_CALLS, read_only_error
 from mdtpdb.sql.rewrite import RewriteError
 from mdtpdb.sql.text import strip_leading_comments
 
@@ -97,6 +98,16 @@ _COMPACT_CALL = re.compile(
     r"\)\s*;?\s*$",
     re.IGNORECASE | re.DOTALL,
 )
+_REPLICATION_STATUS_CALL = re.compile(
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_replication_status\s*"
+    r"\(\s*\)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
+_PROMOTE_REPLICA_CALL = re.compile(
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_promote_replica\s*"
+    r"\(\s*(?P<force>true|false|1|0)?\s*\)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
 _SET_SETTING_CALL = re.compile(
     r"^\s*select\s+(?:\*\s+from\s+)?mdp_set_setting\s*\(\s*"
     r"'(?P<name>(?:[^']|'')*)'\s*,\s*"
@@ -123,6 +134,27 @@ _BACKUP_SCHEMA = pa.schema(
         ("size_bytes", pa.int64()),
         ("source_database", pa.string()),
         ("snapshot_version", pa.int64()),
+    ]
+)
+_REPLICATION_STATUS_SCHEMA = pa.schema(
+    [
+        ("role", pa.string()),
+        ("read_only", pa.bool_()),
+        ("cluster_id", pa.string()),
+        ("node_id", pa.string()),
+        ("epoch", pa.int64()),
+        ("applied_version", pa.int64()),
+        ("state", pa.string()),
+        ("last_error", pa.string()),
+    ]
+)
+_PROMOTE_REPLICA_SCHEMA = pa.schema(
+    [
+        ("promoted", pa.bool_()),
+        ("role", pa.string()),
+        ("epoch", pa.int64()),
+        ("read_only", pa.bool_()),
+        ("promoted_at", pa.float64()),
     ]
 )
 _FULL_BACKUP_SCHEMA = pa.schema(
@@ -366,6 +398,14 @@ def parse_admin_call(
                 "force": force in ("true", "1"),
             },
         )
+    match = _REPLICATION_STATUS_CALL.match(text)
+    if match is not None:
+        return AdminSqlCall("mdp_replication_status", {})
+    match = _PROMOTE_REPLICA_CALL.match(text)
+    if match is not None:
+        raw = match.group("force")
+        force = raw is not None and raw.lower() in ("true", "1")
+        return AdminSqlCall("mdp_promote_replica", {"force": force})
     match = _SET_SETTING_CALL.match(text)
     if match is not None:
         return AdminSqlCall(
@@ -508,6 +548,55 @@ class AdminSqlExecutor:
         database: str | None = None,
         schema: str | None = None,
     ) -> pa.Table:
+        read_only = getattr(self.server, "is_read_only", None)
+        if (
+            call.name in MUTATING_ADMIN_CALLS
+            and callable(read_only)
+            and read_only()
+        ):
+            raise read_only_error(call.name)
+        if call.name == "mdp_replication_status":
+            result = self.server.replication_status()
+            return pa.Table.from_pylist(
+                [
+                    {
+                        "role": result.get("role"),
+                        "read_only": bool(result.get("read_only")),
+                        "cluster_id": result.get("cluster_id"),
+                        "node_id": result.get("node_id"),
+                        "epoch": int(result.get("epoch") or 0),
+                        "applied_version": (
+                            int(result["applied_version"])
+                            if result.get("applied_version") is not None
+                            else None
+                        ),
+                        "state": result.get("state"),
+                        "last_error": result.get("last_error"),
+                    }
+                ],
+                schema=_REPLICATION_STATUS_SCHEMA,
+            )
+        if call.name == "mdp_promote_replica":
+            self._require_superuser(user, "PROMOTE REPLICA")
+            result = self.server.promote_replica(
+                force=bool(call.args.get("force")),
+                user=user,
+            )
+            return pa.Table.from_pylist(
+                [
+                    {
+                        "promoted": bool(result.get("promoted")),
+                        "role": result.get("role"),
+                        "epoch": int(result.get("epoch") or 0),
+                        "read_only": bool(result.get("read_only")),
+                        "promoted_at": float(
+                            result.get("promoted_at") or 0
+                        ),
+                    }
+                ],
+                schema=_PROMOTE_REPLICA_SCHEMA,
+            )
+
         if call.name == "mdp_set_setting":
             try:
                 name = canonical_session_setting(call.args.get("name"))
@@ -732,6 +821,8 @@ class AdminSqlExecutor:
             "mdp_cancel": _CANCEL_SCHEMA,
             "mdp_kill": _KILL_SCHEMA,
             "mdp_compact": _COMPACT_SCHEMA,
+            "mdp_replication_status": _REPLICATION_STATUS_SCHEMA,
+            "mdp_promote_replica": _PROMOTE_REPLICA_SCHEMA,
         }[call.name]
 
     def empty_table(self, call: AdminSqlCall) -> pa.Table:

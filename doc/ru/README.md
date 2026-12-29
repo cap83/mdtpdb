@@ -37,6 +37,7 @@
 - [Внешние таблицы S3](s3.md)
 - [Расширения DuckDB](duckdb-extensions.md)
 - [Манифест бэкапа](backup.md)
+- [Репликация каталога и read-only реплики](replication.md)
 - [Версионирование](versioning.md)
 - [История версий](CHANGELOG.md)
 - [Лицензия](../../LICENSE)

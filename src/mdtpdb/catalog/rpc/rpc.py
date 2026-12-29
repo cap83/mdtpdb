@@ -54,10 +54,15 @@ _MUTATING_METHODS = {
     "replace_partition_files",
     "apply_partition_compaction",
     "prune_expired_partitions",
+    "apply_replication_changeset",
 }
 
 
-def _raise_remote_error(error_type: str, message: str) -> None:
+def _raise_remote_error(
+    error_type: str,
+    message: str,
+    code: str | None = None,
+) -> None:
     if error_type == "CatalogError":
         raise CatalogError(message)
     if error_type == "PermissionError":
@@ -65,7 +70,7 @@ def _raise_remote_error(error_type: str, message: str) -> None:
     if error_type == "RewriteError":
         from mdtpdb.sql.rewrite import RewriteError
 
-        raise RewriteError(message)
+        raise RewriteError(message, code or "XX000")
     if error_type == "ValueError":
         raise ValueError(message)
     if error_type == "TypeError":
@@ -154,6 +159,7 @@ class CatalogRpcServiceProxy:
                 _raise_remote_error(
                     str(payload.get("error_type") or ""),
                     str(payload.get("error") or "catalog service error"),
+                    payload.get("error_code"),
                 )
             result = _decode_value(payload.get("result"))
             mutating = method in _MUTATING_METHODS
@@ -277,6 +283,7 @@ class CatalogRpcServer:
                     "ok": False,
                     "error_type": type(exc).__name__,
                     "error": str(exc),
+                    "error_code": getattr(exc, "code", None),
                 }
             try:
                 self._socket.send(json.dumps(response).encode("utf-8"))

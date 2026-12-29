@@ -37,6 +37,7 @@
 - [S3 external tables](s3.md)
 - [DuckDB extensions](duckdb-extensions.md)
 - [Backup manifest](backup.md)
+- [Catalog replication and read-only replicas](replication.md)
 - [Versioning](versioning.md)
 - [Changelog](../CHANGELOG.md)
 - [License](../LICENSE)

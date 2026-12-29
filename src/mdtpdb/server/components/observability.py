@@ -101,6 +101,7 @@ class ServerObservabilityMixin:
         roles, grants and table metadata are consistent. Parquet data and
         external objects are not included.
         """
+        self.assert_writable("metadata backup")
         if self.users_configured() and not self.is_superuser(user):
             raise PermissionError("backup_metadata requires a superuser")
 

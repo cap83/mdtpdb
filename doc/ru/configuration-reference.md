@@ -72,6 +72,7 @@
 | `metadata_template` | string | `config/catalog_template.duckdb` | непустая строка | Шаблон пустого каталога. Используется только если `metadata_db` ещё не существует: файл копируется из шаблона. Обычно указывает на шаблон, входящий в образ. |
 | `default_db_name` | string | `main` | непустая строка | Имя базы, создаваемой при первом старте с пустым каталогом. Переопределяется парой `MDTPDB_DB_NAME`/`MDTPDB_DB_PATH`. |
 | `default_db_path` | string | `data/main` | непустая строка | Папка данных default-базы. Сохраняется в каталоге как location; относительный путь считается от рабочего каталога сервера. |
+| `read_only` | bool | `false` | boolean | Серверный режим только для чтения. Реплика также работает read-only, даже если флаг false. Постоянные DDL/DML, ingestion, compaction, backup и фоновые изменения отклоняются; SELECT и temporary-таблицы доступны. |
 | `temp_root` | string | `data/tmp` | непустая строка | Корень временных файлов: session DuckDB, spill-файлы сессий и фоновых DML/compaction-воркеров. Может находиться на отдельном диске; каталог должен быть доступен на запись, его рабочие подкаталоги очищаются при старте сервера. |
 | `host` | string | `0.0.0.0` | непустая строка | Адрес привязки PostgreSQL и Arrow Flight listeners. У metrics отдельный `metrics.host`. |
 | `pg_port` | port | `5432` | `1..65535` | TCP-порт PostgreSQL wire. При включённом TLS на этом порту требуется TLS-соединение. |
@@ -338,7 +339,29 @@ retained-файлы. Поля и примеры — в [Query log](query-log.md)
 разобрать, откатываются к значению из YAML/по умолчанию, а значения ниже
 минимума поднимаются до минимума; запуск при этом не завершается ошибкой.
 
-## 15. Практические замечания
+## 15. `replication`
+
+Необязательная логическая репликация каталога через change log. По умолчанию
+выключена. Endpoint отдаёт только committed metadata каталога; табличные данные
+должны быть доступны по тем же путям через реплицируемую ФС. Топология, seed и
+promote описаны в [Репликации](replication.md).
+
+| Параметр | Тип | По умолчанию | Ограничения | Назначение |
+|---|---|---|---:|---|
+| `enabled` | bool | `false` | boolean | Включить primary endpoint или replica worker. |
+| `role` | string | `primary` | `primary`, `replica` | `primary` отдаёт change-set’ы; `replica` тянет и применяет их. Реплика всегда read-only. |
+| `cluster_id` | string | `default` | непустая строка | Идентификатор кластера, проверяемый репликами. |
+| `node_id` | string | hostname | непустая строка | Идентификатор ноды в status и identity. |
+| `listen_host` | string | `127.0.0.1` | непустая строка | Адрес primary HTTP endpoint репликации. |
+| `listen_port` | port | `9544` | `1..65535` | Порт primary endpoint. |
+| `primary_url` | string | пусто | URL; обязателен для replica | Базовый URL primary, например `http://primary:9544`. |
+| `token` | string | пусто | обязателен при enabled | Bearer-токен replication HTTP endpoint. Храните как секрет. |
+| `poll_interval_ms` | int | `250` | `>=10` | Интервал повторов/опроса реплики. |
+| `wait_ms` | int | `5000` | `>=0` | Максимальное ожидание long-poll. |
+| `batch_size` | int | `256` | `>=1` | Максимум change-set’ов за запрос. |
+| `verify_files` | bool | `true` | boolean | Перед применением change-set’а ждать появления referenced Parquet-файлов. |
+
+## 16. Практические замечания
 
 - **Секреты.** `s3.secret_access_key`, `s3.session_token`, `metrics.token`,
   TLS private key и bootstrap-пароль лучше передавать через env/секреты

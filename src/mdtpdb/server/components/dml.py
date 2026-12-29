@@ -35,6 +35,7 @@ class ServerDmlMixin:
 
     def execute_queued_dml(self, payload: dict) -> int:
         """Execute one permanent job queued by the write scheduler."""
+        self.assert_writable("DML")
         spec = parse_dml(
             str(payload.get("sql") or ""),
             self.metadata,
@@ -62,6 +63,7 @@ class ServerDmlMixin:
 
     def execute_queued_dml_batch(self, payloads: list[dict]) -> list[int]:
         """Execute an INSERT batch queued by the write scheduler."""
+        self.assert_writable("DML")
         jobs = []
         for payload in payloads:
             spec = parse_dml(
@@ -96,6 +98,7 @@ class ServerDmlMixin:
 
     def reset_dml_wal(self, user: str | None = None) -> dict:
         """Superuser-only emergency reset of the DML queue/WAL."""
+        self.assert_writable("DML WAL reset")
         if not self.is_superuser(user):
             raise PermissionError("DML WAL reset requires superuser")
         return self.dml_queue.reset_wal()
@@ -113,14 +116,12 @@ class ServerDmlMixin:
         frontend can use the normal session path.  A job with ``WAIT`` blocks
         here until its queue turn and completion.
         """
-        try:
-            spec = parse_dml(
-                sql, self.metadata, user, database, temp_tables=temp_tables
-            )
-        except RewriteError:
-            raise
+        spec = parse_dml(
+            sql, self.metadata, user, database, temp_tables=temp_tables
+        )
         if spec is None:
             return None
+        self.assert_writable("DML")
 
         job = self.dml_queue.submit(spec, user)
         # The protocol gateway performs WAIT polling with small RPC calls.
@@ -319,6 +320,7 @@ class ServerDmlMixin:
 
     def ingest_table(self, payload: dict, data, user: str | None = None) -> dict:
         """Load a table via Flight: parquet + registration in the catalog."""
+        self.assert_writable("Flight ingestion")
         name, mode, database, schema, parts = self._ingest_target(payload)
         request_id = normalize_request_id(payload.get("request_id"))
         if request_id:
@@ -418,6 +420,7 @@ class ServerDmlMixin:
 
     def compact(self, payload: dict) -> dict:
         """Manual compaction run (Flight action `compact`)."""
+        self.assert_writable("compaction")
         return self.compaction.compact(
             database=payload.get("database") or None,
             schema=payload.get("schema") or None,

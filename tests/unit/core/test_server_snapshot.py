@@ -26,6 +26,11 @@ class _Server(ServerSnapshotMixin):
     def __init__(self, queue, registry) -> None:
         self.dml_queue = queue
         self.snapshot_registry = registry
+        self.read_only = False
+
+    def assert_writable(self, action="writes"):
+        if self.read_only:
+            raise RuntimeError(f"read-only: {action}")
 
 
 def test_snapshot_pauses_dml_and_registers_lifecycle(tmp_path, monkeypatch):
@@ -252,7 +257,12 @@ class _BackupServer(ServerSnapshotMixin):
         self.snapshot_registry = registry
         self.metadata = metadata
         self.catalog = catalog
+        self.read_only = False
         self.last_backup_database = None
+
+    def assert_writable(self, action="writes"):
+        if self.read_only:
+            raise RuntimeError(f"read-only: {action}")
 
     def backup_metadata(self, path, user=None, database=None):
         self.last_backup_database = database

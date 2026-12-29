@@ -12,6 +12,7 @@ then environment overrides.
 """
 
 import os
+import socket
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -70,6 +71,16 @@ DEFAULT_WORKER_CGROUP_MEMORY_MB = 0
 DEFAULT_METRICS_ENABLED = True
 DEFAULT_METRICS_HOST = "127.0.0.1"
 DEFAULT_METRICS_PORT = 9090
+
+DEFAULT_REPLICATION_ENABLED = False
+DEFAULT_REPLICATION_ROLE = "primary"
+DEFAULT_REPLICATION_CLUSTER_ID = "default"
+DEFAULT_REPLICATION_LISTEN_HOST = "127.0.0.1"
+DEFAULT_REPLICATION_LISTEN_PORT = 9544
+DEFAULT_REPLICATION_POLL_INTERVAL_MS = 250
+DEFAULT_REPLICATION_WAIT_MS = 5000
+DEFAULT_REPLICATION_BATCH_SIZE = 256
+DEFAULT_REPLICATION_VERIFY_FILES = True
 
 DEFAULT_TLS_ENABLED = False
 DEFAULT_TLS_CERT_FILE = ""
@@ -511,6 +522,156 @@ def _ingestion_config(data: dict, config_path) -> IngestionConfig:
 
 
 @dataclass
+class ReplicationConfig:
+    """Catalog change-log replication settings."""
+
+    enabled: bool = DEFAULT_REPLICATION_ENABLED
+    role: str = DEFAULT_REPLICATION_ROLE
+    cluster_id: str = DEFAULT_REPLICATION_CLUSTER_ID
+    node_id: str = ""
+    listen_host: str = DEFAULT_REPLICATION_LISTEN_HOST
+    listen_port: int = DEFAULT_REPLICATION_LISTEN_PORT
+    primary_url: str = ""
+    token: str = ""
+    poll_interval_ms: int = DEFAULT_REPLICATION_POLL_INTERVAL_MS
+    wait_ms: int = DEFAULT_REPLICATION_WAIT_MS
+    batch_size: int = DEFAULT_REPLICATION_BATCH_SIZE
+    verify_files: bool = DEFAULT_REPLICATION_VERIFY_FILES
+
+
+def _bool_value(data: dict, key: str, default: bool, config_path) -> bool:
+    raw = data.get(key, default)
+    if isinstance(raw, bool):
+        return raw
+    if isinstance(raw, str):
+        lowered = raw.strip().lower()
+        if lowered in ("1", "true", "yes", "on"):
+            return True
+        if lowered in ("0", "false", "no", "off"):
+            return False
+    raise StartupError(
+        f"Config file '{config_path}': '{key}' must be a boolean"
+    )
+
+
+def _replication_config(data: dict, config_path) -> ReplicationConfig:
+    raw = data.get("replication")
+    if raw is None:
+        return ReplicationConfig()
+    if not isinstance(raw, dict):
+        raise StartupError(
+            f"Config file '{config_path}': 'replication' must be a mapping"
+        )
+
+    enabled = _bool_value(raw, "enabled", DEFAULT_REPLICATION_ENABLED, config_path)
+    role = str(raw.get("role") or DEFAULT_REPLICATION_ROLE).strip().lower()
+    if role not in ("primary", "replica"):
+        raise StartupError(
+            f"Config file '{config_path}': 'replication.role' must be "
+            "'primary' or 'replica'"
+        )
+
+    cluster_id = str(
+        raw.get("cluster_id") or DEFAULT_REPLICATION_CLUSTER_ID
+    ).strip()
+    if not cluster_id:
+        raise StartupError(
+            f"Config file '{config_path}': 'replication.cluster_id' "
+            "must be a non-empty string"
+        )
+
+    node_id = str(raw.get("node_id") or socket.gethostname()).strip()
+    if not node_id:
+        raise StartupError(
+            f"Config file '{config_path}': 'replication.node_id' "
+            "must be a non-empty string"
+        )
+
+    listen_host = str(
+        raw.get("listen_host") or DEFAULT_REPLICATION_LISTEN_HOST
+    ).strip()
+    if not listen_host:
+        raise StartupError(
+            f"Config file '{config_path}': 'replication.listen_host' "
+            "must be a non-empty string"
+        )
+    try:
+        listen_port = int(
+            raw.get("listen_port", DEFAULT_REPLICATION_LISTEN_PORT)
+        )
+    except (TypeError, ValueError) as exc:
+        raise StartupError(
+            f"Config file '{config_path}': 'replication.listen_port' "
+            "must be an integer"
+        ) from exc
+    if not 1 <= listen_port <= 65535:
+        raise StartupError(
+            f"Config file '{config_path}': 'replication.listen_port' "
+            "must be in 1..65535"
+        )
+
+    primary_url = str(raw.get("primary_url") or "").strip().rstrip("/")
+    token = str(raw.get("token") or "")
+    try:
+        poll_interval_ms = int(
+            raw.get("poll_interval_ms", DEFAULT_REPLICATION_POLL_INTERVAL_MS)
+        )
+        wait_ms = int(raw.get("wait_ms", DEFAULT_REPLICATION_WAIT_MS))
+        batch_size = int(
+            raw.get("batch_size", DEFAULT_REPLICATION_BATCH_SIZE)
+        )
+    except (TypeError, ValueError) as exc:
+        raise StartupError(
+            f"Config file '{config_path}': replication intervals and "
+            "batch_size must be integers"
+        ) from exc
+    if poll_interval_ms < 10:
+        raise StartupError(
+            f"Config file '{config_path}': 'replication.poll_interval_ms' "
+            "must be >= 10"
+        )
+    if wait_ms < 0:
+        raise StartupError(
+            f"Config file '{config_path}': 'replication.wait_ms' must be >= 0"
+        )
+    if batch_size < 1:
+        raise StartupError(
+            f"Config file '{config_path}': 'replication.batch_size' must be >= 1"
+        )
+
+    if enabled and not token:
+        raise StartupError(
+            f"Config file '{config_path}': 'replication.token' is required "
+            "when replication is enabled"
+        )
+    if enabled and role == "replica" and not primary_url:
+        raise StartupError(
+            f"Config file '{config_path}': 'replication.primary_url' is "
+            "required for a replica"
+        )
+
+    return ReplicationConfig(
+        enabled=enabled,
+        role=role,
+        cluster_id=cluster_id,
+        node_id=node_id,
+        listen_host=listen_host,
+        listen_port=listen_port,
+        primary_url=primary_url,
+        token=token,
+        poll_interval_ms=poll_interval_ms,
+        wait_ms=wait_ms,
+        batch_size=batch_size,
+        verify_files=_bool_value(
+            raw,
+            "verify_files",
+            DEFAULT_REPLICATION_VERIFY_FILES,
+            config_path,
+        ),
+    )
+
+
+@dataclass
 class MetricsConfig:
     """Prometheus exporter settings."""
 
@@ -893,6 +1054,10 @@ class ServerConfig:
         default_factory=DuckDbExtensionsConfig
     )
     query_log: QueryLogConfig = field(default_factory=QueryLogConfig)
+    read_only: bool = False
+    replication: ReplicationConfig = field(
+        default_factory=ReplicationConfig
+    )
 
     @property
     def flight_location(self) -> str:
@@ -964,6 +1129,8 @@ class ServerConfig:
             DEFAULT_SNAPSHOT_REGISTRY,
         )
         temp_root = _string("temp_root", DEFAULT_TEMP_ROOT)
+        replication = _replication_config(data, config_path)
+        read_only = _bool_value(data, "read_only", False, config_path)
 
         # Backward compatibility: the old name of the single port.
         if "flight_port" in data:
@@ -992,4 +1159,6 @@ class ServerConfig:
             s3=_s3_config(data),
             duckdb_extensions=_duckdb_extensions_config(data, config_path),
             query_log=_query_log_config(data, config_path),
+            read_only=read_only,
+            replication=replication,
         )

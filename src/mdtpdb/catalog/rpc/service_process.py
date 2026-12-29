@@ -180,6 +180,7 @@ def _open_catalog(config, metadata_control_endpoint: str):
         default_database=config.default_db_name,
         default_schema=DEFAULT_SCHEMA,
         parquet_compression=config.parquet.compression,
+        read_only=config.read_only,
     )
     publisher.publish(strict=True)
     return connection, service, publisher

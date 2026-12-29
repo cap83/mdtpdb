@@ -3,6 +3,20 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [Unreleased]
+
+- Added a server-wide read-only mode and read-only catalog replicas. Persistent
+  DDL/DML, ingestion, compaction, metadata/full backups and background
+  mutations are rejected; SELECT and temporary tables remain available.
+- Added asynchronous catalog change-log replication: the primary serves
+  committed change sets over an authenticated HTTP endpoint and a replica pulls
+  and applies them in order.
+- Added `mdp_replication_status()` and `mdp_promote_replica([force])`, persisted
+  replica role/epoch state, and manual promotion with read-only policy release.
+- Added `replication` configuration and a documented seed/promotion procedure.
+  Data files are expected through a shared or replicated filesystem; metadata
+  databases stay local to each node.
+
 ## [0.7.5] — 2026-12-29
 
 Patch release adding single-database full backup and cross-host offline restore.

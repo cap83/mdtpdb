@@ -27,6 +27,7 @@ from mdtpdb.runtime.host_metrics import HostMetricsSampler
 from mdtpdb.runtime.logger import log
 from mdtpdb.runtime.metrics import Metrics, MetricsServer
 from mdtpdb.runtime.paths import ensure_writable_dir
+from mdtpdb.replication.state import ReplicationState, ReplicationStateStore
 from mdtpdb.runtime.process_job import configure_cgroup_root
 from mdtpdb.runtime.query_log import QueryLogWriter
 from mdtpdb.runtime.resources import ResourceManager
@@ -44,8 +45,115 @@ from mdtpdb.storage.files.snapshot_registry import FolderSnapshotRegistry
 from mdtpdb.storage.ingestion.ingest_worker_pool import IngestionWorkerPool
 
 
+def start_dml_write_scheduler(server) -> None:
+    """Attach and start the catalog-hosted DML scheduler."""
+    if getattr(server, "dml_queue", None) is not None:
+        return
+    scheduler_endpoints = None
+    try:
+        scheduler_endpoints = server.catalog.attach_write_scheduler(
+            asdict(server._dml_settings),
+            str(server._dml_wal_path),
+            server.dml_rpc.endpoints,
+        )
+        queue = DmlQueueClient(
+            scheduler_endpoints,
+            detach=server.catalog.detach_write_scheduler,
+        )
+        queue.start()
+        server.dml_queue = queue
+    except Exception as exc:
+        if scheduler_endpoints is not None:
+            try:
+                server.catalog.detach_write_scheduler()
+            except Exception:
+                pass
+        raise StartupError(
+            f"Cannot start DML write scheduler: {exc}"
+        ) from exc
+
+
+def start_compaction_service(server) -> None:
+    """Start the compaction maintenance service if it is not running."""
+    if getattr(server, "compaction", None) is not None:
+        return
+    try:
+        server.compaction = CompactionServiceProcess(
+            server.config,
+            server.catalog_service_process.endpoint,
+            server.gateway_rpc.endpoints,
+        )
+    except Exception as exc:
+        raise StartupError(
+            f"Cannot start compaction service: {exc}"
+        ) from exc
+
+
 def initialize_server(server, config: ServerConfig) -> None:
     server.config = config
+    server.replication_state_store = ReplicationStateStore(config.metadata_db)
+    replication_state = server.replication_state_store.load()
+    role = "primary"
+    effective_read_only = bool(config.read_only)
+    if config.replication.enabled:
+        if (
+            replication_state is not None
+            and replication_state.cluster_id
+            and replication_state.cluster_id != config.replication.cluster_id
+        ):
+            raise StartupError(
+                "replication: local state belongs to cluster "
+                f"'{replication_state.cluster_id}', configured cluster is "
+                f"'{config.replication.cluster_id}'; remove or re-seed "
+                f"{server.replication_state_store.path} to change clusters"
+            )
+        role = config.replication.role
+        if (
+            replication_state is not None
+            and replication_state.promoted
+            and role == "replica"
+        ):
+            role = "primary"
+        if replication_state is not None:
+            epoch = int(replication_state.epoch or 0)
+            if role == "primary" and epoch < 1:
+                epoch = 1
+        else:
+            epoch = 1 if role == "primary" else 0
+        server.replication_state = ReplicationState(
+            cluster_id=config.replication.cluster_id,
+            node_id=config.replication.node_id,
+            role=role,
+            epoch=epoch,
+            promoted=bool(
+                replication_state is not None
+                and replication_state.promoted
+                and role == "primary"
+            ),
+        )
+        effective_read_only = bool(
+            config.read_only or role == "replica"
+        )
+        server.replication_state_store.save(server.replication_state)
+    else:
+        server.replication_state = ReplicationState(
+            cluster_id="",
+            node_id=config.replication.node_id,
+            role="standalone",
+            epoch=0,
+            promoted=False,
+        )
+    if (
+        config.replication.enabled
+        and role == "replica"
+        and not Path(config.metadata_db).exists()
+    ):
+        raise StartupError(
+            "replication: replica requires an existing metadata_db seed at "
+            f"'{config.metadata_db}'"
+        )
+    server.read_only = effective_read_only
+    config.read_only = effective_read_only
     server.admission = AdmissionLimit(
         config.sessions.max_active_operations
     )
@@ -141,18 +249,19 @@ def initialize_server(server, config: ServerConfig) -> None:
     server.load_metadata()
     server.bootstrap_from_env()
     server.refresh_metadata()
-    try:
-        orphan_stats = server.catalog.sweep_orphans()
-        if orphan_stats.get("files_removed") or orphan_stats.get(
-            "directories_removed"
-        ):
-            log.info(
-                "catalog: swept %d orphan file(s), %d staging dir(s)",
-                orphan_stats.get("files_removed", 0),
-                orphan_stats.get("directories_removed", 0),
-            )
-    except Exception:
-        log.warning("catalog: startup orphan sweep failed", exc_info=True)
+    if not server.read_only:
+        try:
+            orphan_stats = server.catalog.sweep_orphans()
+            if orphan_stats.get("files_removed") or orphan_stats.get(
+                "directories_removed"
+            ):
+                log.info(
+                    "catalog: swept %d orphan file(s), %d staging dir(s)",
+                    orphan_stats.get("files_removed", 0),
+                    orphan_stats.get("directories_removed", 0),
+                )
+        except Exception:
+            log.warning("catalog: startup orphan sweep failed", exc_info=True)
 
     dml_settings = read_dml_runtime_settings(server.config.dml)
     try:
@@ -246,43 +355,24 @@ def initialize_server(server, config: ServerConfig) -> None:
     wal_path = Path(server.config.metadata_db).parent / "dml.wal"
     server._dml_settings = dml_settings
     server._dml_wal_path = wal_path
-    scheduler_endpoints = None
-    try:
-        scheduler_endpoints = server.catalog.attach_write_scheduler(
-            asdict(dml_settings),
-            str(wal_path),
-            server.dml_rpc.endpoints,
-        )
-        server.dml_queue = DmlQueueClient(
-            scheduler_endpoints,
-            detach=server.catalog.detach_write_scheduler,
-        )
-        server.dml_queue.start()
-    except Exception as exc:
-        if scheduler_endpoints is not None:
-            try:
-                server.catalog.detach_write_scheduler()
-            except Exception:
-                pass
-        server.dml_rpc.close()
-        server.gateway_rpc.close()
-        raise StartupError(
-            f"Cannot start DML write scheduler: {exc}"
-        ) from exc
+    server.dml_queue = None
+    server.compaction = None
     server.catalog_service_process.set_restart_callback(
         server.catalog_service_restarted
     )
-    try:
-        server.compaction = CompactionServiceProcess(
-            config,
-            server.catalog_service_process.endpoint,
-            server.gateway_rpc.endpoints,
-        )
-    except Exception as exc:
-        server.gateway_rpc.close()
-        raise StartupError(
-            f"Cannot start compaction service: {exc}"
-        ) from exc
+    if not server.read_only:
+        try:
+            start_dml_write_scheduler(server)
+        except Exception:
+            server.dml_rpc.close()
+            server.gateway_rpc.close()
+            raise
+        if config.compaction.enabled:
+            try:
+                start_compaction_service(server)
+            except Exception:
+                server.gateway_rpc.close()
+                raise
     try:
         server.pg_server = PgGatewayProcess(
             config,
@@ -294,3 +384,14 @@ def initialize_server(server, config: ServerConfig) -> None:
             f"Cannot start postgres wire server on "
             f"{config.host}:{config.pg_port}: {exc}"
         ) from exc
+    if config.replication.enabled:
+        try:
+            if server.replication_state.role == "replica":
+                server.start_replica_worker()
+            else:
+                server.start_primary_replication_endpoint()
+        except Exception as exc:
+            server.gateway_rpc.close()
+            raise StartupError(
+                f"Cannot start replication service: {exc}"
+            ) from exc

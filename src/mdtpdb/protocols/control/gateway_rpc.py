@@ -195,7 +195,10 @@ class GatewayRpcServer:
             "drop_user",
             "export_session_parquet",
             "health",
+            "is_read_only",
             "is_superuser",
+            "promote_replica",
+            "replication_status",
             "kill_session",
             "record_error",
             "record_query",
@@ -488,6 +491,15 @@ class GatewayServerProxy:
 
     def users_configured(self):
         return self._rpc("users_configured")
+
+    def is_read_only(self):
+        return self._rpc("is_read_only")
+
+    def replication_status(self):
+        return self._rpc("replication_status")
+
+    def promote_replica(self, *args, **kwargs):
+        return self._rpc("promote_replica", *args, **kwargs)
 
     def is_superuser(self, *args, **kwargs):
         return self._rpc("is_superuser", *args, **kwargs)

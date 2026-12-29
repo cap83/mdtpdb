@@ -51,6 +51,10 @@ class CatalogCommandMixin:
                 command,
                 self._sql_command_context(),
             )
+        except RewriteError as exc:
+            self.server.record_error()
+            callback(("ERROR", exc.code, str(exc)), is_error=True)
+            return
         except CatalogError as exc:
             message = str(exc).lower()
             missing = "not found" in message or "does not exist" in message

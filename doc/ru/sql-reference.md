@@ -452,6 +452,9 @@ SELECT mdp_alter_default_privileges(
 | `mdp_alter_default_privileges(...)` | управление правами по умолчанию |
 | `mdp_import_duckdb('<path>'[, '<database>'])` | импорт файла DuckDB; только суперпользователь |
 | `mdp_backup_metadata('<server-path>')` | копия каталога в отдельный DuckDB-файл; только суперпользователь |
+| `mdp_full_backup('<path>', '<database>'[, ttl_seconds])` | metadata backup одной базы и hardlink-снимки; только суперпользователь |
+| `mdp_replication_status()` | роль репликации, epoch, применённая версия и последняя ошибка |
+| `mdp_promote_replica([force])` | перевод read-only реплики в primary; только суперпользователь |
 | `mdp_query('<sql>')` | исполнение внутреннего SQL с rewrite и проверкой прав |
 | `mdp_cancel('<session_id>')` | отмена выполняющегося запроса |
 | `mdp_kill('<session_id>')` | завершение сессии и её DuckDB-процесса |

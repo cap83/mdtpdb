@@ -37,6 +37,11 @@ class ServerLifecycleMixin:
         regular users afterwards with CREATE USER and grant them only the
         privileges they need.
         """
+        if self.is_read_only():
+            log.info(
+                "catalog: read-only mode, skipping environment bootstrap"
+            )
+            return
         env_path = os.environ.get("MDTPDB_DB_PATH")
         env_name = os.environ.get("MDTPDB_DB_NAME")
         user_name = os.environ.get("MDTPDB_USER")
@@ -102,7 +107,7 @@ class ServerLifecycleMixin:
         self.reaper.start()
 
         registry = getattr(self, "snapshot_registry", None)
-        if registry is not None:
+        if registry is not None and not self.is_read_only():
             self.snapshot_reaper = SnapshotReaper(registry)
             self.snapshot_reaper.start()
 
@@ -126,6 +131,12 @@ class ServerLifecycleMixin:
         self._stopped.set()
 
         log.info("mdtpdb: shutting down")
+
+        if hasattr(self, "stop_replication"):
+            try:
+                self.stop_replication()
+            except Exception:
+                log.exception("replication: shutdown failed")
 
         if getattr(self, "admission", None) is not None:
             self.admission.close()

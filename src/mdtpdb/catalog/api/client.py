@@ -104,6 +104,19 @@ class CatalogClient:
     def change_log_after(self, version: int) -> list[tuple[int, dict]]:
         return self._service.change_log_after(version)
 
+    def apply_replication_changeset(
+        self,
+        version: int,
+        payload: dict,
+    ) -> dict:
+        return self._service.apply_replication_changeset(version, payload)
+
+    def is_read_only(self) -> bool:
+        return self._service.is_read_only()
+
+    def set_read_only(self, value: bool) -> bool:
+        return self._service.set_read_only(bool(value))
+
     def metadata_snapshot(self) -> dict:
         return self._service.metadata_snapshot()
 

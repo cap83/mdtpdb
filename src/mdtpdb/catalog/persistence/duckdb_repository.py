@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Union, get_args, get_origin
 
 from mdtpdb.catalog.metadata.model import Metadata, MetadataEntity, MetadataObject
-from mdtpdb.catalog.metadata.codec import encode_change_set
+from mdtpdb.catalog.metadata.codec import decode_change_set, encode_change_set
 from mdtpdb.catalog.persistence.move_journal import MOVE_TABLE_DDL, MOVE_TABLE_NAME
 from mdtpdb.catalog.persistence.repository import MetadataRepository
 from mdtpdb.storage.files.store import fsync_directory, fsync_file
@@ -451,6 +451,7 @@ class DuckDBMetadataRepository(MetadataRepository):
         self,
         *,
         finish_move_id: str | None = None,
+        expected_version: int | None = None,
     ) -> int | None:
         """Persist changed objects and their change-log entry atomically.
 
@@ -467,7 +468,12 @@ class DuckDBMetadataRepository(MetadataRepository):
             changed, deleted = {}, {}
         else:
             changed, deleted = catalog.changes()
-            if not changed and not deleted and finish_move_id is None:
+            if (
+                not changed
+                and not deleted
+                and finish_move_id is None
+                and expected_version is None
+            ):
                 return None
 
         payload = encode_change_set(changed, deleted)
@@ -487,7 +493,17 @@ class DuckDBMetadataRepository(MetadataRepository):
                     f"DELETE FROM {MOVE_TABLE_NAME} WHERE operation_id = ?",
                     [finish_move_id],
                 )
-            version = self.current_version() + 1
+            current = self.current_version()
+            version = (
+                int(expected_version)
+                if expected_version is not None
+                else current + 1
+            )
+            if version != current + 1:
+                raise ValueError(
+                    "catalog version must be the next committed version "
+                    f"(expected {current + 1}, got {version})"
+                )
             encoded_payload = json.dumps(
                 payload,
                 ensure_ascii=False,
@@ -504,6 +520,72 @@ class DuckDBMetadataRepository(MetadataRepository):
         if catalog is not None:
             catalog.clear_changes()
         return version
+
+    def apply_replication_changeset(
+        self,
+        version: int,
+        payload: dict,
+    ) -> int:
+        """Apply one primary change set at its exact catalog version.
+
+        The decoded entities are applied to the in-memory catalog and persisted
+        together with the change-log row in one DuckDB transaction. Callers
+        serialize this method with the catalog lock; the repository deliberately
+        does not allocate a local version, so a promoted replica continues the
+        primary's version sequence.
+        """
+        target = int(version)
+        current = self.current_version()
+        if target <= current:
+            return current
+        if target != current + 1:
+            raise ValueError(
+                "replication version gap: "
+                f"expected {current + 1}, got {target}"
+            )
+        catalog = MetadataObject.catalog
+        if catalog is None:
+            raise RuntimeError("catalog is not loaded")
+        metadata_cls = {
+            cls.__name__: cls for cls in MetadataEntity.all()
+        }
+
+        # decode_change_set constructs entities; detach the live catalog while
+        # doing that so the caller can apply the set atomically below.
+        MetadataObject.catalog = None
+        try:
+            decoded = decode_change_set(payload)
+        finally:
+            MetadataObject.catalog = catalog
+
+        for obj in decoded["entities"]:
+            cls = type(obj)
+            existing = catalog.get(cls, obj.id)
+            if existing is not None:
+                if (
+                    existing.oid != obj.oid
+                    and catalog.oids.get(existing.oid) is existing
+                ):
+                    catalog.oids.pop(existing.oid, None)
+                catalog.objects[cls].pop(obj.id, None)
+                catalog.dirty.get(cls, {}).pop(obj.id, None)
+            catalog.add(obj)
+        for record in decoded["deleted"]:
+            cls = metadata_cls.get(str(record["kind"]))
+            if cls is None:
+                raise ValueError(
+                    f"unknown replication entity kind: {record['kind']!r}"
+                )
+            existing = catalog.get(cls, int(record["id"]))
+            if existing is not None:
+                catalog.remove(existing)
+
+        return int(
+            self.save_changes(
+                expected_version=target,
+            )
+            or target
+        )
 
     def load(self) -> Metadata:
         metadata = Metadata.reset()

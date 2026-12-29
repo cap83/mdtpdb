@@ -93,6 +93,7 @@ from mdtpdb.catalog.partitioning import (
     retention_cutoff,
     type_name,
 )
+from mdtpdb.sql.readonly import read_only_error
 from mdtpdb.sql.rewrite import (
     PermissionChecker,
     RewriteError,
@@ -126,6 +127,7 @@ class CatalogService:
         default_database: str | None = None,
         default_schema: str = DEFAULT_SCHEMA,
         parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
+        read_only: bool = False,
     ) -> None:
         self.repository = repository
         self.publish = publish
@@ -134,6 +136,7 @@ class CatalogService:
         self.parquet_compression = normalize_parquet_compression(
             parquet_compression
         )
+        self.read_only = bool(read_only)
 
         self._lock = CatalogLock()
         self._degraded_reason: str | None = None
@@ -158,12 +161,25 @@ class CatalogService:
     @_synchronized
     def sweep_orphans(self) -> dict:
         """Startup cleanup of manifest-unreferenced managed files."""
+        self._ensure_writable("orphan cleanup")
         return sweep_orphans(Metadata.get())
 
     @property
     def degraded_reason(self) -> str | None:
         """Why the catalog is fail-stopped, or ``None`` when healthy."""
         return self._degraded_reason
+
+    def _ensure_writable(self, action: str = "writes") -> None:
+        if self.read_only:
+            raise read_only_error(action)
+
+    def is_read_only(self) -> bool:
+        return self.read_only
+
+    def set_read_only(self, value: bool) -> bool:
+        with self._lock:
+            self.read_only = bool(value)
+            return self.read_only
 
     def _raise_if_degraded(self) -> None:
         if self._degraded_reason:
@@ -327,15 +343,18 @@ class CatalogService:
         return self.identity.user_must_change_password(user)
 
     def create_user(self, *args, **kwargs) -> dict:
+        self._ensure_writable("user management")
         return self.identity.create_user(*args, **kwargs)
 
     def change_password(self, *args, **kwargs) -> dict:
+        self._ensure_writable("password changes")
         return self.identity.change_password(*args, **kwargs)
 
     def authenticate(self, user: str, password: str) -> bool:
         return self.identity.authenticate(user, password)
 
     def bootstrap(self, *args, **kwargs) -> dict:
+        self._ensure_writable("catalog bootstrap")
         return self.bootstrap_service.bootstrap(*args, **kwargs)
 
     # --- backup -----------------------------------------------------------
@@ -348,6 +367,7 @@ class CatalogService:
         database: str | None = None,
     ) -> dict:
         """Copy the live catalog to a standalone DuckDB file."""
+        self._ensure_writable("metadata backup")
         return self.transfer.backup_metadata(
             target,
             metadata_db,
@@ -364,6 +384,11 @@ class CatalogService:
         user: str | None = None,
     ) -> pa.Table | None:
         with self._lock:
+            if self.read_only and not isinstance(
+                command,
+                (ShowDatabases, ShowSchemas, ShowTables),
+            ):
+                raise read_only_error("catalog changes")
             if isinstance(command, ShowDatabases):
                 return self._show_databases()
             if isinstance(command, ShowSchemas):
@@ -463,6 +488,7 @@ class CatalogService:
         user: str | None = None,
     ) -> dict:
         """Import a DuckDB database file into a new parquet-backed database."""
+        self._ensure_writable("DuckDB import")
         return self.transfer.import_duckdb(source_path, name, user)
 
 
@@ -719,6 +745,7 @@ class CatalogService:
         return self.partitions._auto_create_partition(*args, **kwargs)
 
     def prune_expired_partitions(self, *args, **kwargs):
+        self._ensure_writable("prune_expired_partitions")
         return self.partitions.prune_expired_partitions(*args, **kwargs)
 
     def _ingest_partitioned(self, *args, **kwargs):
@@ -726,49 +753,61 @@ class CatalogService:
 
     @_synchronized
     def commit_partitioned_ingest(self, *args, **kwargs):
+        self._ensure_writable("commit_partitioned_ingest")
         return self.partitions.commit_partitioned_ingest(*args, **kwargs)
 
     @_synchronized
     def replace_partition_files(self, *args, **kwargs):
+        self._ensure_writable("replace_partition_files")
         return self.partitions.replace_partition_files(*args, **kwargs)
 
     def apply_partition_compaction(self, *args, **kwargs):
+        self._ensure_writable("apply_partition_compaction")
         return self.partitions.apply_partition_compaction(*args, **kwargs)
 
     @_synchronized
     def begin_promotion(self, *args, **kwargs):
+        self._ensure_writable("begin_promotion")
         return self.writes.begin_promotion(*args, **kwargs)
 
     @_synchronized
     def promote(self, *args, **kwargs):
+        self._ensure_writable("promote")
         return self.writes.promote(*args, **kwargs)
 
     @_synchronized
     def finish_promotion(self, *args, **kwargs):
+        self._ensure_writable("finish_promotion")
         return self.writes.finish_promotion(*args, **kwargs)
 
     @_synchronized
     def ingest(self, *args, **kwargs):
+        self._ensure_writable("ingest")
         return self.writes.ingest(*args, **kwargs)
 
     @_synchronized
     def prepare_ingest(self, *args, **kwargs):
+        self._ensure_writable("prepare_ingest")
         return self.writes.prepare_ingest(*args, **kwargs)
 
     @_synchronized
     def commit_ingest(self, *args, **kwargs):
+        self._ensure_writable("commit_ingest")
         return self.writes.commit_ingest(*args, **kwargs)
 
     @_synchronized
     def replace_table_data(self, *args, **kwargs):
+        self._ensure_writable("replace_table_data")
         return self.writes.replace_table_data(*args, **kwargs)
 
     @_synchronized
     def replace_table_files(self, *args, **kwargs):
+        self._ensure_writable("replace_table_files")
         return self.writes.replace_table_files(*args, **kwargs)
 
     @_synchronized
     def apply_compaction(self, *args, **kwargs):
+        self._ensure_writable("apply_compaction")
         return self.writes.apply_compaction(*args, **kwargs)
 
     def _create_database(self, *args, **kwargs):
@@ -810,7 +849,40 @@ class CatalogService:
     def _remove_data(self, *args, **kwargs):
         return self.lifecycle._remove_data(*args, **kwargs)
 
+    def apply_replication_changeset(
+        self,
+        version: int,
+        payload: dict,
+    ) -> dict:
+        """Apply one primary change set at its exact version.
+
+        This is the only catalog write path available on a read-only replica.
+        The catalog is reloaded after the transaction so the nested metadata
+        tree always matches the persisted flat entities.
+        """
+        with self._lock:
+            self._raise_if_degraded()
+            try:
+                applied = self.repository.apply_replication_changeset(
+                    int(version),
+                    payload,
+                )
+            except Exception:
+                self._recover_after_commit_failure()
+                raise
+            try:
+                self.repository.load()
+            except Exception as exc:
+                self._degraded_reason = f"replication reload failed: {exc}"
+                log.exception(
+                    "catalog: reload after replicated change set failed"
+                )
+                raise
+            self.publish()
+            return {"version": int(applied), "applied": True}
+
     def _commit_changes(self, *, finish_move_id: str | None = None) -> int | None:
+        self._ensure_writable("catalog changes")
         self._raise_if_degraded()
         try:
             version = self.repository.save_changes(

@@ -37,6 +37,7 @@ from mdtpdb.catalog.metadata.model import (
     UserMetadata,
 )
 from mdtpdb.catalog.operations.service import CatalogError, CatalogService
+from mdtpdb.sql.rewrite import RewriteError
 
 
 @pytest.fixture
@@ -1381,3 +1382,21 @@ def test_detach_rejects_targets_inside_a_database(catalog, workdir):
                 target=str(workdir / "db1" / "archive" / "events"),
             )
         )
+
+
+def test_read_only_catalog_rejects_writes(catalog, workdir):
+    service, _, _ = catalog
+    service.set_read_only(True)
+    assert service.is_read_only()
+
+    with pytest.raises(RewriteError) as exc:
+        service.execute(
+            CreateDatabase(name="blocked", location=str(workdir / "blocked"))
+        )
+    assert exc.value.code == "25006"
+
+    service.set_read_only(False)
+    service.execute(
+        CreateDatabase(name="allowed", location=str(workdir / "allowed"))
+    )
+    assert service.is_read_only() is False

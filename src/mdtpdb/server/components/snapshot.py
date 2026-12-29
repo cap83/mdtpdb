@@ -150,6 +150,7 @@ class ServerSnapshotMixin:
         scheduler resumes. A snapshot starts as ``active``. Call
         :meth:`finish_snapshot` when copying is complete to start its TTL.
         """
+        self.assert_writable("folder snapshots")
         queue = getattr(self, "dml_queue", None)
         paused = False
         if queue is not None:
@@ -184,6 +185,7 @@ class ServerSnapshotMixin:
         referenced by the metadata backup. Snapshot folders skip hidden
         staging/temp entries.
         """
+        self.assert_writable("full backup")
         target = str(metadata_path or "").strip()
         if not target:
             raise ValueError("begin_backup: metadata_path is required")
@@ -317,6 +319,7 @@ class ServerSnapshotMixin:
         now: datetime | None = None,
     ) -> dict:
         """Mark the backup copy finished and arm the snapshot TTL."""
+        self.assert_writable("snapshot lifecycle")
         return self.snapshot_registry.finish(
             snapshot_id,
             now=now,
@@ -324,6 +327,7 @@ class ServerSnapshotMixin:
 
     def delete_snapshot(self, snapshot_id: str) -> dict:
         """Delete the snapshot folder and its lifecycle record."""
+        self.assert_writable("snapshot lifecycle")
         return {
             "snapshot_id": snapshot_id,
             "deleted": self.snapshot_registry.delete(snapshot_id),
@@ -335,6 +339,7 @@ class ServerSnapshotMixin:
         now: datetime | None = None,
     ) -> dict:
         """Delete finished snapshots whose TTL has expired."""
+        self.assert_writable("snapshot lifecycle")
         deleted = self.snapshot_registry.purge_expired(now=now)
         return {"deleted": deleted, "count": len(deleted)}
 

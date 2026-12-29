@@ -3,6 +3,21 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
+## [Unreleased]
+
+- Добавлен серверный режим только для чтения и read-only реплики каталога.
+  Постоянные DDL/DML, ingestion, compaction, metadata/full backup и фоновые
+  изменения отклоняются; SELECT и temporary-таблицы остаются доступны.
+- Добавлена асинхронная репликация каталога через change log: primary отдаёт
+  committed change-set’ы по аутентифицированному HTTP endpoint, реплика забирает
+  и применяет их по порядку.
+- Добавлены `mdp_replication_status()` и `mdp_promote_replica([force])`,
+  сохраняемое локальное состояние role/epoch реплики и ручной promote со снятием
+  read-only.
+- Добавлена конфигурация `replication` и описанный порядок seed/promote.
+  Data-файлы передаются через общую/реплицируемую ФС; metadata-базы остаются
+  локальными на каждой ноде.
+
 ## [0.7.5] — 2026-12-29
 
 Патч-релиз с full backup одной базы и офлайн-восстановлением на другом сервере.
