@@ -1,10 +1,13 @@
 # MDTPDB — Architecture
 
-MDTPDB is a single-node analytical database. It exposes a PostgreSQL wire
-endpoint for SQL clients and an Arrow Flight endpoint for data loading,
-queries and administration. Table data is stored as parquet, query execution is
-delegated to DuckDB, and a catalog defines tables, file manifests, partitions,
-users and privileges.
+MDTPDB is an analytical database with a single writable primary and optional
+asynchronous read-only catalog replicas. It exposes a PostgreSQL wire endpoint
+for SQL clients and an Arrow Flight endpoint for data loading, queries and
+administration. Table data is stored as parquet, query execution is delegated
+to DuckDB, and a catalog defines tables, file manifests, partitions, users and
+privileges. High availability is a manual-failover topology: catalog metadata
+is replicated asynchronously, while parquet files come from a shared or
+replicated filesystem.
 
 This document describes the high-level architecture and the reasons behind its
 main design choices. Detailed SQL behavior is in the SQL reference; durability
@@ -39,6 +42,7 @@ guarantees and known gaps are in the storage compatibility contract.
   - [6.1 Catalog model and ownership](#61-catalog-model-and-ownership)
   - [6.2 Snapshots and metadata service](#62-snapshots-and-metadata-service)
   - [6.3 Catalog mutation path](#63-catalog-mutation-path)
+  - [6.4 Replication, read-only replicas and manual failover](#64-replication-read-only-replicas-and-manual-failover)
 - [7. Storage architecture](#7-storage-architecture)
   - [7.1 Managed tables and manifests](#71-managed-tables-and-manifests)
   - [7.2 Why parquet folders instead of DuckDB tables](#72-why-parquet-folders-instead-of-duckdb-tables)
@@ -77,7 +81,7 @@ and adding new SQL capabilities from DuckDB.
 | Interface | Direction | Purpose |
 |---|---|---|
 | PostgreSQL wire | Client to PostgreSQL frontend | Authentication, SQL, catalog DDL, permanent DML, query results and compatibility commands. |
-| Arrow Flight | Client to Flight gateway | Session login, SQL queries, ingestion, health, compaction, backup and administrative actions. |
+| Arrow Flight | Client to Flight gateway | Session login, SQL queries, ingestion, health, compaction, backup and administrative actions; on a primary it also serves the authenticated catalog replication action. |
 | Parquet folders and manifests | Server and filesystem | Durable table data; visibility is defined by catalog manifests. |
 | Catalog database | Catalog service process and filesystem | Durable catalog state; one writer in the catalog service process. |
 
@@ -128,8 +132,10 @@ be revisited after 1.0.
 
 - It is not an OLTP engine or a replacement for PostgreSQL as a transactional
   system of record.
-- It is not a multi-node warehouse, and it does not provide HA, replication or
-  automatic failover.
+- It is not a distributed multi-node warehouse. It supports a single writable
+  primary and asynchronous read-only catalog replicas with manual promotion;
+  it does not provide multi-master writes, quorum, synchronous replication,
+  automatic failover or distributed transactions.
 - It does not provide global multi-statement transactions across parquet
   tables. PostgreSQL transaction commands are accepted for client
   compatibility only.
@@ -163,7 +169,10 @@ metadata service, session workers, compaction maintenance service and data
 workers are separate processes. The catalog service hosts the DML WAL/queue
 scheduler and asks the coordinator to execute accepted jobs. The catalog service
 is the only process that opens the catalog database and the only process that
-publishes catalog changes to the metadata service.
+publishes catalog changes to the metadata service. A read-only replica runs the
+same local process topology, but its writable catalog path is disabled, it
+serves reads, and a pull worker in the coordinator applies catalog change sets
+from the primary.
 
 | Component | Execution location | Responsibility |
 |---|---|---|
@@ -180,6 +189,10 @@ publishes catalog changes to the metadata service.
 | Metadata service | separate process (supervised) | Maintains a versioned metadata read model, applies committed catalog change sets, persists its last snapshot/version and answers per-query metadata subsets over its resolve channel; restarted by the coordinator after an unexpected exit. |
 | Catalog mirror | coordinator process | Keeps a read-only snapshot for system views, DML parsing and compaction; applies committed change-log sets and never opens the catalog DB. |
 | Catalog metadata publisher | catalog service process | Publishes baseline/incremental catalog changes to the metadata service from the committed change log. |
+| Replication service | coordinator process (primary) | Validates the replication token and serves the primary identity and committed catalog change sets over the normal Flight action `mdtpdb_replication`; supports long-poll requests. |
+| Replica worker | coordinator process (replica) | Pulls identity and change sets from the configured `primary_url`, validates cluster/epoch/version, verifies referenced files, and applies each exact next catalog version through the catalog service; records local state and lag. |
+| Replication state store | local file beside the node's metadata DB | Persists `cluster_id`, `node_id`, `role`, `epoch` and promotion state for this node. It is node-local and is not part of the metadata backup. |
+| Read-only policy guard | coordinator/server | Rejects persistent writes and mutating operations with SQLSTATE `25006`; a replica role forces this mode regardless of `read_only: false`. |
 | Write scheduler | catalog service process (background threads and dedicated RPC endpoints) | Owns the durable DML WAL, per-table ordering and bounded queue, batch coalescing and WAL recovery; asks the coordinator to execute queued jobs through the coordinator RPC. |
 | DML execution | coordinator process | Validates permanent DML, submits jobs to the write scheduler, executes queued jobs through the DML worker pool, takes partition leases and commits manifests. |
 | DML worker pool | child processes (`dml.max_parallel_workers`) | Evaluates permanent INSERT/UPDATE/DELETE and writes prepared parquet files; does not open the catalog. |
@@ -211,6 +224,9 @@ configuration; it reaches control operations through the gateway RPC. Data
 workers receive work through explicit request/reply protocols and write only
 prepared staging/merged files; they never open the catalog. The metadata
 service is a separate read-only snapshot service; session workers execute SQL.
+In a primary/read-replica deployment each node runs this stack independently;
+only the primary has writer services enabled, and replicas pull catalog metadata
+from the primary while reading data from the shared or replicated data roots.
 
 Ownership is split: the catalog service is the only catalog writer, the
 metadata service is a published view of that state for sessions, and session
@@ -233,6 +249,7 @@ not block a metadata resolve. A worker has no direct channel to another worker.
 | Compaction maintenance ↔ coordinator gateway RPC | ZeroMQ request/reply with JSON/Arrow values | Request merge batches, read DML pending state and refresh the coordinator mirror after catalog commits. |
 | Compaction maintenance ↔ catalog service | ZeroMQ catalog RPC | Load mirror/change log, take partition leases, apply compaction/prune operations and commit manifests. |
 | Flight client → Flight gateway | Arrow Flight | Session login, queries, ingestion, health, compaction, backup and cancellation. |
+| Replica coordinator → primary Flight gateway | Arrow Flight action `mdtpdb_replication` (`grpc://` or `grpc+tls://`) | Token-authenticated `identity` / `changes` requests with `after`, `limit` and `wait_ms`; long-poll catalog metadata changes. Data files are not transferred here. |
 | Flight gateway ↔ coordinator Flight session RPC | ZeroMQ request/reply with JSON/Arrow values | Resolve session tokens, run login/actions, start query tickets and begin/finish/abort ingestion streams. |
 | Flight gateway ↔ session worker shared memory | Named shared-memory slots referenced by slot indices from the Flight session RPC | Read query result batches directly from the session worker and acknowledge released slots. |
 | Flight gateway ↔ ingestion worker pool | Direct ZeroMQ request/reply with binary Arrow IPC batches | Stream an upload into the leased ingestion worker; the worker writes prepared parquet without coordinator payload relay. |
@@ -659,6 +676,67 @@ the catalog and change log; the next mutation retries publication from the last
 published version. Visibility is therefore never silently advanced while the
 read model is unavailable.
 
+### 6.4 Replication, read-only replicas and manual failover
+
+High availability is implemented as an asynchronous, logical catalog replication
+topology with manual failover. A primary is the only writable node. One or more
+read-only replicas pull committed catalog change sets from it, serve read
+queries against the same logical data, and can be promoted explicitly.
+
+The replication path is:
+
+1. Catalog commits append a change set to `catalog_change_log` in the same
+   transaction as the catalog mutation.
+2. On a primary, the coordinator's replication service exposes
+   `mdtpdb_replication` as an Arrow Flight action on the normal Flight port.
+   The action requires `replication.token` and supports `identity` and `changes`
+   requests; `changes` accepts `after`, `limit` and an optional long-poll
+   `wait_ms`. The response includes the primary's cluster/node identity, epoch,
+   current catalog version and ordered change sets. There is no separate HTTP
+   replication listener.
+3. A replica starts a `ReplicaWorker` when replication is enabled with
+   `role: replica`. The worker validates `cluster_id`, epoch and catalog version
+   against its local `replication.state.json`, checks that files referenced by
+   the change set exist at the expected shared paths when `verify_files` is
+   enabled, and applies only the next expected version through the replica
+   catalog service. A gap, epoch mismatch or version regression stops replication
+   in `resync_required`; re-seeding is manual.
+4. The replica reports `applied_version`, `primary_version`, `lag_versions`,
+   state and last error through `mdp.replication_status`,
+   `mdp_replication_status()` and `mdp.server_info`.
+
+Only catalog metadata is replicated. Parquet files are not streamed by MDTPDB;
+they must be visible at the same paths on primary and replica through a shared
+or replicated filesystem. `metadata_db`, `replication.state.json`, `dml.wal`,
+the DML queue and node-local temporary state are not shared. The tested
+deployment uses MooseFS with a primary master/chunkserver and a replica
+chunkserver/metalogger, but MooseFS remains an external dependency and its
+metadata master is a single point of failure; the metalogger is not an automatic
+standby master.
+
+`role: replica` forces server-wide read-only mode even when `read_only: false`.
+SELECT, SHOW/metadata queries and temporary tables remain available, while
+persistent DDL/DML, ingestion, compaction, backups and other mutating operations
+are rejected with SQLSTATE `25006`. A standalone server may also run read-only
+with replication disabled.
+
+Promotion is manual:
+
+1. Stop or fence the old primary; MDTPDB has no distributed lease or quorum and
+   cannot prove that another primary is still accepting writes.
+2. Call `mdp_promote_replica([force])` on the replica. It stops the replica
+   worker, releases read-only mode, increments the local epoch, persists
+   `role=primary` and starts writer services (DML scheduler and compaction).
+3. Update clients and the data-layer fencing/failover procedure. Do not run two
+   writable primaries for the same data roots.
+
+Replication is asynchronous: the primary does not wait for a replica before
+committing, so RPO is the replication lag. There is no automatic failover,
+leader election, synchronous acknowledgement, automatic re-seed or protection
+against deleting files still needed by a lagging replica unless the shared data
+layer provides retention. The replica's local metadata database must be seeded
+from a consistent primary metadata snapshot before replication starts.
+
 ## 7. Storage architecture
 
 ### 7.1 Managed tables and manifests
@@ -737,7 +815,10 @@ catalog file and parent directory); a failed commit reloads in-memory metadata,
 and a failed reload puts the service into degraded mode. Metadata service state
 is a derived cache and must be rebuilt after restore. The storage contract and
 `backup.md` document current guarantees, RPO/RTO and remaining boundaries:
-external/S3 data, cross-filesystem moves, and the absence of replication/PITR.
+external/S3 data, cross-filesystem moves, and the absence of PITR. The HA
+topology adds asynchronous catalog replication, but parquet files still come
+from the shared or replicated filesystem, and `dml.wal`/the DML queue remain
+node-local.
 
 ### 7.5 Planned extension: richer table model
 
@@ -815,6 +896,16 @@ returns an interrupted-query error, the client receives SQLSTATE `57014`, and
 the session remains usable for the next query. The coordinator checks that the
 caller owns the session or is a superuser.
 
+Permanent DML has a separate queue-level cancellation path. A superuser or the
+job owner calls `mdp_cancel_dml('<operation_id>')`. A queued job is removed from
+the queue and marked `cancelled` immediately; a running job is signalled through
+the catalog write scheduler to the coordinator's DML worker, where a shared
+cancel event makes a watcher call DuckDB `interrupt()`. The job remains
+`running` until the worker stops, then the scheduler records `cancelled` with
+SQLSTATE `57014`, writes a `done` record to the DML WAL so a restart does not
+replay it, and discards uncommitted staging files. Session cancellation
+(`mdp_cancel`/`mdp_kill`) and permanent DML cancellation remain distinct.
+
 ### 8.4 Observability
 
 System views such as `mdp.sessions`, `mdp.active_queries`, `mdp.dml_queue`,
@@ -823,6 +914,11 @@ coordinator from its live runtime state. The PostgreSQL gateway forwards
 `mdp.*` system queries over the gateway RPC; the coordinator evaluates them
 against Arrow tables built from the current snapshot, which is why progress and
 session monitoring remain available while a session is busy executing a query.
+
+Administrators also inspect `mdp.replication_status` (role, read-only policy,
+cluster/node, epoch, applied/primary versions, lag, state and last error),
+`mdp.server_info` (`mode`, `read_only` and the `catalog_replication`
+capability) and the DML queue/WAL views.
 
 The server also exposes health and Prometheus metrics (including host,
 session, query, DML and compaction information). PostgreSQL catalog emulation
@@ -888,11 +984,16 @@ boundary, not a substitute for OS-level isolation of untrusted users.
   compaction merge, DML, ingestion, compaction-maintenance and PostgreSQL/Flight
   gateway processes. Catalog restart reconnects RPC clients, refreshes the
   coordinator mirror and reattaches the DML scheduler; metadata restart reloads
-  its persisted snapshot/version. No multi-node failover/HA is implemented.
+  its persisted snapshot/version. A replica applies only the next exact catalog
+  version after validating cluster, epoch and referenced files, and records
+  local role/epoch state; promotion is explicit and manual.
 
 ### 10.2 Non-guarantees
 
-- No multi-node coordination, replication, automatic failover or HA.
+- No multi-master, quorum, synchronous replication, distributed transactions or
+  automatic failover. The supported HA topology is asynchronous catalog
+  replication with read-only replicas and manual promotion; the operator must
+  fence the old primary before promotion.
 - No global multi-statement transactions across parquet tables; PostgreSQL
   transaction commands are compatibility behavior only.
 - Reader leases protect managed files, but not external/S3 objects or deletions
@@ -901,9 +1002,12 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 - Exactly-once Flight ingestion/CTAS applies only when a `request_id` or SQL hint
   is supplied; without one, append remains at-least-once. A `request_id` must be
   stable across retries and must not be reused for a different operation.
-- RPO/RTO are defined for a single node and backups; there is no replication,
-  PITR or automatic failover. Backups are manual and RPO equals the interval
-  between successful copies.
+- RPO/RTO are defined for a single node and backups; there is no PITR or
+  automatic failover. In an HA topology, replica RPO equals the catalog
+  replication lag and data-file availability depends on the shared/replicated
+  filesystem. Backups remain manual and RPO equals the interval between
+  successful copies. A lagging replica can reference files deleted by the
+  primary unless the data layer retains them; there is no automatic re-seed.
 - If metadata reload fails after a commit error, the catalog service enters
   degraded mode and requires a restart; this is fail-closed. External file side
   effects already completed are not rolled back.
@@ -955,8 +1059,9 @@ and the authoritative catalog service runs in its own process, hosts the DML
 WAL/queue scheduler, publishes to the metadata service directly and the
 coordinator keeps only a read-only mirror. The PostgreSQL and Flight frontends
 run in separate supervised gateway processes. Catalog and metadata services are
-also supervised locally; there is no multi-node failover or HA. Related design
-records and contracts are linked below.
+also supervised locally. High availability is a manual-failover topology with
+asynchronous catalog replication to read-only replicas; there is no automatic
+failover or quorum. Related design records and contracts are linked below.
 
 | Decision | Rationale | Reference |
 |---|---|---|
@@ -968,7 +1073,7 @@ records and contracts are linked below.
 | Coordinator-side permanent writes and async DML | One writer for shared data and catalog; WAL durability, per-table ordering, backpressure and a responsive client connection. | Section 5; [storage contract](ru/storage-compatibility-contract.md). |
 | Rewrite-based access control | SQL can reference logical tables while direct file access stays behind catalog rules. | Sections 4 and 9; SQL reference. |
 | Shared-memory Arrow streaming | Avoid copying large results through Python objects and provide backpressure. | Section 4.4. |
-| Single-node coordination only | The current architecture targets one node, one catalog and one catalog writer. | [Roadmap](../ROADMAP.md) and future `ansodp` work. |
+| Single-writer primary with asynchronous read-only replicas | Catalog state has one writer per epoch; replicas apply committed change sets in order and serve reads, while manual promotion increments the epoch. | Section 6.4; [replication](replication.md); [HA runbook](ha.md); [Roadmap](../ROADMAP.md). |
 
 ### Related documents
 
@@ -976,6 +1081,8 @@ records and contracts are linked below.
 - [User guide](user-guide.md)
 - [Administrator guide](admin-guide.md)
 - [Deployment](deployment.md)
+- [High availability runbook](ha.md)
+- [Catalog replication and read-only replicas](replication.md)
 - [Backup and restore](backup.md)
 - [Partitioning](partitioning.md)
 - [Storage Compatibility Contract](ru/storage-compatibility-contract.md)

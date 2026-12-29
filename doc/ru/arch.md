@@ -1,10 +1,13 @@
 # MDTPDB — архитектура
 
-MDTPDB — одноузловая аналитическая база данных. Она предоставляет клиентам
-PostgreSQL wire endpoint для SQL и Arrow Flight endpoint для загрузки данных,
-запросов и администрирования. Данные таблиц хранятся в parquet, выполнение
-запросов делегируется DuckDB, а каталог описывает таблицы, файловые манифесты,
-партиции, пользователей и права.
+MDTPDB — аналитическая база данных с единственным записывающим primary и
+опциональными асинхронными read-only репликами каталога. Она предоставляет
+клиентам PostgreSQL wire endpoint для SQL и Arrow Flight endpoint для загрузки
+данных, запросов и администрирования. Данные таблиц хранятся в parquet,
+выполнение запросов делегируется DuckDB, а каталог описывает таблицы, файловые
+манифесты, партиции, пользователей и права. High availability — это топология с
+ручным failover: metadata каталога реплицируется асинхронно, а parquet-файлы
+берутся из общей или реплицируемой файловой системы.
 
 Документ описывает верхнеуровневую архитектуру и причины основных проектных
 решений. Детали SQL-поведения находятся в SQL reference, а гарантии
@@ -39,6 +42,7 @@ PostgreSQL wire endpoint для SQL и Arrow Flight endpoint для загруз
   - [6.1 Модель каталога и владение](#61-модель-каталога-и-владение)
   - [6.2 Snapshot и metadata service](#62-snapshot-и-metadata-service)
   - [6.3 Путь изменения каталога](#63-путь-изменения-каталога)
+  - [6.4 Репликация, read-only реплики и ручной failover](#64-репликация-read-only-реплики-и-ручной-failover)
 - [7. Архитектура хранения](#7-архитектура-хранения)
   - [7.1 Managed-таблицы и manifest](#71-managed-таблицы-и-manifest)
   - [7.2 Почему parquet-папки, а не внутренние таблицы DuckDB](#72-почему-parquet-папки-а-не-внутренние-таблицы-duckdb)
@@ -78,7 +82,7 @@ DuckDB.
 | Интерфейс | Направление | Назначение |
 |---|---|---|
 | PostgreSQL wire | Клиент → PostgreSQL frontend | Аутентификация, SQL, DDL каталога, permanent DML, результаты и команды совместимости. |
-| Arrow Flight | Клиент → Flight gateway | Login, SQL-запросы, загрузка, health, compaction, backup и административные действия. |
+| Arrow Flight | Клиент → Flight gateway | Login, SQL-запросы, загрузка, health, compaction, backup и административные действия; на primary также обслуживает аутентифицированный action репликации каталога. |
 | Parquet-папки и manifest | Сервер и файловая система | Durable-данные таблиц; видимость определяется manifest каталога. |
 | Каталог | Catalog service и файловая система | Durable-состояние каталога; один писатель в процессе catalog service. |
 
@@ -128,8 +132,10 @@ workers, compaction merge worker и сессий также есть DuckDB-ли
 
 - Это не OLTP-движок и не замена PostgreSQL как транзакционной системе —
   источнику данных.
-- Это не многоузловой warehouse; нет HA, репликации и автоматического
-  failover.
+- Это не распределённый многоузловой warehouse. Он поддерживает один
+  записывающий primary и асинхронные read-only реплики каталога с ручным
+  promote, но не даёт multi-master запись, quorum, синхронную репликацию,
+  автоматический failover или распределённые транзакции.
 - Нет глобальных многооператорных транзакций поверх parquet-таблиц.
   Транзакционные команды PostgreSQL принимаются только для совместимости
   клиентов.
@@ -180,6 +186,10 @@ metadata service.
 | Metadata service | отдельный процесс (supervised) | Хранит версионируемую read model каталога, применяет закоммиченные change set, сохраняет последний snapshot/version и отвечает на запросы metadata subset по resolve-каналу; перезапускается координатором после неожиданного завершения. |
 | Catalog mirror | процесс координатора | Держит read-only snapshot для системных view, разбора DML и compaction; применяет закоммиченные change set и никогда не открывает каталоговую БД. |
 | Catalog metadata publisher | процесс catalog service | Публикует baseline/incremental изменения каталога в metadata service из закоммиченного change log. |
+| Replication service | процесс координатора (primary) | Проверяет replication token и отдаёт identity primary и закоммиченные change set каталога через обычный Flight action `mdtpdb_replication`; поддерживает long-poll. |
+| Replica worker | процесс координатора (реплика) | Забирает identity и change set по настроенному `primary_url`, проверяет cluster/epoch/version и наличие файлов, применяет каждую следующую версию каталога через catalog service; хранит локальное состояние и lag. |
+| Replication state store | локальный файл рядом с metadata DB ноды | Хранит `cluster_id`, `node_id`, `role`, `epoch` и состояние promote этой ноды. Он локальный и не входит в metadata backup. |
+| Read-only policy guard | координатор/сервер | Отклоняет persistent-запись и мутирующие операции с SQLSTATE `25006`; роль replica принудительно включает этот режим даже при `read_only: false`. |
 | Write scheduler | процесс catalog service (фоновые потоки и отдельные RPC endpoints) | Владеет durable DML WAL, порядком и bounded queue по таблицам, batch coalescing и recovery WAL; просит координатор исполнять задачи через coordinator RPC. |
 | DML execution | процесс координатора | Проверяет permanent DML, передаёт задачи write scheduler, исполняет queued-задачи через DML worker pool, берёт partition leases и коммитит manifest. |
 | DML worker pool | дочерние процессы (`dml.max_parallel_workers`) | Выполняет permanent INSERT/UPDATE/DELETE и пишет prepared parquet; не открывает каталог. |
@@ -210,7 +220,10 @@ control-операциями он обращается через gateway RPC. D
 работу через явные request/reply-протоколы и пишут только
 prepared/staging/merged-файлы; они никогда не открывают каталог. Metadata
 service — отдельный read-only сервис опубликованного snapshot; session workers
-исполняют SQL.
+исполняют SQL. В развёртывании primary/read-replica каждая нода независимо
+запускает этот стек; writer-сервисы включены только на primary, а реплики
+забирают metadata от primary и читают данные из общих или реплицируемых data
+roots.
 
 Владение разделено: catalog service — единственный писатель каталога, metadata
 service — опубликованное представление этого состояния для сессий, а session
@@ -234,6 +247,7 @@ DuckDB-каталогом. Он получает baseline snapshot, а зате�
 | Compaction maintenance ↔ coordinator gateway RPC | ZeroMQ request/reply с JSON/Arrow значениями | Запрос merge-батчей, чтение DML pending state и обновление coordinator mirror после catalog-коммитов. |
 | Compaction maintenance ↔ catalog service | ZeroMQ catalog RPC | Загрузка mirror/change log, partition leases, apply compaction/prune и commit manifest. |
 | Flight-клиент → Flight gateway | Arrow Flight | Login, запросы, загрузка, health, compaction, backup и отмена. |
+| Координатор реплики → Flight gateway primary | Arrow Flight action `mdtpdb_replication` (`grpc://` или `grpc+tls://`) | Аутентифицированные token запросы `identity`/`changes` с `after`, `limit` и `wait_ms`; long-poll изменений metadata каталога. Data-файлы здесь не передаются. |
 | Flight gateway ↔ coordinator Flight session RPC | ZeroMQ request/reply с JSON/Arrow значениями | Проверка session token, login/actions, запуск query tickets и begin/finish/abort ingestion streams. |
 | Flight gateway ↔ session worker shared memory | Именованные shared-memory слоты, индексы которых приходят в Flight session RPC | Прямое чтение батчей результата session worker и подтверждение освобождения слотов. |
 | Flight gateway ↔ ingestion worker pool | Прямой ZeroMQ request/reply с бинарными Arrow IPC батчами | Потоковая загрузка в арендованный ingestion worker; worker пишет prepared parquet без relay payload через координатор. |
@@ -662,6 +676,68 @@ Session worker получает metadata после получения кома�
 опубликованной версии. Поэтому видимость не продвигается молча при недоступной
 read model.
 
+### 6.4 Репликация, read-only реплики и ручной failover
+
+High availability реализована как асинхронная логическая репликация каталога с
+ручным failover. Primary — единственная записывающая нода. Одна или несколько
+read-only реплик забирают закоммиченные change set каталога, обслуживают чтение
+тех же логических данных и могут быть явно повышены до primary.
+
+Путь репликации:
+
+1. Catalog commit добавляет change set в `catalog_change_log` в той же
+   транзакции, что и изменение каталога.
+2. На primary replication service координатора предоставляет action
+   `mdtpdb_replication` в обычном Flight-порту. Action требует
+   `replication.token` и поддерживает запросы `identity` и `changes`; `changes`
+   принимает `after`, `limit` и опциональный long-poll `wait_ms`. Ответ содержит
+   cluster/node identity, epoch, текущую версию каталога и упорядоченные change
+   set. Отдельного HTTP listener для репликации нет.
+3. На реплике запускается `ReplicaWorker`, если replication включён с
+   `role: replica`. Worker проверяет `cluster_id`, epoch и версию каталога по
+   локальному `replication.state.json`, при `verify_files` проверяет наличие
+   файлов change set по ожидаемым общим путям и применяет только следующую
+   ожидаемую версию через catalog service реплики. Gap, несовпадение epoch или
+   регрессия версии останавливают репликацию в `resync_required`; re-seed
+   выполняется вручную.
+4. Реплика сообщает `applied_version`, `primary_version`, `lag_versions`,
+   state и последнюю ошибку через `mdp.replication_status`,
+   `mdp_replication_status()` и `mdp.server_info`.
+
+Реплицируется только metadata каталога. Parquet-файлы MDTPDB не передаёт;
+они должны быть доступны по одинаковым путям на primary и реплике через общую
+или реплицируемую файловую систему. `metadata_db`, `replication.state.json`,
+`dml.wal`, DML-очередь и локальное временное состояние ноды не разделяются.
+Проверенное развёртывание использует MooseFS с master/chunkserver на primary и
+chunkserver/metalogger на реплике, но MooseFS остаётся внешней зависимостью, а
+его metadata master — единой точкой отказа; metalogger не является
+автоматическим standby master.
+
+`role: replica` принудительно включает серверный режим read-only даже при
+`read_only: false`. SELECT, SHOW/metadata-запросы и temporary-таблицы остаются
+доступны, а persistent DDL/DML, ingestion, compaction, backup и другие
+мутирующие операции отклоняются с SQLSTATE `25006`. Standalone-сервер также
+может работать read-only с отключённой репликацией.
+
+Promote выполняется вручную:
+
+1. Остановите или изолируйте старый primary; у MDTPDB нет распределённого lease
+   или quorum, и он не может доказать, что другой primary уже не принимает
+   запись.
+2. Вызовите `mdp_promote_replica([force])` на реплике. Команда останавливает
+   replica worker, снимает read-only, увеличивает локальный epoch, сохраняет
+   `role=primary` и запускает writer-сервисы (DML scheduler и compaction).
+3. Обновите клиентов и процедуру fencing/failover data layer. Нельзя
+   одновременно запускать два записывающих primary на одних и тех же data
+   roots.
+
+Репликация асинхронная: primary не ждёт реплику перед commit, поэтому RPO равен
+lag репликации. Нет автоматического failover, leader election, синхронного
+подтверждения, автоматического re-seed и защиты от удаления файлов, всё ещё
+нужных lagging реплике, если data layer не обеспечивает retention. Локальная
+metadata DB реплики должна быть засеяна из согласованного metadata snapshot
+primary до старта репликации.
+
 ## 7. Архитектура хранения
 
 ### 7.1 Managed-таблицы и manifest
@@ -742,7 +818,10 @@ DuckDB-каталог проходит `CHECKPOINT` после commit (POSIX: fs
 неудачном reload сервис переходит в degraded mode. Metadata service state —
 производный кэш и при restore должен быть перестроен. Storage Contract и
 `backup.md` описывают текущие гарантии, RPO/RTO и остаточные ограничения:
-внешние/S3-данные, cross-filesystem moves и отсутствие репликации/PITR.
+внешние/S3-данные, cross-filesystem moves и отсутствие PITR. HA-топология
+добавляет асинхронную репликацию каталога, но parquet-файлы по-прежнему берутся
+из общей/реплицируемой файловой системы, а `dml.wal`/DML-очередь остаются
+локальными для ноды.
 
 ### 7.5 Планируемое расширение модели таблицы
 
@@ -820,6 +899,16 @@ CPU/I/O и памятью запроса. Если DuckDB не даёт оцен
 пригодной для следующего запроса. Координатор проверяет, что вызывающий владеет
 сессией или является superuser.
 
+У permanent DML отдельный путь отмены на уровне очереди. Superuser или владелец
+задачи вызывает `mdp_cancel_dml('<operation_id>')`. Queued-задача удаляется из
+очереди и сразу получает `cancelled`; running-задача сигнализируется через
+catalog write scheduler в DML worker координатора, где shared cancel event
+заставляет watcher вызвать DuckDB `interrupt()`. Задача остаётся `running` до
+остановки worker’а, затем scheduler фиксирует `cancelled` с SQLSTATE `57014`,
+пишет `done` в DML WAL, чтобы рестарт не воспроизвёл её, и отбрасывает
+незакоммиченные staged-файлы. Отмена сессий (`mdp_cancel`/`mdp_kill`) и отмена
+permanent DML остаются разными операциями.
+
 ### 8.4 Наблюдаемость
 
 Системные view, такие как `mdp.sessions`, `mdp.active_queries`,
@@ -829,6 +918,11 @@ gateway передаёт системные запросы `mdp.*` по gateway 
 выполняет их по Arrow-таблицам, построенным из текущего snapshot. Поэтому
 progress и мониторинг доступны, даже когда session worker занят выполнением
 запроса.
+
+Администраторы также видят `mdp.replication_status` (роль, read-only,
+cluster/node, epoch, applied/primary версии, lag, state и последнюю ошибку),
+`mdp.server_info` (`mode`, `read_only` и capability `catalog_replication`) и
+view DML-очереди/WAL.
 
 Сервер также предоставляет health и Prometheus-метрики (включая host, сессии,
 запросы, DML и compaction). Эмуляция PostgreSQL-каталога (`pg_catalog`,
@@ -894,12 +988,17 @@ Session и data workers изолируют исполнение, но не яв�
   merge, DML, ingestion, compaction-maintenance и PostgreSQL/Flight gateway
   процессов. При перезапуске catalog RPC-клиенты переподключаются, mirror
   обновляется и DML scheduler подключается заново; metadata service
-  восстанавливает сохранённый snapshot/version. Multi-node failover/HA не
-  реализован.
+  восстанавливает сохранённый snapshot/version. Реплика применяет только
+  следующую точную версию каталога после проверки cluster, epoch и файлов, а
+  также хранит локальное состояние role/epoch; promote выполняется явно и
+  вручную.
 
 ### 10.2 Не гарантируется
 
-- Нет multi-node координации, репликации, автоматического failover и HA.
+- Нет multi-master, quorum, синхронной репликации, распределённых транзакций и
+  автоматического failover. Поддерживаемая HA-топология — асинхронная
+  репликация каталога с read-only репликами и ручным promote; оператор обязан
+  остановить или изолировать старый primary перед promote.
 - Нет глобальных многооператорных транзакций поверх parquet-таблиц;
   транзакционные команды PostgreSQL — только совместимость.
 - Reader leases защищают managed-файлы, но не внешние/S3-объекты и не операции
@@ -909,8 +1008,12 @@ Session и data workers изолируют исполнение, но не яв�
   `request_id`/hint; без него append остаётся at-least-once. `request_id`
   должен быть стабильным для повтора и не переиспользоваться для другой
   операции.
-- RPO/RTO формализованы для single-node и backup; репликации/PITR/автоматического
-  failover нет. Backup вручную, RPO равен интервалу между успешными копиями.
+- RPO/RTO определены для single-node и backup; PITR и автоматического failover
+  нет. В HA-топологии RPO реплики равен lag репликации каталога, а доступность
+  data-файлов зависит от общей/реплицируемой файловой системы. Backup
+  по-прежнему ручной, RPO равен интервалу между успешными копиями. Lagging
+  replica может ссылаться на файлы, удалённые primary, если data layer их не
+  хранит; автоматического re-seed нет.
 - При ошибке reload metadata catalog service переходит в degraded mode и
   требует рестарта; это fail-closed, а не бесконечное продолжение работы.
   Внешние побочные эффекты уже завершённых файловых операций не откатываются.
@@ -962,9 +1065,10 @@ planning/GC и compaction merge работают в отдельных проц�
 catalog service работает в собственном процессе, содержит DML WAL/queue
 scheduler, публикует metadata напрямую и оставляет координатору только
 read-only mirror. PostgreSQL и Flight frontend работают в отдельных supervised
-gateway-процессах. Catalog и metadata services также локально supervised;
-multi-node failover/HA отсутствует. Связанные проектные документы и контракты
-указаны ниже.
+gateway-процессах. Catalog и metadata services также локально supervised. High
+availability — топология с ручным failover, асинхронной репликацией каталога в
+read-only реплики и одним писателем на epoch; автоматического failover или
+quorum нет. Связанные проектные документы и контракты указаны ниже.
 
 | Решение | Обоснование | Ссылка |
 |---|---|---|
@@ -976,7 +1080,7 @@ multi-node failover/HA отсутствует. Связанные проектн
 | Постоянная запись координируется координатором, тяжёлая работа вынесена в data workers | Один писатель каталога в catalog service; WAL durability, порядок по таблицам, backpressure и отзывчивость клиента; тяжёлая работа не блокирует control plane. | Раздел 5; [storage contract](storage-compatibility-contract.md). |
 | Переписывание SQL как контроль доступа | SQL работает с логическими таблицами, а прямой файловый доступ закрыт правилами каталога. | Разделы 4 и 9; SQL reference. |
 | Shared-memory Arrow streaming | Не копировать большие результаты через Python-объекты и дать backpressure медленным клиентам. | Раздел 4.4. |
-| Только один узел, без распределённой координации | Текущая архитектура рассчитана на один узел, один каталог и одного писателя каталога. | [Roadmap](../../ROADMAP.md) и будущая работа `ansodp`. |
+| Один записывающий primary с асинхронными read-only репликами | У состояния каталога один писатель на epoch; реплики применяют закоммиченные change set по порядку и обслуживают чтение, а ручной promote увеличивает epoch. | Раздел 6.4; [репликация](replication.md); [HA runbook](ha.md); [Roadmap](../../ROADMAP.md). |
 
 ### Связанные документы
 
@@ -984,6 +1088,8 @@ multi-node failover/HA отсутствует. Связанные проектн
 - [Руководство пользователя](user-guide.md)
 - [Руководство администратора](admin-guide.md)
 - [Развёртывание](deployment.md)
+- [High availability runbook](ha.md)
+- [Репликация каталога и read-only реплики](replication.md)
 - [Backup и restore](backup.md)
 - [Секционирование](partitioning.md)
 - [Storage Compatibility Contract](storage-compatibility-contract.md)
