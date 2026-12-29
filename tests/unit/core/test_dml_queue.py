@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from mdtpdb.dml.scheduler.queue import DmlQueue, DmlSpec, DmlWal, DmlWalError
+from mdtpdb.sql.rewrite import RewriteError
 
 
 def _spec(sql: str = "INSERT INTO public.t VALUES (1)") -> DmlSpec:
@@ -389,3 +390,71 @@ def test_group_fsync_respects_record_limit(tmp_path):
     finally:
         dml.stop()
         wal.close()
+
+
+def test_pause_waits_for_active_job_and_blocks_started_work():
+    started = threading.Event()
+    release = threading.Event()
+    second_started = threading.Event()
+    calls = []
+
+    def execute(job):
+        calls.append(job.spec.table)
+        if job.spec.table == "t1":
+            started.set()
+            assert release.wait(5)
+        else:
+            second_started.set()
+        return 1
+
+    dml = DmlQueue(execute, max_parallel_workers=2)
+    dml.start()
+    try:
+        dml.submit(_table_spec("t1"), "alice")
+        assert started.wait(2)
+
+        paused = threading.Event()
+
+        def pause():
+            dml.pause(timeout=5)
+            paused.set()
+
+        thread = threading.Thread(target=pause)
+        thread.start()
+        time.sleep(0.1)
+        assert thread.is_alive(), "pause must wait for the active job"
+        release.set()
+        thread.join(timeout=5)
+        assert paused.is_set()
+
+        dml.submit(_table_spec("t2"), "alice")
+        time.sleep(0.1)
+        assert not second_started.is_set(), "new work must wait while paused"
+        dml.resume()
+        assert second_started.wait(2)
+    finally:
+        release.set()
+        dml.stop()
+
+    assert calls == ["t1", "t2"]
+
+
+def test_pause_timeout_restores_running_state():
+    started = threading.Event()
+    release = threading.Event()
+
+    def execute(job):
+        started.set()
+        assert release.wait(5)
+        return 1
+
+    dml = DmlQueue(execute, maxsize=2)
+    dml.start()
+    try:
+        dml.submit(_spec(), "alice")
+        assert started.wait(2)
+        with pytest.raises(RewriteError, match="still running"):
+            dml.pause(timeout=0.01)
+    finally:
+        release.set()
+        dml.stop()

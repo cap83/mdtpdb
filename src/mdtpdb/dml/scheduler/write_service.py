@@ -24,7 +24,9 @@ from mdtpdb.sql.rewrite import RewriteError
 class _WriteSchedulerRpcServer(GatewayRpcServer):
     _ALLOWED = {
         "has_pending",
+        "pause",
         "reset_wal",
+        "resume",
         "snapshot",
         "active_queries",
         "start",
@@ -84,6 +86,12 @@ class _WriteQueueFacade:
 
     def reset_wal(self) -> dict:
         return self._scheduler.queue.reset_wal()
+
+    def pause(self, timeout: float | None = None) -> None:
+        self._scheduler.queue.pause(timeout=timeout)
+
+    def resume(self) -> None:
+        self._scheduler.queue.resume()
 
 
 class DmlWriteScheduler:
@@ -266,6 +274,12 @@ class DmlQueueClient:
 
     def reset_wal(self) -> dict:
         return self._clients.call("reset_wal")
+
+    def pause(self, timeout: float | None = None) -> None:
+        self._clients.call("pause", timeout=timeout)
+
+    def resume(self) -> None:
+        self._clients.call("resume")
 
     def stop(self) -> None:
         if self._closed:

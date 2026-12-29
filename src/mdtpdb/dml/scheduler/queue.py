@@ -1001,6 +1001,7 @@ class DmlQueue:
         self._reset_lock = threading.RLock()
         self._condition = threading.Condition()
         self._accepting = True
+        self._pause_count = 0
         self._generation = 0
         self._stopped = False
         self._started = False
@@ -1084,13 +1085,55 @@ class DmlQueue:
         job.finished_at = datetime.now(timezone.utc)
         job.done.set()
 
+    def pause(self, timeout: float | None = None) -> None:
+        """Stop starting new table work and wait for active jobs to finish.
+
+        Jobs already running are allowed to complete. Queued jobs stay queued;
+        new submissions are still accepted into the durable queue. The caller
+        must call :meth:`resume`. This is used by the snapshot barrier: the
+        snapshot point is the moment ``pause`` returns.
+        """
+        with self._condition:
+            if self._stopped:
+                raise RewriteError("DML queue is stopped", "55000")
+            self._pause_count += 1
+            self._condition.notify_all()
+            deadline = (
+                time.monotonic() + float(timeout)
+                if timeout is not None
+                else None
+            )
+            try:
+                while self._active_jobs:
+                    if deadline is not None:
+                        remaining = deadline - time.monotonic()
+                        if remaining <= 0:
+                            raise RewriteError(
+                                "cannot pause DML queue: a DML job is still "
+                                "running; retry later",
+                                "55000",
+                            )
+                        self._condition.wait(min(remaining, 0.25))
+                    else:
+                        self._condition.wait()
+            except Exception:
+                self._pause_count = max(0, self._pause_count - 1)
+                self._condition.notify_all()
+                raise
+
+    def resume(self) -> None:
+        """Allow queued table work to start again after a snapshot barrier."""
+        with self._condition:
+            self._pause_count = max(0, self._pause_count - 1)
+            self._condition.notify_all()
+
     def _scheduler(self) -> None:
         while True:
             with self._condition:
                 while True:
                     if self._stopped:
                         return
-                    if not self._accepting:
+                    if self._pause_count or not self._accepting:
                         self._condition.wait()
                         continue
                     if len(self._active_keys) >= self._max_parallel_workers:
@@ -1259,6 +1302,10 @@ class DmlQueue:
             while True:
                 batch: list[DmlJob] = []
                 with self._condition:
+                    while self._pause_count and not self._stopped:
+                        self._condition.wait()
+                    if self._stopped:
+                        return
                     jobs = self._tables.get(key)
                     if not jobs:
                         return

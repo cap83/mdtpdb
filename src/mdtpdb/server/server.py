@@ -9,6 +9,7 @@ from mdtpdb.server.components.lifecycle import ServerLifecycleMixin
 from mdtpdb.server.components.metadata import ServerMetadataMixin
 from mdtpdb.server.components.observability import ServerObservabilityMixin
 from mdtpdb.server.components.sessions import ServerSessionMixin
+from mdtpdb.server.components.snapshot import ServerSnapshotMixin
 from mdtpdb.server.components.users import ServerUserMixin
 from mdtpdb.server.startup import initialize_server
 
@@ -17,6 +18,7 @@ class MdtpServer(
     ServerUserMixin,
     ServerSessionMixin,
     ServerDmlMixin,
+    ServerSnapshotMixin,
     ServerObservabilityMixin,
     ServerMetadataMixin,
     ServerLifecycleMixin,
