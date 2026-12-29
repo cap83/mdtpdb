@@ -321,3 +321,33 @@ ingestion (включая открытые streaming-ы), compaction/GC и catal
 должны быть добавлены к тому же механизму. Пока они не подключены,
 `ServerSnapshotMixin.snapshot_folder` нельзя считать строгим снимком
 относительно всех изменяющих путей.
+
+### 8.2. Lifecycle снапшотов: реестр, finish/delete, TTL
+
+Добавлен `FolderSnapshotRegistry`
+(`storage/files/snapshot_registry.py`) с персистентными JSON-записями в
+`snapshot_registry` (новый ключ конфигурации, по умолчанию
+`snapshot_registry`).
+
+Состояния и операции:
+
+- `create(...)` создаёт hardlink-снимок и запись `active`; можно задать
+  `ttl_seconds`;
+- `finish(snapshot_id)` помечает копирование завершённым и только после
+  этого вычисляет `expires_at = finished_at + ttl_seconds`;
+- `delete(snapshot_id)` удаляет snapshot-папку и запись; `active`-снимок
+  можно удалить явно, но TTL-уборщик его не тронет;
+- `purge_expired()` удаляет только `finished`-снимки с истёкшим
+  `expires_at`;
+- `MdtpServer` даёт внутренние методы `snapshot_folder`,
+  `finish_snapshot`, `delete_snapshot`, `purge_expired_snapshots` и
+  `list_snapshots`;
+- `SnapshotReaper` раз в 60 секунд вызывает `purge_expired()`.
+
+`active`-снимок без `finish`/`delete` не удаляется по TTL — это защита от
+удаления во время копирования. Для брошенных снимков нужен либо явный
+`delete_snapshot`, либо отдельная политика abandon/force-expire.
+
+Ограничения предыдущих шагов остаются: barrier пока только DML, а
+восстановление на другом сервере потребует либо того же layout путей, либо
+path-remap в metadata backup.
