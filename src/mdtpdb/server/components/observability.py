@@ -107,7 +107,7 @@ class ServerObservabilityMixin:
             target,
             metadata_db=self.config.metadata_db,
         )
-        result["snapshot_version"] = self.metadata_store.version
+        result.setdefault("snapshot_version", self.metadata_store.version)
         return result
 
     def system_query(self, sql: str, user: str | None = None):

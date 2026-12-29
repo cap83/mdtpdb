@@ -73,6 +73,9 @@ class CatalogTransferService:
             temp_path.unlink()
 
         with self.catalog._lock:
+            snapshot_version = int(
+                self.catalog.repository.current_version()
+            )
             connection = self.catalog.repository.con
             source = connection.execute(
                 "SELECT current_database()"
@@ -119,6 +122,7 @@ class CatalogTransferService:
             "path": str(target_path),
             "size_bytes": target_path.stat().st_size,
             "source_database": str(source),
+            "snapshot_version": snapshot_version,
         }
 
     def import_duckdb(

@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import pytest
 
 from mdtpdb.server.components.snapshot import ServerSnapshotMixin
@@ -35,9 +37,9 @@ def test_snapshot_pauses_dml_and_registers_lifecycle(tmp_path, monkeypatch):
     server = _Server(queue, registry)
     original = registry_module.snapshot_folder
 
-    def checked_snapshot(folder, target):
+    def checked_snapshot(folder, target, *, skip_hidden=False):
         assert queue.paused is True
-        return original(folder, target)
+        return original(folder, target, skip_hidden=skip_hidden)
 
     monkeypatch.setattr(registry_module, "snapshot_folder", checked_snapshot)
 
@@ -78,3 +80,140 @@ def test_snapshot_resumes_dml_when_snapshot_fails(tmp_path):
 
     assert queue.calls == [("pause", None), "resume"]
     assert queue.paused is False
+
+
+def test_begin_backup_metadata_and_managed_roots(tmp_path):
+    from types import SimpleNamespace
+
+    from mdtpdb.storage.files.folder_snapshot import FolderSnapshotError
+
+    database = tmp_path / "db"
+    (database / ".ingest-staging").mkdir(parents=True)
+    (database / "part.parquet").write_bytes(b"db")
+    (database / ".ingest-staging" / "tmp.parquet").write_bytes(b"tmp")
+
+    custom_table = tmp_path / "custom-table"
+    custom_table.mkdir()
+    (custom_table / "part.parquet").write_bytes(b"custom")
+
+    external = tmp_path / "external"
+    external.mkdir()
+    (external / "part.parquet").write_bytes(b"external")
+
+    metadata = SimpleNamespace(
+        databases={
+            "main": SimpleNamespace(
+                location=str(database),
+                schemas={
+                    "public": SimpleNamespace(
+                        tables={
+                            "custom": SimpleNamespace(
+                                location=str(custom_table),
+                                files=["part.parquet"],
+                                partition_strategy=None,
+                            ),
+                            "external": SimpleNamespace(
+                                location=str(external),
+                                files=[],
+                                partition_strategy=None,
+                            ),
+                        }
+                    )
+                },
+            )
+        }
+    )
+    queue = _DmlQueueStub()
+    registry = FolderSnapshotRegistry(tmp_path / "registry")
+    catalog = _CatalogStub()
+    server = _BackupServer(queue, registry, metadata, catalog)
+    metadata_path = tmp_path / "metadata.duckdb"
+
+    backup = server.begin_backup(
+        str(metadata_path),
+        ttl_seconds=600,
+        timeout=7,
+    )
+
+    assert backup["catalog_version"] == 42
+    assert metadata_path.is_file()
+    assert queue.calls == [("pause", 7), "resume"]
+    assert catalog.acquired == 1
+    assert catalog.released == 1
+    sources = {item["source"] for item in backup["snapshots"]}
+    assert sources == {str(database), str(custom_table)}
+    assert all(item["state"] == "active" for item in backup["snapshots"])
+    assert all(item["ttl_seconds"] == 600 for item in backup["snapshots"])
+
+    db_snapshot = next(
+        item for item in backup["snapshots"]
+        if item["source"] == str(database)
+    )
+    assert (Path(db_snapshot["target"]) / "part.parquet").is_file()
+    assert not (Path(db_snapshot["target"]) / ".ingest-staging").exists()
+
+    for snapshot_id in backup["snapshot_ids"]:
+        server.finish_snapshot(snapshot_id)
+        server.delete_snapshot(snapshot_id)
+    assert registry.list() == []
+
+
+def test_begin_backup_rolls_back_created_snapshots_and_metadata(tmp_path):
+    from types import SimpleNamespace
+
+    good = tmp_path / "a-good"
+    good.mkdir()
+    (good / "part.parquet").write_bytes(b"good")
+    missing = tmp_path / "z-missing"
+    metadata = SimpleNamespace(
+        databases={
+            "good": SimpleNamespace(location=str(good), schemas={}),
+            "missing": SimpleNamespace(location=str(missing), schemas={}),
+        }
+    )
+    queue = _DmlQueueStub()
+    registry = FolderSnapshotRegistry(tmp_path / "registry")
+    catalog = _CatalogStub()
+    server = _BackupServer(queue, registry, metadata, catalog)
+    metadata_path = tmp_path / "metadata.duckdb"
+
+    with pytest.raises(FolderSnapshotError):
+        server.begin_backup(str(metadata_path), timeout=5)
+
+    assert not metadata_path.exists()
+    assert registry.list() == []
+    assert queue.calls == [("pause", 5), "resume"]
+    assert catalog.acquired == 1
+    assert catalog.released == 1
+
+
+class _CatalogStub:
+    def __init__(self) -> None:
+        self.acquired = 0
+        self.released = 0
+
+    def acquire_reader_lease(self, *, owner=None, version=None):
+        self.acquired += 1
+        return {"token": "lease-1", "version": 42}
+
+    def release_reader_lease(self, token):
+        assert token == "lease-1"
+        self.released += 1
+        return True
+
+
+class _BackupServer(ServerSnapshotMixin):
+    def __init__(self, queue, registry, metadata, catalog) -> None:
+        self.dml_queue = queue
+        self.snapshot_registry = registry
+        self.metadata = metadata
+        self.catalog = catalog
+
+    def backup_metadata(self, path, user=None):
+        target = Path(path)
+        target.write_bytes(b"metadata")
+        return {
+            "path": str(target),
+            "size_bytes": target.stat().st_size,
+            "snapshot_version": 42,
+        }

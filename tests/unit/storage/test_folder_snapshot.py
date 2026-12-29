@@ -59,6 +59,23 @@ def test_snapshot_freezes_file_set_but_not_in_place_content(tmp_path):
     ).read_bytes() == b"v2"
 
 
+def test_snapshot_can_skip_hidden_staging_entries(tmp_path):
+    source = tmp_path / "table"
+    (source / ".ingest-staging").mkdir(parents=True)
+    (source / "part.parquet").write_bytes(b"data")
+    (source / ".ingest-staging" / "tmp.parquet").write_bytes(b"tmp")
+
+    result = snapshot_folder(
+        source,
+        tmp_path / "snapshot",
+        skip_hidden=True,
+    )
+
+    assert result.files == 1
+    assert (tmp_path / "snapshot" / "part.parquet").is_file()
+    assert not (tmp_path / "snapshot" / ".ingest-staging").exists()
+
+
 def test_snapshot_default_target_is_a_sibling(tmp_path):
     source = tmp_path / "table"
     source.mkdir()

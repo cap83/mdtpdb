@@ -214,9 +214,14 @@ class FolderSnapshotRegistry:
         target: Path | str | None = None,
         *,
         ttl_seconds: int | None = None,
+        skip_hidden: bool = False,
     ) -> FolderSnapshotRecord:
         ttl = _validate_ttl(ttl_seconds)
-        result: FolderSnapshot = snapshot_folder(source, target)
+        result: FolderSnapshot = snapshot_folder(
+            source,
+            target,
+            skip_hidden=skip_hidden,
+        )
         record = FolderSnapshotRecord(
             snapshot_id=result.snapshot_id,
             source=result.source,

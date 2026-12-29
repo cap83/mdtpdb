@@ -11,10 +11,12 @@ must be added before this is a complete server-wide snapshot barrier.
 
 from __future__ import annotations
 
+from pathlib import Path
 import threading
 from datetime import datetime
 
 from mdtpdb.runtime.logger import log
+from mdtpdb.storage.files.s3 import is_s3_uri
 from mdtpdb.storage.files.snapshot_registry import FolderSnapshotRegistry
 
 
@@ -44,6 +46,61 @@ class SnapshotReaper(threading.Thread):
         except Exception:
             log.exception("snapshots: TTL sweep failed")
             return []
+
+
+def _local_root(value: object) -> Path | None:
+    if not value or is_s3_uri(str(value)):
+        return None
+    return Path(str(value)).expanduser().resolve(strict=False)
+
+
+def _backup_data_roots(metadata) -> list[Path]:
+    """Managed local folders that must be snapshotted for a full backup."""
+    database_roots: list[Path] = []
+    for database in (getattr(metadata, "databases", {}) or {}).values():
+        root = _local_root(getattr(database, "location", None))
+        if root is not None:
+            database_roots.append(root)
+
+    roots = list(database_roots)
+    for database in (getattr(metadata, "databases", {}) or {}).values():
+        for schema in (getattr(database, "schemas", {}) or {}).values():
+            for table in (getattr(schema, "tables", {}) or {}).values():
+                if not (
+                    getattr(table, "files", None)
+                    or getattr(table, "partition_strategy", None)
+                ):
+                    continue
+                location = getattr(table, "location", None)
+                if not location:
+                    location = (
+                        Path(str(database.location))
+                        / schema.name
+                        / table.name
+                    )
+                root = _local_root(location)
+                if root is None:
+                    continue
+                if any(
+                    root == database_root
+                    or root.is_relative_to(database_root)
+                    for database_root in database_roots
+                ):
+                    continue
+                roots.append(root)
+
+    minimal: list[Path] = []
+    for root in sorted(
+        set(roots),
+        key=lambda item: (len(item.parts), str(item)),
+    ):
+        if any(
+            root == existing or root.is_relative_to(existing)
+            for existing in minimal
+        ):
+            continue
+        minimal.append(root)
+    return minimal
 
 
 class ServerSnapshotMixin:
@@ -77,6 +134,99 @@ class ServerSnapshotMixin:
             )
             return record.to_dict()
         finally:
+            if paused:
+                queue.resume()
+
+    def begin_backup(
+        self,
+        metadata_path: str,
+        *,
+        ttl_seconds: int | None = None,
+        timeout: float | None = None,
+        user: str | None = None,
+    ) -> dict:
+        """Create a metadata backup plus hardlink snapshots of data roots.
+
+        DML is paused and active jobs are allowed to finish. A catalog reader
+        lease pins the file set while the metadata backup and snapshots are
+        created, so ingestion/compaction/DDL additions cannot remove the files
+        referenced by the metadata backup. Snapshot folders skip hidden
+        staging/temp entries.
+        """
+        target = str(metadata_path or "").strip()
+        if not target:
+            raise ValueError("begin_backup: metadata_path is required")
+
+        queue = getattr(self, "dml_queue", None)
+        paused = False
+        lease_token: str | None = None
+        metadata_result: dict | None = None
+        created = []
+        try:
+            if queue is not None:
+                queue.pause(timeout=timeout)
+                paused = True
+
+            lease = self.catalog.acquire_reader_lease(
+                owner="full-backup",
+            )
+            lease_token = str(lease["token"])
+
+            metadata_result = self.backup_metadata(
+                target,
+                user=user,
+            )
+            version = metadata_result.get("snapshot_version")
+            if version is None:
+                version = self.metadata_store.version
+            version = int(version)
+            roots = _backup_data_roots(getattr(self, "metadata", None))
+
+            records = []
+            for root in roots:
+                record = self.snapshot_registry.create(
+                    root,
+                    ttl_seconds=ttl_seconds,
+                    skip_hidden=True,
+                )
+                created.append(record)
+                records.append(record.to_dict())
+            return {
+                "catalog_version": version,
+                "metadata_path": metadata_result["path"],
+                "metadata": metadata_result,
+                "snapshots": records,
+                "snapshot_ids": [
+                    record["snapshot_id"] for record in records
+                ],
+                "ttl_seconds": ttl_seconds,
+            }
+        except Exception:
+            for record in reversed(created):
+                try:
+                    self.snapshot_registry.delete(record.snapshot_id)
+                except Exception:
+                    log.exception(
+                        "snapshots: cannot roll back snapshot %s",
+                        record.snapshot_id,
+                    )
+            if metadata_result is not None:
+                try:
+                    Path(metadata_result["path"]).unlink(missing_ok=True)
+                except OSError:
+                    log.warning(
+                        "snapshots: cannot remove failed backup metadata",
+                        exc_info=True,
+                    )
+            raise
+        finally:
+            if lease_token is not None:
+                try:
+                    self.catalog.release_reader_lease(lease_token)
+                except Exception:
+                    log.exception(
+                        "snapshots: cannot release full-backup reader lease"
+                    )
             if paused:
                 queue.resume()
 

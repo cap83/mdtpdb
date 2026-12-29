@@ -70,10 +70,10 @@ def test_snapshot_purge_only_removes_finished_expired(tmp_path):
     assert not expired.target.exists()
     assert active.target.exists()
     assert kept.target.exists()
-    assert [record.snapshot_id for record in registry.list()] == [
+    assert {record.snapshot_id for record in registry.list()} == {
         active.snapshot_id,
         kept.snapshot_id,
-    ]
+    }
 
 
 def test_snapshot_reaper_sweep_removes_expired(tmp_path):

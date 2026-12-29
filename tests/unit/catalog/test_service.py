@@ -907,6 +907,7 @@ def test_backup_metadata_is_standalone_catalog(catalog, workdir):
 
     assert result["path"] == str(target.resolve())
     assert result["size_bytes"] > 0
+    assert result["snapshot_version"] >= 0
     assert target.is_file()
 
     backup = duckdb.connect(str(target), read_only=True)

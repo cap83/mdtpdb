@@ -90,7 +90,12 @@ def _validate_paths(source: Path, target: Path) -> None:
         )
 
 
-def _clone_tree(source: Path, target: Path) -> tuple[int, int, int]:
+def _clone_tree(
+    source: Path,
+    target: Path,
+    *,
+    skip_hidden: bool = False,
+) -> tuple[int, int, int]:
     files = 0
     directories = 0
     size_bytes = 0
@@ -98,6 +103,8 @@ def _clone_tree(source: Path, target: Path) -> tuple[int, int, int]:
     with os.scandir(source) as entries:
         ordered = sorted(entries, key=lambda entry: entry.name)
         for entry in ordered:
+            if skip_hidden and entry.name.startswith("."):
+                continue
             source_path = Path(entry.path)
             target_path = target / entry.name
 
@@ -112,6 +119,7 @@ def _clone_tree(source: Path, target: Path) -> tuple[int, int, int]:
                 child_files, child_dirs, child_bytes = _clone_tree(
                     source_path,
                     target_path,
+                    skip_hidden=skip_hidden,
                 )
                 files += child_files
                 directories += child_dirs
@@ -146,6 +154,8 @@ def _clone_tree(source: Path, target: Path) -> tuple[int, int, int]:
 def snapshot_folder(
     source: Path | str,
     target: Path | str | None = None,
+    *,
+    skip_hidden: bool = False,
 ) -> FolderSnapshot:
     """Create a hardlink snapshot of ``source`` at ``target``.
 
@@ -153,7 +163,9 @@ def snapshot_folder(
     ``<source.name>.snapshot-<timestamp>-<random>``. The target is built under
     a temporary sibling name and appears only after the tree is complete.
     Symlinks and special files are rejected; regular files and directories are
-    supported. The returned ``directories`` count excludes the target root.
+    supported. With ``skip_hidden=True`` names starting with a dot (staging
+    directories and atomic-write temp files) are omitted. The returned
+    ``directories`` count excludes the target root.
     """
 
     source_path = _absolute(source)
@@ -190,6 +202,7 @@ def snapshot_folder(
         files, directories, size_bytes = _clone_tree(
             source_path,
             temporary,
+            skip_hidden=skip_hidden,
         )
         fsync_directory(temporary)
 
