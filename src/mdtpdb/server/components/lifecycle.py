@@ -10,6 +10,7 @@ import threading
 
 from mdtpdb.runtime.logger import log
 from mdtpdb.runtime.process_job import close_cgroup_root
+from mdtpdb.server.components.snapshot import SnapshotReaper
 from mdtpdb.session.reaper import SessionReaper
 
 
@@ -100,6 +101,11 @@ class ServerLifecycleMixin:
         )
         self.reaper.start()
 
+        registry = getattr(self, "snapshot_registry", None)
+        if registry is not None:
+            self.snapshot_reaper = SnapshotReaper(registry)
+            self.snapshot_reaper.start()
+
         self._flight_gateway_thread = threading.Thread(
             target=self._serve_flight_gateway,
             name="mdtpdb-flight-gateway-supervisor",
@@ -127,6 +133,10 @@ class ServerLifecycleMixin:
         if getattr(self, "reaper", None) is not None:
             self.reaper.stop()
             self.reaper.join(timeout=5)
+
+        if getattr(self, "snapshot_reaper", None) is not None:
+            self.snapshot_reaper.stop()
+            self.snapshot_reaper.join(timeout=5)
 
         try:
             self.pg_server.stop()

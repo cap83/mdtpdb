@@ -40,6 +40,7 @@ from mdtpdb.protocols.control.gateway_rpc import GatewayRpcServer
 from mdtpdb.protocols.postgres.gateway import PgGatewayProcess
 from mdtpdb.storage.compaction.merge_worker import CompactionMergeWorkerProcess
 from mdtpdb.storage.compaction.service import CompactionServiceProcess
+from mdtpdb.storage.files.snapshot_registry import FolderSnapshotRegistry
 from mdtpdb.storage.ingestion.ingest_worker_pool import IngestionWorkerPool
 
 
@@ -79,6 +80,9 @@ def initialize_server(server, config: ServerConfig) -> None:
     )
 
     server.temp_root = Path(config.temp_root)
+    server.snapshot_registry = FolderSnapshotRegistry(
+        config.snapshot_registry
+    )
     ensure_writable_dir(server.temp_root, "temp root")
     server.sessions_dir = server.temp_root / "sessions"
     server.workers_temp_dir = server.temp_root / "workers"

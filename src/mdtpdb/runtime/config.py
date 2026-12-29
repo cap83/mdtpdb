@@ -33,6 +33,7 @@ DEFAULT_PG_PORT = 5432
 DEFAULT_FLIGHT_PORT = 8815
 DEFAULT_DB_NAME = "main"
 DEFAULT_DB_PATH = "data/main"
+DEFAULT_SNAPSHOT_REGISTRY = "snapshot_registry"
 
 DEFAULT_TEMP_ROOT = "data/tmp"
 DEFAULT_COMPACTION_INTERVAL = 60
@@ -874,6 +875,7 @@ class ServerConfig:
     metadata_template: str = DEFAULT_METADATA_TEMPLATE
     default_db_name: str = DEFAULT_DB_NAME
     default_db_path: str = DEFAULT_DB_PATH
+    snapshot_registry: str = DEFAULT_SNAPSHOT_REGISTRY
     temp_root: str = DEFAULT_TEMP_ROOT
     host: str = DEFAULT_HOST
     pg_port: int = DEFAULT_PG_PORT
@@ -957,6 +959,10 @@ class ServerConfig:
         metadata_template = _string("metadata_template", DEFAULT_METADATA_TEMPLATE)
         default_db_name = _string("default_db_name", DEFAULT_DB_NAME)
         default_db_path = _string("default_db_path", DEFAULT_DB_PATH)
+        snapshot_registry = _string(
+            "snapshot_registry",
+            DEFAULT_SNAPSHOT_REGISTRY,
+        )
         temp_root = _string("temp_root", DEFAULT_TEMP_ROOT)
 
         # Backward compatibility: the old name of the single port.
@@ -970,6 +976,7 @@ class ServerConfig:
             metadata_template=metadata_template,
             default_db_name=default_db_name,
             default_db_path=default_db_path,
+            snapshot_registry=snapshot_registry,
             temp_root=temp_root,
             host=host,
             pg_port=_as_port(data, "pg_port", DEFAULT_PG_PORT),
