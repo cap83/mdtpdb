@@ -137,6 +137,7 @@ def test_begin_backup_metadata_and_managed_roots(tmp_path):
 
     assert backup["catalog_version"] == 42
     assert metadata_path.is_file()
+    assert Path(backup["restore_manifest_path"]).is_file()
     assert queue.calls == [("pause", 7), "resume"]
     assert catalog.acquired == 1
     assert catalog.released == 1

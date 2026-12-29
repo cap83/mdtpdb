@@ -13,8 +13,12 @@ from __future__ import annotations
 
 from pathlib import Path
 import threading
-from datetime import datetime
+from datetime import datetime, timezone
 
+from mdtpdb.restore_backup import (
+    RESTORE_MANIFEST_FORMAT,
+    write_restore_manifest,
+)
 from mdtpdb.runtime.logger import log
 from mdtpdb.storage.files.s3 import is_s3_uri
 from mdtpdb.storage.files.snapshot_registry import FolderSnapshotRegistry
@@ -144,6 +148,7 @@ class ServerSnapshotMixin:
         ttl_seconds: int | None = None,
         timeout: float | None = None,
         user: str | None = None,
+        restore_manifest_path: str | None = None,
     ) -> dict:
         """Create a metadata backup plus hardlink snapshots of data roots.
 
@@ -191,6 +196,36 @@ class ServerSnapshotMixin:
                 )
                 created.append(record)
                 records.append(record.to_dict())
+            manifest_path = (
+                Path(restore_manifest_path)
+                if restore_manifest_path
+                else Path(f"{metadata_result['path']}.restore.json")
+            )
+            manifest = {
+                "format": RESTORE_MANIFEST_FORMAT,
+                "created_at": datetime.now(timezone.utc).isoformat(),
+                "catalog_version": version,
+                "metadata_path": metadata_result["path"],
+                "metadata_size_bytes": metadata_result.get("size_bytes"),
+                "cwd": str(Path.cwd()),
+                "ttl_seconds": ttl_seconds,
+                "snapshots": [
+                    {
+                        "snapshot_id": record["snapshot_id"],
+                        "source": record["source"],
+                        "snapshot": record["target"],
+                        "files": record["files"],
+                        "directories": record["directories"],
+                        "size_bytes": record["size_bytes"],
+                        "mode": record["mode"],
+                    }
+                    for record in records
+                ],
+            }
+            written_manifest = write_restore_manifest(
+                manifest_path,
+                manifest,
+            )
             return {
                 "catalog_version": version,
                 "metadata_path": metadata_result["path"],
@@ -200,6 +235,7 @@ class ServerSnapshotMixin:
                     record["snapshot_id"] for record in records
                 ],
                 "ttl_seconds": ttl_seconds,
+                "restore_manifest_path": str(written_manifest),
             }
         except Exception:
             for record in reversed(created):
