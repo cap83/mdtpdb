@@ -268,3 +268,36 @@ read-only snapshot + активный root.
 **read-only filesystem snapshot + короткий catalog barrier + snapshot
 lease**, без merge и без изменения DML-пути. Полноценный sibling/merge —
 отдельный архитектурный проект.
+
+## 8. Первый реализованный шаг: hardlink snapshot одной папки
+
+Добавлен внутренний API
+`mdtpdb.storage.files.folder_snapshot.snapshot_folder(source, target=None)`.
+
+Что он делает:
+
+- создаёт sibling-каталог (по умолчанию
+  `<source>.snapshot-<timestamp>-<random>`) с hardlink-ами на файлы;
+- строит снимок во временной папке и публикует его через `os.replace`;
+- сохраняет структуру подкаталогов и пустые каталоги;
+- возвращает `FolderSnapshot` с `snapshot_id`, `source`, `target`, числом
+  файлов/каталогов, суммарным размером и способом `hardlink`;
+- отклоняет symlink-и и специальные файлы, а также target, уже существующий
+  или вложенный в source.
+
+Границы первого шага:
+
+- это снимок **набора файлов**, а не содержимого in-place: hardlink разделяет
+  inode; если файл изменить на месте, изменение будет видно и в снимке.
+  Для managed Parquet это безопасно, потому что файлы публикуются атомарно
+  и не меняются после появления в manifest;
+- API не берёт catalog/reader lease и не координирует DML/compaction;
+- API не делает catalog snapshot, не копирует `dml.wal`/metadata и не
+  реализует restore/merge;
+- copy-fallback и filesystem snapshot provider (VSS/LVM/ZFS/btrfs) пока не
+  добавлены.
+
+Следующий слой — связать этот primitive с snapshot lease и коротким
+catalog barrier: закрепить версию каталога, взять hardlink-снимок нужной
+папки (или набора папок), затем разрешить DML продолжать в активном root,
+удерживая старые файлы от GC до завершения backup.
