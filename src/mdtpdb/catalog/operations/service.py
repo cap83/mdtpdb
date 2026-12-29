@@ -345,9 +345,14 @@ class CatalogService:
         self,
         target,
         metadata_db: str | None = None,
+        database: str | None = None,
     ) -> dict:
         """Copy the live catalog to a standalone DuckDB file."""
-        return self.transfer.backup_metadata(target, metadata_db)
+        return self.transfer.backup_metadata(
+            target,
+            metadata_db,
+            database=database,
+        )
 
     # --- entry point ------------------------------------------------------
 

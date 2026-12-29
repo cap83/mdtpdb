@@ -109,6 +109,24 @@ def test_backup_metadata_call_forms():
     assert _backup_metadata_call("select mdp_backup_metadata()") is None
 
 
+def test_full_backup_call_forms():
+    from mdtpdb.protocols.postgres.parsing import parse_admin_call
+
+    call = parse_admin_call(
+        "SELECT * FROM mdp_full_backup('/backups/meta.duckdb', 'demo', 60)"
+    )
+    assert call is not None
+    assert call.name == "mdp_full_backup"
+    assert call.args == {
+        "path": "/backups/meta.duckdb",
+        "database": "demo",
+        "ttl_seconds": 60,
+    }
+    assert parse_admin_call(
+        "SELECT mdp_full_backup('/backups/meta.duckdb', 'demo')"
+    ).args["ttl_seconds"] is None
+
+
 def test_import_call_accepts_select_star_from_form():
     from mdtpdb.protocols.postgres.parsing import _import_call
 

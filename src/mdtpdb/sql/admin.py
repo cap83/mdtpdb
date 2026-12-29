@@ -60,6 +60,14 @@ _BACKUP_CALL = re.compile(
     r"'(?P<path>(?:[^']|'')*)'\s*\)\s*;?\s*$",
     re.IGNORECASE | re.DOTALL,
 )
+_FULL_BACKUP_CALL = re.compile(
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_full_backup\s*\(\s*"
+    r"'(?P<path>(?:[^']|'')*)'\s*,\s*"
+    r"'(?P<database>(?:[^']|'')*)'"
+    r"(?:\s*,\s*(?P<ttl>[0-9]+)\s*)?"
+    r"\)\s*;?\s*$",
+    re.IGNORECASE | re.DOTALL,
+)
 _IMPORT_CALL = re.compile(
     r"^\s*select\s+(?:\*\s+from\s+)?mdp_import_duckdb\s*\(\s*"
     r"'(?P<path>(?:[^']|'')*)'"
@@ -115,6 +123,17 @@ _BACKUP_SCHEMA = pa.schema(
         ("size_bytes", pa.int64()),
         ("source_database", pa.string()),
         ("snapshot_version", pa.int64()),
+    ]
+)
+_FULL_BACKUP_SCHEMA = pa.schema(
+    [
+        ("database", pa.string()),
+        ("metadata_path", pa.string()),
+        ("restore_manifest_path", pa.string()),
+        ("catalog_version", pa.int64()),
+        ("snapshot_count", pa.int64()),
+        ("snapshot_ids", pa.string()),
+        ("metadata_size_bytes", pa.int64()),
     ]
 )
 _IMPORT_SCHEMA = pa.schema(
@@ -302,6 +321,17 @@ def parse_admin_call(
         return AdminSqlCall(
             "mdp_backup_metadata",
             {"path": _decode_literal(match.group("path"))},
+        )
+    match = _FULL_BACKUP_CALL.match(text)
+    if match is not None:
+        ttl = match.group("ttl")
+        return AdminSqlCall(
+            "mdp_full_backup",
+            {
+                "path": _decode_literal(match.group("path")),
+                "database": _decode_literal(match.group("database")),
+                "ttl_seconds": int(ttl) if ttl is not None else None,
+            },
         )
     match = _IMPORT_CALL.match(text)
     if match is not None:
@@ -555,6 +585,40 @@ class AdminSqlExecutor:
                 schema=_BACKUP_SCHEMA,
             )
 
+        if call.name == "mdp_full_backup":
+            self._require_superuser(user, "FULL BACKUP")
+            result = self.server.begin_backup(
+                str(call.args["path"] or ""),
+                database=str(call.args.get("database") or ""),
+                ttl_seconds=call.args.get("ttl_seconds"),
+                user=user,
+            )
+            metadata = result.get("metadata") or {}
+            return pa.Table.from_pylist(
+                [
+                    {
+                        "database": result.get("database"),
+                        "metadata_path": result.get("metadata_path"),
+                        "restore_manifest_path": result.get(
+                            "restore_manifest_path"
+                        ),
+                        "catalog_version": int(
+                            result.get("catalog_version") or 0
+                        ),
+                        "snapshot_count": len(
+                            result.get("snapshot_ids") or []
+                        ),
+                        "snapshot_ids": json.dumps(
+                            result.get("snapshot_ids") or []
+                        ),
+                        "metadata_size_bytes": int(
+                            metadata.get("size_bytes") or 0
+                        ),
+                    }
+                ],
+                schema=_FULL_BACKUP_SCHEMA,
+            )
+
         if call.name == "mdp_import_duckdb":
             result = self.server.catalog.import_duckdb(
                 str(call.args["path"] or ""),
@@ -662,6 +726,7 @@ class AdminSqlExecutor:
             "mdp_set_setting": _SET_SETTING_SCHEMA,
             "mdp_get_setting": _GET_SETTING_SCHEMA,
             "mdp_backup_metadata": _BACKUP_SCHEMA,
+            "mdp_full_backup": _FULL_BACKUP_SCHEMA,
             "mdp_import_duckdb": _IMPORT_SCHEMA,
             "mdp_dml_wal_reset": _DML_WAL_RESET_SCHEMA,
             "mdp_cancel": _CANCEL_SCHEMA,

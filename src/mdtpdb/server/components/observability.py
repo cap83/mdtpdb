@@ -89,7 +89,12 @@ class ServerObservabilityMixin:
         """Files needed for a file-level backup of the catalog and tables."""
         return backup_manifest_table(self.backup_manifest_rows())
 
-    def backup_metadata(self, path: str, user: str | None = None) -> dict:
+    def backup_metadata(
+        self,
+        path: str,
+        user: str | None = None,
+        database: str | None = None,
+    ) -> dict:
         """Create a standalone metadata-only DuckDB catalog backup.
 
         The catalog is copied while holding the catalog lock, so users,
@@ -106,6 +111,7 @@ class ServerObservabilityMixin:
         result = self.catalog.backup_metadata(
             target,
             metadata_db=self.config.metadata_db,
+            database=database,
         )
         result.setdefault("snapshot_version", self.metadata_store.version)
         return result

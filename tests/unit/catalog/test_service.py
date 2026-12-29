@@ -931,6 +931,47 @@ def test_backup_metadata_is_standalone_catalog(catalog, workdir):
         service.backup_metadata(target)
 
 
+def test_backup_metadata_can_filter_one_database(catalog, workdir):
+    service, _, _ = catalog
+    service.execute(CreateDatabase(name="db1", location=str(workdir / "db1")))
+    service.execute(CreateDatabase(name="db2", location=str(workdir / "db2")))
+    first = make_parquet(workdir, name="first")
+    second = make_parquet(workdir, name="second")
+    service.execute(
+        RegisterTable(parts=["orders"], location=str(first)),
+        database_hint="db1",
+    )
+    service.execute(
+        RegisterTable(parts=["orders"], location=str(second)),
+        database_hint="db2",
+    )
+
+    target = workdir / "db1-metadata.duckdb"
+    result = service.backup_metadata(target, database="db1")
+
+    assert result["snapshot_version"] >= 0
+    backup = duckdb.connect(str(target), read_only=True)
+    try:
+        assert backup.execute(
+            "SELECT name FROM catalog_database"
+        ).fetchall() == [("db1",)]
+        assert backup.execute(
+            "SELECT count(*) FROM catalog_table"
+        ).fetchone()[0] == 1
+        assert backup.execute(
+            "SELECT count(*) FROM catalog_column"
+        ).fetchone()[0] == 2
+    finally:
+        backup.close()
+
+    with pytest.raises(CatalogError, match="does not exist"):
+        service.backup_metadata(
+            workdir / "missing-metadata.duckdb",
+            database="missing",
+        )
+    assert not (workdir / "missing-metadata.duckdb").exists()
+
+
 def test_backup_metadata_rejects_catalog_path(catalog, workdir):
     service, _, _ = catalog
     target = workdir / "source.duckdb"

@@ -212,14 +212,27 @@ standalone-копию только каталога (`.schema3-backup-*.bak`). �
 ## Полный backup: metadata + data snapshot
 
 Помимо read-only манифеста, сервер умеет снимать согласованный полный backup:
-metadata backup каталога и hardlink-снимки managed-папок. В текущей сборке
-точка входа — серверный API:
+metadata backup каталога и hardlink-снимки managed-папок. Для бэкапа одной
+базы используйте SQL-команду:
+
+```sql
+SELECT *
+FROM mdp_full_backup('/backups/mdtpdb-metadata.duckdb', 'demo', 86400);
+```
+
+`database` обязателен: в metadata backup остаётся только выбранная база (её
+schemas, tables, columns, partitions, views, functions и связанные grants), а
+users/roles остаются глобальными. После restore на сервере будет только эта
+база. Результат содержит `metadata_path`, `restore_manifest_path`,
+`catalog_version`, `snapshot_count` и `snapshot_ids`.
+
+Внутренний серверный API:
 
 ```python
 backup = server.begin_backup(
     "/backups/mdtpdb-metadata.duckdb",
+    database="demo",
     ttl_seconds=86400,
-    timeout=None,
     user="admin",
 )
 ```
@@ -261,9 +274,16 @@ ingestion/compaction/DDL не останавливает; reader lease не да
 ```bash
 python tools/restore_backup.py \
   --manifest /backup/mdtpdb-metadata.duckdb.restore.json \
+  --metadata-backup /backup/mdtpdb-metadata.duckdb \
   --destination /old/data/main=/new/data/main \
   --metadata-out /new/data/system.db
 ```
+
+`--metadata-backup` нужен, если metadata backup был скопирован в другой путь
+(например, на другой сервер): manifest хранит старый абсолютный путь. Скрипт
+также понимает `source_aliases` из manifest, поэтому относительные пути вида
+`data/main`, записанные в каталоге, корректно переписываются даже когда
+исходный `cwd` недоступен на машине восстановления.
 
 Скрипт:
 
@@ -281,6 +301,11 @@ python tools/restore_backup.py \
 Скрипт не меняет `catalog_change_log` и не переписывает внешние таблицы вне
 mapped roots; их нужно проверить отдельно. Перед запуском сервер должен быть
 остановлен.
+
+После восстановления запустите сервер с `metadata_db`, указывающим на
+`metadata-out` (или положите его в штатный `data/system.db`), и удалите
+производный `data/metadata_service.state.json`. Для full backup `dml.wal` и
+очередь DML не переносятся: backup фиксирует committed state.
 
 ## Чего нет в манифесте
 

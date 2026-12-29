@@ -178,8 +178,13 @@ class CatalogClient:
         self,
         target,
         metadata_db: str | None = None,
+        database: str | None = None,
     ) -> dict:
-        return self._service.backup_metadata(target, metadata_db)
+        return self._service.backup_metadata(
+            target,
+            metadata_db,
+            database=database,
+        )
 
     def import_duckdb(
         self,

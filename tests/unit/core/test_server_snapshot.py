@@ -188,6 +188,49 @@ def test_begin_backup_rolls_back_created_snapshots_and_metadata(tmp_path):
     assert catalog.released == 1
 
 
+def test_begin_backup_can_select_one_database(tmp_path):
+    from types import SimpleNamespace
+
+    first_root = tmp_path / "first"
+    second_root = tmp_path / "second"
+    first_root.mkdir()
+    second_root.mkdir()
+    (first_root / "part.parquet").write_bytes(b"first")
+    (second_root / "part.parquet").write_bytes(b"second")
+    metadata = SimpleNamespace(
+        databases={
+            "first": SimpleNamespace(
+                name="first",
+                location=str(first_root),
+                schemas={},
+            ),
+            "second": SimpleNamespace(
+                name="second",
+                location=str(second_root),
+                schemas={},
+            ),
+        }
+    )
+    queue = _DmlQueueStub()
+    registry = FolderSnapshotRegistry(tmp_path / "registry")
+    catalog = _CatalogStub()
+    server = _BackupServer(queue, registry, metadata, catalog)
+
+    backup = server.begin_backup(
+        str(tmp_path / "metadata.duckdb"),
+        database="first",
+    )
+
+    assert backup["database"] == "first"
+    assert server.last_backup_database == "first"
+    assert [item["source"] for item in backup["snapshots"]] == [
+        str(first_root)
+    ]
+    assert queue.calls == [("pause", None), "resume"]
+    assert catalog.acquired == 1
+    assert catalog.released == 1
+
+
 class _CatalogStub:
     def __init__(self) -> None:
         self.acquired = 0
@@ -209,12 +252,15 @@ class _BackupServer(ServerSnapshotMixin):
         self.snapshot_registry = registry
         self.metadata = metadata
         self.catalog = catalog
+        self.last_backup_database = None
 
-    def backup_metadata(self, path, user=None):
+    def backup_metadata(self, path, user=None, database=None):
+        self.last_backup_database = database
         target = Path(path)
         target.write_bytes(b"metadata")
         return {
             "path": str(target),
             "size_bytes": target.stat().st_size,
             "snapshot_version": 42,
+            "database": database,
         }

@@ -15,7 +15,7 @@ default_db_path: data/main
 
 # Directory with persistent lifecycle records for folder snapshots. Snapshot
 # folders themselves are created at their target paths (sibling by default).
-snapshot_registry: snapshot_registry
+snapshot_registry: data/snapshot_registry
 
 # Root for ephemeral session databases and DuckDB spill files. It may be
 # pointed at a separate disk. Sessions and background workers live in

@@ -58,17 +58,40 @@ def _local_root(value: object) -> Path | None:
     return Path(str(value)).expanduser().resolve(strict=False)
 
 
-def _backup_data_roots(metadata) -> list[Path]:
-    """Managed local folders that must be snapshotted for a full backup."""
-    database_roots: list[Path] = []
+def _find_database(metadata, name: str | None):
+    if not name:
+        return None
     for database in (getattr(metadata, "databases", {}) or {}).values():
-        root = _local_root(getattr(database, "location", None))
+        if str(getattr(database, "name", "")).lower() == name.lower():
+            return database
+    raise ValueError(f"database '{name}' does not exist")
+
+
+def _backup_data_roots(
+    metadata,
+    *,
+    database=None,
+    aliases: dict[Path, set[str]] | None = None,
+) -> list[Path]:
+    """Managed local folders that must be snapshotted for a full backup."""
+    databases = list((getattr(metadata, "databases", {}) or {}).values())
+    if database is not None:
+        databases = [database]
+
+    database_roots: list[Path] = []
+    for database_item in databases:
+        location = getattr(database_item, "location", None)
+        root = _local_root(location)
         if root is not None:
             database_roots.append(root)
+            if aliases is not None:
+                aliases.setdefault(root, set()).add(str(location))
 
     roots = list(database_roots)
-    for database in (getattr(metadata, "databases", {}) or {}).values():
-        for schema in (getattr(database, "schemas", {}) or {}).values():
+    for database_item in databases:
+        for schema in (
+            getattr(database_item, "schemas", {}) or {}
+        ).values():
             for table in (getattr(schema, "tables", {}) or {}).values():
                 if not (
                     getattr(table, "files", None)
@@ -78,7 +101,7 @@ def _backup_data_roots(metadata) -> list[Path]:
                 location = getattr(table, "location", None)
                 if not location:
                     location = (
-                        Path(str(database.location))
+                        Path(str(database_item.location))
                         / schema.name
                         / table.name
                     )
@@ -92,6 +115,8 @@ def _backup_data_roots(metadata) -> list[Path]:
                 ):
                     continue
                 roots.append(root)
+                if aliases is not None:
+                    aliases.setdefault(root, set()).add(str(location))
 
     minimal: list[Path] = []
     for root in sorted(
@@ -148,6 +173,7 @@ class ServerSnapshotMixin:
         ttl_seconds: int | None = None,
         timeout: float | None = None,
         user: str | None = None,
+        database: str | None = None,
         restore_manifest_path: str | None = None,
     ) -> dict:
         """Create a metadata backup plus hardlink snapshots of data roots.
@@ -161,6 +187,13 @@ class ServerSnapshotMixin:
         target = str(metadata_path or "").strip()
         if not target:
             raise ValueError("begin_backup: metadata_path is required")
+        metadata = getattr(self, "metadata", None)
+        selected_database = _find_database(metadata, database)
+        database_name = (
+            str(selected_database.name)
+            if selected_database is not None
+            else None
+        )
 
         queue = getattr(self, "dml_queue", None)
         paused = False
@@ -180,12 +213,18 @@ class ServerSnapshotMixin:
             metadata_result = self.backup_metadata(
                 target,
                 user=user,
+                database=database_name,
             )
             version = metadata_result.get("snapshot_version")
             if version is None:
                 version = self.metadata_store.version
             version = int(version)
-            roots = _backup_data_roots(getattr(self, "metadata", None))
+            aliases: dict[Path, set[str]] = {}
+            roots = _backup_data_roots(
+                metadata,
+                database=selected_database,
+                aliases=aliases,
+            )
 
             records = []
             for root in roots:
@@ -205,6 +244,7 @@ class ServerSnapshotMixin:
                 "format": RESTORE_MANIFEST_FORMAT,
                 "created_at": datetime.now(timezone.utc).isoformat(),
                 "catalog_version": version,
+                "database": database_name,
                 "metadata_path": metadata_result["path"],
                 "metadata_size_bytes": metadata_result.get("size_bytes"),
                 "cwd": str(Path.cwd()),
@@ -214,6 +254,9 @@ class ServerSnapshotMixin:
                         "snapshot_id": record["snapshot_id"],
                         "source": record["source"],
                         "snapshot": record["target"],
+                        "source_aliases": sorted(
+                            aliases.get(Path(record["source"]), set())
+                        ),
                         "files": record["files"],
                         "directories": record["directories"],
                         "size_bytes": record["size_bytes"],
@@ -228,6 +271,7 @@ class ServerSnapshotMixin:
             )
             return {
                 "catalog_version": version,
+                "database": database_name,
                 "metadata_path": metadata_result["path"],
                 "metadata": metadata_result,
                 "snapshots": records,

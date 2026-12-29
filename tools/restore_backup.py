@@ -36,6 +36,7 @@ def main() -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("--manifest", required=True)
+    parser.add_argument("--metadata-backup")
     parser.add_argument("--metadata-out", required=True)
     parser.add_argument(
         "--destination",
@@ -65,6 +66,7 @@ def main() -> int:
             args.metadata_out,
             copy_snapshots=not args.no_copy,
             snapshot_sources=parse_path_mappings(args.snapshot_from),
+            metadata_backup=args.metadata_backup,
         )
     except (RestoreError, OSError, ValueError) as exc:
         print(f"restore failed: {exc}", file=sys.stderr)

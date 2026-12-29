@@ -119,6 +119,62 @@ def test_restore_copies_snapshot_and_rewrites_metadata_paths(tmp_path):
         original.close()
 
 
+def test_restore_uses_source_aliases_and_metadata_override(tmp_path):
+    old_root = tmp_path / "old" / "data" / "main"
+    old_root.mkdir(parents=True)
+    external = tmp_path / "external"
+    external.mkdir()
+    metadata_backup = _metadata_backup(
+        tmp_path / "metadata.duckdb",
+        cwd=tmp_path,
+        database_root=old_root,
+        external=external,
+    )
+    snapshot = tmp_path / "snapshot"
+    snapshot.mkdir()
+    manifest = tmp_path / "restore.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "format": RESTORE_MANIFEST_FORMAT,
+                "metadata_path": "/remote/meta.duckdb",
+                "cwd": "/app",
+                "snapshots": [
+                    {
+                        "source": str(old_root),
+                        "source_aliases": ["data/main"],
+                        "snapshot": str(snapshot),
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    new_root = tmp_path / "restored" / "main"
+    metadata_out = tmp_path / "restored" / "system.db"
+
+    result = restore_backup(
+        manifest,
+        {old_root: new_root},
+        metadata_out,
+        copy_snapshots=False,
+        metadata_backup=metadata_backup,
+    )
+
+    assert result["metadata_backup"] == str(metadata_backup)
+    connection = duckdb.connect(str(metadata_out), read_only=True)
+    try:
+        assert connection.execute(
+            "SELECT location FROM catalog_database"
+        ).fetchone()[0] == str(new_root)
+        rows = connection.execute(
+            "SELECT id, location FROM catalog_table ORDER BY id"
+        ).fetchall()
+        assert rows[0] == (1, str(new_root / "public" / "orders"))
+    finally:
+        connection.close()
+
+
 def test_restore_rejects_missing_mapping(tmp_path):
     old_root = tmp_path / "old"
     old_root.mkdir()

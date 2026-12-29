@@ -116,25 +116,37 @@ def _old_cwd(manifest: dict) -> Path:
     return _absolute(value)
 
 
-def _rewrite_one(location, mappings, old_cwd: Path):
+def _rewrite_one(location, mappings, old_cwd: Path, aliases=None):
     if not location:
         return None
-    path = Path(str(location)).expanduser()
-    if not path.is_absolute():
-        path = old_cwd / path
+    raw = Path(str(location)).expanduser()
+    path = raw if raw.is_absolute() else old_cwd / raw
     path = path.resolve(strict=False)
     candidates = [
         (old_root, new_root)
         for old_root, new_root in mappings.items()
         if path == old_root or path.is_relative_to(old_root)
     ]
-    if not candidates:
-        return None
-    old_root, new_root = max(
-        candidates,
-        key=lambda item: len(item[0].parts),
-    )
-    return new_root / path.relative_to(old_root)
+    if candidates:
+        old_root, new_root = max(
+            candidates,
+            key=lambda item: len(item[0].parts),
+        )
+        return new_root / path.relative_to(old_root)
+
+    # A backup can store a path relative to a remote working directory that
+    # has no equivalent on the restore host, and symlinks can make cwd-relative
+    # and resolved paths differ. The manifest records those raw source
+    # locations as aliases; match them lexically as a fallback.
+    for alias, new_root in sorted(
+        (aliases or {}).items(),
+        key=lambda item: len(Path(item[0]).parts),
+        reverse=True,
+    ):
+        alias_path = Path(alias)
+        if raw == alias_path or raw.is_relative_to(alias_path):
+            return new_root / raw.relative_to(alias_path)
+    return None
 
 
 def _copy_snapshot_tree(source: Path, destination: Path) -> bool:
@@ -178,6 +190,7 @@ def rewrite_metadata_paths(
     mappings,
     *,
     old_cwd: Path | str | None = None,
+    source_aliases=None,
 ) -> dict:
     """Rewrite managed locations in a copy of a metadata backup."""
     backup = _absolute(metadata_backup)
@@ -212,7 +225,12 @@ def rewrite_metadata_paths(
             for database_id, location in connection.execute(
                 "SELECT id, location FROM catalog_database"
             ).fetchall():
-                new_path = _rewrite_one(location, normalized, source_cwd)
+                new_path = _rewrite_one(
+                    location,
+                    normalized,
+                    source_cwd,
+                    source_aliases,
+                )
                 if new_path is None:
                     if location:
                         raise RestoreError(
@@ -227,7 +245,12 @@ def rewrite_metadata_paths(
             for table_id, location in connection.execute(
                 "SELECT id, location FROM catalog_table"
             ).fetchall():
-                new_path = _rewrite_one(location, normalized, source_cwd)
+                new_path = _rewrite_one(
+                    location,
+                    normalized,
+                    source_cwd,
+                    source_aliases,
+                )
                 if new_path is None:
                     if location:
                         unmapped_tables.append(str(location))
@@ -273,6 +296,7 @@ def restore_backup(
     *,
     copy_snapshots: bool = True,
     snapshot_sources=None,
+    metadata_backup: Path | str | None = None,
 ) -> dict:
     """Copy snapshots and produce restored metadata from a restore manifest."""
     manifest = read_restore_manifest(manifest_path)
@@ -298,6 +322,18 @@ def restore_backup(
             "missing destination mapping for: " + ", ".join(missing)
         )
 
+    alias_targets: dict[str, Path] = {}
+    for item in manifest["snapshots"]:
+        source = _absolute(item.get("source") or "")
+        destination = mappings[source]
+        for alias in item.get("source_aliases") or []:
+            alias_targets[str(alias)] = destination
+
+    source_metadata = (
+        _absolute(metadata_backup)
+        if metadata_backup is not None
+        else _absolute(manifest["metadata_path"])
+    )
     copied = []
     copied_destinations: list[Path] = []
     try:
@@ -321,17 +357,18 @@ def restore_backup(
                 )
 
         metadata = rewrite_metadata_paths(
-            manifest["metadata_path"],
+            source_metadata,
             metadata_out,
             mappings,
             old_cwd=_old_cwd(manifest),
+            source_aliases=alias_targets,
         )
     except Exception:
         for destination in reversed(copied_destinations):
             shutil.rmtree(destination, ignore_errors=True)
         raise
     return {
-        "metadata_backup": str(_absolute(manifest["metadata_path"])),
+        "metadata_backup": str(source_metadata),
         "metadata_out": str(_absolute(metadata_out)),
         "snapshots": copied,
         "metadata": metadata,

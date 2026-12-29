@@ -216,14 +216,27 @@ parquet); in-place downgrade is not supported. See
 ## Full backup: metadata + data snapshot
 
 In addition to the read-only manifest, the server can take a consistent full
-backup: metadata backup plus hardlink snapshots of managed folders. In the
-current build the entry point is the server-side API:
+backup: metadata backup plus hardlink snapshots of managed folders. To back up
+one database, use the SQL command:
+
+```sql
+SELECT *
+FROM mdp_full_backup('/backups/mdtpdb-metadata.duckdb', 'demo', 86400);
+```
+
+`database` is required: the metadata backup keeps only the selected database
+(its schemas, tables, columns, partitions, views, functions and related
+grants); users/roles remain global. After restore the server contains only that
+database. The result contains `metadata_path`, `restore_manifest_path`,
+`catalog_version`, `snapshot_count` and `snapshot_ids`.
+
+The server-side API is:
 
 ```python
 backup = server.begin_backup(
     "/backups/mdtpdb-metadata.duckdb",
+    database="demo",
     ttl_seconds=86400,
-    timeout=None,
     user="admin",
 )
 ```
@@ -263,9 +276,16 @@ For a different layout, run the offline script:
 ```bash
 python tools/restore_backup.py \
   --manifest /backup/mdtpdb-metadata.duckdb.restore.json \
+  --metadata-backup /backup/mdtpdb-metadata.duckdb \
   --destination /old/data/main=/new/data/main \
   --metadata-out /new/data/system.db
 ```
+
+`--metadata-backup` is required when the metadata backup was copied to another
+location (for example, to another server), because the manifest records the old
+absolute path. The script also understands `source_aliases` from the manifest,
+so relative paths such as `data/main` are rewritten even when the original
+`cwd` is unavailable on the restore machine.
 
 The script:
 
@@ -283,6 +303,11 @@ use `--no-copy`.
 The script does not rewrite `catalog_change_log` or external table locations
 outside mapped roots; verify those separately. Stop the target server before
 running it.
+
+After restore, start the server with `metadata_db` pointing at `metadata-out`
+(or place it at the standard `data/system.db`) and remove the derived
+`data/metadata_service.state.json`. Full backup does not copy `dml.wal` or the
+DML queue: it captures committed state.
 
 ## What is not in the manifest
 

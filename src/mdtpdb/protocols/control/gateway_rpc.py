@@ -188,6 +188,7 @@ class GatewayRpcServer:
             "apply_session_resources",
             "authenticate",
             "backup_metadata",
+            "begin_backup",
             "cancel_query",
             "change_password",
             "create_user",
@@ -517,6 +518,9 @@ class GatewayServerProxy:
 
     def backup_metadata(self, *args, **kwargs):
         return self._rpc("backup_metadata", *args, **kwargs)
+
+    def begin_backup(self, *args, **kwargs):
+        return self._rpc("begin_backup", *args, **kwargs)
 
     def cancel_query(self, *args, **kwargs):
         return self._rpc("cancel_query", *args, **kwargs)

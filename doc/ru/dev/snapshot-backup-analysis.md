@@ -327,7 +327,7 @@ ingestion (включая открытые streaming-ы), compaction/GC и catal
 Добавлен `FolderSnapshotRegistry`
 (`storage/files/snapshot_registry.py`) с персистентными JSON-записями в
 `snapshot_registry` (новый ключ конфигурации, по умолчанию
-`snapshot_registry`).
+`data/snapshot_registry`).
 
 Состояния и операции:
 
@@ -354,15 +354,21 @@ path-remap в metadata backup.
 
 ### 8.3. Первый full backup
 
-Добавлен `MdtpServer.begin_backup(metadata_path, ttl_seconds=..., user=...)`.
+Добавлен `MdtpServer.begin_backup(metadata_path, database=...,
+ ttl_seconds=..., user=...)` и SQL-команда
+`mdp_full_backup(path, database[, ttl_seconds])`.
 
 Под одним вызовом:
 
 1. DML pause и ожидание активных DML-задач;
 2. `acquire_reader_lease` на текущую версию каталога;
-3. metadata backup (`backup_metadata`) с точной `snapshot_version`;
-4. hardlink-снимки всех local managed roots:
-   - каталог каждой database;
+3. metadata backup (`backup_metadata`) с точной `snapshot_version`; при
+   заданном `database` metadata backup фильтруется до одной выбранной базы
+   (schemas, tables, columns, partitions, views, functions и связанные
+   grants; users/roles остаются глобальными);
+4. hardlink-снимки managed roots выбранной базы (или всех баз, если
+   `database` не задан):
+   - каталог database;
    - managed table folders вне database root;
    - external/S3 tables не копируются;
    - скрытые staging/temp-имена (`.ingest-staging`, `.tmp` и т.п.)
@@ -384,8 +390,9 @@ path-remap в metadata backup.
 ### 8.4. Restore manifest и path-remap
 
 `begin_backup` теперь пишет `<metadata>.restore.json` (`format=1`): старые
-data roots, пути к snapshot-папкам, версия каталога и `cwd` сервера (нужен
-для разрешения относительных `location` в metadata backup).
+data roots, пути к snapshot-папкам, версия каталога, `database` (если
+выбрана одна база), `cwd` сервера и `source_aliases` для относительных
+`location`.
 
 Добавлен офлайн-модуль `mdtpdb.restore_backup` и CLI
 `tools/restore_backup.py`:
@@ -394,6 +401,8 @@ data roots, пути к snapshot-папкам, версия каталога и 
 - `--snapshot-from OLD_SNAPSHOT=LOCAL_SNAPSHOT` — если snapshot-папки уже
   перенесены;
 - `--metadata-out PATH` — куда положить восстановленный metadata backup;
+- `--metadata-backup PATH` — локальная копия metadata backup, если manifest
+  содержит старый absolute path с другого сервера;
 - `--no-copy` — только переписать metadata, данные уже скопированы.
 
 Скрипт копирует snapshot-папки (обычным copy, не hardlink), обновляет

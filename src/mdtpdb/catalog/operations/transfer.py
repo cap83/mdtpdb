@@ -19,6 +19,7 @@ from uuid import uuid4
 import duckdb
 
 from mdtpdb.catalog.api.commands import CreateDatabase, CreateSchema, RegisterTable
+from mdtpdb.catalog.backup_filter import filter_database_backup
 from mdtpdb.catalog.api.errors import CatalogError
 from mdtpdb.catalog.metadata.model import Metadata
 from mdtpdb.runtime.logger import log
@@ -40,6 +41,7 @@ class CatalogTransferService:
         self,
         target,
         metadata_db: str | None = None,
+        database: str | None = None,
     ) -> dict:
         """Copy the live catalog to a standalone DuckDB file.
 
@@ -104,6 +106,12 @@ class CatalogTransferService:
             except Exception:
                 temp_path.unlink(missing_ok=True)
                 raise
+            if database:
+                try:
+                    filter_database_backup(temp_path, database)
+                except Exception:
+                    temp_path.unlink(missing_ok=True)
+                    raise
 
         try:
             fsync_file(temp_path)
