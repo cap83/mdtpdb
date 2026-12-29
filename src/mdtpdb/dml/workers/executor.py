@@ -58,6 +58,13 @@ class DmlExecutor:
     def _dml_table(self, parts: list[str]):
         return find_dml_table(self.metadata, parts)
 
+    def cancel(self, operation_id: str) -> bool:
+        """Request cancellation of a currently executing DML worker operation."""
+        cancel = getattr(self.insert_worker, "cancel", None)
+        if cancel is None:
+            return False
+        return bool(cancel(str(operation_id)))
+
     def _try_remote_insert(
         self,
         spec,

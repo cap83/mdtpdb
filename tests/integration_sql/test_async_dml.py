@@ -50,7 +50,11 @@ def _wait(admin, operation_id: str, timeout: float = 10.0):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         row = _queue_row(admin, operation_id)
-        if row is not None and row[0] in ("succeeded", "failed"):
+        if row is not None and row[0] in (
+            "succeeded",
+            "failed",
+            "cancelled",
+        ):
             return row
         time.sleep(0.05)
     raise AssertionError(f"DML job {operation_id} did not finish")
@@ -383,3 +387,54 @@ def test_unsupported_dml_surface_is_rejected(live_server):
             with pytest.raises(psycopg.Error) as exc:
                 conn.execute(sql)
             assert exc.value.sqlstate == "0A000"
+
+
+def test_cancel_running_dml_insert(live_server):
+    admin = live_server.connect_admin()
+    db = _db(admin)
+    admin.close()
+
+    with live_server.connect(database=db) as conn:
+        conn.execute(
+            "CREATE TABLE public.cancel_target (id BIGINT)"
+        )
+        queued = conn.execute(
+            "INSERT INTO public.cancel_target "
+            "SELECT i FROM range(1000000000) t(i)"
+        ).fetchone()
+        operation_id = queued[1]
+        assert queued[0] in ("queued", "running")
+
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            status = conn.execute(
+                "SELECT status FROM mdp.dml_queue "
+                f"WHERE operation_id = '{operation_id}'"
+            ).fetchone()
+            if status and status[0] == "running":
+                break
+            time.sleep(0.05)
+        else:
+            raise AssertionError("INSERT did not reach running state")
+
+        cancelled = conn.execute(
+            f"SELECT * FROM mdp_cancel_dml('{operation_id}')"
+        ).fetchone()
+        assert cancelled[0] == operation_id
+        assert cancelled[1] is True
+        status, rows, error, code = _wait(conn, operation_id, timeout=20)
+        assert status == "cancelled"
+        assert code == "57014"
+        assert error == "canceled by user"
+        assert conn.execute(
+            "SELECT count(*) FROM public.cancel_target"
+        ).fetchone()[0] == 0
+
+        # The worker and queue remain usable after a cancellation.
+        result = conn.execute(
+            "INSERT INTO public.cancel_target VALUES (1) WAIT 10"
+        ).fetchone()
+        assert result[0] == "succeeded"
+        assert conn.execute(
+            "SELECT id FROM public.cancel_target"
+        ).fetchall() == [(1,)]

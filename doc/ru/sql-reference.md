@@ -457,6 +457,7 @@ SELECT mdp_alter_default_privileges(
 | `mdp_promote_replica([force])` | перевод read-only реплики в primary; только суперпользователь |
 | `mdp_query('<sql>')` | исполнение внутреннего SQL с rewrite и проверкой прав |
 | `mdp_cancel('<session_id>')` | отмена выполняющегося запроса |
+| `mdp_cancel_dml('<operation_id>')` | отмена queued/running permanent DML-задачи (владелец или суперпользователь); возвращает `operation_id`, `cancelled`, `status`, `error` |
 | `mdp_kill('<session_id>')` | завершение сессии и её DuckDB-процесса |
 | `mdp_set_setting('<name>', '<value>')` | установка allowlisted-настройки DuckDB для сессии; возвращает `name`, `previous`, `value` |
 | `mdp_get_setting('<name>')` | чтение allowlisted-настройки DuckDB для сессии; возвращает `name`, `value` |

@@ -77,6 +77,7 @@ class DmlJob:
     error: str | None = None
     error_code: str | None = None
     generation: int = 0
+    cancel_requested: bool = False
     done: threading.Event = field(default_factory=threading.Event, init=False)
 
     def wait(self, timeout: float | None = None) -> bool:
@@ -987,8 +988,10 @@ class DmlQueue:
         wal: DmlWal | None = None,
         maxsize: int = 100,
         max_parallel_workers: int = 4,
+        cancel_running: Callable[[str], bool] | None = None,
     ) -> None:
         self._execute = execute
+        self._cancel_running = cancel_running
         self._batch_execute = batch_execute
         self._insert_batch_max = max(1, insert_batch_max)
         self._insert_batch_wait = max(0.0, insert_batch_wait_ms / 1000.0)
@@ -1248,6 +1251,111 @@ class DmlQueue:
             recovered += 1
         return recovered
 
+    def cancel(self, operation_id: str) -> dict:
+        """Cancel a queued/running DML job by operation id."""
+        operation_id = str(operation_id)
+        queued = None
+        running = False
+        with self._condition:
+            job = self._jobs.get(operation_id)
+            if job is None:
+                return {
+                    "operation_id": operation_id,
+                    "cancelled": False,
+                    "status": None,
+                    "error": "DML operation not found",
+                }
+            if job.status in ("succeeded", "failed", "cancelled"):
+                return {
+                    "operation_id": operation_id,
+                    "cancelled": False,
+                    "status": job.status,
+                    "error": job.error,
+                }
+            if job.status == "queued":
+                jobs = self._tables.get(self._table_key(job.spec))
+                if jobs is not None and job in jobs:
+                    jobs.remove(job)
+                    self._queued_count = max(0, self._queued_count - 1)
+                    job.cancel_requested = True
+                    job.status = "cancelled"
+                    job.error_code = "57014"
+                    job.error = "canceled by user"
+                    job.finished_at = datetime.now(timezone.utc)
+                    job.done.set()
+                    queued = job
+                    self._condition.notify_all()
+                else:
+                    # Already selected into a batch; the coordinator may not
+                    # have registered the operation yet, so treat it as a
+                    # running cancellation request.
+                    job.cancel_requested = True
+                    running = True
+            elif job.status == "running":
+                job.cancel_requested = True
+                running = True
+            else:
+                return {
+                    "operation_id": operation_id,
+                    "cancelled": False,
+                    "status": job.status,
+                    "error": job.error,
+                }
+        if queued is not None:
+            if self._wal is not None:
+                try:
+                    self._wal.append_done(queued)
+                    self._wal.compact()
+                except Exception as exc:
+                    self._record_wal_error(
+                        "done", queued.operation_id, exc
+                    )
+            self._prune()
+            return {
+                "operation_id": operation_id,
+                "cancelled": True,
+                "status": queued.status,
+                "error": queued.error,
+            }
+        if running:
+            callback = self._cancel_running
+            if callback is None:
+                with self._condition:
+                    job.cancel_requested = False
+                return {
+                    "operation_id": operation_id,
+                    "cancelled": False,
+                    "status": "running",
+                    "error": "running DML cancellation is not available",
+                }
+            try:
+                signalled = bool(callback(operation_id))
+            except Exception:
+                with self._condition:
+                    job.cancel_requested = False
+                raise
+            if not signalled:
+                with self._condition:
+                    job.cancel_requested = False
+                return {
+                    "operation_id": operation_id,
+                    "cancelled": False,
+                    "status": "running",
+                    "error": "DML worker did not report an active operation",
+                }
+            return {
+                "operation_id": operation_id,
+                "cancelled": True,
+                "status": "running",
+                "error": None,
+            }
+        return {
+            "operation_id": operation_id,
+            "cancelled": False,
+            "status": None,
+            "error": "DML operation is not cancellable",
+        }
+
     def queued_ahead(self, job: DmlJob) -> int:
         with self._lock:
             return sum(
@@ -1416,14 +1524,24 @@ class DmlQueue:
                     item.status = "succeeded"
         except RewriteError as exc:
             for item in batch:
-                item.status = "failed"
-                item.error_code = exc.code
-                item.error = str(exc)
+                if item.cancel_requested:
+                    item.status = "cancelled"
+                    item.error_code = "57014"
+                    item.error = "canceled by user"
+                else:
+                    item.status = "failed"
+                    item.error_code = exc.code
+                    item.error = str(exc)
         except Exception as exc:  # the error is exposed in mdp.dml_queue
             for item in batch:
-                item.status = "failed"
-                item.error_code = "XX000"
-                item.error = str(exc)
+                if item.cancel_requested:
+                    item.status = "cancelled"
+                    item.error_code = "57014"
+                    item.error = "canceled by user"
+                else:
+                    item.status = "failed"
+                    item.error_code = "XX000"
+                    item.error = str(exc)
         finally:
             finished = datetime.now(timezone.utc)
             for item in batch:
@@ -1455,7 +1573,7 @@ class DmlQueue:
             completed = [
                 job
                 for job in self._jobs.values()
-                if job.status in ("succeeded", "failed")
+                if job.status in ("succeeded", "failed", "cancelled")
             ]
             excess = len(completed) - self._history_limit
             for job in completed[: max(0, excess)]:

@@ -33,6 +33,42 @@ class ServerDmlMixin:
         queue = getattr(self, "dml_queue", None)
         return bool(queue is not None and queue.has_pending())
 
+    def cancel_dml_job(self, operation_id: str) -> bool:
+        """Signal the coordinator's active DML worker for a running job."""
+        executor = getattr(self, "dml_executor", None)
+        if executor is None:
+            return False
+        return bool(executor.cancel(str(operation_id)))
+
+    def cancel_dml(
+        self,
+        operation_id: str,
+        user: str | None = None,
+    ) -> dict:
+        """Cancel a queued/running DML job (owner or superuser)."""
+        queue = getattr(self, "dml_queue", None)
+        if queue is None:
+            raise RewriteError(
+                "DML queue is not available",
+                "55000",
+            )
+        operation_id = str(operation_id)
+        job = queue.job(operation_id)
+        if job is None:
+            raise RewriteError(
+                f"DML operation not found: {operation_id}",
+                "42704",
+            )
+        job_user = str(job.get("user_name") or "")
+        if not self.is_superuser(user) and job_user.lower() != str(
+            user or ""
+        ).lower():
+            raise RewriteError(
+                "permission denied to cancel this DML operation",
+                "42501",
+            )
+        return queue.cancel(operation_id)
+
     def execute_queued_dml(self, payload: dict) -> int:
         """Execute one permanent job queued by the write scheduler."""
         self.assert_writable("DML")

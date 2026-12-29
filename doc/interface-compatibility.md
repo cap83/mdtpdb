@@ -68,6 +68,7 @@ capability changes.
 | Reset DML WAL | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp_dml_wal_reset()`; typed: `ResetDmlWal`. |
 | Manual compaction | ❌ | ✅ | ✅ | Flight SQL: `mdp_compact()`; typed: `Compact`; legacy Flight JSON is also available. |
 | Cancel/kill | ✅ | ✅ | ✅ | PG/Flight SQL: SQL functions; typed: `CancelQuery`, `KillSession`; Flight SQL also has `CancelFlightInfo`. |
+| Cancel DML job | ✅ | ✅ | ❌ | PG/Flight SQL: `mdp_cancel_dml()`; typed API does not expose it yet. |
 | Health/server info | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp.server_info`; typed: `GetServerInfo`; legacy Flight `health` is also available. |
 | System view discovery | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp.system_views`; typed: `ListSystemViews`. |
 | Backup manifest | ✅ | ✅ | ❌ | Through SQL: `mdp.backup_manifest`. |

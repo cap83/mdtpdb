@@ -173,6 +173,21 @@ DML, ingestion, compaction merge и SQL session workers. В Windows он
 Flight-загрузки обслуживает supervised пул ingestion workers размером
 `ingestion.worker_processes` (по умолчанию 2).
 
+Отменить queued/running permanent DML-задачу можно по её `operation_id`:
+
+```sql
+SELECT * FROM mdp_cancel_dml('<operation_id>');
+```
+
+Отменять задачу может её владелец или суперпользователь. Queued-задача сразу
+получает статус `cancelled`; running-задача кооперативно прерывается в своём
+DuckDB DML worker, остаётся `running` до подтверждения прерывания и затем
+завершается как `cancelled` с SQLSTATE `57014` и ошибкой `canceled by user`.
+Отмена записывается в DML WAL, поэтому после рестарта задача не воспроизводится.
+Staged-файлы прерванного rewrite не коммитятся и удаляются worker-путём;
+целевая таблица остаётся без изменений. `mdp_cancel`/`mdp_kill` по-прежнему
+относятся к обычным сессиям, а `mdp_cancel_dml` — к очереди permanent DML.
+
 Значения прав: `SELECT`, `INSERT`, `UPDATE`, `CREATE`, `DELETE`, `CONNECT`,
 `ALL`.
 Право на базу/схему действует на вложенные объекты. Те же проверки фильтруют

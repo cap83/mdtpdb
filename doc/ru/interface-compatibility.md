@@ -68,6 +68,7 @@ Flight SQL и типизированный MDTPDB API `mdtpdb.flight`.
 | Reset DML WAL | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp_dml_wal_reset()`; typed: `ResetDmlWal`. |
 | Manual compaction | ❌ | ✅ | ✅ | Flight SQL: `mdp_compact()`; typed: `Compact`; legacy Flight JSON также доступен. |
 | Cancel/kill | ✅ | ✅ | ✅ | PG/Flight SQL: SQL-функции; typed: `CancelQuery`, `KillSession`; Flight SQL также имеет `CancelFlightInfo`. |
+| Cancel DML job | ✅ | ✅ | ❌ | PG/Flight SQL: `mdp_cancel_dml()`; typed API пока не предоставляет. |
 | Health/server info | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp.server_info`; typed: `GetServerInfo`; legacy Flight `health` также доступен. |
 | System views discovery | ✅ | ✅ | ✅ | PG/Flight SQL: `mdp.system_views`; typed: `ListSystemViews`. |
 | Backup manifest | ✅ | ✅ | ❌ | Через SQL: `mdp.backup_manifest`. |

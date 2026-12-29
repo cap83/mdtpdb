@@ -448,6 +448,7 @@ These functions are served by MDTPDB, not by DuckDB:
 | `mdp_promote_replica([force])` | promote a read-only replica to primary; superuser only |
 | `mdp_query('<sql>')` | execute inner SQL with rewrite and privileges still applied |
 | `mdp_cancel('<session_id>')` | cancel a running query |
+| `mdp_cancel_dml('<operation_id>')` | cancel a queued/running permanent DML job (owner or superuser); returns `operation_id`, `cancelled`, `status`, `error` |
 | `mdp_kill('<session_id>')` | terminate a session and its DuckDB child |
 | `mdp_set_setting('<name>', '<value>')` | set an allowlisted DuckDB session setting; returns `name`, `previous`, `value` |
 | `mdp_get_setting('<name>')` | read an allowlisted DuckDB session setting; returns `name`, `value` |

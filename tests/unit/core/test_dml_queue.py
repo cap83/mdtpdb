@@ -458,3 +458,115 @@ def test_pause_timeout_restores_running_state():
     finally:
         release.set()
         dml.stop()
+
+
+def test_queue_cancels_queued_job():
+    started = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def execute(job):
+        calls.append(job.spec.table)
+        started.set()
+        assert release.wait(5)
+        return 1
+
+    dml = DmlQueue(execute, max_parallel_workers=1)
+    dml.start()
+    try:
+        first = dml.submit(_table_spec("t1"), "alice")
+        assert started.wait(2)
+        second = dml.submit(_table_spec("t2"), "alice")
+        result = dml.cancel(second.operation_id)
+        assert result["cancelled"] is True
+        assert result["status"] == "cancelled"
+        assert second.wait(1)
+        assert second.status == "cancelled"
+        assert second.error_code == "57014"
+        assert calls == ["t1"]
+        release.set()
+        assert first.wait(5)
+        assert first.status == "succeeded"
+    finally:
+        release.set()
+        dml.stop()
+
+
+def test_queue_cancels_running_job_through_callback():
+    started = threading.Event()
+    release = threading.Event()
+    signalled = []
+
+    def execute(job):
+        started.set()
+        assert release.wait(5)
+        raise RuntimeError("interrupted")
+
+    def cancel_running(operation_id):
+        signalled.append(operation_id)
+        return True
+
+    dml = DmlQueue(
+        execute,
+        cancel_running=cancel_running,
+        maxsize=2,
+    )
+    dml.start()
+    try:
+        job = dml.submit(_spec(), "alice")
+        assert started.wait(2)
+        result = dml.cancel(job.operation_id)
+        assert result["cancelled"] is True
+        assert signalled == [job.operation_id]
+        release.set()
+        assert job.wait(5)
+        assert job.status == "cancelled"
+        assert job.error_code == "57014"
+        assert job.error == "canceled by user"
+    finally:
+        release.set()
+        dml.stop()
+
+
+def test_queue_cancel_unknown_or_finished_is_noop():
+    dml = DmlQueue(lambda job: 1, maxsize=2)
+    dml.start()
+    try:
+        missing = dml.cancel("dml_missing")
+        assert missing["cancelled"] is False
+        assert missing["status"] is None
+        job = dml.submit(_spec(), "alice")
+        assert job.wait(5)
+        finished = dml.cancel(job.operation_id)
+        assert finished["cancelled"] is False
+        assert finished["status"] == "succeeded"
+    finally:
+        dml.stop()
+
+
+def test_queue_cancel_queued_job_records_wal_done(tmp_path):
+    started = threading.Event()
+    release = threading.Event()
+    wal = DmlWal(tmp_path / "dml.wal")
+
+    def execute(job):
+        started.set()
+        assert release.wait(5)
+        return 1
+
+    dml = DmlQueue(execute, wal=wal, max_parallel_workers=1)
+    dml.start()
+    try:
+        first = dml.submit(_table_spec("t1"), "alice")
+        assert started.wait(2)
+        second = dml.submit(_table_spec("t2"), "alice")
+        assert dml.cancel(second.operation_id)["cancelled"] is True
+        assert [
+            record["operation_id"] for record in wal.pending()
+        ] == [first.operation_id]
+        release.set()
+        assert first.wait(5)
+    finally:
+        release.set()
+        dml.stop()
+        wal.close()

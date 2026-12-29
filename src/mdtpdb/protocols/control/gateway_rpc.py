@@ -184,11 +184,14 @@ class GatewayRpcServer:
             return self._server.execute_queued_dml(args[0])
         if method == "execute_dml_batch":
             return self._server.execute_queued_dml_batch(args[0])
+        if method == "cancel_dml_job":
+            return self._server.cancel_dml_job(args[0])
         allowed = {
             "apply_session_resources",
             "authenticate",
             "backup_metadata",
             "begin_backup",
+            "cancel_dml",
             "cancel_query",
             "change_password",
             "create_user",
@@ -533,6 +536,9 @@ class GatewayServerProxy:
 
     def begin_backup(self, *args, **kwargs):
         return self._rpc("begin_backup", *args, **kwargs)
+
+    def cancel_dml(self, *args, **kwargs):
+        return self._rpc("cancel_dml", *args, **kwargs)
 
     def cancel_query(self, *args, **kwargs):
         return self._rpc("cancel_query", *args, **kwargs)

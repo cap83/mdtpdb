@@ -3,6 +3,17 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [Unreleased]
+
+- Added `mdp_cancel_dml('<operation_id>')` to cancel queued or running permanent
+  DML jobs. Queued jobs become `cancelled` immediately; running jobs are
+  interrupted cooperatively in the DML worker and finish as `cancelled`
+  (SQLSTATE `57014`). The DML WAL records the cancellation; staged rewrite
+  files are discarded and the target table remains unchanged.
+- Added cooperative DuckDB cancellation to the DML worker process, with
+  operation-to-worker cancellation routing for INSERT, UPDATE, DELETE, reorder,
+  partitioned and batched DML paths.
+
 ## [0.7.6] — 2026-12-29
 
 - Added a server-wide read-only mode and read-only catalog replicas. Persistent

@@ -109,6 +109,7 @@ SELECT * FROM mdp_import_duckdb('/import/source.duckdb', 'imported');
 SELECT * FROM mdp_dml_wal_reset('RESET');
 SELECT * FROM mdp_compact('main', 'public', 'events', true);
 SELECT * FROM mdp_cancel('<session_id>');
+SELECT * FROM mdp_cancel_dml('<operation_id>');
 SELECT * FROM mdp_kill('<session_id>');
 ```
 

@@ -56,6 +56,8 @@ class DmlWorkerPool:
         self._free: queue.Queue = queue.Queue()
         self._workers: list[InsertWorkerProcess] = []
         self._lock = threading.Lock()
+        self._active_lock = threading.Lock()
+        self._active_operations: dict[str, InsertWorkerProcess] = {}
         try:
             for _ in range(size):
                 worker = InsertWorkerProcess(
@@ -110,15 +112,54 @@ class DmlWorkerPool:
             self._workers.append(replacement)
             self._free.put(replacement)
 
+    @staticmethod
+    def _operation_ids(kwargs: dict) -> set[str]:
+        operation_ids: set[str] = set()
+        operation_id = kwargs.get("operation_id")
+        if operation_id:
+            operation_ids.add(str(operation_id))
+        job = kwargs.get("job")
+        if isinstance(job, dict) and job.get("operation_id"):
+            operation_ids.add(str(job["operation_id"]))
+        for item in kwargs.get("jobs") or []:
+            if isinstance(item, dict) and item.get("operation_id"):
+                operation_ids.add(str(item["operation_id"]))
+        return operation_ids
+
     def _call(self, method: str, **kwargs):
         worker = self._acquire()
+        reset_cancel = getattr(worker, "reset_cancel", None)
+        if reset_cancel is not None:
+            reset_cancel()
+        operation_ids = self._operation_ids(kwargs)
+        if operation_ids:
+            with self._active_lock:
+                for operation_id in operation_ids:
+                    self._active_operations[operation_id] = worker
         try:
             result = getattr(worker, method)(**kwargs)
         except Exception:
             self._release(worker)
             raise
+        finally:
+            if operation_ids:
+                with self._active_lock:
+                    for operation_id in operation_ids:
+                        if self._active_operations.get(operation_id) is worker:
+                            self._active_operations.pop(operation_id, None)
         self._release(worker)
         return result
+
+    def cancel(self, operation_id: str) -> bool:
+        with self._active_lock:
+            worker = self._active_operations.get(str(operation_id))
+        if worker is None:
+            return False
+        cancel = getattr(worker, "cancel", None)
+        if cancel is None:
+            return False
+        cancel()
+        return True
 
     def execute_insert_batch(self, **kwargs) -> list[int]:
         return self._call("execute_insert_batch", **kwargs)

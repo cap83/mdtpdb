@@ -29,6 +29,7 @@ class _WriteSchedulerRpcServer(GatewayRpcServer):
         "resume",
         "snapshot",
         "active_queries",
+        "cancel",
         "start",
         "submit",
         "job",
@@ -74,6 +75,9 @@ class _WriteQueueFacade:
 
     def active_queries(self) -> list[dict]:
         return self._scheduler.queue.active_queries()
+
+    def cancel(self, operation_id: str) -> dict:
+        return self._scheduler.queue.cancel(str(operation_id))
 
     def job(self, operation_id: str) -> dict | None:
         return self._scheduler.queue.job_row(str(operation_id))
@@ -131,6 +135,7 @@ class DmlWriteScheduler:
             wal=wal,
             maxsize=dml_settings.queue_size,
             max_parallel_workers=dml_settings.max_parallel_workers,
+            cancel_running=self._cancel_running,
         )
         self._facade = _WriteQueueFacade(self)
         self._rpc = _WriteSchedulerRpcServer(
@@ -162,6 +167,14 @@ class DmlWriteScheduler:
             record.get("database"),
         )
         return spec
+
+    def _cancel_running(self, operation_id: str) -> bool:
+        return bool(
+            self._coordinator.call(
+                "cancel_dml_job",
+                str(operation_id),
+            )
+        )
 
     def _execute(self, job):
         return self._coordinator.call(
@@ -259,6 +272,9 @@ class DmlQueueClient:
 
     def job(self, operation_id: str) -> dict | None:
         return self._clients.call("job", operation_id)
+
+    def cancel(self, operation_id: str) -> dict:
+        return self._clients.call("cancel", str(operation_id))
 
     def snapshot(self) -> list[dict]:
         return self._clients.call("snapshot")

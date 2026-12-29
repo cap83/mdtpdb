@@ -332,6 +332,22 @@ is binary v2; `dml.group_fsync` /
 SQL reference for the asynchronous DML contract. Flight uploads use a supervised
 ingestion worker pool sized by `ingestion.worker_processes` (default 2).
 
+Cancel a queued or running permanent DML job by its `operation_id`:
+
+```sql
+SELECT * FROM mdp_cancel_dml('<operation_id>');
+```
+
+The job owner or a superuser may cancel it. A queued job becomes `cancelled`
+immediately; a running job is interrupted cooperatively in its DuckDB DML
+worker, keeps `running` until the worker acknowledges the interruption, and
+then finishes as `cancelled` with SQLSTATE `57014` and error `canceled by
+user`. Cancellation is written to the DML WAL, so the job is not replayed after
+a restart. Staged files from an interrupted rewrite are not committed and are
+cleaned up by the worker path; the target table remains unchanged.
+`mdp_cancel`/`mdp_kill` remain for ordinary sessions, while `mdp_cancel_dml`
+targets the permanent DML queue.
+
 ### Ownership
 
 Every database, schema, table and view has an owner. The owner has all

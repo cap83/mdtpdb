@@ -89,6 +89,10 @@ _KILL_CALL = re.compile(
     r"^\s*select\s+(?:\*\s+from\s+)?mdp_kill\s*\(\s*'([^']+)'\s*\)\s*;?\s*$",
     re.IGNORECASE,
 )
+_CANCEL_DML_CALL = re.compile(
+    r"^\s*select\s+(?:\*\s+from\s+)?mdp_cancel_dml\s*\(\s*'([^']+)'\s*\)\s*;?\s*$",
+    re.IGNORECASE,
+)
 _COMPACT_CALL = re.compile(
     r"^\s*select\s+(?:\*\s+from\s+)?mdp_compact\s*\(\s*"
     r"(?:(?:'(?P<database>(?:[^']|'')*)'\s*)?"
@@ -197,6 +201,14 @@ _KILL_SCHEMA = pa.schema(
         ("session_id", pa.string()),
         ("user_name", pa.string()),
         ("killed", pa.bool_()),
+    ]
+)
+_CANCEL_DML_SCHEMA = pa.schema(
+    [
+        ("operation_id", pa.string()),
+        ("cancelled", pa.bool_()),
+        ("status", pa.string()),
+        ("error", pa.string()),
     ]
 )
 _COMPACT_SCHEMA = pa.schema(
@@ -386,6 +398,12 @@ def parse_admin_call(
     match = _KILL_CALL.match(text)
     if match is not None:
         return AdminSqlCall("mdp_kill", {"session_id": match.group(1)})
+    match = _CANCEL_DML_CALL.match(text)
+    if match is not None:
+        return AdminSqlCall(
+            "mdp_cancel_dml",
+            {"operation_id": match.group(1)},
+        )
     match = _COMPACT_CALL.match(text)
     if match is not None:
         force = (match.group("force") or "true").lower()
@@ -779,6 +797,23 @@ class AdminSqlExecutor:
                 schema=_KILL_SCHEMA,
             )
 
+        if call.name == "mdp_cancel_dml":
+            result = self.server.cancel_dml(
+                str(call.args["operation_id"]),
+                user,
+            )
+            return pa.Table.from_pylist(
+                [
+                    {
+                        "operation_id": result.get("operation_id"),
+                        "cancelled": bool(result.get("cancelled")),
+                        "status": result.get("status"),
+                        "error": result.get("error"),
+                    }
+                ],
+                schema=_CANCEL_DML_SCHEMA,
+            )
+
         if call.name == "mdp_compact":
             self._require_superuser(user, "COMPACT")
             result = self.server.compact(
@@ -819,6 +854,7 @@ class AdminSqlExecutor:
             "mdp_import_duckdb": _IMPORT_SCHEMA,
             "mdp_dml_wal_reset": _DML_WAL_RESET_SCHEMA,
             "mdp_cancel": _CANCEL_SCHEMA,
+            "mdp_cancel_dml": _CANCEL_DML_SCHEMA,
             "mdp_kill": _KILL_SCHEMA,
             "mdp_compact": _COMPACT_SCHEMA,
             "mdp_replication_status": _REPLICATION_STATUS_SCHEMA,

@@ -3,6 +3,17 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
+## [Unreleased]
+
+- Добавлена команда `mdp_cancel_dml('<operation_id>')` для отмены queued и
+  running permanent DML-задач. Queued-задачи сразу получают статус `cancelled`;
+  running-задачи кооперативно прерываются в DML worker и завершаются как
+  `cancelled` (SQLSTATE `57014`). Отмена фиксируется в DML WAL; staged-файлы
+  rewrite удаляются, целевая таблица остаётся без изменений.
+- Добавлена кооперативная отмена DuckDB-запросов в DML worker и маршрутизация
+  cancel по operation id для INSERT, UPDATE, DELETE, REORDER, partitioned и
+  батчевых DML-путей.
+
 ## [0.7.6] — 2026-12-29
 
 - Добавлен серверный режим только для чтения и read-only реплики каталога.

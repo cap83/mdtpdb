@@ -23,6 +23,7 @@ import zmq
 from mdtpdb.catalog.api.errors import CatalogError
 from mdtpdb.catalog.metadata.codec import decode_metadata
 from mdtpdb.catalog.api.protocol import decode_request, encode_request
+from mdtpdb.dml.workers.cancellation import DmlCancelled, watch_cancellation
 from mdtpdb.dml.workers.local_executor import LocalDmlExecutor
 from mdtpdb.dml.workers.reorder import (
     execute_partitioned_reorder_payload,
@@ -60,6 +61,7 @@ def _build_insert_tables(
     threads: int = 0,
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     temp_directory: str | None = None,
+    cancel_event=None,
 ):
     metadata = decode_metadata(payload.get("metadata"))
     raw_jobs = payload.get("jobs")
@@ -78,36 +80,37 @@ def _build_insert_tables(
         temp_directory=temp_directory,
     )
     try:
-        tables = []
-        for item in raw_jobs:
-            if not isinstance(item, dict):
-                raise ValueError("insert job must be an object")
-            sql = item.get("sql")
-            if not isinstance(sql, str) or not sql:
-                raise ValueError("insert job SQL is required")
-            user = item.get("user")
-            database = item.get("database")
-            operation_id = item.get("operation_id")
-            spec = parse_dml(
-                sql,
-                metadata,
-                user,
-                database,
-                temp_tables=None,
-            )
-            if spec is None or spec.kind != "insert":
-                raise CatalogError("worker received a non-INSERT DML job")
-            table = executor._dml_table(spec.parts)
-            if table is None:
-                raise CatalogError(
-                    f"table '{spec.schema}.{spec.table}' does not exist"
+        with watch_cancellation(connection, cancel_event):
+            tables = []
+            for item in raw_jobs:
+                if not isinstance(item, dict):
+                    raise ValueError("insert job must be an object")
+                sql = item.get("sql")
+                if not isinstance(sql, str) or not sql:
+                    raise ValueError("insert job SQL is required")
+                user = item.get("user")
+                database = item.get("database")
+                operation_id = item.get("operation_id")
+                spec = parse_dml(
+                    sql,
+                    metadata,
+                    user,
+                    database,
+                    temp_tables=None,
                 )
-            job = DmlJob(
-                operation_id=str(operation_id or ""),
-                spec=spec,
-                user=user,
-            )
-            tables.append(executor._insert_rows(connection, job, table))
+                if spec is None or spec.kind != "insert":
+                    raise CatalogError("worker received a non-INSERT DML job")
+                table = executor._dml_table(spec.parts)
+                if table is None:
+                    raise CatalogError(
+                        f"table '{spec.schema}.{spec.table}' does not exist"
+                    )
+                job = DmlJob(
+                    operation_id=str(operation_id or ""),
+                    spec=spec,
+                    user=user,
+                )
+                tables.append(executor._insert_rows(connection, job, table))
     finally:
         connection.close()
     return metadata, tables
@@ -120,6 +123,7 @@ def execute_insert_batch_payload(
     threads: int = 0,
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     temp_directory: str | None = None,
+    cancel_event=None,
 ) -> list[int]:
     """Execute one INSERT batch and write one prepared parquet file."""
     file_path = payload.get("file_path")
@@ -131,7 +135,10 @@ def execute_insert_batch_payload(
         threads=threads,
         parquet_compression=parquet_compression,
         temp_directory=temp_directory,
+        cancel_event=cancel_event,
     )
+    if cancel_event is not None and cancel_event.is_set():
+        raise DmlCancelled("DML operation canceled")
     if len(tables) == 1:
         data = tables[0]
     else:
@@ -151,6 +158,7 @@ def execute_partitioned_insert_payload(
     threads: int = 0,
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     temp_directory: str | None = None,
+    cancel_event=None,
 ) -> dict:
     """Execute INSERT jobs and stage per-partition parquet files."""
     database = str(payload.get("database") or "")
@@ -168,7 +176,10 @@ def execute_partitioned_insert_payload(
         threads=threads,
         parquet_compression=parquet_compression,
         temp_directory=temp_directory,
+        cancel_event=cancel_event,
     )
+    if cancel_event is not None and cancel_event.is_set():
+        raise DmlCancelled("DML operation canceled")
     state = begin_partitioned_staging(
         metadata,
         database=database,
@@ -181,6 +192,8 @@ def execute_partitioned_insert_payload(
     try:
         for data in tables:
             for batch in data.to_batches():
+                if cancel_event is not None and cancel_event.is_set():
+                    raise DmlCancelled("DML operation canceled")
                 write_partitioned_batch(state, batch)
         result = finish_partitioned_staging(state)
     except Exception:
@@ -197,6 +210,7 @@ def execute_dml_rewrite_payload(
     threads: int = 0,
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     temp_directory: str | None = None,
+    cancel_event=None,
 ) -> dict:
     """Run a non-partitioned UPDATE/DELETE and prepare staged files."""
     metadata = decode_metadata(payload.get("metadata"))
@@ -256,18 +270,21 @@ def execute_dml_rewrite_payload(
         temp_directory=temp_directory,
     )
     try:
-        prepared = executor.prepare_nonpartitioned_dml(
-            connection,
-            DmlJob(
-                operation_id=operation_id,
-                spec=spec,
-                user=user,
-            ),
-            table,
-            Path(folder),
-        )
+        with watch_cancellation(connection, cancel_event):
+            prepared = executor.prepare_nonpartitioned_dml(
+                connection,
+                DmlJob(
+                    operation_id=operation_id,
+                    spec=spec,
+                    user=user,
+                ),
+                table,
+                Path(folder),
+            )
     finally:
         connection.close()
+    if cancel_event is not None and cancel_event.is_set():
+        raise DmlCancelled("DML operation canceled")
 
     if prepared is None:
         return {"already_applied": True}
@@ -291,6 +308,7 @@ def execute_partitioned_dml_payload(
     threads: int = 0,
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     temp_directory: str | None = None,
+    cancel_event=None,
 ) -> dict:
     """Run a partitioned UPDATE/DELETE and prepare staged files."""
     metadata = decode_metadata(payload.get("metadata"))
@@ -364,19 +382,22 @@ def execute_partitioned_dml_payload(
         temp_directory=temp_directory,
     )
     try:
-        rows, replacements, staging = executor.prepare_partitioned_dml(
-            connection,
-            DmlJob(
-                operation_id=operation_id,
-                spec=spec,
-                user=user,
-            ),
-            table,
-            Path(folder),
-            candidates,
-        )
+        with watch_cancellation(connection, cancel_event):
+            rows, replacements, staging = executor.prepare_partitioned_dml(
+                connection,
+                DmlJob(
+                    operation_id=operation_id,
+                    spec=spec,
+                    user=user,
+                ),
+                table,
+                Path(folder),
+                candidates,
+            )
     finally:
         connection.close()
+    if cancel_event is not None and cancel_event.is_set():
+        raise DmlCancelled("DML operation canceled")
 
     return {
         "already_applied": False,
@@ -406,6 +427,7 @@ def _worker_main(
     threads: int = 0,
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     temp_root: str | None = None,
+    cancel_event=None,
 ) -> None:
     start_parent_watchdog()
     temp_path = make_worker_temp_directory(temp_root, "dml")
@@ -446,6 +468,7 @@ def _worker_main(
                                 threads=threads,
                                 parquet_compression=parquet_compression,
                                 temp_directory=temp_directory,
+                                cancel_event=cancel_event,
                             )
                             result = {"rows": rows}
                         elif envelope.op == "partitioned_insert":
@@ -455,6 +478,7 @@ def _worker_main(
                                 threads=threads,
                                 parquet_compression=parquet_compression,
                                 temp_directory=temp_directory,
+                                cancel_event=cancel_event,
                             )
                         elif envelope.op == "dml_rewrite":
                             result = execute_dml_rewrite_payload(
@@ -463,6 +487,7 @@ def _worker_main(
                                 threads=threads,
                                 parquet_compression=parquet_compression,
                                 temp_directory=temp_directory,
+                                cancel_event=cancel_event,
                             )
                         elif envelope.op == "partitioned_rewrite":
                             result = execute_partitioned_dml_payload(
@@ -471,6 +496,7 @@ def _worker_main(
                                 threads=threads,
                                 parquet_compression=parquet_compression,
                                 temp_directory=temp_directory,
+                                cancel_event=cancel_event,
                             )
                         elif envelope.op == "reorder":
                             result = execute_reorder_payload(
@@ -479,6 +505,7 @@ def _worker_main(
                                 threads=threads,
                                 parquet_compression=parquet_compression,
                                 temp_directory=temp_directory,
+                                cancel_event=cancel_event,
                             )
                         elif envelope.op == "partitioned_reorder":
                             result = execute_partitioned_reorder_payload(
@@ -487,6 +514,7 @@ def _worker_main(
                                 threads=threads,
                                 parquet_compression=parquet_compression,
                                 temp_directory=temp_directory,
+                                cancel_event=cancel_event,
                             )
                         else:
                             raise ValueError(
@@ -537,6 +565,7 @@ class InsertWorkerProcess:
     ) -> None:
         self._context = mp.get_context("spawn")
         self._ready = self._context.Queue()
+        self._cancel_event = self._context.Event()
         compression = normalize_parquet_compression(parquet_compression)
         self._process = self._context.Process(
             target=_worker_main,
@@ -546,6 +575,7 @@ class InsertWorkerProcess:
                 threads,
                 compression,
                 temp_root,
+                self._cancel_event,
             ),
             name="mdtpdb-dml-insert",
             daemon=True,
@@ -571,6 +601,12 @@ class InsertWorkerProcess:
 
     def is_alive(self) -> bool:
         return self._process.is_alive()
+
+    def cancel(self) -> None:
+        self._cancel_event.set()
+
+    def reset_cancel(self) -> None:
+        self._cancel_event.clear()
 
     def _connect(self):
         socket = self._zmq.socket(zmq.REQ)

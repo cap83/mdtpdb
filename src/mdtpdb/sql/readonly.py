@@ -18,6 +18,7 @@ MUTATING_ADMIN_CALLS = frozenset(
         "mdp_full_backup",
         "mdp_import_duckdb",
         "mdp_dml_wal_reset",
+        "mdp_cancel_dml",
         "mdp_compact",
         "mdp_finish_snapshot",
         "mdp_delete_snapshot",

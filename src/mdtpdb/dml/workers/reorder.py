@@ -18,6 +18,7 @@ import duckdb
 from mdtpdb.catalog.api.errors import CatalogError
 from mdtpdb.catalog.metadata.codec import decode_metadata
 from mdtpdb.dml.lookup import find_dml_table
+from mdtpdb.dml.workers.cancellation import DmlCancelled, watch_cancellation
 from mdtpdb.dml.scheduler.queue import parse_dml
 from mdtpdb.runtime.worker_limits import configure_duckdb_connection
 from mdtpdb.sql.text import quote_string_literal
@@ -138,6 +139,7 @@ def execute_reorder_payload(
     threads: int = 0,
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     temp_directory: str | None = None,
+    cancel_event=None,
 ) -> dict:
     """Rewrite all files of a non-partitioned managed table in sort order."""
     metadata, spec, table, operation_id = _reorder_context(payload)
@@ -172,21 +174,25 @@ def execute_reorder_payload(
         temp_directory=temp_directory,
     )
     try:
-        # Explicit ORDER BY defines the output order; disabling insertion-order
-        # preservation lets DuckDB use its lower-memory COPY path.
-        connection.execute("SET preserve_insertion_order=false")
-        rows = _write_sorted_parquet(
-            connection,
-            [folder / name for name in table.files],
-            staged_path,
-            spec.order_by,
-            parquet_compression=compression,
-        )
+        with watch_cancellation(connection, cancel_event):
+            # Explicit ORDER BY defines the output order; disabling insertion-order
+            # preservation lets DuckDB use its lower-memory COPY path.
+            connection.execute("SET preserve_insertion_order=false")
+            rows = _write_sorted_parquet(
+                connection,
+                [folder / name for name in table.files],
+                staged_path,
+                spec.order_by,
+                parquet_compression=compression,
+            )
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
     finally:
         connection.close()
+    if cancel_event is not None and cancel_event.is_set():
+        shutil.rmtree(staging, ignore_errors=True)
+        raise DmlCancelled("DML operation canceled")
 
     return {
         "already_applied": False,
@@ -204,6 +210,7 @@ def execute_partitioned_reorder_payload(
     threads: int = 0,
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     temp_directory: str | None = None,
+    cancel_event=None,
 ) -> dict:
     """Rewrite each selected active partition independently in sort order."""
     metadata, spec, table, operation_id = _reorder_context(payload)
@@ -253,40 +260,44 @@ def execute_partitioned_reorder_payload(
     replacements: list[dict] = []
     total_rows = 0
     try:
-        connection.execute("SET preserve_insertion_order=false")
-        for index, partition in enumerate(candidates):
-            partition_folder = folder / (
-                partition.directory or f"partitions/{partition.name}"
-            )
-            expected = list(partition.files)
-            new_name = f"reorder-{operation_id}-{index:04d}.parquet"
-            staged_path = staging / new_name
-            rows = _write_sorted_parquet(
-                connection,
-                [partition_folder / name for name in expected],
-                staged_path,
-                spec.order_by,
-                parquet_compression=compression,
-            )
-            replacements.append(
-                {
-                    "partition": partition.name,
-                    "expected_files": expected,
-                    "new_files": [new_name],
-                    "staged_files": [
-                        {"name": new_name, "path": str(staged_path)}
-                    ],
-                    "rows": rows,
-                    "file_bytes": staged_path.stat().st_size,
-                    "old_files": expected,
-                }
-            )
-            total_rows += rows
+        with watch_cancellation(connection, cancel_event):
+            connection.execute("SET preserve_insertion_order=false")
+            for index, partition in enumerate(candidates):
+                partition_folder = folder / (
+                    partition.directory or f"partitions/{partition.name}"
+                )
+                expected = list(partition.files)
+                new_name = f"reorder-{operation_id}-{index:04d}.parquet"
+                staged_path = staging / new_name
+                rows = _write_sorted_parquet(
+                    connection,
+                    [partition_folder / name for name in expected],
+                    staged_path,
+                    spec.order_by,
+                    parquet_compression=compression,
+                )
+                replacements.append(
+                    {
+                        "partition": partition.name,
+                        "expected_files": expected,
+                        "new_files": [new_name],
+                        "staged_files": [
+                            {"name": new_name, "path": str(staged_path)}
+                        ],
+                        "rows": rows,
+                        "file_bytes": staged_path.stat().st_size,
+                        "old_files": expected,
+                    }
+                )
+                total_rows += rows
     except Exception:
         shutil.rmtree(staging, ignore_errors=True)
         raise
     finally:
         connection.close()
+    if cancel_event is not None and cancel_event.is_set():
+        shutil.rmtree(staging, ignore_errors=True)
+        raise DmlCancelled("DML operation canceled")
 
     return {
         "already_applied": False,

@@ -216,6 +216,7 @@ def handle_pg_query(
         "mdp_full_backup",
         "mdp_replication_status",
         "mdp_promote_replica",
+        "mdp_cancel_dml",
     }:
         if kwargs.get("do_describe"):
             empty = connection._admin_sql.empty_table(admin_call)

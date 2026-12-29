@@ -41,3 +41,19 @@ def test_get_ddl_call_decodes_quoted_string():
     assert call is not None
     assert call.args["object"] == "public.a'b"
     assert call.args["alias"] is None
+
+
+def test_cancel_dml_call_is_parsed():
+    call = parse_admin_call(
+        "SELECT * FROM mdp_cancel_dml('dml_0123456789abcdef')"
+    )
+    assert call == AdminSqlCall(
+        "mdp_cancel_dml",
+        {"operation_id": "dml_0123456789abcdef"},
+    )
+    assert AdminSqlExecutor(None).schema(call).names == [
+        "operation_id",
+        "cancelled",
+        "status",
+        "error",
+    ]
