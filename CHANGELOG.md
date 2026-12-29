@@ -3,6 +3,27 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.7.5] — 2026-12-29
+
+Patch release adding single-database full backup and cross-host offline restore.
+MDTPDB remains beta until 1.0. Server is 0.7.5; `mdtpdb-client` remains 0.7.3
+(no client changes).
+
+- Added the superuser SQL command
+  `mdp_full_backup('<metadata.duckdb>', '<database>'[, ttl_seconds])`. The
+  metadata backup is filtered to the selected database subtree, and only that
+  database's managed data roots are snapshotted; after restore the server
+  contains only that database. Users and roles remain global.
+- Restore manifests now record `source_aliases` for relative catalog paths;
+  `tools/restore_backup.py` supports `--metadata-backup` and rewrites paths
+  correctly when the source Linux paths and working directory are unavailable
+  on the restore host.
+- The default snapshot registry location is now `data/snapshot_registry`, so it
+  is writable under the standard service working directory.
+- Documented single-database backup, cross-host restore and the new restore
+  options.
+- No client API changes; `mdtpdb-client` remains 0.7.3.
+
 ## [0.7.4] — 2026-12-26
 
 Patch release updating the product display name and adding benchmark
