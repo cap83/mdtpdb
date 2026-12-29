@@ -20,8 +20,10 @@ import json
 import os
 import types as pytypes
 from dataclasses import fields
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Union, get_args, get_origin
+from zoneinfo import ZoneInfo
 
 from mdtpdb.catalog.metadata.model import Metadata, MetadataEntity, MetadataObject
 from mdtpdb.catalog.metadata.codec import decode_change_set, encode_change_set
@@ -408,12 +410,31 @@ class DuckDBMetadataRepository(MetadataRepository):
         return int(row[0] or 0)
 
     def last_change_at(self):
-        """Timestamp of the newest committed catalog change, if any."""
+        """UTC timestamp of the newest committed catalog change, if any.
+
+        DuckDB stores ``created_at`` as a timezone-naive TIMESTAMP cast from
+        CURRENT_TIMESTAMP using the catalog session timezone. Convert it back
+        explicitly so administrator views do not mix local and UTC timestamps.
+        """
         row = self.con.execute(
             f"SELECT created_at FROM {CHANGE_LOG_TABLE} "
             "ORDER BY version DESC LIMIT 1"
         ).fetchone()
-        return row[0] if row is not None else None
+        if row is None or row[0] is None:
+            return None
+        value = row[0]
+        if value.tzinfo is not None:
+            return value.astimezone(timezone.utc)
+        try:
+            tz_name = self.con.execute(
+                "SELECT current_setting('TimeZone')"
+            ).fetchone()[0]
+            zone = ZoneInfo(str(tz_name))
+        except Exception:
+            zone = datetime.now().astimezone().tzinfo
+        if zone is None:
+            return value
+        return value.replace(tzinfo=zone).astimezone(timezone.utc)
 
     def database_path(self) -> str | None:
         """Return the on-disk path of the main catalog database, if any."""

@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import psycopg
@@ -238,6 +239,11 @@ def test_primary_replica_catalog_replication_and_promote(tmp_path):
             assert primary_view[4] == seed_version
             assert primary_view[5] == 0
             assert primary_view[6] is not None
+            age = (
+                datetime.now(timezone.utc).replace(tzinfo=None)
+                - primary_view[6]
+            ).total_seconds()
+            assert -5 < age < 120
             seed_path = tmp_path / "seed.duckdb"
             conn.execute(
                 "SELECT * FROM mdp_backup_metadata("
