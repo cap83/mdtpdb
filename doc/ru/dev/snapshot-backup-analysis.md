@@ -351,3 +351,32 @@ ingestion (включая открытые streaming-ы), compaction/GC и catal
 Ограничения предыдущих шагов остаются: barrier пока только DML, а
 восстановление на другом сервере потребует либо того же layout путей, либо
 path-remap в metadata backup.
+
+### 8.3. Первый full backup
+
+Добавлен `MdtpServer.begin_backup(metadata_path, ttl_seconds=..., user=...)`.
+
+Под одним вызовом:
+
+1. DML pause и ожидание активных DML-задач;
+2. `acquire_reader_lease` на текущую версию каталога;
+3. metadata backup (`backup_metadata`) с точной `snapshot_version`;
+4. hardlink-снимки всех local managed roots:
+   - каталог каждой database;
+   - managed table folders вне database root;
+   - external/S3 tables не копируются;
+   - скрытые staging/temp-имена (`.ingest-staging`, `.tmp` и т.п.)
+     пропускаются;
+5. снятие reader lease и `resume()` DML.
+
+`begin_backup` возвращает `catalog_version`, `metadata_path`, список
+`snapshots` и `snapshot_ids`. Snapshot-ы остаются `active`; после копирования
+нужно вызвать `finish_snapshot` (запускает TTL) и/или `delete_snapshot`.
+
+Важно: ingestion/compaction/DDL не ждут DML pause. Reader lease защищает
+файлы, на которые ссылается metadata backup, от удаления и move; новые файлы
+могут появляться и попадать в папку-снимок как лишние, но metadata backup их
+не ссылает. Если нужен строгий снимок всего дерева именно на момент запуска,
+эти writers нужно дополнительно остановить через общий mutation barrier.
+Восстановление на другом сервере по-прежнему требует того же layout путей
+или будущего path-remap.
