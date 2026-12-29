@@ -380,3 +380,28 @@ path-remap в metadata backup.
 эти writers нужно дополнительно остановить через общий mutation barrier.
 Восстановление на другом сервере по-прежнему требует того же layout путей
 или будущего path-remap.
+
+### 8.4. Restore manifest и path-remap
+
+`begin_backup` теперь пишет `<metadata>.restore.json` (`format=1`): старые
+data roots, пути к snapshot-папкам, версия каталога и `cwd` сервера (нужен
+для разрешения относительных `location` в metadata backup).
+
+Добавлен офлайн-модуль `mdtpdb.restore_backup` и CLI
+`tools/restore_backup.py`:
+
+- `--destination OLD=NEW` — mapping для каждого snapshot source;
+- `--snapshot-from OLD_SNAPSHOT=LOCAL_SNAPSHOT` — если snapshot-папки уже
+  перенесены;
+- `--metadata-out PATH` — куда положить восстановленный metadata backup;
+- `--no-copy` — только переписать metadata, данные уже скопированы.
+
+Скрипт копирует snapshot-папки (обычным copy, не hardlink), обновляет
+`catalog_database.location` и `catalog_table.location` в копии metadata
+backup, проверяет отсутствие pending `catalog_move` и при ошибке удаляет
+созданные копии данных. Исходный metadata backup не меняется.
+
+Ограничения: скрипт работает только при остановленном target-сервере; не
+обновляет historical `catalog_change_log`; пути external-таблиц вне mapped
+roots остаются как есть и попадают в отчёт `unmapped_table_locations`; S3
+не переписывается; `dml.wal`/очередь DML в full backup не входят.

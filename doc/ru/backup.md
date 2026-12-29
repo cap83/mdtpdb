@@ -209,6 +209,79 @@ standalone-копию только каталога (`.schema3-backup-*.bak`). �
 политика и порядок действий — в [versioning.md](versioning.md). После
 восстановления удалите `data/metadata_service.state.json`.
 
+## Полный backup: metadata + data snapshot
+
+Помимо read-only манифеста, сервер умеет снимать согласованный полный backup:
+metadata backup каталога и hardlink-снимки managed-папок. В текущей сборке
+точка входа — серверный API:
+
+```python
+backup = server.begin_backup(
+    "/backups/mdtpdb-metadata.duckdb",
+    ttl_seconds=86400,
+    timeout=None,
+    user="admin",
+)
+```
+
+`begin_backup`:
+
+1. ставит DML на паузу и ждёт завершения активных DML-задач;
+2. берёт reader lease на версию каталога;
+3. делает metadata backup и фиксирует точную `snapshot_version`;
+4. снимает hardlink-снимки локальных managed-папок;
+5. возвращает список snapshot'ов и путь к restore manifest.
+
+В снимок попадают каталоги локальных database и managed table folders,
+расположенные вне этих каталогов. Внешние/S3-таблицы не копируются. Скрытые
+staging/temp-файлы (`.ingest-staging`, `.tmp` и т.п.) пропускаются.
+
+`begin_backup` не включает `dml.wal` и очередь DML: backup фиксирует
+зафиксированное (committed) состояние. DML pause ждёт активные задачи, но
+ingestion/compaction/DDL не останавливает; reader lease не даёт удалить или
+переместить файлы, на которые ссылается metadata backup, но новые файлы могут
+попасть в папку-снимок как лишние.
+
+Каждый snapshot создаётся в состоянии `active`. После успешного копирования
+его нужно пометить `finish_snapshot` (запускает TTL) и/или удалить
+`delete_snapshot`.
+
+### Restore manifest и восстановление на другом сервере
+
+`begin_backup` пишет рядом с metadata backup файл
+`<metadata>.restore.json`. Он содержит старые пути данных, пути к снимкам и
+метаданные версии каталога.
+
+Если на новом сервере доступны **те же пути**, metadata backup можно положить
+как `metadata_db` и скопировать snapshot-папки на старые пути — править
+метаданные не нужно.
+
+Если пути другие, используйте офлайн-скрипт:
+
+```bash
+python tools/restore_backup.py \
+  --manifest /backup/mdtpdb-metadata.duckdb.restore.json \
+  --destination /old/data/main=/new/data/main \
+  --metadata-out /new/data/system.db
+```
+
+Скрипт:
+
+- копирует snapshot-папки в новые пути;
+- копирует metadata backup и переписывает `catalog_database.location` и
+  `catalog_table.location`;
+- не открывает исходный metadata backup на запись;
+- требует, чтобы все snapshot sources были закрыты `--destination`;
+- отказывается работать, если в каталоге остались незавершённые move intents.
+
+Если snapshot-папки были заранее перенесены в другое место, укажите их
+локальные пути через `--snapshot-from OLD_SNAPSHOT=LOCAL_SNAPSHOT`. Если данные
+уже скопированы вручную, используйте `--no-copy`.
+
+Скрипт не меняет `catalog_change_log` и не переписывает внешние таблицы вне
+mapped roots; их нужно проверить отдельно. Перед запуском сервер должен быть
+остановлен.
+
 ## Чего нет в манифесте
 
 - `temp_root/sessions` (временные БД сессий) и `temp_root/workers` (spill воркеров);

@@ -213,6 +213,77 @@ parquet); in-place downgrade is not supported. See
 [versioning.md](versioning.md) for the complete policy. Delete
 `data/metadata_service.state.json` after restoring a catalog backup.
 
+## Full backup: metadata + data snapshot
+
+In addition to the read-only manifest, the server can take a consistent full
+backup: metadata backup plus hardlink snapshots of managed folders. In the
+current build the entry point is the server-side API:
+
+```python
+backup = server.begin_backup(
+    "/backups/mdtpdb-metadata.duckdb",
+    ttl_seconds=86400,
+    timeout=None,
+    user="admin",
+)
+```
+
+`begin_backup`:
+
+1. pauses DML and waits for active DML jobs;
+2. acquires a catalog reader lease;
+3. creates the metadata backup and records the exact `snapshot_version`;
+4. creates hardlink snapshots of local managed folders;
+5. returns the snapshot list and the restore manifest path.
+
+Snapshots cover local database roots and managed table folders outside those
+roots. External/S3 tables are not copied. Hidden staging/temp entries
+(`.ingest-staging`, `.tmp`, and similar) are skipped.
+
+`begin_backup` does not include `dml.wal` or the DML queue; it captures the
+committed state. DML pause waits for active jobs, but ingestion, compaction and
+DDL are not stopped. The reader lease prevents deletion or moving of files
+referenced by the metadata backup; new files may still appear in a snapshot
+folder as extra files.
+
+Every snapshot starts as `active`. After copying, call `finish_snapshot` (which
+starts the TTL) and/or `delete_snapshot`.
+
+### Restore manifest and restoring on another server
+
+`begin_backup` writes `<metadata>.restore.json` next to the metadata backup.
+It contains the old data roots, snapshot paths and catalog version details.
+
+If the new server uses the **same paths**, put the metadata backup at
+`metadata_db` and copy the snapshot folders to the old paths; no metadata edits
+are needed.
+
+For a different layout, run the offline script:
+
+```bash
+python tools/restore_backup.py \
+  --manifest /backup/mdtpdb-metadata.duckdb.restore.json \
+  --destination /old/data/main=/new/data/main \
+  --metadata-out /new/data/system.db
+```
+
+The script:
+
+- copies snapshot folders to the new destinations;
+- copies the metadata backup and rewrites `catalog_database.location` and
+  `catalog_table.location`;
+- never opens the source metadata backup for writing;
+- requires a `--destination` mapping for every snapshot source;
+- refuses to proceed while catalog move intents are pending.
+
+If snapshot folders were copied elsewhere first, map their local paths with
+`--snapshot-from OLD_SNAPSHOT=LOCAL_SNAPSHOT`. If data was copied manually,
+use `--no-copy`.
+
+The script does not rewrite `catalog_change_log` or external table locations
+outside mapped roots; verify those separately. Stop the target server before
+running it.
+
 ## What is not in the manifest
 
 - `temp_root/sessions` (temporary session databases) and `temp_root/workers`
