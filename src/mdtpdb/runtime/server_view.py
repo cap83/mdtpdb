@@ -18,6 +18,7 @@ CAPABILITIES = (
     "roles",
     "settings",
     "pg_compatibility",
+    "catalog_replication",
 )
 
 SERVER_INFO_SCHEMA = pa.schema(
@@ -33,12 +34,21 @@ SERVER_INFO_SCHEMA = pa.schema(
         ("substrait_supported", pa.bool_()),
         ("active_sessions", pa.int64()),
         ("catalog_snapshot", pa.int64()),
+        ("mode", pa.string()),
+        ("read_only", pa.bool_()),
     ]
 )
 
 
 def server_info_row(server) -> dict:
     health = server.health()
+    state = getattr(server, "replication_state", None)
+    mode = getattr(state, "role", None) or "standalone"
+    read_only = (
+        bool(server.is_read_only())
+        if hasattr(server, "is_read_only")
+        else bool(getattr(server, "read_only", False))
+    )
     return {
         "product_name": "ModiTopDB",
         "server_version": __version__,
@@ -51,4 +61,6 @@ def server_info_row(server) -> dict:
         "substrait_supported": False,
         "active_sessions": int(health.get("sessions") or 0),
         "catalog_snapshot": int(health.get("catalog_snapshot") or 0),
+        "mode": mode,
+        "read_only": read_only,
     }

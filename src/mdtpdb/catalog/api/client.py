@@ -104,6 +104,9 @@ class CatalogClient:
     def change_log_after(self, version: int) -> list[tuple[int, dict]]:
         return self._service.change_log_after(version)
 
+    def last_change_at(self):
+        return self._service.last_change_at()
+
     def apply_replication_changeset(
         self,
         version: int,

@@ -87,19 +87,41 @@ Seed фиксирует согласованную версию каталога
 
 ## Статус
 
+Компактная SQL-функция:
+
 ```sql
 SELECT * FROM mdp_replication_status();
 ```
 
-Основные поля:
+Для мониторинга используйте superuser-only system view:
+
+```sql
+SELECT * FROM mdp.replication_status;
+```
+
+View возвращает одну строку для этой ноды:
 
 - `role` — `primary`, `replica` или `standalone` при выключенной репликации;
 - `read_only` — эффективная политика сервера;
+- `cluster_id`, `node_id`;
 - `epoch` — epoch primary; promote увеличивает его;
+- `state` — `primary`, `standalone`, `idle`, `applying`, `retrying`,
+  `waiting_files`, `resync_required` и т.п.;
 - `applied_version` — применённая версия каталога на этой ноде;
-- `state` — `idle`, `applying`, `retrying`, `waiting_files`,
-  `resync_required` и т.п.;
+- `primary_version` — последняя известная версия primary;
+- `lag_versions` — разница версий (0 для primary; `NULL` до первого контакта
+  на реплике);
+- `primary_url` — настроенный upstream URL реплики;
+- `listen` — адрес primary replication endpoint, если нода его обслуживает;
+- `last_apply_at` — время последнего применённого change-set’а реплики (UTC);
+  `NULL` на primary;
+- `last_checked_at` — время последней успешной проверки identity/changes (UTC);
+- `last_change_at` — время самой новой записи локального change log каталога;
 - `last_error` — последняя ошибка репликации.
+
+`mdp.server_info` также сообщает `mode` (`primary`, `replica`, `standalone`) и
+`read_only`; в `capabilities` добавлен `catalog_replication`.
+`mdp.replication_status` доступен superuser. Временные метки во view — UTC.
 
 Primary endpoint — внутренний HTTP endpoint. Он защищён `replication.token`;
 токен является секретом. Endpoint отдаёт metadata каталога, включая

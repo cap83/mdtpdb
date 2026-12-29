@@ -64,6 +64,17 @@ background-mutations отклоняются с SQLSTATE `25006` (PostgreSQL).
 4. Запустить реплику с `role: replica`; worker читает текущую версию seed и
    тянет изменения после неё.
 
+## Административные views
+
+- `mdp.replication_status` — superuser-only, одна строка: role, read_only,
+  cluster/node, epoch, state, applied/primary version, lag, upstream/listen,
+  `last_apply_at`, `last_checked_at`, `last_change_at`, last_error.
+- `mdp.server_info` расширен полями `mode` (`primary`/`replica`/`standalone`)
+  и `read_only`; в capabilities добавлен `catalog_replication`.
+- Для `last_change_at` добавлен catalog RPC `last_change_at()`.
+- В `ReplicaWorker.status()` добавлены `primary_version`, `lag_versions`,
+  `last_checked_at`; `last_apply_at` уже отслеживался.
+
 ## Promote
 
 `SELECT * FROM mdp_promote_replica([true])`:

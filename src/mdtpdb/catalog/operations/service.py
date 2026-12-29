@@ -312,6 +312,10 @@ class CatalogService:
     def change_log_after(self, version: int) -> list[tuple[int, dict]]:
         return self.repository.change_log_after(version)
 
+    def last_change_at(self):
+        with self._lock:
+            return self.repository.last_change_at()
+
     def metadata_snapshot(self) -> dict:
         """Encoded full catalog snapshot for a read-only client replica."""
         return encode_metadata(Metadata.get())

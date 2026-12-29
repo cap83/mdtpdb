@@ -52,21 +52,40 @@ class ServerReplicationMixin:
                 status["applied_version"] = worker_status.get(
                     "applied_version"
                 )
+                status["primary_version"] = worker_status.get(
+                    "primary_version"
+                )
+                status["lag_versions"] = worker_status.get("lag_versions")
                 status["state"] = worker_status.get("state")
                 status["last_error"] = worker_status.get("last_error")
+                status["last_apply_at"] = worker_status.get(
+                    "last_apply_at"
+                )
+                status["last_checked_at"] = worker_status.get(
+                    "last_checked_at"
+                )
             except Exception:
                 pass
         else:
             try:
-                status["applied_version"] = int(
-                    self.catalog.current_version()
-                )
+                current = int(self.catalog.current_version())
             except Exception:
-                status["applied_version"] = None
+                current = None
+            status["applied_version"] = current
+            status["primary_version"] = current
+            status["lag_versions"] = (
+                0 if current is not None else None
+            )
             status["state"] = (
                 "primary" if status["role"] == "primary" else status["role"]
             )
             status["last_error"] = None
+            status["last_apply_at"] = None
+            status["last_checked_at"] = None
+        try:
+            status["last_change_at"] = self.catalog.last_change_at()
+        except Exception:
+            status["last_change_at"] = None
         return status
 
     def start_primary_replication_endpoint(self) -> None:

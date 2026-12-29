@@ -52,6 +52,8 @@ class ReplicaWorker(threading.Thread):
         self._state = "starting"
         self._last_error: str | None = None
         self._last_apply_at: float | None = None
+        self._last_checked_at: float | None = None
+        self._primary_version: int | None = None
         self._started_at = time.time()
 
     @property
@@ -70,10 +72,15 @@ class ReplicaWorker(threading.Thread):
             last_error = self._last_error
             state_name = self._state
             last_apply_at = self._last_apply_at
+            last_checked_at = self._last_checked_at
+            primary_version = self._primary_version
         try:
             applied_version = int(self.server.catalog.current_version())
         except Exception:
             applied_version = None
+        lag_versions = None
+        if applied_version is not None and primary_version is not None:
+            lag_versions = max(0, int(primary_version) - applied_version)
         return {
             "role": getattr(state, "role", "replica"),
             "read_only": bool(getattr(self.server, "read_only", False)),
@@ -84,6 +91,9 @@ class ReplicaWorker(threading.Thread):
             "state": state_name,
             "last_error": last_error,
             "last_apply_at": last_apply_at,
+            "last_checked_at": last_checked_at,
+            "primary_version": primary_version,
+            "lag_versions": lag_versions,
         }
 
     def _set_state(self, state: str, error: str | None = None) -> None:
@@ -194,12 +204,22 @@ class ReplicaWorker(threading.Thread):
             try:
                 identity = self.client.identity()
                 self._validate_identity(identity, local_version)
+                with self._lock:
+                    self._primary_version = int(
+                        identity.get("current_version") or 0
+                    )
+                    self._last_checked_at = time.time()
                 response = self.client.changes(
                     after=local_version,
                     limit=self.batch_size,
                     wait_ms=self.wait_ms,
                 )
                 self._validate_identity(response, local_version)
+                with self._lock:
+                    self._primary_version = int(
+                        response.get("current_version") or 0
+                    )
+                    self._last_checked_at = time.time()
                 changes = response.get("changes") or []
                 if not changes:
                     self._set_state("idle")

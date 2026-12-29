@@ -87,19 +87,42 @@ copy a `metadata_db` file from a running node by filesystem copy.
 
 ## Status
 
+The compact SQL function:
+
 ```sql
 SELECT * FROM mdp_replication_status();
 ```
 
-Important fields:
+For monitoring, use the superuser-only system view:
+
+```sql
+SELECT * FROM mdp.replication_status;
+```
+
+The view returns one row for this node:
 
 - `role` — `primary`, `replica`, or `standalone` when replication is disabled;
 - `read_only` — effective server policy;
+- `cluster_id`, `node_id`;
 - `epoch` — primary epoch; a promotion increments it;
+- `state` — `primary`, `standalone`, `idle`, `applying`, `retrying`,
+  `waiting_files`, `resync_required`, etc.;
 - `applied_version` — catalog version applied on this node;
-- `state` — `idle`, `applying`, `retrying`, `waiting_files`,
-  `resync_required`, etc.;
+- `primary_version` — last known version reported by the primary;
+- `lag_versions` — version difference (0 for a primary; `NULL` until first
+  contact on a replica);
+- `primary_url` — configured upstream URL on a replica;
+- `listen` — primary replication endpoint address when this node serves one;
+- `last_apply_at` — last applied replica change-set time (UTC); `NULL` on a
+  primary;
+- `last_checked_at` — last successful primary identity/change check (UTC);
+- `last_change_at` — newest row timestamp in the local catalog change log;
 - `last_error` — last replication error.
+
+`mdp.server_info` also reports `mode` (`primary`, `replica`, `standalone`) and
+`read_only`; its `capabilities` list includes `catalog_replication`.
+`mdp.replication_status` is available to superusers. Timestamps in the view are
+UTC.
 
 The primary endpoint is an internal HTTP endpoint. It is protected by
 `replication.token`; the token is a secret. The endpoint exposes catalog

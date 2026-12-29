@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import pyarrow as pa
+
 from mdtpdb.catalog.metadata.model import (
     DatabaseMetadata,
     DefaultPrivilegeMetadata,
@@ -19,6 +21,8 @@ from mdtpdb.system_views.system import (
     storage_rows,
 )
 from mdtpdb.runtime.proc_stats import process_stats
+from mdtpdb.runtime.server_view import server_info_row
+from mdtpdb.system_views.replication import replication_status_table
 
 
 def make_metadata(tmp_path: Path):
@@ -147,10 +151,60 @@ def test_new_views_are_queryable_with_empty_rows():
         "compaction_errors": "select * from mdp.compaction_errors",
         "compaction_files": "select * from mdp.compaction_files",
         "dml_wal": "select * from mdp.dml_wal",
+        "replication_status": "select * from mdp.replication_status",
     }
     for name, sql in ddl.items():
         table = execute_system_query(sql, [], [], [])
         assert table.num_columns > 0, name
+
+
+def test_replication_status_view_has_admin_fields():
+    table = replication_status_table(
+        [
+            {
+                "role": "replica",
+                "read_only": True,
+                "cluster_id": "cluster",
+                "node_id": "replica-1",
+                "epoch": 2,
+                "state": "idle",
+                "applied_version": 10,
+                "primary_version": 12,
+                "lag_versions": 2,
+                "primary_url": "http://primary:9544",
+                "listen": "",
+                "last_apply_at": 1700000000.0,
+                "last_checked_at": 1700000001.0,
+                "last_change_at": 1700000000.5,
+                "last_error": None,
+            }
+        ]
+    )
+    row = table.to_pylist()[0]
+    assert row["role"] == "replica"
+    assert row["read_only"] is True
+    assert row["applied_version"] == 10
+    assert row["primary_version"] == 12
+    assert row["lag_versions"] == 2
+    assert row["last_apply_at"] is not None
+    assert table.schema.field("last_apply_at").type == pa.timestamp("us")
+
+
+def test_server_info_reports_mode_and_read_only():
+    class FakeServer:
+        replication_state = type("State", (), {"role": "replica"})()
+        read_only = True
+
+        def health(self):
+            return {"sessions": 3, "catalog_snapshot": 5}
+
+        def is_read_only(self):
+            return True
+
+    row = server_info_row(FakeServer())
+    assert row["mode"] == "replica"
+    assert row["read_only"] is True
+    assert "catalog_replication" in row["capabilities"]
 
 
 def test_process_stats_reads_this_process():

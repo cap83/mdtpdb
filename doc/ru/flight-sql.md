@@ -100,6 +100,7 @@ SELECT * FROM mdp.users;
 SELECT * FROM mdp.settings;
 SELECT * FROM mdp.compatibility;
 SELECT * FROM mdp.server_info;
+SELECT * FROM mdp.replication_status;
 SELECT * FROM mdp.system_views;
 SELECT * FROM mdp.roles;
 

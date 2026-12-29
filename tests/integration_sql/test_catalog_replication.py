@@ -226,6 +226,18 @@ def test_primary_replica_catalog_replication_and_promote(tmp_path):
                     "SELECT * FROM mdp_replication_status()"
                 ).fetchone()[5]
             )
+            primary_view = conn.execute(
+                "SELECT role, read_only, state, applied_version, "
+                "primary_version, lag_versions, last_change_at "
+                "FROM mdp.replication_status"
+            ).fetchone()
+            assert primary_view[0] == "primary"
+            assert primary_view[1] is False
+            assert primary_view[2] == "primary"
+            assert primary_view[3] == seed_version
+            assert primary_view[4] == seed_version
+            assert primary_view[5] == 0
+            assert primary_view[6] is not None
             seed_path = tmp_path / "seed.duckdb"
             conn.execute(
                 "SELECT * FROM mdp_backup_metadata("
@@ -240,6 +252,25 @@ def test_primary_replica_catalog_replication_and_promote(tmp_path):
         assert initial[1] is True
 
         with _connect(replica_pg) as conn:
+            replica_view = conn.execute(
+                "SELECT role, read_only, cluster_id, node_id, state, "
+                "applied_version, primary_version, lag_versions, "
+                "last_checked_at, last_error FROM mdp.replication_status"
+            ).fetchone()
+            assert replica_view[0] == "replica"
+            assert replica_view[1] is True
+            assert replica_view[2] == "repltest"
+            assert replica_view[3] == "replica"
+            assert replica_view[4] in {"idle", "starting", "applying", "retrying"}
+            assert replica_view[5] >= seed_version
+            assert replica_view[6] >= replica_view[5]
+            assert replica_view[7] >= 0
+            assert replica_view[8] is not None
+            assert replica_view[9] is None
+            server_info = conn.execute(
+                "SELECT mode, read_only FROM mdp.server_info"
+            ).fetchone()
+            assert server_info == ("replica", True)
             assert conn.execute(
                 "SELECT count(*) FROM public.repl_events"
             ).fetchone()[0] == 2

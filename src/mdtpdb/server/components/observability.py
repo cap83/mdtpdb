@@ -146,6 +146,7 @@ class ServerObservabilityMixin:
             "dml_wal",
             "table_partitions",
             "query_log",
+            "replication_status",
         }
         if privileged and not self.is_superuser(user):
             raise RewriteError(
@@ -225,6 +226,11 @@ class ServerObservabilityMixin:
         server_info_data = (
             [server_info_row(self)] if "server_info" in referenced else []
         )
+        replication_status_data = (
+            [self.replication_status()]
+            if "replication_status" in referenced
+            else []
+        )
         system_view_list_data = (
             system_view_rows() if "system_views" in referenced else []
         )
@@ -257,6 +263,7 @@ class ServerObservabilityMixin:
             settings_rows=settings_data,
             compatibility_rows=compatibility_data,
             server_info_rows=server_info_data,
+            replication_status_rows=replication_status_data,
             system_view_list_rows=system_view_list_data,
             compaction_status_rows=compaction_status_rows,
             compaction_table_rows=compaction_tables_data,

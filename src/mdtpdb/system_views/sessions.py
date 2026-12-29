@@ -27,6 +27,7 @@ from mdtpdb.runtime.settings_view import SETTINGS_SCHEMA
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.text import quote_string_literal
 from mdtpdb.system_views.registry import SYSTEM_VIEW_SCHEMA
+from mdtpdb.system_views.replication import replication_status_table
 
 SESSIONS_SCHEMA = pa.schema(
     [
@@ -430,6 +431,7 @@ SYSTEM_TABLES = frozenset(
         "settings",
         "compatibility",
         "server_info",
+        "replication_status",
         "system_views",
         "compaction_status",
         "compaction_tables",
@@ -622,6 +624,7 @@ def execute_system_query(
     settings_rows: list[dict] | None = None,
     compatibility_rows: list[dict] | None = None,
     server_info_rows: list[dict] | None = None,
+    replication_status_rows: list[dict] | None = None,
     system_view_list_rows: list[dict] | None = None,
     compaction_status_rows: list[dict] | None = None,
     compaction_table_rows: list[dict] | None = None,
@@ -679,6 +682,10 @@ def execute_system_query(
         connection.register(
             "sys_server_info",
             server_info_table(server_info_rows or []),
+        )
+        connection.register(
+            "sys_replication_status",
+            replication_status_table(replication_status_rows or []),
         )
         connection.register(
             "sys_system_views",
@@ -789,6 +796,10 @@ def execute_system_query(
         connection.execute(
             "CREATE OR REPLACE VIEW mdp.server_info "
             "AS SELECT * FROM sys_server_info"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdp.replication_status "
+            "AS SELECT * FROM sys_replication_status"
         )
         connection.execute(
             "CREATE OR REPLACE VIEW mdp.system_views "

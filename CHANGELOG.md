@@ -16,6 +16,9 @@ Notable changes in each released version. The same notes are published on the
 - Added `replication` configuration and a documented seed/promotion procedure.
   Data files are expected through a shared or replicated filesystem; metadata
   databases stay local to each node.
+- Added administrator monitoring views: superuser-only
+  `mdp.replication_status` (role, versions, lag, timestamps, error) and
+  `mode`/`read_only` columns in `mdp.server_info`.
 
 ## [0.7.5] — 2026-12-29
 

@@ -407,6 +407,14 @@ class DuckDBMetadataRepository(MetadataRepository):
         ).fetchone()
         return int(row[0] or 0)
 
+    def last_change_at(self):
+        """Timestamp of the newest committed catalog change, if any."""
+        row = self.con.execute(
+            f"SELECT created_at FROM {CHANGE_LOG_TABLE} "
+            "ORDER BY version DESC LIMIT 1"
+        ).fetchone()
+        return row[0] if row is not None else None
+
     def database_path(self) -> str | None:
         """Return the on-disk path of the main catalog database, if any."""
         for row in self.con.execute("PRAGMA database_list").fetchall():
