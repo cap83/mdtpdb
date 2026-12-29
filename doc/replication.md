@@ -199,4 +199,5 @@ The old primary must not be restarted in writable mode.
 - [Backup manifest and full backup](backup.md)
 - [Deployment](deployment.md)
 - [Configuration reference](configuration-reference.md)
+- [High availability runbook](ha.md)
 - [Administrator guide](admin-guide.md)

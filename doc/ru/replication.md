@@ -198,4 +198,5 @@ Promote останавливает worker реплики, снимает read-on
 - [Backup manifest и full backup](backup.md)
 - [Развёртывание](deployment.md)
 - [Справочник конфигурации](configuration-reference.md)
+- [Отказоустойчивость (HA): runbook](ha.md)
 - [Руководство администратора](admin-guide.md)

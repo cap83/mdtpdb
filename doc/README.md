@@ -38,6 +38,7 @@
 - [DuckDB extensions](duckdb-extensions.md)
 - [Backup manifest](backup.md)
 - [Catalog replication and read-only replicas](replication.md)
+- [High availability runbook](ha.md)
 - [Versioning](versioning.md)
 - [Changelog](../CHANGELOG.md)
 - [License](../LICENSE)

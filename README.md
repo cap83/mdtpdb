@@ -210,6 +210,7 @@ documentation below.
 - [S3 external tables](doc/s3.md)
 - [Backup manifest](doc/backup.md)
 - [Catalog replication and read-only replicas](doc/replication.md)
+- [High availability runbook](doc/ha.md)
 - [Changelog](CHANGELOG.md)
 - [License](LICENSE)
 - [Third-party notices](THIRD_PARTY_NOTICES.md)

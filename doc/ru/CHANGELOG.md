@@ -20,6 +20,8 @@
 - Добавлены административные view: superuser-only `mdp.replication_status`
   (роль, версии, лаг, временные метки, ошибка) и поля `mode`/`read_only` в
   `mdp.server_info`.
+- Добавлен runbook по отказоустойчивости: данные на MooseFS, настройка
+  read-only реплики, seed, ручной promote, проверка и ограничения.
 
 ## [0.7.5] — 2026-12-29
 

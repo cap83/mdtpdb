@@ -38,6 +38,7 @@
 - [Расширения DuckDB](duckdb-extensions.md)
 - [Манифест бэкапа](backup.md)
 - [Репликация каталога и read-only реплики](replication.md)
+- [Отказоустойчивость (HA): runbook](ha.md)
 - [Версионирование](versioning.md)
 - [История версий](CHANGELOG.md)
 - [Лицензия](../../LICENSE)

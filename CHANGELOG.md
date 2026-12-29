@@ -19,6 +19,8 @@ Notable changes in each released version. The same notes are published on the
 - Added administrator monitoring views: superuser-only
   `mdp.replication_status` (role, versions, lag, timestamps, error) and
   `mode`/`read_only` columns in `mdp.server_info`.
+- Added a high-availability runbook covering MooseFS-backed data, read-only
+  replica setup, seeding, manual promotion, verification, and failure limits.
 
 ## [0.7.5] — 2026-12-29
 
