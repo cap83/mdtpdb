@@ -3,6 +3,14 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
+## [Unreleased]
+
+- Permanent `UPDATE` и `DELETE` теперь пишут переписанные parquet-файлы
+  напрямую через DuckDB `COPY` (включая пустой файл-замену при полном удалении
+  строк), а не через преобразование результата в Arrow и запись PyArrow.
+  Staging, file prefilter, проверка affected rows по файлам и семантика замены
+  manifest не изменились.
+
 ## [0.8.1] — 2026-12-30
 
 Патч-релиз: публичное версионирование Flight API v1, EXPLAIN в стиле

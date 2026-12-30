@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Callable
 
 import duckdb
-import pyarrow as pa
 import sqlglot
 from sqlglot import exp
 
@@ -29,8 +28,7 @@ from mdtpdb.storage.parquet import (
 )
 from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import SessionContext, rewrite_sql
-from mdtpdb.storage.files.store import FileStore
-from mdtpdb.storage.json_types import json_column_names, with_json_columns
+from mdtpdb.storage.ingestion.duckdb_copy import copy_query_to_parquet
 from mdtpdb.storage.type_codecs import storage_export_sql
 
 
@@ -60,10 +58,6 @@ class LocalDmlExecutor:
     @staticmethod
     def _q(name: str) -> str:
         return '"' + name.replace('"', '""') + '"'
-
-    @staticmethod
-    def _json_ready(data: pa.Table, table) -> pa.Table:
-        return with_json_columns(data, json_column_names(table.columns))
 
     def create_insert_table(self, connection, table) -> None:
         """Create the per-request temporary table with target column types."""
@@ -210,6 +204,24 @@ class LocalDmlExecutor:
             for column in table.columns
         ]
         return storage_export_sql(query_sql, columns)
+
+    def _write_rewrite_parquet(
+        self,
+        connection,
+        table,
+        staged_path: Path,
+    ) -> None:
+        """Write a rewritten file directly through DuckDB COPY."""
+        export_sql = self.insert_export_sql(
+            "SELECT * FROM __dmp_file",
+            table,
+        )
+        copy_query_to_parquet(
+            connection,
+            export_sql,
+            staged_path,
+            compression=self.parquet_compression,
+        )
 
     def _dml_expression(self, spec, job):
         modified = spec.expression.copy()
@@ -415,18 +427,12 @@ class LocalDmlExecutor:
                         deleted += len(affected)
                         if remaining == 0:
                             continue
-                    data = self._json_ready(
-                        connection.execute(
-                            "SELECT * FROM __dmp_file"
-                        ).to_arrow_table(),
-                        table,
-                    )
                     new_name = f"{prefix}{partition.name}-{index:06d}.parquet"
                     staged_path = staging / new_name
-                    FileStore.write_parquet_atomic(
-                        data,
+                    self._write_rewrite_parquet(
+                        connection,
+                        table,
                         staged_path,
-                        compression=self.parquet_compression,
                     )
                     staged[new_name] = staged_path
                     new_files.append(new_name)
@@ -514,18 +520,12 @@ class LocalDmlExecutor:
                     ).fetchone()[0]
                     if remaining == 0:
                         continue
-                data = self._json_ready(
-                    connection.execute(
-                        "SELECT * FROM __dmp_file"
-                    ).to_arrow_table(),
-                    table,
-                )
                 new_name = f"{prefix}{index:06d}.parquet"
                 staged_path = staging / new_name
-                FileStore.write_parquet_atomic(
-                    data,
+                self._write_rewrite_parquet(
+                    connection,
+                    table,
                     staged_path,
-                    compression=self.parquet_compression,
                 )
                 staged[new_name] = staged_path
                 new_files.append(new_name)
@@ -537,18 +537,12 @@ class LocalDmlExecutor:
                 connection.execute(
                     f"CREATE OR REPLACE TABLE __dmp_file ({definitions})"
                 )
-                data = self._json_ready(
-                    connection.execute(
-                        "SELECT * FROM __dmp_file"
-                    ).to_arrow_table(),
-                    table,
-                )
                 new_name = f"{prefix}empty.parquet"
                 staged_path = staging / new_name
-                FileStore.write_parquet_atomic(
-                    data,
+                self._write_rewrite_parquet(
+                    connection,
+                    table,
                     staged_path,
-                    compression=self.parquet_compression,
                 )
                 staged[new_name] = staged_path
                 new_files.append(new_name)

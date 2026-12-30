@@ -546,9 +546,12 @@ remain governed by `dml.worker_threads` and `dml.worker_memory_mb`.
 Permanent `UPDATE` and `DELETE` are not in-place row operations. They must read
 the affected parquet files, rewrite them and publish a new manifest. The cost
 therefore scales with the amount of affected data and can be very long for a
-large table or many partitions. Such a job can also hold up later jobs for the
-same table. Plan large UPDATE/DELETE operations as explicit maintenance work
-and track their progress and queue position through `mdp.dml_queue`.
+large table or many partitions. Rewritten files are written directly with
+DuckDB `COPY` into the per-operation staging area; the catalog commit then
+replaces the affected partition/file manifests. Such a job can also hold up
+later jobs for the same table. Plan large UPDATE/DELETE operations as explicit
+maintenance work and track their progress and queue position through
+`mdp.dml_queue`.
 
 ### 5.6 Compaction and write coordination
 
