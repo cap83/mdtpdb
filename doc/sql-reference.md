@@ -455,6 +455,8 @@ These functions are served by MDTPDB, not by DuckDB:
 | `mdp_get_setting('<name>')` | read an allowlisted DuckDB session setting; returns `name`, `value` |
 | `mdp_get_ddl('<object>')` | server-generated DDL for a table/view; returns one `ddl` text column |
 
+The public `mdp_*` functions are also exposed as `pg_proc` rows in the `mdp` schema so DBeaver and other PostgreSQL catalog browsers list them in the Functions folder.
+
 ### DDL scripting
 
 `mdp_get_ddl` builds `CREATE TABLE`, `CREATE VIEW` or `REGISTER TABLE` from

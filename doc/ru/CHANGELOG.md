@@ -28,6 +28,8 @@
 
 - Системные view `mdp.*` снова публикуются как PostgreSQL-views в `pg_class`/`pg_views` и `information_schema.tables`/`views` с метаданными колонок, поэтому DBeaver снова показывает их в схеме `mdp`.
 
+- Публичные SQL-функции `mdp_*` добавлены в `pg_proc` для схемы `mdp` (сигнатуры и описания), поэтому DBeaver показывает их в папке Functions схемы.
+
 ## [0.7.7] — 2026-12-29
 
 - Добавлена команда `mdp_cancel_dml('<operation_id>')` для отмены queued и

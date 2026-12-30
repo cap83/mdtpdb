@@ -12,8 +12,12 @@ system type rows are emitted only for the `mdp` schema, so they appear in every
 database that has the system schema.
 
 The Docker build clones the pinned crate, applies
-`pg-catalog-enums.patch` and `pg-catalog-mdtpdb-notice.patch`, and points
-riffq's Cargo.toml at the patched path with a `[patch]` section.
+`pg-catalog-enums.patch`, `pg-catalog-mdtp-functions.patch` and
+`pg-catalog-mdtpdb-notice.patch`, and points riffq's Cargo.toml at the patched
+path with a `[patch]` section. The functions patch appends the public MDTPDB
+`mdp_*` functions to the embedded `pg_proc` snapshot for the current database's
+`mdp` schema OID, so DBeaver's Functions list and other `pg_proc` consumers can
+discover them.
 
 Manual use:
 
@@ -21,6 +25,7 @@ Manual use:
 git clone https://github.com/ybrs/pg_catalog /src/pg_catalog
 git -C /src/pg_catalog checkout b39f8bc995ab7d88146e20fdca3fd37b6f80c912
 patch -p1 -d /src/pg_catalog < packaging/pg_catalog/pg-catalog-enums.patch
+patch -p1 -d /src/pg_catalog < packaging/pg_catalog/pg-catalog-mdtp-functions.patch
 patch -p1 -d /src/pg_catalog < packaging/pg_catalog/pg-catalog-mdtpdb-notice.patch
 ```
 

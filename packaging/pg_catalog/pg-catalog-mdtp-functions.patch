@@ -1,0 +1,143 @@
+--- a/src/session.rs
++++ b/src/session.rs
+@@ -9,6 +9,7 @@
+ use datafusion::error::DataFusionError;
+ use datafusion::execution::context::SessionContext;
+ use serde::Deserialize;
++use serde_json::json;
+ use serde_yaml;
+ 
+ use crate::clean_duplicate_columns::{
+@@ -2214,11 +2215,84 @@
+ ///
+ /// Returns an error if a table cannot be registered under its schema, which means
+ /// two tables in the parsed catalog claim the same name.
++const MDTP_FUNCTION_OID_BASE: i32 = 1_900_200_000;
++
++const MDTP_FUNCTIONS: &[(&str, &str, i32, bool)] = &[
++    ("mdp_version", "{}", 25, false),
++    ("mdp_duckdb_version", "{}", 25, false),
++    ("mdp_session_id", "{}", 25, false),
++    ("mdp_current_user", "{}", 25, false),
++    ("mdp_current_database", "{}", 25, false),
++    ("mdp_current_schema", "{}", 25, false),
++    ("mdp_uptime_seconds", "{}", 701, false),
++    ("mdp_catalog_version", "{}", 20, false),
++    ("mdp_refresh_metadata", "{}", 20, false),
++    ("mdp_is_superuser", "{}", 16, false),
++    ("mdp_alter_default_privileges", "{25,25,25,25,25,25}", 2249, true),
++    ("mdp_import_duckdb", "{25,25}", 2249, true),
++    ("mdp_backup_metadata", "{25}", 2249, true),
++    ("mdp_full_backup", "{25,25,20}", 2249, true),
++    ("mdp_replication_status", "{}", 2249, true),
++    ("mdp_promote_replica", "{16}", 2249, true),
++    ("mdp_query", "{25}", 2249, true),
++    ("mdp_cancel", "{25}", 2249, true),
++    ("mdp_cancel_dml", "{25}", 2249, true),
++    ("mdp_kill", "{25}", 2249, true),
++    ("mdp_dml_wal_reset", "{25}", 2249, true),
++    ("mdp_compact", "{25,25,25,16}", 2249, true),
++    ("mdp_set_setting", "{25,25}", 2249, true),
++    ("mdp_get_setting", "{25}", 2249, true),
++    ("mdp_get_ddl", "{25}", 2249, true),
++    ("mdp_script_ddl", "{25}", 2249, true),
++];
++
++/// Rows appended to the embedded pg_proc snapshot for the MDTPDB public API.
++/// `pronamespace` is read from the live catalog source, so the same function
++/// set is visible in every database's ``mdp`` schema.
++fn mdtp_function_rows(namespace_oid: i32) -> Vec<BTreeMap<String, serde_json::Value>> {
++    MDTP_FUNCTIONS
++        .iter()
++        .enumerate()
++        .map(|(index, (name, argtypes, rettype, returns_set))| {
++            let oid = MDTP_FUNCTION_OID_BASE + index as i32 + 1;
++            let arg_count = if *argtypes == "{}" {
++                0
++            } else {
++                argtypes.trim_matches(|c| c == '{' || c == '}').split(',').count()
++            };
++            let mut row = BTreeMap::new();
++            row.insert("oid".to_string(), json!(oid));
++            row.insert("proname".to_string(), json!(name));
++            row.insert("pronamespace".to_string(), json!(namespace_oid));
++            row.insert("proowner".to_string(), json!(10));
++            row.insert("prolang".to_string(), json!(12));
++            row.insert("prokind".to_string(), json!("f"));
++            row.insert("proargtypes".to_string(), json!(argtypes));
++            row.insert("pronargs".to_string(), json!(arg_count));
++            row.insert("pronargdefaults".to_string(), json!(0));
++            row.insert("provariadic".to_string(), json!(0));
++            row.insert("prorettype".to_string(), json!(rettype));
++            row.insert("proretset".to_string(), json!(returns_set));
++            row.insert("proisstrict".to_string(), json!(true));
++            row.insert("prosecdef".to_string(), json!(false));
++            row.insert("proleakproof".to_string(), json!(false));
++            row.insert("provolatile".to_string(), json!("v"));
++            row.insert("proparallel".to_string(), json!("s"));
++            row.insert("procost".to_string(), json!(1.0));
++            row.insert("prorows".to_string(), json!(0.0));
++            row.insert("prosupport".to_string(), json!("-"));
++            row.insert("prosrc".to_string(), json!(name));
++            row
++        })
++        .collect()
++}
++
+ fn register_catalogs_from_schemas(
+     ctx: &SessionContext,
+     schemas: HashMap<String, HashMap<String, HashMap<String, ParsedTable>>>,
+     default_catalog: &str,
+     log: &Arc<Mutex<Vec<ScanTrace>>>,
++    mdp_schema_oid: Option<i32>,
+ ) -> datafusion::error::Result<Vec<ViewToRegister>, DataFusionError> {
+     let mut views_to_register: Vec<ViewToRegister> = Vec::new();
+ 
+@@ -2250,7 +2324,19 @@
+             let _ = catalog_provider.register_schema(&schema_name, schema_provider.clone());
+             log::debug!("catalog/database: {current_catalog:?} schema: {schema_name:?}");
+ 
+-            for (table, table_info) in tables {
++            for (table, mut table_info) in tables {
++                if current_catalog == default_catalog
++                    && schema_name == "pg_catalog"
++                    && table == "pg_proc"
++                {
++                    if let Some(namespace_oid) = mdp_schema_oid {
++                        let rows = mdtp_function_rows(namespace_oid);
++                        if !rows.is_empty() {
++                            let batch = rows_to_record_batch(&table_info.schema, &rows)?;
++                            table_info.batches.push(batch);
++                        }
++                    }
++                }
+                 let ParsedTable {
+                     schema: schema_ref,
+                     batches,
+@@ -2764,8 +2850,24 @@
+     session_config.options_mut().catalog.information_schema = false;
+ 
+     let ctx: SessionContext = SessionContext::new_with_config(session_config);
+-    let pending_views =
+-        register_catalogs_from_schemas(&ctx, schemas, &default_catalog, &scan_traces)?;
++    let mdp_schema_oid = if let Some((source, _, database)) = lazy_catalog.as_ref() {
++        let mut found = None;
++        let _ = source.schemas(database, &mut |schemas| {
++            if let Some(schema) = schemas.into_iter().find(|schema| schema.name == "mdp") {
++                found = Some(schema.oid);
++            }
++        });
++        found
++    } else {
++        None
++    };
++    let pending_views = register_catalogs_from_schemas(
++        &ctx,
++        schemas,
++        &default_catalog,
++        &scan_traces,
++        mdp_schema_oid,
++    )?;
+     log_phase("register_catalogs_from_schemas");
+ 
+     register_pg_compatibility_functions(&ctx).await?;

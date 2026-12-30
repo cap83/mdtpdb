@@ -29,6 +29,8 @@ Notable changes in each released version. The same notes are published on the
 
 - Exposed the `mdp.*` system views as PostgreSQL views in `pg_class`, `pg_views`, `information_schema.tables` and `information_schema.views`, with column metadata, so DBeaver and other object browsers list them again.
 
+- Exposed the public `mdp_*` SQL functions in `pg_proc` for the `mdp` schema (with signatures and descriptions), so DBeaver lists them in the schema Functions folder.
+
 ## [0.7.7] — 2026-12-29
 
 - Added `mdp_cancel_dml('<operation_id>')` to cancel queued or running permanent

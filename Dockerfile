@@ -35,6 +35,7 @@ COPY packaging/riffq/riffq-pg-operator.patch /tmp/riffq-pg-operator.patch
 COPY packaging/riffq/riffq-pg-uint.patch /tmp/riffq-pg-uint.patch
 COPY packaging/riffq/pgwire-mdtpdb-notice.patch /tmp/pgwire-mdtpdb-notice.patch
 COPY packaging/pg_catalog/pg-catalog-enums.patch /tmp/pg-catalog-enums.patch
+COPY packaging/pg_catalog/pg-catalog-mdtp-functions.patch /tmp/pg-catalog-mdtp-functions.patch
 COPY packaging/pg_catalog/pg-catalog-mdtpdb-notice.patch /tmp/pg-catalog-mdtpdb-notice.patch
 RUN pip download riffq==0.4.1 --no-deps --no-binary=riffq -d /src \
  && tar -xzf /src/riffq-0.4.1.tar.gz -C /src \
@@ -55,6 +56,7 @@ RUN pip download riffq==0.4.1 --no-deps --no-binary=riffq -d /src \
  && git clone --quiet https://github.com/ybrs/pg_catalog /src/pg_catalog \
  && git -C /src/pg_catalog checkout --quiet b39f8bc995ab7d88146e20fdca3fd37b6f80c912 \
  && patch -p1 -d /src/pg_catalog < /tmp/pg-catalog-enums.patch \
+ && patch -p1 -d /src/pg_catalog < /tmp/pg-catalog-mdtp-functions.patch \
  && patch -p1 -d /src/pg_catalog < /tmp/pg-catalog-mdtpdb-notice.patch \
  && printf '\n[patch."https://github.com/ybrs/pg_catalog"]\ndatafusion_pg_catalog = { path = "/src/pg_catalog" }\n' >> Cargo.toml \
  && curl -fsSL https://static.crates.io/crates/pgwire/pgwire-0.42.1.crate -o /tmp/pgwire.crate \

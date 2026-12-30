@@ -100,6 +100,7 @@ ENUM-типа.
 как no-op; изоляции и отката нет, но PostgreSQL-теги команд
 (`BEGIN`/`COMMIT`/`ROLLBACK`) сохраняются для DBeaver/pgJDBC.
 
+
 ### Два пути DML: временные таблицы и permanent
 
 Это главное различие DML в MDTPDB. Один и тот же `INSERT` означает два разных
@@ -463,6 +464,8 @@ SELECT mdp_alter_default_privileges(
 | `mdp_set_setting('<name>', '<value>')` | установка allowlisted-настройки DuckDB для сессии; возвращает `name`, `previous`, `value` |
 | `mdp_get_setting('<name>')` | чтение allowlisted-настройки DuckDB для сессии; возвращает `name`, `value` |
 | `mdp_get_ddl('<object>')` | DDL объекта таблицы/view, сгенерированный сервером; возвращает один текстовый столбец `ddl` |
+
+Публичные функции `mdp_*` также представлены строками `pg_proc` в схеме `mdp`, поэтому DBeaver и другие браузеры каталога PostgreSQL показывают их в папке Functions.
 
 ### Скриптинг DDL
 

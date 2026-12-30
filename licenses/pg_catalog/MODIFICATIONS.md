@@ -19,7 +19,10 @@ types to the lazy catalog emulation:
 - `format_type` registration after the lazy providers are installed, so
   user-defined enum and unsigned OIDs resolve to their names.
 
-The changes are in `packaging/pg_catalog/pg-catalog-enums.patch`. A separate
+The additional `packaging/pg_catalog/pg-catalog-mdtp-functions.patch` appends
+the public MDTPDB `mdp_*` functions to the embedded `pg_proc` snapshot using
+the current database's `mdp` schema OID. The enum/type changes are in
+`packaging/pg_catalog/pg-catalog-enums.patch`. A separate
 `pg-catalog-mdtpdb-notice.patch` adds the MDTPDB modification notice to the
 modified source files. Modifications are Copyright 2026 Anton Kocherin and
 are provided under the Apache License 2.0; they are not endorsed by the
