@@ -214,3 +214,29 @@ def test_temp_tables_disappear_but_permanent_tables_persist(live_server):
         assert conn.execute(
             "SELECT id FROM public.persistent"
         ).fetchall() == [(1,)]
+
+
+def test_create_permanent_table_from_temp_uses_ctas(live_server):
+    database = _database(live_server)
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        conn.execute(
+            "CREATE TEMP TABLE session_source AS "
+            "SELECT g AS id, 'value-' || g AS label "
+            "FROM range(3) t(g)"
+        )
+        conn.execute(
+            "CREATE TABLE public.permanent_from_temp AS "
+            "SELECT * FROM session_source"
+        )
+        assert conn.execute(
+            "SELECT id, label FROM public.permanent_from_temp ORDER BY id"
+        ).fetchall() == [(0, "value-0"), (1, "value-1"), (2, "value-2")]
+
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        with pytest.raises(psycopg.Error):
+            conn.execute("SELECT * FROM session_source")
+        assert conn.execute(
+            "SELECT count(*) FROM public.permanent_from_temp"
+        ).fetchone()[0] == 3
