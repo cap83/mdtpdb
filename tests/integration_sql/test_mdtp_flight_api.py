@@ -110,6 +110,7 @@ def test_typed_read_commands_and_system_views(live_server):
         info = _read(client, api.GetServerInfoRequest()).to_pylist()[0]
         assert info["product_name"] == "ModiTopDB"
         assert info["server_version"] == __version__
+        assert info["duckdb_version"] == duckdb.__version__
         assert info["api_version"] == __version__
         assert info["wire_protocol"] == "mdtpdb.flight"
         assert info["flight_sql"] is True
@@ -172,9 +173,12 @@ def test_typed_read_commands_and_system_views(live_server):
         assert "unsupported" in compatibility_view["status"]
         server_info_view = _flight_sql_table(
             client,
-            "SELECT server_version FROM mdp.server_info",
+            "SELECT server_version, duckdb_version FROM mdp.server_info",
         ).to_pydict()
-        assert server_info_view == {"server_version": [__version__]}
+        assert server_info_view == {
+            "server_version": [__version__],
+            "duckdb_version": [duckdb.__version__],
+        }
         system_views_view = _flight_sql_table(
             client,
             "SELECT name FROM mdp.system_views",
@@ -209,6 +213,10 @@ def test_typed_read_commands_and_system_views(live_server):
             client,
             "SELECT mdp_version() AS version",
         ).to_pydict()["version"] == [__version__]
+        assert _flight_sql_table(
+            client,
+            "SELECT mdp_duckdb_version() AS version",
+        ).to_pydict()["version"] == [duckdb.__version__]
         assert _flight_sql_table(
             client,
             "SELECT mdp_current_user() AS who",

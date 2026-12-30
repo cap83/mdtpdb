@@ -1,5 +1,6 @@
 from types import SimpleNamespace
 
+import duckdb
 import pytest
 
 from mdtpdb import __version__
@@ -31,6 +32,9 @@ def _server():
 
 def test_parse_info_call():
     assert parse_info_call("SELECT mdp_version()") == ("mdp_version", None)
+    assert parse_info_call("SELECT mdp_duckdb_version()") == (
+        "mdp_duckdb_version", None
+    )
     assert parse_info_call(
         "select mdp_current_user() as who;"
     ) == ("mdp_current_user", "who")
@@ -52,6 +56,7 @@ def test_info_values_from_session_and_server():
     server, refreshed = _server()
     values = {
         "mdp_version": __version__,
+        "mdp_duckdb_version": duckdb.__version__,
         "mdp_session_id": "s-1",
         "pg_backend_pid": "s-1",
         "mdp_current_user": "admin",

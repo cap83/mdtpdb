@@ -191,6 +191,7 @@ def test_replication_status_view_has_admin_fields():
 
 
 def test_server_info_reports_mode_and_read_only():
+    import duckdb
     class FakeServer:
         replication_state = type("State", (), {"role": "replica"})()
         read_only = True
@@ -203,6 +204,7 @@ def test_server_info_reports_mode_and_read_only():
 
     row = server_info_row(FakeServer())
     assert row["mode"] == "replica"
+    assert row["duckdb_version"] == duckdb.__version__
     assert row["read_only"] is True
     assert "catalog_replication" in row["capabilities"]
 

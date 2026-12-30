@@ -433,6 +433,7 @@ These functions are served by MDTPDB, not by DuckDB:
 | Function | Result / purpose |
 |---|---|
 | `mdp_version()` | MDTPDB version |
+| `mdp_duckdb_version()` | DuckDB engine version |
 | `mdp_session_id()` | current Flight session UUID |
 | `mdp_current_user()` | authenticated PostgreSQL user |
 | `mdp_current_database()` | selected database or configured default |

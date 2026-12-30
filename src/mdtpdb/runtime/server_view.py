@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import duckdb
 import pyarrow as pa
 
 from mdtpdb import __version__
@@ -25,6 +26,7 @@ SERVER_INFO_SCHEMA = pa.schema(
     [
         ("product_name", pa.string()),
         ("server_version", pa.string()),
+        ("duckdb_version", pa.string()),
         ("api_version", pa.string()),
         ("wire_protocol", pa.string()),
         ("capabilities", pa.list_(pa.string())),
@@ -52,6 +54,7 @@ def server_info_row(server) -> dict:
     return {
         "product_name": "ModiTopDB",
         "server_version": __version__,
+        "duckdb_version": duckdb.__version__,
         "api_version": __version__,
         "wire_protocol": "mdtpdb.flight",
         "capabilities": list(CAPABILITIES),

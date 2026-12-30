@@ -29,7 +29,7 @@ message. For example, `SetSessionResources` returns
 
 | Request | Arrow result |
 |---|---|
-| `GetServerInfoRequest` | `product_name`, `server_version`, `api_version`, `wire_protocol`, `capabilities`, `flight_sql`, `system_views`, `transactions_supported`, `substrait_supported`, `active_sessions`, `catalog_snapshot`, `mode`, `read_only` |
+| `GetServerInfoRequest` | `product_name`, `server_version`, `duckdb_version`, `api_version`, `wire_protocol`, `capabilities`, `flight_sql`, `system_views`, `transactions_supported`, `substrait_supported`, `active_sessions`, `catalog_snapshot`, `mode`, `read_only` |
 | `ListSystemViewsRequest` | `name`, `description`, `example_sql` |
 | `ListUsersRequest` | `name`, `oid`, `superuser`, `must_change_password`, `password_set` |
 | `GetUserRequest` | Same columns as `ListUsers`; one row |

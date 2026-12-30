@@ -78,7 +78,8 @@ worker; discovery и остальные административные API о�
 [Типизированный MDTP Flight API](flight-api.md).
 
 Простые MDTP SQL info-вызовы также работают через Flight SQL, например
-`SELECT mdp_version()`, `SELECT mdp_current_user()`, `SELECT mdp_session_id()`,
+`SELECT mdp_version()`, `SELECT mdp_duckdb_version()`, `SELECT mdp_current_user()`,
+`SELECT mdp_session_id()`,
 `SELECT mdp_catalog_version()`, `SELECT mdp_is_superuser()` и
 `SELECT mdp_uptime_seconds()`. Простые списки таких вызовов можно объединять
 в одном SELECT, например

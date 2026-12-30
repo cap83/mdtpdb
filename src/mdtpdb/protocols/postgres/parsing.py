@@ -60,6 +60,7 @@ _KILL_QUERY = re.compile(
 _INFO_FUNCTIONS = frozenset(
     {
         "mdp_version",
+        "mdp_duckdb_version",
         "mdp_session_id",
         "mdp_current_user",
         "mdp_current_database",

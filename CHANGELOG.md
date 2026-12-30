@@ -25,6 +25,8 @@ Notable changes in each released version. The same notes are published on the
   converted. DuckDB 2.0 also changes integer division/modulo by zero to an
   error and aborts explicit transactions on errors.
 
+- Added `mdp_duckdb_version()` to report the bundled DuckDB version, and exposed `duckdb_version` in `mdp.server_info` / `GetServerInfo`.
+
 ## [0.7.7] — 2026-12-29
 
 - Added `mdp_cancel_dml('<operation_id>')` to cancel queued or running permanent

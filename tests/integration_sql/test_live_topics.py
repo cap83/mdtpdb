@@ -29,6 +29,7 @@ import pytest
 
 psycopg = pytest.importorskip("psycopg")
 
+from mdtpdb import __version__
 from mdtpdb.protocols.flight.flight_client import MdtpFlightClient
 
 from live_server import ADMIN_PASSWORD, USER_PASSWORD, LiveServer
@@ -491,7 +492,10 @@ def test_system_functions(live_server):
     admin.close()
 
     with live_server.connect() as conn:
-        assert conn.execute("SELECT mdp_version()").fetchone()[0]
+        assert conn.execute("SELECT mdp_version()").fetchone()[0] == __version__
+        assert conn.execute(
+            "SELECT mdp_duckdb_version()"
+        ).fetchone()[0] == duckdb.__version__
         assert conn.execute("SELECT mdp_current_database()").fetchone()[0] == "main"
         assert conn.execute("SELECT mdp_current_schema()").fetchone()[0] == "public"
         assert conn.execute("SELECT mdp_current_user()").fetchone()[0] == "admin"

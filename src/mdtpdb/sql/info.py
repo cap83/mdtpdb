@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+import duckdb
+
 from mdtpdb import __version__
 from mdtpdb.sql.rewrite import RewriteError
 
@@ -17,7 +19,7 @@ _INFO_SELECT = re.compile(
 _INFO_ITEM = re.compile(
     r"^\s*(?P<name>mdp_(?:version|session_id|current_user|"
     r"current_database|current_schema|uptime_seconds|catalog_version|"
-    r"refresh_metadata|is_superuser)|pg_backend_pid)\s*\(\s*\)\s*"
+    r"refresh_metadata|is_superuser|duckdb_version)|pg_backend_pid)\s*\(\s*\)\s*"
     r"(?:as\s+(?P<alias>[a-z_][a-z0-9_$]*))?\s*$",
     re.IGNORECASE,
 )
@@ -71,6 +73,8 @@ def info_value(
 
     if name == "mdp_version":
         return __version__
+    if name == "mdp_duckdb_version":
+        return duckdb.__version__
     if name in ("mdp_session_id", "pg_backend_pid"):
         return session_id
     if name == "mdp_current_user":

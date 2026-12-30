@@ -5,6 +5,9 @@ from mdtpdb.protocols.postgres.parsing import _is_comment_only, _kill_target
 
 def test_info_call_names():
     assert _info_call("SELECT mdp_version()") == [("mdp_version", None)]
+    assert _info_call("SELECT mdp_duckdb_version()") == [
+        ("mdp_duckdb_version", None)
+    ]
     assert _info_call("select mdp_session_id();") == [
         ("mdp_session_id", None)
     ]

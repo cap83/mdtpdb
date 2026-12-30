@@ -442,6 +442,7 @@ SELECT mdp_alter_default_privileges(
 | Функция | Результат / назначение |
 |---|---|
 | `mdp_version()` | версия MDTPDB |
+| `mdp_duckdb_version()` | версия движка DuckDB |
 | `mdp_session_id()` | UUID текущей Flight-сессии |
 | `mdp_current_user()` | аутентифицированный пользователь PostgreSQL |
 | `mdp_current_database()` | выбранная база или default из конфига |
