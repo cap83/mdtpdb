@@ -31,6 +31,7 @@ from mdtpdb.sql.dialect import MdtpDuckDB
 from mdtpdb.sql.rewrite import SessionContext, rewrite_sql
 from mdtpdb.storage.files.store import FileStore
 from mdtpdb.storage.json_types import json_column_names, with_json_columns
+from mdtpdb.storage.type_codecs import storage_export_sql
 
 
 class LocalDmlExecutor:
@@ -64,8 +65,8 @@ class LocalDmlExecutor:
     def _json_ready(data: pa.Table, table) -> pa.Table:
         return with_json_columns(data, json_column_names(table.columns))
 
-    def _insert_rows(self, connection, job: DmlJob, table) -> pa.Table:
-        spec = job.spec
+    def create_insert_table(self, connection, table) -> None:
+        """Create the per-request temporary table with target column types."""
         definitions = ", ".join(
             f"{self._q(column.name)} {column.data_type}"
             for column in table.columns
@@ -73,6 +74,9 @@ class LocalDmlExecutor:
         connection.execute(
             f"CREATE OR REPLACE TABLE __dmp_insert ({definitions})"
         )
+
+    def _insert_source_sql(self, job: DmlJob) -> str:
+        spec = job.spec
         source = spec.source
         if source is None:
             raise CatalogError("INSERT has no source")
@@ -83,11 +87,56 @@ class LocalDmlExecutor:
                 self.metadata,
                 SessionContext(user=job.user, database=spec.database),
             )
-        columns = spec.target_columns or [column.name for column in table.columns]
+        return source_sql
+
+    def insert_into_table(self, connection, job: DmlJob, table) -> None:
+        """Append one INSERT job to the shared temporary table."""
+        spec = job.spec
+        source_sql = self._insert_source_sql(job)
+        columns = spec.target_columns or [
+            column.name for column in table.columns
+        ]
         column_sql = ", ".join(self._q(name) for name in columns)
         connection.execute(
             f"INSERT INTO __dmp_insert ({column_sql}) {source_sql}"
         )
+
+    @staticmethod
+    def insert_row_count(connection) -> int:
+        row = connection.execute(
+            "SELECT count(*) FROM __dmp_insert"
+        ).fetchone()
+        return int(row[0] or 0) if row else 0
+
+    def execute_insert_jobs(
+        self,
+        connection,
+        jobs: list[DmlJob],
+        table,
+    ) -> list[int]:
+        """Execute a batch of INSERT jobs into one temporary table."""
+        self.create_insert_table(connection, table)
+        counts: list[int] = []
+        previous = 0
+        for job in jobs:
+            self.insert_into_table(connection, job, table)
+            current = self.insert_row_count(connection)
+            counts.append(current - previous)
+            previous = current
+        return counts
+
+    def insert_export_sql(self, query_sql: str, table) -> str:
+        """Apply the managed-parquet storage representation to a query."""
+        columns = [
+            {"name": column.name, "data_type": column.data_type}
+            for column in table.columns
+        ]
+        return storage_export_sql(query_sql, columns)
+
+    def _insert_rows(self, connection, job: DmlJob, table) -> pa.Table:
+        """Compatibility helper: execute one job and return Arrow rows."""
+        self.create_insert_table(connection, table)
+        self.insert_into_table(connection, job, table)
         data = connection.execute(
             "SELECT * FROM __dmp_insert"
         ).to_arrow_table()

@@ -100,6 +100,30 @@ def partition_for_value(table, data_type: str, value, cache: dict):
     return result
 
 
+def partition_key_info(table) -> tuple[int, str, str]:
+    """Return (column index, name, DuckDB type) of a partition key."""
+    if not table.partition_strategy:
+        raise ValueError(f"table '{table.name}' is not partitioned")
+    key_name = table.partition_column or ""
+    key_index = next(
+        (
+            index
+            for index, column in enumerate(table.columns)
+            if column.name.lower() == key_name.lower()
+        ),
+        None,
+    )
+    if key_index is None:
+        raise ValueError(
+            f"partition column '{key_name}' does not exist"
+        )
+    return (
+        key_index,
+        key_name,
+        str(table.columns[key_index].data_type),
+    )
+
+
 def begin_partitioned_staging(
     metadata,
     *,
@@ -114,25 +138,13 @@ def begin_partitioned_staging(
     found = table_from_snapshot(metadata, database, schema, table)
     if not found.partition_strategy:
         raise ValueError(f"table '{schema}.{table}' is not partitioned")
-    key_name = found.partition_column or ""
-    key_index = next(
-        (
-            index
-            for index, column in enumerate(found.columns)
-            if column.name.lower() == key_name.lower()
-        ),
-        None,
-    )
-    if key_index is None:
-        raise ValueError(
-            f"partition column '{key_name}' does not exist"
-        )
+    key_index, key_name, data_type = partition_key_info(found)
     directory = Path(str(staging_dir))
     directory.mkdir(parents=True, exist_ok=True)
     return {
         "mode": "partitioned",
         "table": found,
-        "data_type": found.columns[key_index].data_type,
+        "data_type": data_type,
         "key_index": key_index,
         "key_name": key_name,
         "staging_dir": directory,

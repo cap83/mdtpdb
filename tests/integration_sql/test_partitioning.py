@@ -448,3 +448,32 @@ def test_partitioned_flight_ingest_runs_through_worker(live_server):
         assert conn.execute(
             "SELECT id FROM public.events ORDER BY id"
         ).fetchall() == [(1,), (2,)]
+
+
+def test_partitioned_insert_auto_creates_range_partitions(live_server):
+    database = _database(live_server)
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        conn.execute(
+            "CREATE TABLE events (event_date DATE, id BIGINT) "
+            "PARTITION BY RANGE (event_date)"
+        )
+        conn.execute(
+            "ALTER TABLE events SET PARTITION INTERVAL '1 month'"
+        )
+        conn.execute(
+            "INSERT INTO events VALUES "
+            "(DATE '2026-01-10', 1), "
+            "(DATE '2026-03-10', 2) WAIT 5"
+        )
+        assert conn.execute(
+            "SELECT partition_name, rows, file_count "
+            "FROM mdp.table_partitions WHERE table_name = 'events' "
+            "ORDER BY partition_name"
+        ).fetchall() == [
+            ("p2026_01", 1, 1),
+            ("p2026_03", 1, 1),
+        ]
+        assert conn.execute(
+            "SELECT id FROM events ORDER BY id"
+        ).fetchall() == [(1,), (2,)]

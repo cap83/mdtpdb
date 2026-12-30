@@ -17,7 +17,6 @@ import threading
 from pathlib import Path
 
 import duckdb
-import pyarrow as pa
 import zmq
 
 from mdtpdb.catalog.api.errors import CatalogError
@@ -41,37 +40,62 @@ from mdtpdb.runtime.worker_limits import (
     make_worker_temp_directory,
     remove_worker_temp_directory,
 )
-from mdtpdb.storage.files.store import FileStore
-from mdtpdb.storage.ingestion.partitioned_staging import (
-    begin_partitioned_staging,
-    close_partitioned_staging,
-    finish_partitioned_staging,
-    write_partitioned_batch,
-)
+from mdtpdb.dml.workers.partitioned_copy import copy_partitioned_insert
+from mdtpdb.storage.ingestion.duckdb_copy import copy_query_to_parquet
 
 
 class InsertWorkerError(RuntimeError):
     """The INSERT worker is unavailable or rejected a job."""
 
 
-def _build_insert_tables(
-    payload: dict,
-    *,
-    memory_limit_mb: int = 0,
-    threads: int = 0,
-    parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
-    temp_directory: str | None = None,
-    cancel_event=None,
-):
-    metadata = decode_metadata(payload.get("metadata"))
-    raw_jobs = payload.get("jobs")
+def _parse_insert_jobs(metadata, raw_jobs, executor) -> tuple[object, list[DmlJob]]:
     if not isinstance(raw_jobs, list) or not raw_jobs:
         raise ValueError("insert worker requires a non-empty jobs list")
+    jobs: list[DmlJob] = []
+    table = None
+    for item in raw_jobs:
+        if not isinstance(item, dict):
+            raise ValueError("insert job must be an object")
+        sql = item.get("sql")
+        if not isinstance(sql, str) or not sql:
+            raise ValueError("insert job SQL is required")
+        user = item.get("user")
+        database = item.get("database")
+        operation_id = item.get("operation_id")
+        spec = parse_dml(
+            sql,
+            metadata,
+            user,
+            database,
+            temp_tables=None,
+        )
+        if spec is None or spec.kind != "insert":
+            raise CatalogError("worker received a non-INSERT DML job")
+        found = executor._dml_table(spec.parts)
+        if found is None:
+            raise CatalogError(
+                f"table '{spec.schema}.{spec.table}' does not exist"
+            )
+        if table is None:
+            table = found
+        elif getattr(found, "id", None) != getattr(table, "id", None):
+            raise CatalogError("insert batch targets multiple tables")
+        jobs.append(
+            DmlJob(
+                operation_id=str(operation_id or ""),
+                spec=spec,
+                user=user,
+            )
+        )
+    return table, jobs
 
-    executor = LocalDmlExecutor(
-        lambda: metadata,
-        parquet_compression=parquet_compression,
-    )
+
+def _open_insert_connection(
+    *,
+    memory_limit_mb: int,
+    threads: int,
+    temp_directory: str | None,
+):
     connection = duckdb.connect(":memory:")
     configure_duckdb_connection(
         connection,
@@ -79,41 +103,7 @@ def _build_insert_tables(
         threads=threads,
         temp_directory=temp_directory,
     )
-    try:
-        with watch_cancellation(connection, cancel_event):
-            tables = []
-            for item in raw_jobs:
-                if not isinstance(item, dict):
-                    raise ValueError("insert job must be an object")
-                sql = item.get("sql")
-                if not isinstance(sql, str) or not sql:
-                    raise ValueError("insert job SQL is required")
-                user = item.get("user")
-                database = item.get("database")
-                operation_id = item.get("operation_id")
-                spec = parse_dml(
-                    sql,
-                    metadata,
-                    user,
-                    database,
-                    temp_tables=None,
-                )
-                if spec is None or spec.kind != "insert":
-                    raise CatalogError("worker received a non-INSERT DML job")
-                table = executor._dml_table(spec.parts)
-                if table is None:
-                    raise CatalogError(
-                        f"table '{spec.schema}.{spec.table}' does not exist"
-                    )
-                job = DmlJob(
-                    operation_id=str(operation_id or ""),
-                    spec=spec,
-                    user=user,
-                )
-                tables.append(executor._insert_rows(connection, job, table))
-    finally:
-        connection.close()
-    return metadata, tables
+    return connection
 
 
 def execute_insert_batch_payload(
@@ -129,26 +119,41 @@ def execute_insert_batch_payload(
     file_path = payload.get("file_path")
     if not isinstance(file_path, str) or not file_path:
         raise ValueError("insert worker requires a prepared file path")
-    _metadata, tables = _build_insert_tables(
-        payload,
+    metadata = decode_metadata(payload.get("metadata"))
+    executor = LocalDmlExecutor(
+        lambda: metadata,
+        parquet_compression=parquet_compression,
+    )
+    table, jobs = _parse_insert_jobs(
+        metadata,
+        payload.get("jobs"),
+        executor,
+    )
+    connection = _open_insert_connection(
         memory_limit_mb=memory_limit_mb,
         threads=threads,
-        parquet_compression=parquet_compression,
         temp_directory=temp_directory,
-        cancel_event=cancel_event,
     )
-    if cancel_event is not None and cancel_event.is_set():
-        raise DmlCancelled("DML operation canceled")
-    if len(tables) == 1:
-        data = tables[0]
-    else:
-        data = pa.concat_tables(tables)
-    FileStore.write_parquet_atomic(
-        data,
-        file_path,
-        compression=parquet_compression,
-    )
-    return [int(item.num_rows) for item in tables]
+    try:
+        with watch_cancellation(connection, cancel_event):
+            counts = executor.execute_insert_jobs(
+                connection, jobs, table
+            )
+            if cancel_event is not None and cancel_event.is_set():
+                raise DmlCancelled("DML operation canceled")
+            export_sql = executor.insert_export_sql(
+                "SELECT * FROM __dmp_insert",
+                table,
+            )
+            copy_query_to_parquet(
+                connection,
+                export_sql,
+                file_path,
+                compression=parquet_compression,
+            )
+    finally:
+        connection.close()
+    return counts
 
 
 def execute_partitioned_insert_payload(
@@ -161,45 +166,49 @@ def execute_partitioned_insert_payload(
     cancel_event=None,
 ) -> dict:
     """Execute INSERT jobs and stage per-partition parquet files."""
-    database = str(payload.get("database") or "")
-    schema = str(payload.get("schema") or "")
-    table_name = str(payload.get("table") or "")
     staging_dir = payload.get("staging_dir")
     operation_id = str(payload.get("operation_id") or "")
     if not staging_dir or not operation_id:
         raise ValueError(
             "partitioned insert requires staging_dir and operation_id"
         )
-    metadata, tables = _build_insert_tables(
-        payload,
+    metadata = decode_metadata(payload.get("metadata"))
+    executor = LocalDmlExecutor(
+        lambda: metadata,
+        parquet_compression=parquet_compression,
+    )
+    table, jobs = _parse_insert_jobs(
+        metadata,
+        payload.get("jobs"),
+        executor,
+    )
+    connection = _open_insert_connection(
         memory_limit_mb=memory_limit_mb,
         threads=threads,
-        parquet_compression=parquet_compression,
         temp_directory=temp_directory,
-        cancel_event=cancel_event,
-    )
-    if cancel_event is not None and cancel_event.is_set():
-        raise DmlCancelled("DML operation canceled")
-    state = begin_partitioned_staging(
-        metadata,
-        database=database,
-        schema=schema,
-        table=table_name,
-        staging_dir=staging_dir,
-        operation_id=operation_id,
-        parquet_compression=parquet_compression,
     )
     try:
-        for data in tables:
-            for batch in data.to_batches():
-                if cancel_event is not None and cancel_event.is_set():
-                    raise DmlCancelled("DML operation canceled")
-                write_partitioned_batch(state, batch)
-        result = finish_partitioned_staging(state)
-    except Exception:
-        close_partitioned_staging(state)
-        raise
-    result["rows"] = [int(item.num_rows) for item in tables]
+        with watch_cancellation(connection, cancel_event):
+            counts = executor.execute_insert_jobs(
+                connection, jobs, table
+            )
+            if cancel_event is not None and cancel_event.is_set():
+                raise DmlCancelled("DML operation canceled")
+            export_sql = executor.insert_export_sql(
+                "SELECT * FROM __dmp_insert",
+                table,
+            )
+            result = copy_partitioned_insert(
+                connection,
+                table,
+                export_sql,
+                staging_dir,
+                operation_id=operation_id,
+                parquet_compression=parquet_compression,
+            )
+    finally:
+        connection.close()
+    result["rows"] = counts
     return result
 
 
