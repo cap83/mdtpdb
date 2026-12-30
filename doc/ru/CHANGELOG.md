@@ -3,7 +3,11 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
-## [Unreleased]
+## [0.8.1] — 2026-12-30
+
+Патч-релиз: публичное версионирование Flight API v1, EXPLAIN в стиле
+PostgreSQL, диагностика suspended-результатов и прямой COPY для DML INSERT.
+Сервер — 0.8.1; `mdtpdb-client` остаётся 0.7.3.
 
 - Добавлено независимое версионирование typed MDTP Flight API. Текущий
   protobuf-пакет `mdtpdb.flight` — это контракт v1; `GetServerInfo` и

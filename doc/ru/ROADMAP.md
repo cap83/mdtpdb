@@ -1,7 +1,7 @@
 # Roadmap проекта
 
 **Имя проекта:** ModiTopDB  
-**Статус:** активный beta-релиз, обновлён 2026-12-30 после `0.8.0`
+**Статус:** активный beta-релиз, обновлён 2026-12-30 после `0.8.1`
 
 > `0.7.0` добавил SQL query log с retention, `ALTER TABLE ... REORDER BY` и
 > усиление таймаутов control-plane для DML. `0.7.1` исправил scheme параметров
@@ -19,7 +19,9 @@
 > опубликовал метаданные DuckDB и `mdp` в PostgreSQL-каталоге и вернул ленивую
 > потоковую отдачу SELECT. Backup остаётся текущим контрактом снимков metadata +
 > managed-файлов; PITR не поддерживается и не планируется, поскольку у MDTPDB
-> нет transaction log для табличных изменений. API ansodp остаётся будущим этапом.
+> нет transaction log для табличных изменений. `0.8.1` — патч-релиз с
+версионированием typed Flight API v1, EXPLAIN в стиле PostgreSQL, диагностикой
+suspended-результатов и прямым COPY для DML INSERT; 0.9 остаётся в работе. API ansodp остаётся будущим этапом.
 
 **Цель:** production-usable аналитическая СУБД с единственным записывающим
 primary, опциональными асинхронными read-only репликами, PostgreSQL frontend,

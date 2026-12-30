@@ -47,6 +47,7 @@ Typed MDTP Flight API отдаёт независимую мажорную ве�
 - `0.7.6` — feature patch: серверный read-only режим, асинхронная репликация каталога через Flight action, read-only реплики, административные view репликации, ручной promote и HA-runbook на MooseFS; `mdtpdb-client` остаётся 0.7.3.
 - `0.7.7` — feature patch: отмена queued/running permanent DML-задач через `mdp_cancel_dml` и обновлённая архитектурная документация по HA/репликации; `mdtpdb-client` остаётся 0.7.3.
 - `0.8.0` — minor: переход на DuckDB 2.0.1 с совместимостью типов/функций/диалекта, `TIMESTAMPTZ_NS`, `mdp_duckdb_version()`, публикация mdp view/functions в PostgreSQL-каталоге и ленивая потоковая отдача SELECT; backup остаётся текущим file-level контрактом, PITR не планируется; `mdtpdb-client` остаётся 0.7.3.
+- `0.8.1` — patch: версионирование typed Flight API v1, EXPLAIN в стиле PostgreSQL с `is_duckdb_explain` и сохранением PRAGMA-настроек сессии, диагностика suspended-результатов в `mdp.active_queries`/`mdp.sessions`, прямой DuckDB COPY для partitioned и unpartitioned permanent INSERT и значение по умолчанию 4 потока DML worker; `mdtpdb-client` остаётся 0.7.3.
 Темы релизов см. в [ROADMAP.md](ROADMAP.md).
 
 ## Схема каталога и миграции
