@@ -22,6 +22,8 @@ from mdtpdb.dml.lookup import find_dml_table
 from mdtpdb.dml.reorder import ReorderExecutor
 from mdtpdb.dml.scheduler.queue import DmlJob
 from mdtpdb.runtime.logger import log
+from mdtpdb.runtime.query_profile import query_hash
+from mdtpdb.runtime.trace import start_trace, trace_stage
 from mdtpdb.sql.rewrite import (
     PermissionChecker,
     SessionContext,
@@ -38,11 +40,13 @@ class DmlExecutor:
         catalog,
         insert_worker=None,
         file_prefilter: bool = False,
+        profile_sink=None,
     ) -> None:
         self._metadata_getter = metadata_getter
         self.catalog = catalog
         self.insert_worker = insert_worker
         self.file_prefilter = bool(file_prefilter)
+        self._profile_sink = profile_sink
         self.reorder = ReorderExecutor(
             metadata_getter,
             catalog,
@@ -73,18 +77,20 @@ class DmlExecutor:
         *,
         user: str | None,
         operation_id: str,
+        trace=None,
     ) -> list[int] | None:
         """Run INSERT work in the dedicated worker when it is applicable."""
         if self.insert_worker is None or table.partition_strategy:
             return None
-        prepared = self.catalog.prepare_ingest(
-            spec.parts,
-            column_count=len(table.columns),
-            database_hint=spec.database,
-            user=user,
-            mode="append",
-            operation_id=operation_id,
-        )
+        with trace_stage(trace, "prepare"):
+            prepared = self.catalog.prepare_ingest(
+                spec.parts,
+                column_count=len(table.columns),
+                database_hint=spec.database,
+                user=user,
+                mode="append",
+                operation_id=operation_id,
+            )
         if prepared.get("partitioned"):
             return None
         payload_jobs = [
@@ -96,19 +102,21 @@ class DmlExecutor:
             }
             for job in jobs
         ]
-        rows = self.insert_worker.execute_insert_batch(
-            metadata=encode_metadata(self.metadata),
-            jobs=payload_jobs,
-            file_path=prepared["file_path"],
-        )
-        self.catalog.commit_ingest(
-            prepared,
-            rows=sum(rows),
-            column_count=len(table.columns),
-            user=user,
-            mode="append",
-            operation_id=operation_id,
-        )
+        with trace_stage(trace, "worker"):
+            rows = self.insert_worker.execute_insert_batch(
+                metadata=encode_metadata(self.metadata),
+                jobs=payload_jobs,
+                file_path=prepared["file_path"],
+            )
+        with trace_stage(trace, "commit"):
+            self.catalog.commit_ingest(
+                prepared,
+                rows=sum(rows),
+                column_count=len(table.columns),
+                user=user,
+                mode="append",
+                operation_id=operation_id,
+            )
         return rows
 
     def _try_remote_partitioned_insert(
@@ -119,18 +127,20 @@ class DmlExecutor:
         *,
         user: str | None,
         operation_id: str,
+        trace=None,
     ) -> list[int] | None:
         if self.insert_worker is None or not table.partition_strategy:
             return None
         token = operation_id or uuid4().hex[:12]
-        prepared = self.catalog.prepare_ingest(
-            spec.parts,
-            column_count=len(table.columns),
-            database_hint=spec.database,
-            user=user,
-            mode="append",
-            operation_id=token,
-        )
+        with trace_stage(trace, "prepare"):
+            prepared = self.catalog.prepare_ingest(
+                spec.parts,
+                column_count=len(table.columns),
+                database_hint=spec.database,
+                user=user,
+                mode="append",
+                operation_id=token,
+            )
         if not prepared.get("partitioned"):
             return None
         staging = Path(prepared["location"]) / ".ingest-staging" / token
@@ -144,27 +154,29 @@ class DmlExecutor:
             for job in jobs
         ]
         try:
-            result = self.insert_worker.execute_partitioned_insert(
-                metadata=encode_metadata(self.metadata),
-                database=prepared["database"],
-                schema=prepared["schema"],
-                table=prepared["table"],
-                staging_dir=str(staging),
-                operation_id=token,
-                jobs=payload_jobs,
-            )
+            with trace_stage(trace, "worker"):
+                result = self.insert_worker.execute_partitioned_insert(
+                    metadata=encode_metadata(self.metadata),
+                    database=prepared["database"],
+                    schema=prepared["schema"],
+                    table=prepared["table"],
+                    staging_dir=str(staging),
+                    operation_id=token,
+                    jobs=payload_jobs,
+                )
             rows = [int(item) for item in result.get("rows") or []]
             groups = result.get("groups") or []
             if groups:
-                self.catalog.commit_partitioned_ingest(
-                    spec.parts,
-                    groups,
-                    column_count=len(table.columns),
-                    database_hint=spec.database,
-                    user=user,
-                    mode="append",
-                    operation_id=token,
-                )
+                with trace_stage(trace, "commit"):
+                    self.catalog.commit_partitioned_ingest(
+                        spec.parts,
+                        groups,
+                        column_count=len(table.columns),
+                        database_hint=spec.database,
+                        user=user,
+                        mode="append",
+                        operation_id=token,
+                    )
             return rows
         finally:
             shutil.rmtree(staging, ignore_errors=True)
@@ -195,6 +207,7 @@ class DmlExecutor:
         self,
         job: DmlJob,
         table,
+        trace=None,
     ) -> int | None:
         """Run non-partitioned UPDATE/DELETE in the DML worker."""
         spec = job.spec
@@ -216,16 +229,17 @@ class DmlExecutor:
             else None
         )
         try:
-            result = self.insert_worker.execute_dml_rewrite(
-                metadata=encode_metadata(self.metadata),
-                job={
-                    "operation_id": job.operation_id,
-                    "sql": spec.sql,
-                    "user": job.user,
-                    "database": spec.database,
-                    "file_prefilter": self.file_prefilter,
-                },
-            )
+            with trace_stage(trace, "worker"):
+                result = self.insert_worker.execute_dml_rewrite(
+                    metadata=encode_metadata(self.metadata),
+                    job={
+                        "operation_id": job.operation_id,
+                        "sql": spec.sql,
+                        "user": job.user,
+                        "database": spec.database,
+                        "file_prefilter": self.file_prefilter,
+                    },
+                )
             if result.get("already_applied"):
                 return 0
             staged = {
@@ -235,15 +249,16 @@ class DmlExecutor:
             if result.get("staging"):
                 staging = Path(str(result["staging"]))
             rows = int(result.get("rows") or 0)
-            self.catalog.replace_table_files(
-                spec.parts,
-                list(table.files),
-                list(result.get("new_files") or []),
-                staged,
-                database_hint=spec.database,
-                user=job.user,
-                privilege=spec.kind.upper(),
-            )
+            with trace_stage(trace, "commit"):
+                self.catalog.replace_table_files(
+                    spec.parts,
+                    list(table.files),
+                    list(result.get("new_files") or []),
+                    staged,
+                    database_hint=spec.database,
+                    user=job.user,
+                    privilege=spec.kind.upper(),
+                )
             return rows
         finally:
             if staging is not None:
@@ -253,6 +268,7 @@ class DmlExecutor:
         self,
         job: DmlJob,
         table,
+        trace=None,
     ) -> int | None:
         """Run partitioned UPDATE/DELETE in the DML worker."""
         spec = job.spec
@@ -291,17 +307,18 @@ class DmlExecutor:
                         owner=f"dml:{job.operation_id}",
                     )
                 )
-            result = self.insert_worker.execute_partitioned_dml(
-                metadata=encode_metadata(self.metadata),
-                job={
-                    "operation_id": job.operation_id,
-                    "sql": spec.sql,
-                    "user": job.user,
-                    "database": spec.database,
-                    "file_prefilter": self.file_prefilter,
-                },
-                candidate_names=sorted(candidate_names),
-            )
+            with trace_stage(trace, "worker"):
+                result = self.insert_worker.execute_partitioned_dml(
+                    metadata=encode_metadata(self.metadata),
+                    job={
+                        "operation_id": job.operation_id,
+                        "sql": spec.sql,
+                        "user": job.user,
+                        "database": spec.database,
+                        "file_prefilter": self.file_prefilter,
+                    },
+                    candidate_names=sorted(candidate_names),
+                )
             if result.get("already_applied"):
                 return 0
             raw_replacements = result.get("replacements") or []
@@ -323,13 +340,14 @@ class DmlExecutor:
                 staging = Path(str(result["staging"]))
             rows = int(result.get("rows") or 0)
             if replacements:
-                self.catalog.replace_partition_files(
-                    spec.parts,
-                    replacements,
-                    database_hint=spec.database,
-                    user=job.user,
-                    privilege=spec.kind.upper(),
-                )
+                with trace_stage(trace, "commit"):
+                    self.catalog.replace_partition_files(
+                        spec.parts,
+                        replacements,
+                        database_hint=spec.database,
+                        user=job.user,
+                        privilege=spec.kind.upper(),
+                    )
                 if self._can_delete_data():
                     for partition_name, item in replacements.items():
                         partition = next(
@@ -396,28 +414,132 @@ class DmlExecutor:
         if expected_file in table.files:
             return [0] * len(jobs)
 
-        if table.partition_strategy:
-            remote_rows = self._try_remote_partitioned_insert(
-                spec,
-                jobs,
-                table,
-                user=jobs[0].user,
-                operation_id=batch_id,
-            )
-            if remote_rows is not None:
-                return remote_rows
-        remote_rows = self._try_remote_insert(
-            spec,
-            jobs,
-            table,
+        profile_records: list[dict] = []
+        trace = start_trace(
+            "dml",
+            protocol="dml",
+            sql=spec.sql,
+            profile_emit=(
+                profile_records.append if self._profile_sink is not None else None
+            ),
+            profile_context={
+                "session_id": "",
+                "client_ip": "",
+                "user_name": jobs[0].user or "",
+                "database_name": spec.database,
+                "schema_name": spec.schema,
+                "operation_id": batch_id,
+                "target": f"{spec.schema}.{spec.table}",
+                "statement_class": "INSERT",
+            },
+            profile_sql=spec.sql,
             user=jobs[0].user,
-            operation_id=batch_id,
+            database=spec.database,
+            schema=spec.schema,
         )
-        if remote_rows is not None:
-            return remote_rows
-        raise CatalogError("DML worker pool is not configured")
+        try:
+            if table.partition_strategy:
+                remote_rows = self._try_remote_partitioned_insert(
+                    spec,
+                    jobs,
+                    table,
+                    user=jobs[0].user,
+                    operation_id=batch_id,
+                    trace=trace,
+                )
+            else:
+                remote_rows = None
+            if remote_rows is None:
+                remote_rows = self._try_remote_insert(
+                    spec,
+                    jobs,
+                    table,
+                    user=jobs[0].user,
+                    operation_id=batch_id,
+                    trace=trace,
+                )
+            if remote_rows is None:
+                raise CatalogError("DML worker pool is not configured")
+        except Exception as exc:
+            if trace is not None:
+                code = getattr(exc, "code", None)
+                canceled = code == "57014" or "cancel" in str(exc).lower()
+                trace.finish(
+                    status="canceled" if canceled else "error",
+                    code=code,
+                    error=str(exc),
+                )
+            if self._profile_sink is not None and profile_records:
+                self._emit_batch_profiles(
+                    jobs=jobs,
+                    rows=[0] * len(jobs),
+                    base=profile_records[0],
+                )
+            raise
+        if trace is not None:
+            trace.finish(rows_affected=sum(int(value or 0) for value in remote_rows))
+        if self._profile_sink is not None and profile_records:
+            self._emit_batch_profiles(
+                jobs=jobs,
+                rows=remote_rows,
+                base=profile_records[0],
+            )
+        return remote_rows
+
+    def _emit_batch_profiles(self, *, jobs, rows, base) -> None:
+        for job, value in zip(jobs, rows):
+            record = dict(base)
+            record["profile_id"] = "qp_" + uuid4().hex[:16]
+            record["operation_id"] = job.operation_id
+            record["target"] = f"{job.spec.schema}.{job.spec.table}"
+            record["sql"] = job.spec.sql
+            record["query_hash"] = query_hash(job.spec.sql)
+            record["statement_class"] = job.spec.kind.upper()
+            record["rows_affected"] = int(value or 0)
+            try:
+                self._profile_sink(record)
+            except Exception:
+                log.exception("dml: cannot emit batch profile")
 
     def execute_job(self, job: DmlJob) -> int:
+        spec = job.spec
+        trace = start_trace(
+            "dml",
+            protocol="dml",
+            sql=spec.sql,
+            profile_emit=self._profile_sink,
+            profile_context={
+                "session_id": "",
+                "client_ip": "",
+                "user_name": job.user or "",
+                "database_name": spec.database,
+                "schema_name": spec.schema,
+                "operation_id": job.operation_id,
+                "target": f"{spec.schema}.{spec.table}",
+                "statement_class": spec.kind.upper(),
+            },
+            profile_sql=spec.sql,
+            user=job.user,
+            database=spec.database,
+            schema=spec.schema,
+        )
+        try:
+            rows = self._execute_job(job, trace)
+        except Exception as exc:
+            if trace is not None:
+                code = getattr(exc, "code", None)
+                canceled = code == "57014" or "cancel" in str(exc).lower()
+                trace.finish(
+                    status="canceled" if canceled else "error",
+                    code=code,
+                    error=str(exc),
+                )
+            raise
+        if trace is not None:
+            trace.finish(rows_affected=int(rows or 0))
+        return int(rows or 0)
+
+    def _execute_job(self, job: DmlJob, trace=None) -> int:
         spec = job.spec
         table = self._dml_table(spec.parts)
         if table is None:
@@ -426,13 +548,16 @@ class DmlExecutor:
             )
 
         if spec.kind == "reorder":
-            remote_rows = self.reorder.execute(job, table)
+            with trace_stage(trace, "reorder"):
+                remote_rows = self.reorder.execute(job, table)
             if remote_rows is None:
                 raise CatalogError("DML worker pool is not configured")
             return remote_rows
 
         if table.partition_strategy and spec.kind != "insert":
-            remote_rows = self._try_remote_partitioned_dml(job, table)
+            remote_rows = self._try_remote_partitioned_dml(
+                job, table, trace=trace
+            )
             if remote_rows is None:
                 raise CatalogError("DML worker pool is not configured")
             return remote_rows
@@ -452,6 +577,7 @@ class DmlExecutor:
                     table,
                     user=job.user,
                     operation_id=job.operation_id,
+                    trace=trace,
                 )
                 if remote_rows is None:
                     raise CatalogError("DML worker pool is not configured")
@@ -464,12 +590,15 @@ class DmlExecutor:
                 table,
                 user=job.user,
                 operation_id=job.operation_id,
+                trace=trace,
             )
             if remote_rows is None:
                 raise CatalogError("DML worker pool is not configured")
             return int(remote_rows[0])
 
-        remote_rows = self._try_remote_dml_rewrite(job, table)
+        remote_rows = self._try_remote_dml_rewrite(
+            job, table, trace=trace
+        )
         if remote_rows is None:
             raise CatalogError("DML worker pool is not configured")
         return remote_rows

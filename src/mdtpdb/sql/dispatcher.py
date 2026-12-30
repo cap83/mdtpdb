@@ -129,11 +129,19 @@ class SqlCommandDispatcher:
 
             if not context.session_id:
                 raise RuntimeError("session is not available for CTAS")
+            target_name = ".".join(str(part) for part in command.parts)
             rows, columns = self.server.export_session_parquet(
                 context.session_id,
                 command.select_sql,
                 state["temp_path"],
                 state["file_path"],
+                profile_context={
+                    "statement_class": "CTAS",
+                    "target": target_name,
+                    "profile_sql": (
+                        f"CREATE TABLE {target_name} AS {command.select_sql}"
+                    ),
+                },
             )
             state["rows"] = rows
             state["columns"] = columns

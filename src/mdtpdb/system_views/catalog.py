@@ -25,6 +25,8 @@ from mdtpdb.system_views.sessions import (
     METRICS_SCHEMA,
     PRIVILEGES_SCHEMA,
     QUERY_LOG_SCHEMA,
+    QUERY_PROFILE_SCHEMA,
+    QUERY_PROFILE_STAGE_SCHEMA,
     RESOURCES_SCHEMA,
     ROLES_SCHEMA,
     SESSIONS_SCHEMA,
@@ -61,6 +63,10 @@ SYSTEM_VIEW_SCHEMAS = {
     "dml_wal": DML_WAL_SCHEMA,
     "table_partitions": TABLE_PARTITIONS_SCHEMA,
     "query_log": QUERY_LOG_SCHEMA,
+    "query_profiles": QUERY_PROFILE_SCHEMA,
+    "query_profile_stages": QUERY_PROFILE_STAGE_SCHEMA,
+    "slow_queries": QUERY_LOG_SCHEMA,
+    "recent_errors": QUERY_LOG_SCHEMA,
 }
 
 # Keep the registry and the schema map in lockstep as views are added.

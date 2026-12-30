@@ -112,3 +112,45 @@ def test_query_log_writer_cancel_state(tmp_path):
     )
     assert row["status"] == "canceled"
     assert row["sqlstate"] == "57014"
+
+
+def test_query_profile_writer_redacts_and_prunes(tmp_path):
+    from mdtpdb.runtime.query_profile import (
+        QueryProfileWriter,
+        query_profile_files,
+    )
+
+    old = tmp_path / "profile-20200101-profiles-1-0000.jsonl"
+    old.write_text('{"old": true}\n', encoding="utf-8")
+    old_time = time.time() - 2 * 86400
+    os.utime(old, (old_time, old_time))
+
+    writer = QueryProfileWriter(
+        _config(tmp_path, retention_days=1),
+        protocol="profiles",
+    )
+    writer.start()
+    try:
+        assert writer.record(
+            {
+                "profile_id": "qp_1",
+                "protocol": "pg",
+                "statement_class": "SELECT",
+                "status": "ok",
+                "sql": "ALTER USER u WITH PASSWORD 'topsecret'",
+                "stages": [
+                    {"stage": "execute", "sequence": 0, "duration_ms": 1.2}
+                ],
+            }
+        )
+    finally:
+        writer.close()
+
+    files = query_profile_files(tmp_path)
+    assert len(files) == 1
+    rows = [json.loads(line) for line in files[0].read_text(encoding="utf-8").splitlines()]
+    assert rows[0]["profile_id"] == "qp_1"
+    assert "topsecret" not in rows[0]["sql"]
+    assert "'***'" in rows[0]["sql"]
+    assert rows[0]["stages"][0]["stage"] == "execute"
+    assert not old.exists()

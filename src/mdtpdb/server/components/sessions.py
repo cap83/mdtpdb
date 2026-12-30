@@ -399,6 +399,7 @@ class ServerSessionMixin:
         select_sql: str,
         temp_path: str,
         final_path: str,
+        profile_context: dict | None = None,
     ) -> tuple[int, list[dict]]:
         """Run COPY ... TO parquet inside a session process."""
         manager = getattr(self, "session_manager", None) or getattr(self, "flight_server", None)
@@ -411,7 +412,12 @@ class ServerSessionMixin:
         if worker is None:
             raise RuntimeError("session not found")
 
-        return worker.export_parquet(select_sql, temp_path, final_path)
+        return worker.export_parquet(
+            select_sql,
+            temp_path,
+            final_path,
+            profile_context=profile_context,
+        )
 
     def set_session_setting(
         self,

@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+- Добавлен первый срез профайлинга: ограниченные `profile-*.jsonl` профили
+  запросов со стадиями session, CTAS и DML, rows/bytes и корреляцией по DML
+  `operation_id`; доступны через `mdp.query_profiles` и
+  `mdp.query_profile_stages` только суперпользователю; добавлены
+  `mdp.slow_queries` и `mdp.recent_errors`. Retention и redaction
+  контролируются настройками query log.
 - Permanent `UPDATE` и `DELETE` теперь пишут переписанные parquet-файлы
   напрямую через DuckDB `COPY` (включая пустой файл-замену при полном удалении
   строк), а не через преобразование результата в Arrow и запись PyArrow.

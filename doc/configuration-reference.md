@@ -285,7 +285,9 @@ extension-policy settings remain rejected in user SQL.
 Structured SQL query history is written asynchronously by the PostgreSQL
 gateway and the coordinator/Flight service. Files are JSON Lines, rotated by UTC
 day and size, and pruned by age. `mdp.query_log` exposes the currently retained
-files to superusers. See [Query log](query-log.md) for fields and examples.
+files to superusers. When enabled, bounded query profiles are written as
+`profile-*.jsonl` in the same directory with the same retention settings; see
+[Query log](query-log.md) for fields and examples.
 
 | Key | Type | Default | Constraints | Purpose |
 |---|---|---|---:|---|

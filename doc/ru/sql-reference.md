@@ -562,14 +562,17 @@ sessions, session_metrics, resources, backup_manifest, active_queries,
 database_sizes, table_sizes, system_metrics, privileges,
 default_privileges, roles, compaction_status, compaction_tables,
 compaction_runs, compaction_errors, compaction_files, dml_queue, dml_wal,
-query_log
+query_log, query_profiles, query_profile_stages, slow_queries, recent_errors
 ```
 
 `privileges`, `default_privileges`, `roles`, storage, compaction, `dml_queue`,
-`dml_wal` и `query_log` доступны только суперпользователю. `mdp.dml_wal`
-показывает счётчик ошибок `append_done`/`compact`, последнюю ошибку, фазу и
-operation_id. `mdp.query_log` показывает retained SQL query log; см.
-[Query log](query-log.md).
+`dml_wal`, `query_log`, `query_profiles`, `query_profile_stages`,
+`slow_queries` и `recent_errors` доступны только суперпользователю.
+`mdp.dml_wal` показывает счётчик ошибок `append_done`/`compact`, последнюю
+ошибку, фазу и operation_id. `mdp.query_log` показывает retained SQL query log;
+`mdp.query_profiles` и `mdp.query_profile_stages` — ограниченные query/stage
+профили; `mdp.slow_queries` и `mdp.recent_errors` — top slow и recent failed
+statements. См. [Query log](query-log.md).
 
 ## 5. Диалект DuckDB
 

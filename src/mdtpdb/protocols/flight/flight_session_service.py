@@ -303,6 +303,12 @@ class FlightSessionService:
             # The PG gateway connects to Flight from loopback; the actual
             # PostgreSQL peer is carried in the prefixed client field.
             client_ip = normalize_client_ip(client)
+        profile_log = getattr(self.server, "profile_log", None)
+        profile_sink = (
+            profile_log.record
+            if profile_log is not None and getattr(profile_log, "enabled", False)
+            else None
+        )
         worker = SQLSessionWorker(
             self.server.metadata_service.endpoint,
             user=user,
@@ -320,6 +326,7 @@ class FlightSessionService:
             ),
             process_memory_mb=self.server.config.workers.process_memory_mb,
             parquet_compression=self.server.config.parquet.compression,
+            profile_sink=profile_sink,
         )
         session_id = worker.session.session_id
         session_token = secrets.token_urlsafe(32)

@@ -5,6 +5,11 @@ Notable changes in each released version. The same notes are published on the
 
 ## [Unreleased]
 
+- Added the first profiling slice: bounded `profile-*.jsonl` query profiles with
+  session, CTAS and DML stage timings, rows/bytes and DML `operation_id`
+  correlation, exposed through superuser-only `mdp.query_profiles` and
+  `mdp.query_profile_stages`; added `mdp.slow_queries` and
+  `mdp.recent_errors`. Query log config controls retention and redaction.
 - Permanent `UPDATE` and `DELETE` now write rewritten parquet files directly
   through DuckDB `COPY` (including the empty replacement file for a full
   delete) instead of converting the rewritten table to Arrow and writing it

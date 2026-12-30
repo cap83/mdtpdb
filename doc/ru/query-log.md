@@ -109,3 +109,51 @@ LIMIT 50;
 - Очередь ограничена. Если writer не успевает, записи отбрасываются, а не
   задерживают выполнение SQL.
 - Значения bind-параметров prepared statements в журнал не пишутся.
+
+
+## Профили запросов
+
+При `query_log.enabled: true` MDTPDB также пишет ограниченные профили запросов
+рядом с query log. Файлы профилей имеют префикс `profile-*.jsonl` и
+используют тот же каталог, ротацию, retention, очередь и маскирование паролей,
+что и query log. Writer асинхронный и best-effort: сбой профайлинга не ломает
+SQL.
+
+Профили доступны через четыре системных представления только для
+суперпользователя:
+
+- `mdp.query_profiles` — одна строка на запрос: `profile_id`, `started_at`,
+  protocol/user/database/schema/session, `operation_id` и `target` для DML/CTAS,
+  class оператора, hash запроса, duration, rows returned/affected, bytes
+  returned/written и client wait;
+- `mdp.query_profile_stages` — тайминги стадий: session-стадии `metadata`,
+  `setup`, `execute`, `result_return`; CTAS-стадии `metadata`, `rewrite`,
+  `describe`, `copy`, `fsync`; DML-стадии `prepare`/`worker`/`commit`, где
+  применимо;
+- `mdp.slow_queries` — 100 самых долгих запросов из retained query log;
+- `mdp.recent_errors` — 100 последних failed/canceled запросов из query log.
+
+Пример:
+
+```sql
+SELECT profile_id, protocol, statement_class, duration_ms,
+       rows_returned, rows_affected, bytes_written, sql
+FROM mdp.query_profiles
+ORDER BY started_at DESC
+LIMIT 20;
+
+SELECT stage, duration_ms
+FROM mdp.query_profile_stages
+WHERE profile_id = 'qp_...'
+ORDER BY sequence;
+```
+
+В текущем MVP профилируются session-запросы SELECT/WITH/EXPLAIN/DESCRIBE/SHOW,
+CTAS export и permanent DML. PostgreSQL-операторы, обработанные локально
+gateway (например catalog DDL или SET), пока видны только в `mdp.query_log`.
+Ожидание в DML-очереди видно по timestamps `mdp.dml_queue` и связано через
+`operation_id`; отдельной стадии профиля пока нет. Объединённый батч INSERT
+пишет по одному профилю на задачу с собственными `operation_id`, SQL и
+`rows_affected`, но тайминги `prepare`/`worker`/`commit` — общие для батча.
+Пооператорные DuckDB-планы, CPU, peak memory и spill запланированы на
+следующую итерацию профайлинга.

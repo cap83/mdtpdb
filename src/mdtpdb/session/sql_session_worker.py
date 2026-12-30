@@ -238,8 +238,13 @@ class SQLSessionWorker:
         parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
         protocol: str = "flight",
         client_ip: str | None = None,
+        profile_sink=None,
     ):
         self.process_memory_mb = int(process_memory_mb or 0)
+        self._profile_sink = profile_sink
+        self._profile_queue = None
+        self._profile_thread = None
+        self._profile_stop = None
         self.parquet_compression = normalize_parquet_compression(
             parquet_compression
         )
@@ -368,6 +373,24 @@ class SQLSessionWorker:
         for slot in range(SLOTS):
             self.empty_queue.put(slot)
 
+        self._profile_queue = None
+        self._profile_thread = None
+        self._profile_stop = None
+        if self._profile_sink is not None:
+            self._profile_queue = self.ctx.Queue(maxsize=2000)
+            self._profile_stop = threading.Event()
+            self._profile_thread = threading.Thread(
+                target=self._drain_profiles,
+                name=f"mdtpdb-profile-{self.session.session_id}",
+                args=(
+                    self._profile_queue,
+                    self._profile_stop,
+                    self._profile_sink,
+                ),
+                daemon=True,
+            )
+            self._profile_thread.start()
+
         self.worker = self.ctx.Process(
             target=self.in_process_executor,
             args=(
@@ -384,6 +407,7 @@ class SQLSessionWorker:
                 self.parquet_compression,
                 self.extensions_config,
                 dict(self.session.session_settings),
+                self._profile_queue,
             ),
         )
 
@@ -394,6 +418,7 @@ class SQLSessionWorker:
         )
 
     def _stop_process(self) -> None:
+        self._stop_profile_thread()
         worker = self.worker
         if worker is not None and worker.is_alive():
             # Let a running query unwind before asking the loop to stop.
@@ -429,6 +454,35 @@ class SQLSessionWorker:
 
         self.shm = None
         self.empty_queue = None
+
+    @staticmethod
+    def _drain_profiles(queue, stop_event, sink) -> None:
+        while True:
+            try:
+                record = queue.get(timeout=0.25)
+            except Exception:
+                if stop_event.is_set():
+                    break
+                continue
+            if record is None:
+                break
+            try:
+                sink(record)
+            except Exception:
+                log.exception("profiles: sink failed")
+            if stop_event.is_set() and queue.empty():
+                break
+
+    def _stop_profile_thread(self) -> None:
+        thread = self._profile_thread
+        stop_event = self._profile_stop
+        if stop_event is not None:
+            stop_event.set()
+        if thread is not None:
+            thread.join(timeout=2.0)
+        self._profile_thread = None
+        self._profile_stop = None
+        self._profile_queue = None
 
     def _send_command(self, command) -> None:
         with self._command_lock:
@@ -600,6 +654,7 @@ class SQLSessionWorker:
         select_sql: str,
         temp_path: str,
         final_path: str,
+        profile_context: dict | None = None,
     ) -> tuple[int, list[dict]]:
         """
         Run `COPY (select) TO parquet` inside the session process.
@@ -612,7 +667,7 @@ class SQLSessionWorker:
                 self._start_process()
             self.begin_query(select_sql)
             self._send_command(
-                ("export", select_sql, temp_path, final_path)
+                ("export", select_sql, temp_path, final_path, profile_context)
             )
 
         try:
@@ -1007,6 +1062,10 @@ class SQLSessionWorker:
             "_command_lock",
             "_reply_lock",
             "_fallback_replies",
+            "_profile_queue",
+            "_profile_thread",
+            "_profile_stop",
+            "_profile_sink",
         ):
             state.pop(name, None)
         return state
@@ -1044,6 +1103,7 @@ class SQLSessionWorker:
         parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
         extensions_config=None,
         session_settings=None,
+        profile_queue=None,
     ):
         start_parent_watchdog()
         context = SessionContext(user=user, database=database, schema=schema)
@@ -1244,7 +1304,8 @@ class SQLSessionWorker:
             # Internal export: write parquet from the session process without
             # streaming the result through the parent.
             if isinstance(command, (list, tuple)) and command[0] == "export":
-                _, select_sql, temp_path, final_path = command
+                _, select_sql, temp_path, final_path, *export_extra = command
+                profile_context = export_extra[0] if export_extra else None
 
                 apply_limits()
 
@@ -1259,29 +1320,54 @@ class SQLSessionWorker:
                     self._publish_io()
                     continue
 
+                ctas_context = dict(profile_context or {})
+                ctas_context.setdefault("session_id", self.session.session_id)
+                ctas_context.setdefault("client_ip", self.session.client_ip or "")
+                ctas_context.setdefault("user_name", context.user)
+                ctas_context.setdefault("database_name", context.database)
+                ctas_context.setdefault("schema_name", context.schema)
+                ctas_context.setdefault(
+                    "protocol", getattr(self.session, "protocol", "flight")
+                )
+                ctas_context.setdefault("statement_class", "CTAS")
+                profile_sql = ctas_context.get("profile_sql") or select_sql
+                ctas_trace = start_trace(
+                    "ctas",
+                    protocol=ctas_context["protocol"],
+                    sql=select_sql,
+                    profile_queue=profile_queue,
+                    profile_context=ctas_context,
+                    profile_sql=profile_sql,
+                    user=context.user,
+                    database=context.database,
+                    schema=context.schema,
+                )
                 try:
-                    metadata = metadata_client.resolve(
-                        select_sql,
-                        user=context.user,
-                        database=context.database,
-                        schema=context.schema,
-                    )
+                    with trace_stage(ctas_trace, "metadata"):
+                        metadata = metadata_client.resolve(
+                            select_sql,
+                            user=context.user,
+                            database=context.database,
+                            schema=context.schema,
+                        )
                     if metadata is None:
                         raise RewriteError("catalog is not ready", "57P03")
 
-                    sql = rewrite_sql(
-                        select_sql,
-                        metadata,
-                        context,
-                        temp_tables=self._temp_tables(conn),
-                        implicit_alias=True,
-                    )
+                    with trace_stage(ctas_trace, "rewrite"):
+                        sql = rewrite_sql(
+                            select_sql,
+                            metadata,
+                            context,
+                            temp_tables=self._temp_tables(conn),
+                            implicit_alias=True,
+                        )
                     target = temp_path.replace("\\", "/").replace("'", "''")
 
                     # DESCRIBE plans without materializing the result. Keep the
                     # logical DuckDB types for the catalog; parquet stores a
                     # text representation for types it cannot roundtrip.
-                    described = conn.execute(f"DESCRIBE {sql}").fetchall()
+                    with trace_stage(ctas_trace, "describe"):
+                        described = conn.execute(f"DESCRIBE {sql}").fetchall()
                     columns = [
                         {
                             "name": row[0],
@@ -1294,24 +1380,44 @@ class SQLSessionWorker:
 
                     self.query_running.value = 1
                     try:
-                        copied = conn.execute(
-                            f"COPY ({export_sql}) TO '{target}' "
-                            "(FORMAT PARQUET, "
-                            f"COMPRESSION {duckdb_compression(parquet_compression)})"
-                        ).fetchone()
+                        with trace_stage(ctas_trace, "copy"):
+                            copied = conn.execute(
+                                f"COPY ({export_sql}) TO '{target}' "
+                                "(FORMAT PARQUET, "
+                                f"COMPRESSION {duckdb_compression(parquet_compression)})"
+                            ).fetchone()
                         rows = int(copied[0]) if copied else 0
-                        fsync_file(temp_path)
-                        os.replace(temp_path, final_path)
-                        fsync_directory(Path(final_path).parent)
+                        with trace_stage(ctas_trace, "fsync"):
+                            fsync_file(temp_path)
+                            os.replace(temp_path, final_path)
+                            fsync_directory(Path(final_path).parent)
+                        bytes_written = os.path.getsize(final_path)
                     finally:
                         self.query_running.value = 0
 
+                    if ctas_trace is not None:
+                        ctas_trace.finish(
+                            rows=rows,
+                            bytes_written=bytes_written,
+                        )
                     ready_queue.put(("exported", rows, columns))
 
                 except RewriteError as e:
+                    if ctas_trace is not None:
+                        ctas_trace.finish(
+                            status="error",
+                            code=e.code,
+                            error=str(e),
+                        )
                     ready_queue.put(("error", f"{e.code}: {e}"))
 
                 except duckdb.InterruptException:
+                    if ctas_trace is not None:
+                        ctas_trace.finish(
+                            status="canceled",
+                            code="57014",
+                            error="canceling statement due to user request",
+                        )
                     ready_queue.put(
                         (
                             "error",
@@ -1321,6 +1427,12 @@ class SQLSessionWorker:
 
                 except Exception as e:
                     if "interrupt" in str(e).lower():
+                        if ctas_trace is not None:
+                            ctas_trace.finish(
+                                status="canceled",
+                                code="57014",
+                                error="canceling statement due to user request",
+                            )
                         ready_queue.put(
                             (
                                 "error",
@@ -1328,6 +1440,12 @@ class SQLSessionWorker:
                             )
                         )
                     else:
+                        if ctas_trace is not None:
+                            ctas_trace.finish(
+                                status="error",
+                                code="XX000",
+                                error=str(e),
+                            )
                         ready_queue.put(("error", f"XX000: {e}"))
 
                 finally:
@@ -1359,17 +1477,32 @@ class SQLSessionWorker:
                 if command.strip()
                 else ""
             )
+            trace_eligible = first_word in {
+                "select",
+                "with",
+                "explain",
+                "describe",
+                "show",
+            }
             trace = (
                 start_trace(
-                    "select",
+                    "select" if trace_eligible else "query",
                     protocol=getattr(self.session, "protocol", "flight"),
                     sql=command,
+                    profile_queue=profile_queue,
+                    profile_context={
+                        "session_id": self.session.session_id,
+                        "client_ip": self.session.client_ip or "",
+                        "user_name": context.user,
+                        "database_name": context.database,
+                        "schema_name": context.schema,
+                    },
+                    profile_sql=command,
                     user=context.user,
                     database=context.database,
                     schema=context.schema,
                 )
-                if first_word
-                in {"select", "with", "explain", "describe", "show"}
+                if (profile_queue is not None and bool(first_word)) or trace_eligible
                 else None
             )
             try:
@@ -1632,6 +1765,8 @@ class SQLSessionWorker:
                     )
                     result_batches = 0
                     result_rows = 0
+                    result_bytes = 0
+                    client_wait_seconds = 0.0
 
                     for batch in reader:
                         produced = True
@@ -1641,10 +1776,17 @@ class SQLSessionWorker:
                         # to free a result slot. Long windows mean a suspended
                         # portal/result stream rather than active execution.
                         self.result_wait_started.value = time.time()
+                        wait_started = (
+                            time.perf_counter() if trace is not None else None
+                        )
                         try:
                             slot = empty_queue.get()
                         finally:
                             self.result_wait_started.value = 0.0
+                            if wait_started is not None:
+                                client_wait_seconds += (
+                                    time.perf_counter() - wait_started
+                                )
                         batch = annotate_json_batch(batch, json_indices)
                         batch = annotate_timetz_batch(batch, timetz_indices)
                         batch = annotate_uuid_batch(batch, uuid_indices)
@@ -1660,6 +1802,7 @@ class SQLSessionWorker:
                         )
                         self.write_slot(slot, batch)
                         ready_queue.put(slot)
+                        result_bytes += int(getattr(batch, "nbytes", 0) or 0)
                     if trace is not None:
                         trace.add(
                             "result_return",
@@ -1668,28 +1811,60 @@ class SQLSessionWorker:
                         trace.finish(
                             rows=result_rows,
                             batches=result_batches,
+                            bytes=result_bytes,
+                            client_wait_seconds=client_wait_seconds,
                         )
                 finally:
                     self.query_running.value = 0
 
             except RewriteError as e:
                 # The client receives SQLSTATE and text; the session survives.
+                if trace is not None:
+                    trace.finish(
+                        status="error",
+                        code=e.code,
+                        error=str(e),
+                    )
                 ready_queue.put(("error", f"{e.code}: {e}"))
 
             except MetadataServiceError as e:
+                if trace is not None:
+                    trace.finish(
+                        status="error",
+                        code="57P03",
+                        error=str(e),
+                    )
                 ready_queue.put(("error", f"57P03: metadata service unavailable: {e}"))
 
             except duckdb.InterruptException:
+                if trace is not None:
+                    trace.finish(
+                        status="canceled",
+                        code="57014",
+                        error="canceling statement due to user request",
+                    )
                 ready_queue.put(
                     ("error", "57014: canceling statement due to user request")
                 )
 
             except Exception as e:
                 if "interrupt" in str(e).lower():
+                    if trace is not None:
+                        trace.finish(
+                            status="canceled",
+                            code="57014",
+                            error="canceling statement due to user request",
+                        )
                     ready_queue.put(
                         ("error", "57014: canceling statement due to user request")
                     )
                 else:
+                    if trace is not None:
+                        trace.finish(
+                            status="error",
+                            code="XX000",
+                            error=str(e),
+                        )
                     print(f"Error: {e}")
                     ready_queue.put(("error", f"XX000: {e}"))
 

@@ -30,6 +30,7 @@ from mdtpdb.runtime.paths import ensure_writable_dir
 from mdtpdb.replication.state import ReplicationState, ReplicationStateStore
 from mdtpdb.runtime.process_job import configure_cgroup_root
 from mdtpdb.runtime.query_log import QueryLogWriter
+from mdtpdb.runtime.query_profile import QueryProfileWriter
 from mdtpdb.runtime.resources import ResourceManager
 from mdtpdb.session.manager import SessionManager
 from mdtpdb.session.reaper import cleanup_session_storage
@@ -213,6 +214,8 @@ def initialize_server(server, config: ServerConfig) -> None:
         protocol="flight",
     )
     server.query_log.start()
+    server.profile_log = QueryProfileWriter(config.query_log)
+    server.profile_log.start()
 
     try:
         server.metadata_service = MetadataServiceProcess(
@@ -276,11 +279,18 @@ def initialize_server(server, config: ServerConfig) -> None:
         )
     except Exception as exc:
         raise StartupError(f"Cannot start DML worker pool: {exc}") from exc
+    dml_profile_sink = (
+        server.profile_log.record
+        if getattr(server, "profile_log", None) is not None
+        and getattr(server.profile_log, "enabled", False)
+        else None
+    )
     server.dml_executor = DmlExecutor(
         lambda: server.metadata,
         server.catalog,
         insert_worker=server.dml_worker_pool,
         file_prefilter=dml_settings.file_prefilter,
+        profile_sink=dml_profile_sink,
     )
 
     try:

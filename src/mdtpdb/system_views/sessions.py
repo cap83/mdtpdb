@@ -140,6 +140,7 @@ ACTIVE_QUERIES_SCHEMA = pa.schema(
         ("blocked_by", pa.string()),
         ("lock_state", pa.string()),
         ("operation_id", pa.string()),
+        ("target", pa.string()),
         ("kind", pa.string()),
         ("table_name", pa.string()),
         ("waiting_for_client", pa.bool_()),
@@ -248,6 +249,7 @@ USERS_SCHEMA = pa.schema(
 DML_QUEUE_SCHEMA = pa.schema(
     [
         ("operation_id", pa.string()),
+        ("target", pa.string()),
         ("kind", pa.string()),
         ("database_name", pa.string()),
         ("schema_name", pa.string()),
@@ -290,6 +292,44 @@ QUERY_LOG_SCHEMA = pa.schema(
         ("duration_ms", pa.float64()),
         ("error", pa.string()),
         ("sql", pa.string()),
+    ]
+)
+
+QUERY_PROFILE_SCHEMA = pa.schema(
+    [
+        ("profile_id", pa.string()),
+        ("started_at", pa.timestamp("us")),
+        ("host", pa.string()),
+        ("protocol", pa.string()),
+        ("user_name", pa.string()),
+        ("database_name", pa.string()),
+        ("schema_name", pa.string()),
+        ("client_ip", pa.string()),
+        ("session_id", pa.string()),
+        ("operation_id", pa.string()),
+        ("target", pa.string()),
+        ("kind", pa.string()),
+        ("statement_class", pa.string()),
+        ("query_hash", pa.string()),
+        ("status", pa.string()),
+        ("sqlstate", pa.string()),
+        ("error", pa.string()),
+        ("sql", pa.string()),
+        ("duration_ms", pa.float64()),
+        ("rows_returned", pa.int64()),
+        ("rows_affected", pa.int64()),
+        ("bytes_returned", pa.int64()),
+        ("bytes_written", pa.int64()),
+        ("client_wait_ms", pa.float64()),
+    ]
+)
+
+QUERY_PROFILE_STAGE_SCHEMA = pa.schema(
+    [
+        ("profile_id", pa.string()),
+        ("stage", pa.string()),
+        ("sequence", pa.int64()),
+        ("duration_ms", pa.float64()),
     ]
 )
 
@@ -446,6 +486,10 @@ SYSTEM_TABLES = frozenset(
         "dml_wal",
         "table_partitions",
         "query_log",
+        "query_profiles",
+        "query_profile_stages",
+        "slow_queries",
+        "recent_errors",
     }
 )
 
@@ -639,6 +683,7 @@ def execute_system_query(
     dml_wal_rows: list[dict] | None = None,
     table_partition_rows: list[dict] | None = None,
     query_log_files: list[str] | None = None,
+    profile_log_files: list[str] | None = None,
 ) -> pa.Table:
     """Execute a user query against the session snapshot."""
     connection = duckdb.connect(":memory:")
@@ -739,6 +784,44 @@ def execute_system_query(
             connection.register(
                 "sys_query_log",
                 pa.Table.from_pylist([], schema=QUERY_LOG_SCHEMA),
+            )
+        if profile_log_files:
+            files = ", ".join(
+                quote_string_literal(str(path))
+                for path in profile_log_files
+            )
+            raw = f"read_json_auto([{files}], union_by_name = true)"
+            connection.execute(
+                "CREATE OR REPLACE VIEW sys_query_profiles AS "
+                "SELECT profile_id, CAST(started_at AS TIMESTAMP) AS started_at, "
+                "host, protocol, user_name, database_name, schema_name, "
+                "client_ip, session_id, operation_id, target, kind, "
+                "statement_class, "
+                "query_hash, status, sqlstate, error, sql, "
+                "CAST(duration_ms AS DOUBLE) AS duration_ms, "
+                "CAST(rows_returned AS BIGINT) AS rows_returned, "
+                "CAST(rows_affected AS BIGINT) AS rows_affected, "
+                "CAST(bytes_returned AS BIGINT) AS bytes_returned, "
+                "CAST(bytes_written AS BIGINT) AS bytes_written, "
+                "CAST(client_wait_ms AS DOUBLE) AS client_wait_ms "
+                f"FROM {raw} WHERE record_type = 'query'"
+            )
+            connection.execute(
+                "CREATE OR REPLACE VIEW sys_query_profile_stages AS "
+                "SELECT profile_id, stage.stage AS stage, "
+                "CAST(stage.sequence AS BIGINT) AS sequence, "
+                "CAST(stage.duration_ms AS DOUBLE) AS duration_ms "
+                "FROM (SELECT profile_id, UNNEST(stages) AS stage "
+                f"FROM {raw} WHERE record_type = 'query')"
+            )
+        else:
+            connection.register(
+                "sys_query_profiles",
+                pa.Table.from_pylist([], schema=QUERY_PROFILE_SCHEMA),
+            )
+            connection.register(
+                "sys_query_profile_stages",
+                pa.Table.from_pylist([], schema=QUERY_PROFILE_STAGE_SCHEMA),
             )
 
         connection.execute("CREATE SCHEMA IF NOT EXISTS mdp")
@@ -844,6 +927,25 @@ def execute_system_query(
         connection.execute(
             "CREATE OR REPLACE VIEW mdp.query_log "
             "AS SELECT * FROM sys_query_log"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdp.query_profiles "
+            "AS SELECT * FROM sys_query_profiles"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdp.query_profile_stages "
+            "AS SELECT * FROM sys_query_profile_stages"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdp.slow_queries AS "
+            "SELECT * FROM sys_query_log "
+            "ORDER BY duration_ms DESC LIMIT 100"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdp.recent_errors AS "
+            "SELECT * FROM sys_query_log "
+            "WHERE status IN ('error', 'canceled') "
+            "ORDER BY started_at DESC LIMIT 100"
         )
 
         return connection.sql(

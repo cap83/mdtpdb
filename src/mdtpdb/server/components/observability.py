@@ -24,6 +24,7 @@ from mdtpdb.system_views.sessions import (
 )
 from mdtpdb.runtime.compatibility_view import COMPATIBILITY_ROWS
 from mdtpdb.runtime.query_log import query_log_files
+from mdtpdb.runtime.query_profile import query_profile_files
 from mdtpdb.runtime.server_view import server_info_row
 from mdtpdb.runtime.settings_view import setting_rows
 from mdtpdb.system_views.registry import system_view_rows
@@ -146,6 +147,10 @@ class ServerObservabilityMixin:
             "dml_wal",
             "table_partitions",
             "query_log",
+            "query_profiles",
+            "query_profile_stages",
+            "slow_queries",
+            "recent_errors",
             "replication_status",
         }
         if privileged and not self.is_superuser(user):
@@ -212,7 +217,18 @@ class ServerObservabilityMixin:
                     self.config.query_log.directory
                 )
             ]
-            if "query_log" in referenced
+            if referenced & {"query_log", "slow_queries", "recent_errors"}
+            else []
+        )
+        profile_log_file_paths = (
+            [
+                str(path)
+                for path in query_profile_files(
+                    self.config.query_log.directory
+                )
+            ]
+            if referenced
+            & {"query_profiles", "query_profile_stages"}
             else []
         )
         settings_data = (
@@ -274,4 +290,5 @@ class ServerObservabilityMixin:
             dml_wal_rows=dml_wal_data,
             table_partition_rows=table_partition_data,
             query_log_files=query_log_file_paths,
+            profile_log_files=profile_log_file_paths,
         )

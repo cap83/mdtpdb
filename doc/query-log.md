@@ -109,3 +109,52 @@ at query time; it is not a live tail and does not block writers.
 - The queue is bounded. If logging cannot keep up, records are dropped rather
   than delaying SQL serving.
 - The log does not record bind-parameter values for prepared statements.
+
+
+## Query profiles
+
+When `query_log.enabled` is true, MDTPDB also writes bounded query-profile
+records next to the query log. Profile files use the `profile-*.jsonl` prefix
+and the same directory, rotation, retention, queue and password-redaction
+settings as the query log. The writer is asynchronous and best-effort; profile
+failures never fail SQL.
+
+Profiles are available through four superuser-only system views:
+
+- `mdp.query_profiles` — one summary row per captured statement, including
+  `profile_id`, `started_at`, protocol/user/database/schema/session,
+  `operation_id` and `target` for DML/CTAS, statement class, query hash,
+  duration, rows returned/affected, bytes returned/written and client wait time.
+- `mdp.query_profile_stages` — stage timings for each profile: session stages
+  `metadata`, `setup`, `execute`, `result_return`; CTAS stages `metadata`,
+  `rewrite`, `describe`, `copy`, `fsync`; DML stages `prepare`/`worker`/`commit`
+  where applicable.
+- `mdp.slow_queries` — the 100 longest retained query-log statements.
+- `mdp.recent_errors` — the 100 most recent failed or canceled query-log
+  statements.
+
+Example:
+
+```sql
+SELECT profile_id, protocol, statement_class, duration_ms,
+       rows_returned, rows_affected, bytes_written, sql
+FROM mdp.query_profiles
+ORDER BY started_at DESC
+LIMIT 20;
+
+SELECT stage, duration_ms
+FROM mdp.query_profile_stages
+WHERE profile_id = 'qp_...'
+ORDER BY sequence;
+```
+
+The current MVP captures session-executed SELECT/WITH/EXPLAIN/DESCRIBE/SHOW
+queries, CTAS exports and permanent DML jobs. PostgreSQL statements handled
+locally by the gateway (for example catalog DDL or SET) remain visible in
+`mdp.query_log` but do not yet have a query profile. DML queue wait is visible
+through `mdp.dml_queue` timestamps and is correlated by `operation_id`; it is
+not yet a profile stage. Coalesced INSERT batches write one profile per job
+with its own `operation_id`, SQL and `rows_affected`, while the
+`prepare`/`worker`/`commit` timings are shared batch timings. Per-operator
+DuckDB plans, CPU, peak memory and spill counters are planned for a later
+profiling iteration.
