@@ -150,5 +150,9 @@ processes. Exact syntax depends on the security product.
 
 ## Signing
 
-Both installers are unsigned. Windows SmartScreen may show a warning; sign the
-EXEs with a code-signing certificate for distribution.
+Published Windows builds sign the inner `mdtpdb.exe` and both installers with
+the MDTPDB self-signed code-signing certificate and a DigiCert timestamp. The
+public certificate is attached to each release as
+`MDTPDB-SelfSigned-CodeSigning.cer`. Windows shows an untrusted-publisher
+warning unless that certificate is imported as trusted; local unsigned builds
+may show a SmartScreen warning.
