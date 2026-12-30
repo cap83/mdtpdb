@@ -6,8 +6,10 @@ the `mdtpdb.flight` protobuf package and typed requests instead of JSON action
 payloads.
 
 The API version is the MDTPDB server version. There is no independent API
-version before 1.0: `GetServerInfo` returns the same value in `server_version`
-and `api_version`.
+version yet: `GetServerInfo` returns the same value in `server_version` and
+`api_version`. The 0.9 workstream introduces an explicit public API
+versioning/capability model; final contract freeze and final review remain 1.0
+work.
 
 ## Transport
 

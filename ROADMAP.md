@@ -143,35 +143,56 @@ transaction log for permanent table changes and PostgreSQL transaction commands
 are compatibility only. See [backup.md](doc/backup.md) and
 [CHANGELOG.md](CHANGELOG.md).
 
-### 0.9 — Profiling
+### 0.9 — Profiling, readable EXPLAIN, performance and API versioning
 
-**Theme:** make query behavior observable without guessing.
+**Theme:** make query behavior observable, speed up selected hot paths and
+introduce an explicit versioning model for the public API before 1.0.
 
 **Scope**
 
-- Query-level profiling model: elapsed time, CPU, memory, I/O, rows, spill,
-  planning/execution breakdown and partition/file selection where available.
-- Query history/query log with redaction, retention and bounded overhead.
-- Top-N/slow-query and recent-error views; correlation across PostgreSQL,
-  Flight and session paths.
-- Opt-in `EXPLAIN READABLE` rendering of DuckDB's physical plan with selected
-  partitions/files; standard `EXPLAIN` remains unchanged.
-- Profiling APIs/views should be stable enough to become part of the 1.0
-  contract.
+- **Profiling expansion:** query-level and stage-level profile data for the
+  PostgreSQL, Flight SQL and session paths: elapsed time, CPU, memory, I/O,
+  rows, spill, planning/execution breakdown and selected partitions/files where
+  available. Extend the existing query history/query log with profile fields,
+  retention, redaction and bounded overhead; add top-N slow-query and
+  recent-error views and correlation across protocol/session paths.
+- **Readable EXPLAIN:** opt-in `EXPLAIN READABLE` rendering of DuckDB's physical
+  plan with selected partitions/files; standard `EXPLAIN` remains unchanged.
+- **Performance:** use profiling and representative benchmarks to select and
+  speed up a small set of hot paths (for example session/query overhead,
+  metadata resolution, DML/ingestion or compaction where measurements justify
+  it). Record before/after results and add regression coverage; do not promise
+  specific speedups before measurement.
+- **Bug fixes:** fix bugs found during this work and by field testing; add
+  regression tests where practical, and record remaining findings with severity
+  and ownership.
+- **API versioning:** define and implement an explicit versioning,
+  capability-discovery and deprecation model for the public surfaces (typed
+  Flight/ansodp, SQL functions/views and protocol capability discovery), with
+  contract tests. This completes the versioning part of the 0.7 API work and
+  does not freeze the contracts.
+- Profiling APIs/views and the API versioning model must be documented well
+  enough to be frozen in 1.0, but contract freeze and final review are 1.0 work.
 
 **Exit criteria**
 
-- Representative sequential, parallel and partitioned workloads expose
-  profile data.
-- Query log covers the documented query surface with configurable retention
-  and redaction.
-- Profiling overhead is measured and bounded; opt-in features are clearly
-  separated from defaults.
-- Profiling views/functions have tests and documentation.
+- Representative sequential, parallel and partitioned workloads expose profile
+  data.
+- Query log/profile history covers the documented protocol/session paths with
+  configurable retention and redaction, and bounded overhead.
+- `EXPLAIN READABLE` is opt-in, documented and tested; standard `EXPLAIN` is
+  unchanged.
+- Selected performance hot paths have measured before/after results and
+  regression coverage.
+- Bugs found during the release work are fixed or recorded with severity and
+  ownership.
+- Profiling views/functions and API versioning/capability discovery have tests
+  and documentation.
+- No contract freeze or final review is part of 0.9; both remain 1.0 gates.
 
-### 1.0 — Freeze all contracts
+### 1.0 — Contract freeze and final review
 
-**Theme:** make the 0.6–0.9 surfaces contractual.
+**Theme:** freeze the 0.6–0.9 surfaces and complete the final review.
 
 **Freeze checklist**
 
@@ -179,12 +200,15 @@ are compatibility only. See [backup.md](doc/backup.md) and
 - Catalog schema, on-disk layout, metadata API and catalog migration policy.
 - Backup and restore contract (current metadata + managed-file snapshot model;
   no PITR).
-- ansodp API and capability/versioning contract.
+- Public API contracts: typed Flight/ansodp, SQL views/functions, capability
+  discovery and versioning.
 - Profiling/query-log APIs and views.
 - Configuration, packaging, signing and error-code contracts.
 - SemVer/deprecation policy and support boundaries.
 - Production installation, backup/restore, upgrade and recovery runbooks.
 - Security/audit boundary and release-signing policy.
+- Final compatibility, stability, security, backup/restore, upgrade and
+  release-readiness review.
 
 **Exit criteria**
 
@@ -194,6 +218,7 @@ are compatibility only. See [backup.md](doc/backup.md) and
 - There are no open contract-changing items without an explicit post-1.0
   decision.
 - The support boundary and non-goals are explicit.
+- The final review is complete and all release-blocking findings are resolved.
 
 ### Explicit non-goals for 1.0
 
@@ -287,10 +312,10 @@ are moved here intentionally; none is a current release commitment.
 
 ### Observability
 
-- Additional profiling/tracing workflows beyond the 0.9 contract, including
+- Additional profiling/tracing workflows beyond the 0.9 scope, including
   span correlation and long-term trace storage.
-- `mdp.query_log` extensions that are not required by 0.9 (additional filters,
-  export and retention policies).
+- `mdp.query_log` extensions that are not required by the 0.9 scope (additional
+  filters, export and retention policies).
 - `EXPLAIN READABLE` extensions beyond the 0.9 opt-in scope.
 
 ### Unique index and UPSERT
@@ -311,8 +336,9 @@ are moved here intentionally; none is a current release commitment.
 | Engine / catalog | — | — | DuckDB 2.0.1 + mdp catalog parity | — | engine contract |
 | ansodp API | — | typed agent API | — | — | API contract frozen |
 | Backup / operations | — | — | current file-level contract; no PITR | — | runbooks and contract |
-| Profiling | — | — | — | query profiling and query log | profiling contract |
-| Contracts | tool contracts | ansodp contract | engine/catalog contract | profiling contract | all contracts frozen |
+| Profiling | — | — | — | query profiling, query log, EXPLAIN READABLE | profiling contract |
+| Performance | — | — | — | targeted measured hot-path improvements | — |
+| Contracts | tool contracts | ansodp contract | engine/catalog contract | API versioning model | all contracts frozen |
 
 ## Open decisions
 
@@ -330,24 +356,30 @@ are moved here intentionally; none is a current release commitment.
    incremental strategies is contractual?
 8. **riffq strategy:** keep the fork and pin releases, or upstream the
    type/viewdef fixes?
+9. **API versioning:** which public surfaces get an independent version
+   (typed Flight/ansodp, SQL functions/views, protocol capability discovery),
+   and what is the compatibility/deprecation window?
 
 ## Immediate next steps after 0.8.0
 
-1. Complete the ansodp API surface and capability/versioning model.
-2. Draft the 0.9 profiling contract.
-3. Keep backups on the current file-level contract; do not reintroduce PITR
+1. Define the 0.9 profiling/readable-EXPLAIN, performance and API-versioning
+   plan.
+2. Collect baseline measurements and bug reports for representative workloads.
+3. Complete the ansodp API surface and version/capability discovery as part of
+   the 0.9 API work.
+4. Keep backups on the current file-level contract; do not reintroduce PITR
    without a transaction-log design.
-4. Keep the cloud of thoughts triaged; do not promote pre-0.5 promises back into
+5. Keep the cloud of thoughts triaged; do not promote pre-0.5 promises back into
    the release plan without an explicit decision.
 
 ## Success metrics
 
 - tooling integration tests pass in CI and unsupported behavior is explicit;
-- ansodp API contract tests and capability discovery are green;
+- API versioning/capability-discovery contract tests are green;
 - current backup contract and restore-drill tests pass, with no PITR claim;
-- profiling overhead is bounded and query history/query log coverage is
-  documented;
-- the 1.0 contract freeze checklist is complete;
+- profiling overhead is bounded, query history/query log coverage is
+  documented, and measured performance improvements keep regression gates green;
+- the 1.0 contract freeze checklist and final review are complete;
 - zero undocumented silent type conversions;
 - no data loss in crash/restart tests;
 - signed or checksummed artifacts;

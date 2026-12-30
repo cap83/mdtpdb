@@ -10,6 +10,10 @@ The project is beta until 1.0. Breaking changes to SQL, the catalog schema, the
 on-disk layout, packaging and configuration are possible between releases; no
 migration guide is guaranteed before the stable 1.0 contract.
 
+The 0.9 workstream introduces an explicit API versioning, capability-discovery
+and deprecation model for the public surfaces; final contract freeze and final
+review remain 1.0 work.
+
 Examples:
 
 - `0.3.2` — patch: parallel DML and client-streaming fixes.

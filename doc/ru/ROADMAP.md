@@ -143,35 +143,58 @@ parquet-хранилищем и выполнением в DuckDB.
 PostgreSQL-команды транзакций используются только для совместимости клиентов.
 См. [backup.md](backup.md) и [CHANGELOG.md](CHANGELOG.md).
 
-### 0.9 — Профайлинг
+### 0.9 — Профайлинг, читаемый EXPLAIN, производительность и версионирование API
 
-**Тема:** сделать поведение запросов наблюдаемым без угадывания.
+**Тема:** сделать поведение запросов наблюдаемым, ускорить выбранные горячие
+пути и ввести явную модель версионирования публичного API до 1.0.
 
 **Объём**
 
-- Модель query-level профилирования: elapsed time, CPU, memory, I/O, rows,
-  spill, planning/execution breakdown и выбранные партиции/файлы, где доступно.
-- Query history/query log с редакцией, retention и ограниченным overhead.
-- Top-N/slow-query и recent-error views; корреляция PostgreSQL, Flight и
-  session-путей.
-- Opt-in `EXPLAIN READABLE` для физического плана DuckDB с выбранными
-  партициями/файлами; стандартный `EXPLAIN` не меняется.
-- API/views профайлинга должны быть достаточно стабильными, чтобы войти в
-  контракт 1.0.
+- **Расширение профайлинга:** query-level и stage-level профиль для PostgreSQL,
+  Flight SQL и session-путей: elapsed time, CPU, memory, I/O, rows, spill,
+  planning/execution breakdown и выбранные партиции/файлы, где доступно.
+  Расширить существующие query history/query log полями профиля, retention,
+  redaction и ограниченным overhead; добавить top-N slow-query и recent-error
+  views и корреляцию между protocol/session путями.
+- **Читаемый EXPLAIN:** opt-in `EXPLAIN READABLE` физического плана DuckDB с
+  выбранными партициями/файлами; стандартный `EXPLAIN` не меняется.
+- **Производительность:** по результатам профайлинга и репрезентативных
+  бенчмарков выбрать и ускорить небольшой набор горячих путей (например,
+  session/query overhead, разрешение metadata, DML/ingestion или compaction —
+  если измерения это оправдывают). Фиксировать before/after и добавлять
+  regression coverage; не обещать конкретные ускорения до замеров.
+- **Исправление багов:** исправлять баги, найденные в ходе работы и
+  эксплуатации; добавлять regression-тесты, где возможно; оставшиеся находки
+  фиксировать с приоритетом и ответственным.
+- **Версионирование API:** определить и реализовать явную модель
+  версионирования, capability discovery и deprecation для публичных
+  поверхностей (typed Flight/ansodp, SQL functions/views и protocol capability
+  discovery), с contract-тестами. Это завершает часть, отвечающую за
+  версионирование, в API-работе 0.7, и не фиксирует контракты.
+- Profiling API/views и модель версионирования API должны быть описаны
+  достаточно хорошо, чтобы их можно было зафиксировать в 1.0; но фиксация
+  контрактов и финальное ревью — это работа 1.0.
 
 **Критерии выхода**
 
 - Репрезентативные последовательные, параллельные и партиционированные
   нагрузки показывают профиль.
-- Query log покрывает документированную поверхность запросов с настраиваемыми
-  retention и редакцией.
-- Overhead профайлинга измерен и ограничен; opt-in функции явно отделены от
-  defaults.
-- Profiling views/functions имеют тесты и документацию.
+- Query log/profile history покрывает документированные protocol/session пути с
+  настраиваемыми retention и redaction, а overhead ограничен.
+- `EXPLAIN READABLE` включён только по opt-in, задокументирован и протестирован;
+  стандартный `EXPLAIN` не меняется.
+- Для выбранных горячих путей есть измеренные before/after и regression
+  coverage.
+- Найденные в ходе релизной работы баги исправлены или зафиксированы с
+  приоритетом и ответственным.
+- Profiling views/functions и API versioning/capability discovery имеют тесты и
+  документацию.
+- Фиксация контрактов и финальное ревью не входят в 0.9; оба остаются
+  критериями 1.0.
 
-### 1.0 — Фиксация всех контрактов
+### 1.0 — Фиксация контрактов и финальное ревью
 
-**Тема:** сделать поверхности 0.6–0.9 контрактными.
+**Тема:** зафиксировать поверхности 0.6–0.9 и провести финальное ревью.
 
 **Чек-лист фиксации**
 
@@ -180,12 +203,15 @@ PostgreSQL-команды транзакций используются толь
 - Схема каталога, on-disk layout, metadata API и политика миграций каталога.
 - Backup и restore-контракт (текущая модель снимков metadata + managed-файлов;
   без PITR).
-- API ansodp и контракт capability/versioning.
+- Публичные API-контракты: typed Flight/ansodp, SQL views/functions, capability
+  discovery и версионирование.
 - Profiling/query-log API и views.
 - Контракты конфигурации, упаковки, подписи и кодов ошибок.
 - SemVer/deprecation policy и границы поддержки.
 - Production runbooks установки, backup/restore, upgrade и recovery.
 - Security/audit boundary и release-signing policy.
+- Финальное ревью совместимости, стабильности, безопасности, backup/restore,
+  upgrade и готовности релиза.
 
 **Критерии выхода**
 
@@ -195,6 +221,7 @@ PostgreSQL-команды транзакций используются толь
 - Неподдерживаемое поведение имеет документированное окно deprecation.
 - Нет открытых контрактных изменений без явного решения после 1.0.
 - Границы поддержки и non-goals зафиксированы явно.
+- Финальное ревью завершено, блокирующие находки закрыты.
 
 ### Явные non-goals для 1.0
 
@@ -288,10 +315,10 @@ API из 0.7 — фундамент. После 1.0 `ansodp` может стат
 
 ### Наблюдаемость
 
-- Дополнительные profiling/tracing-сценарии сверх контракта 0.9, включая
+- Дополнительные profiling/tracing-сценарии сверх объёма 0.9, включая
   корреляцию span и долгосрочное хранение trace.
-- Расширения `mdp.query_log`, не входящие в 0.9 (дополнительные фильтры, export
-  и retention policies).
+- Расширения `mdp.query_log`, не входящие в объём 0.9 (дополнительные фильтры,
+  export и retention policies).
 - Расширения `EXPLAIN READABLE` сверх opt-in объёма 0.9.
 
 ### Уникальный индекс и UPSERT
@@ -311,8 +338,9 @@ API из 0.7 — фундамент. После 1.0 `ansodp` может стат
 | Движок / каталог | — | — | DuckDB 2.0.1 + mdp catalog parity | — | engine contract |
 | API ansodp | — | typed agent API | — | — | API contract frozen |
 | Backup / операции | — | — | текущий file-level контракт; без PITR | — | runbooks и контракт |
-| Профайлинг | — | — | — | query profiling и query log | profiling contract |
-| Контракты | tool contracts | ansodp contract | engine/catalog contract | profiling contract | все контракты frozen |
+| Профайлинг | — | — | — | query profiling, query log, EXPLAIN READABLE | profiling contract |
+| Производительность | — | — | — | targeted measured hot-path improvements | — |
+| Контракты | tool contracts | ansodp contract | engine/catalog contract | API versioning model | все контракты frozen |
 
 ## Открытые решения
 
@@ -330,24 +358,29 @@ API из 0.7 — фундамент. После 1.0 `ansodp` может стат
    incremental strategies является контрактным?
 8. **Стратегия riffq:** поддерживать fork и pinning или отдавать type/viewdef
    исправления в upstream?
+9. **Версионирование API:** какие публичные поверхности получают независимую
+   версию (typed Flight/ansodp, SQL functions/views, protocol capability
+   discovery) и какое окно совместимости/deprecation?
 
 ## Ближайшие шаги после 0.8.0
 
-1. Завершить API ansodp и модель capability/versioning.
-2. Описать контракт профайлинга для 0.9.
-3. Оставить backup на текущем file-level контракте; не возвращать PITR без
+1. Определить план 0.9 по профайлингу/читаемому EXPLAIN, производительности и
+   версионированию API.
+2. Собрать baseline-замеры и список багов на репрезентативных нагрузках.
+3. Завершить API ansodp и version/capability discovery в рамках API-работы 0.9.
+4. Оставить backup на текущем file-level контракте; не возвращать PITR без
    проекта transaction log.
-4. Держать облако мыслей в порядке; не возвращать обязательства до 0.5.0 в
+5. Держать облако мыслей в порядке; не возвращать обязательства до 0.5.0 в
    релизный план без явного решения.
 
 ## Метрики успеха
 
 - integration-тесты тулинга проходят в CI, неподдержанное поведение явное;
-- contract-тесты API ansodp и capability discovery зелёные;
+- contract-тесты версионирования API и capability discovery зелёные;
 - текущий backup-контракт и restore-drill тесты проходят, заявлений о PITR нет;
 - overhead профайлинга ограничен, покрытие query history/query log
-  задокументировано;
-- чек-лист фиксации контрактов 1.0 выполнен;
+  задокументировано, измеренные ускорения проходят regression gates;
+- чек-лист фиксации контрактов 1.0 и финальное ревью выполнены;
 - ноль недокументированных тихих конверсий типов;
 - нет потери данных в crash/restart-тестах;
 - подписанные или checksummed артефакты;
