@@ -30,6 +30,8 @@
 
 - Публичные SQL-функции `mdp_*` добавлены в `pg_proc` для схемы `mdp` (сигнатуры и описания), поэтому DBeaver показывает их в папке Functions схемы.
 
+- Восстановлена ленивая потоковая отдача SELECT после перехода на DuckDB 2.0: session worker использует `connection.sql(...).to_arrow_reader(...)` для SELECT/WITH/VALUES вместо DB-API `execute(...).to_arrow_reader(...)`, которая материализовала весь результат и ломала батчинг portal у DBeaver.
+
 ## [0.7.7] — 2026-12-29
 
 - Добавлена команда `mdp_cancel_dml('<operation_id>')` для отмены queued и

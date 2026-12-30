@@ -31,6 +31,8 @@ Notable changes in each released version. The same notes are published on the
 
 - Exposed the public `mdp_*` SQL functions in `pg_proc` for the `mdp` schema (with signatures and descriptions), so DBeaver lists them in the schema Functions folder.
 
+- Restored lazy SELECT streaming after the DuckDB 2.0 upgrade: session workers use `connection.sql(...).to_arrow_reader(...)` for SELECT/WITH/VALUES instead of the DB-API `execute(...).to_arrow_reader(...)` path, which materialized the complete result and broke DBeaver portal batching.
+
 ## [0.7.7] — 2026-12-29
 
 - Added `mdp_cancel_dml('<operation_id>')` to cancel queued or running permanent

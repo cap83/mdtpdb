@@ -113,6 +113,22 @@ class _SharedCancelFlag:
         return True
 
 
+# Queries whose results can be consumed lazily through a DuckDB relation.
+_READ_QUERY_WORDS = frozenset({"select", "with", "values"})
+
+
+def _query_relation(connection, sql: str, first_word: str):
+    """Return a streaming-capable relation for read queries.
+
+    In DuckDB 2.0 ``connection.execute(sql).to_arrow_reader()`` first copies the
+    complete DB-API result into Arrow, defeating portal batching for DBeaver.
+    Relations created with ``connection.sql(sql)`` stream batches lazily.
+    """
+    if first_word in _READ_QUERY_WORDS:
+        return connection.sql(sql)
+    return connection.execute(sql)
+
+
 # Kill switch for rollout/benchmarking: when disabled, JSON remains text OID 25.
 _JSON_OID_ENABLED = os.environ.get(
     "MDTPDB_JSON_OID", "1"
@@ -1329,7 +1345,7 @@ class SQLSessionWorker:
                     time.perf_counter() if trace is not None else None
                 )
                 try:
-                    relation = conn.execute(sql)
+                    relation = _query_relation(conn, sql, first_word)
                     description = relation.description
                     json_indices = set()
                     if _JSON_OID_ENABLED:
@@ -1438,13 +1454,14 @@ class SQLSessionWorker:
                         # arrays are rendered as text arrays/list<string>.
                         # Re-select the read-only result so the value survives.
                         try:
-                            relation = conn.execute(
-                                _text_wrapped_sql(sql, expressions)
+                            wrapped_sql = _text_wrapped_sql(sql, expressions)
+                            relation = _query_relation(
+                                conn, wrapped_sql, first_word
                             )
                         except Exception:
                             # If a query cannot be wrapped, fall back to the
                             # original lossy representation instead of failing.
-                            relation = conn.execute(sql)
+                            relation = _query_relation(conn, sql, first_word)
                             timetz_indices = set()
                             bit_indices = set()
                             text_indices = set()
