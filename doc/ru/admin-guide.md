@@ -150,7 +150,7 @@ permanent-задачи
 `MDTPDB_DML_MAX_PARALLEL_WORKERS` задаёт максимум одновременных таблиц
 (по умолчанию 4). Каждый DML worker получает собственное DuckDB-соединение;
 `worker_memory_mb` и `worker_threads` задают его `memory_limit` и `threads`
-(по умолчанию 512 МиБ и 1; `0` отключает соответствующий лимит). Это лимиты
+(по умолчанию 512 МиБ и 4; `0` отключает соответствующий лимит). Это лимиты
 DuckDB, а не жёсткие лимиты процесса ОС. `dml.worker_timeout_seconds` /
 `MDTPDB_DML_WORKER_TIMEOUT_SECONDS` задаёт опциональный deadline одного DML-
 задания: по умолчанию 86400 секунд (24 часа); `0` отключает его для очень
@@ -507,7 +507,7 @@ dml:
   insert_batch_wait_ms: 250
   max_parallel_workers: 4
   worker_memory_mb: 512
-  worker_threads: 1
+  worker_threads: 4
   group_fsync: false
   group_fsync_window_ms: 5
   group_fsync_max_records: 256

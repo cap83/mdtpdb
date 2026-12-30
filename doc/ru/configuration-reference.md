@@ -132,7 +132,7 @@ WAL. DML по TEMP-таблицам выполняется DuckDB в сесси�
 | `insert_batch_wait_ms` | float | `250` | `>=0` | `MDTPDB_DML_INSERT_BATCH_WAIT_MS` | Окно ожидания дополнительных INSERT для объединения. |
 | `max_parallel_workers` | int | `4` | `>=1` | `MDTPDB_DML_MAX_PARALLEL_WORKERS` | Размер пула DML worker-процессов и максимум одновременно работающих таблиц. Задачи одной таблицы остаются последовательными. |
 | `worker_memory_mb` | int | `512` | `>=0` | `MDTPDB_DML_WORKER_MEMORY_MB` | DuckDB `memory_limit` для DML worker-соединения. `0` отключает явный лимит. |
-| `worker_threads` | int | `1` | `>=0` | `MDTPDB_DML_WORKER_THREADS` | DuckDB `threads` для DML worker-соединения. `0` отключает явную настройку. |
+| `worker_threads` | int | `4` | `>=0` | `MDTPDB_DML_WORKER_THREADS` | DuckDB `threads` для DML worker-соединения. `0` отключает явную настройку. |
 | `worker_timeout_seconds` | int | `86400` | `>=0` | `MDTPDB_DML_WORKER_TIMEOUT_SECONDS` | Опциональное предельное время одного задания DML (RPC к worker). `0` отключает ограничение; по умолчанию 24 часа. При таймауте staging удаляется, manifest не меняется. |
 | `file_prefilter` | bool | `true` | boolean | `MDTPDB_DML_FILE_PREFILTER` | Для UPDATE/DELETE сначала определить через `read_parquet(..., filename=true)`, какие файлы содержат совпадения, и переписывать только их. `false` — полный скан каждого файла. При ошибке prefilter сервер откатывается к полному скану с предупреждением. |
 | `group_fsync` | bool | `false` | boolean | `MDTPDB_DML_GROUP_FSYNC` | Объединять fsync WAL-записей при конкурентных постановках в один групповой барьер. |

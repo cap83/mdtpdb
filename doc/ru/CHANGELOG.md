@@ -32,6 +32,9 @@
   Партиционированный INSERT использует `COPY ... PARTITION_BY` в staging и
   существующий partitioned catalog commit; автосоздание RANGE-партиций и
   маршрутизация LIST сохраняют семантику каталога.
+- Значение по умолчанию для числа DuckDB-потоков DML worker увеличено с 1 до
+  4. Явные `dml.worker_threads`/`MDTPDB_DML_WORKER_THREADS` по-прежнему его
+  переопределяют.
 
 ## [0.8.0] — 2026-12-30
 

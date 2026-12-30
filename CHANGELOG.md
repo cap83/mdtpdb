@@ -30,6 +30,8 @@ Notable changes in each released version. The same notes are published on the
   batches still share a temporary table. Partitioned `INSERT` uses
   `COPY ... PARTITION_BY` into staging and the existing partitioned catalog
   commit; RANGE auto-creation and LIST routing retain the catalog semantics.
+- Raised the default DML worker DuckDB thread count from 1 to 4. Explicit
+  `dml.worker_threads`/`MDTPDB_DML_WORKER_THREADS` values still override it.
 
 ## [0.8.0] — 2026-12-30
 

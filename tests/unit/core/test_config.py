@@ -370,6 +370,7 @@ def test_dml_defaults(workdir):
     assert cfg.dml.max_parallel_workers == DEFAULT_DML_MAX_PARALLEL_WORKERS
     assert cfg.dml.worker_memory_mb == DEFAULT_DML_WORKER_MEMORY_MB
     assert cfg.dml.worker_threads == DEFAULT_DML_WORKER_THREADS
+    assert cfg.dml.worker_threads == 4
     assert (
         cfg.dml.worker_timeout_seconds
         == DEFAULT_DML_WORKER_TIMEOUT_SECONDS

@@ -127,7 +127,7 @@ value; booleans use the truthy list (`1`, `true`, `yes`, `on`).
 | `insert_batch_wait_ms` | float | `250` | `>=0` | `MDTPDB_DML_INSERT_BATCH_WAIT_MS` | Window for collecting additional INSERTs for coalescing. |
 | `max_parallel_workers` | int | `4` | `>=1` | `MDTPDB_DML_MAX_PARALLEL_WORKERS` | DML worker pool size and maximum number of tables executing concurrently. Jobs for one table remain serialized. |
 | `worker_memory_mb` | int | `512` | `>=0` | `MDTPDB_DML_WORKER_MEMORY_MB` | DuckDB `memory_limit` for the DML worker connection. `0` disables the explicit limit. |
-| `worker_threads` | int | `1` | `>=0` | `MDTPDB_DML_WORKER_THREADS` | DuckDB `threads` for the DML worker connection. `0` disables the explicit setting. |
+| `worker_threads` | int | `4` | `>=0` | `MDTPDB_DML_WORKER_THREADS` | DuckDB `threads` for the DML worker connection. `0` disables the explicit setting. |
 | `worker_timeout_seconds` | int | `86400` | `>=0` | `MDTPDB_DML_WORKER_TIMEOUT_SECONDS` | Optional deadline for one DML worker RPC/job. `0` disables it; default is 24 hours. On timeout staging is removed and the manifest is unchanged. |
 | `file_prefilter` | bool | `true` | boolean | `MDTPDB_DML_FILE_PREFILTER` | For UPDATE/DELETE, first identify matching parquet files through `read_parquet(..., filename=true)` and rewrite only those. `false` uses a full per-file scan. On prefilter failure the server falls back to the full scan with a warning. |
 | `group_fsync` | bool | `false` | boolean | `MDTPDB_DML_GROUP_FSYNC` | Batch fsyncs of WAL records across concurrent enqueues into one durability barrier. |

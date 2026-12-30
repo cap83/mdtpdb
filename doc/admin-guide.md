@@ -124,7 +124,7 @@ dml:
   insert_batch_wait_ms: 250
   max_parallel_workers: 4
   worker_memory_mb: 512
-  worker_threads: 1
+  worker_threads: 4
   group_fsync: false
   group_fsync_window_ms: 5
   group_fsync_max_records: 256
@@ -311,7 +311,7 @@ DML workers are per-table; `dml.max_parallel_workers` /
 `MDTPDB_DML_MAX_PARALLEL_WORKERS` caps how many tables execute concurrently
 (default 4). Each DML worker gets its own DuckDB connection; `worker_memory_mb`
 and `worker_threads` set its `memory_limit` and `threads` (defaults 512 MiB and
-1; `0` disables that limit). These are DuckDB limits, not OS process caps.
+4; `0` disables that limit). These are DuckDB limits, not OS process caps.
 `dml.worker_timeout_seconds` / `MDTPDB_DML_WORKER_TIMEOUT_SECONDS` is an optional
 per-job worker deadline: default 86400 seconds (24 hours); set `0` to disable
 it for very large UPDATE/DELETE rewrites. `dml.file_prefilter` /
