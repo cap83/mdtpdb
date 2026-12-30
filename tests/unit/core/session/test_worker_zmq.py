@@ -236,3 +236,24 @@ def test_worker_pragma_session_settings_persist(worker):
         "name": "is_duckdb_explain",
         "value": "true",
     }
+
+
+def test_worker_reports_waiting_for_client_on_suspended_result(worker):
+    worker.exec_sql("SELECT i FROM range(1000000) AS t(i)")
+    first = worker.start_result_slots()
+    assert first["kind"] == "slot"
+
+    deadline = time.monotonic() + 10
+    status = worker.status()
+    while time.monotonic() < deadline:
+        status = worker.status()
+        if status["waiting_for_client"]:
+            break
+        time.sleep(0.05)
+    assert status["waiting_for_client"] is True
+    assert status["waiting_for_client_seconds"] >= 0
+
+    worker.abort_query()
+    status = worker.status()
+    assert status["state"] == "idle"
+    assert status["waiting_for_client"] is False

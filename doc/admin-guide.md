@@ -701,6 +701,18 @@ current RSS. `progress_percent` is DuckDB's progress estimate for the running
 query; it is `NULL` when DuckDB cannot estimate it. `cpu_percent` is relative
 to one core and can exceed 100.
 
+`waiting_for_client` becomes true when the session worker is blocked because
+the client is not consuming result batches; `waiting_for_client_seconds`
+reports the wait duration. A long wait with unchanged progress identifies a
+suspended portal/result stream:
+
+```sql
+SELECT session_id, user_name, query, waiting_for_client_seconds
+FROM mdp.active_queries
+WHERE waiting_for_client
+ORDER BY waiting_for_client_seconds DESC;
+```
+
 In addition to session SQL, `mdp.active_queries` includes running permanent
 DML jobs. Those rows have `client = 'dml-worker'`, populated `operation_id`,
 `kind`, `table_name` and `query`, and `session_id = NULL`. Use `mdp.dml_queue`

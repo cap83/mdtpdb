@@ -629,6 +629,20 @@ Windows `GetProcessIoCounters`, Linux `/proc/self/io`).
 запрос слишком короткий или оператор не умеет отдавать прогресс. Прогресс
 обновляется примерно раз в 100 мс.
 
+`waiting_for_client` равен true, пока worker сессии заблокирован в ожидании
+свободного result-slot; `waiting_for_client_seconds` показывает длительность
+ожидания. Большое значение вместе с застывшим `progress_percent` обычно
+означает suspended portal/result stream («зомби»-запрос), который клиент не
+вычитывает. Найти его можно так:
+
+```sql
+SELECT session_id, user_name, query, duration_seconds,
+       progress_percent, waiting_for_client_seconds
+FROM mdp.active_queries
+WHERE waiting_for_client
+ORDER BY waiting_for_client_seconds DESC;
+```
+
 Права: обычный пользователь видит только свои сессии, суперпользователь — все.
 Долгий запрос не блокирует мониторинг: запросы разных подключений
 обрабатываются параллельно.

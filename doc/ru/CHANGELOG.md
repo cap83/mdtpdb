@@ -21,6 +21,10 @@
   `PRAGMA`, включая `PRAGMA explain_output='ALL'`, также запоминаются и
   восстанавливаются после перезапуска worker. Явные DuckDB `FORMAT`-опции
   остаются доступны.
+- `mdp.active_queries` теперь отдаёт `waiting_for_client` и
+  `waiting_for_client_seconds`: worker, заблокированный на result-slot,
+  обозначает suspended portal/result stream, который клиент не вычитывает.
+  Диагностика `waiting_for_client` добавлена и в `mdp.sessions`.
 
 ## [0.8.0] — 2026-12-30
 

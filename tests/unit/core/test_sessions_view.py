@@ -79,6 +79,8 @@ def test_detects_system_queries():
 def test_active_queries_exposes_progress():
     active = active_queries_table([])
     assert active.schema.field("progress_percent").type == pa.float64()
+    assert active.schema.field("waiting_for_client").type == pa.bool_()
+    assert active.schema.field("waiting_for_client_seconds").type == pa.float64()
 
     row = {
         "session_id": "s1",

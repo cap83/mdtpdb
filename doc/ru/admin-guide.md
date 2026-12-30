@@ -364,6 +364,18 @@ SELECT * FROM mdp.active_queries ORDER BY cpu_seconds DESC;
 `NULL`, если DuckDB не может её дать). `cpu_percent` считается относительно
 одного ядра и может быть больше 100.
 
+`waiting_for_client` становится true, когда worker сессии заблокирован из-за
+того, что клиент не вычитывает батчи результата; `waiting_for_client_seconds`
+показывает длительность ожидания. Долгое ожидание при неизменном прогрессе
+указывает на suspended portal/result stream:
+
+```sql
+SELECT session_id, user_name, query, waiting_for_client_seconds
+FROM mdp.active_queries
+WHERE waiting_for_client
+ORDER BY waiting_for_client_seconds DESC;
+```
+
 Помимо SQL-сессий, `mdp.active_queries` включает выполняющиеся permanent
 DML-задачи: у таких строк `client = 'dml-worker'`, заполнены `operation_id`,
 `kind`, `table_name` и `query`, а `session_id` равно `NULL`. Очередь и

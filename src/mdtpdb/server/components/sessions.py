@@ -89,6 +89,12 @@ class ServerSessionMixin:
                     "requested_threads": status["requested_threads"],
                     "current_query_started_at": status["current_query_started_at"],
                     "progress_percent": status.get("progress_percent"),
+                    "waiting_for_client": status.get(
+                        "waiting_for_client", False
+                    ),
+                    "waiting_for_client_seconds": status.get(
+                        "waiting_for_client_seconds"
+                    ),
                     "pid": status.get("pid"),
                     "cpu_seconds": status.get("cpu_seconds"),
                     "memory_bytes": status.get("memory_bytes"),
@@ -148,6 +154,12 @@ class ServerSessionMixin:
                     "started_at": started,
                     "duration_seconds": duration,
                     "progress_percent": session.get("progress_percent"),
+                    "waiting_for_client": session.get(
+                        "waiting_for_client", False
+                    ),
+                    "waiting_for_client_seconds": session.get(
+                        "waiting_for_client_seconds"
+                    ),
                     "cpu_seconds": cpu_seconds,
                     "cpu_percent": cpu_percent,
                     "memory_bytes": session.get("memory_bytes"),
@@ -202,6 +214,8 @@ class ServerSessionMixin:
                         "started_at": started,
                         "duration_seconds": duration,
                         "progress_percent": None,
+                        "waiting_for_client": False,
+                        "waiting_for_client_seconds": None,
                         "cpu_seconds": None,
                         "cpu_percent": None,
                         "memory_bytes": None,

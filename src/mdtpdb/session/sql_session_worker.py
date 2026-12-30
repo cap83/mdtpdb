@@ -278,6 +278,10 @@ class SQLSessionWorker:
         self.query_running = self.ctx.Value("i", 0, lock=False)
         # DuckDB reports -1 when it has no progress estimate; 0..100 otherwise.
         self.query_progress = self.ctx.Value("d", -1.0, lock=False)
+        # Timestamp while the child is blocked waiting for a free result slot.
+        # Used by monitoring to distinguish computation from a suspended
+        # result/portal that the client is not consuming.
+        self.result_wait_started = self.ctx.Value("d", 0.0, lock=False)
 
         self._status_lock = threading.Lock()
         self._lifecycle_lock = threading.RLock()
@@ -631,6 +635,7 @@ class SQLSessionWorker:
             self.last_activity = time.monotonic()
             self.queries += 1
             self.query_progress.value = -1.0
+            self.result_wait_started.value = 0.0
             stats = process_stats(self.worker.pid if self.worker else None)
             self._query_cpu_start = stats.get("cpu_seconds") if stats else None
             self._query_io_start = stats
@@ -642,6 +647,7 @@ class SQLSessionWorker:
             self.current_query = None
             self.current_query_started_at = None
             self.query_progress.value = -1.0
+            self.result_wait_started.value = 0.0
             self.last_activity = time.monotonic()
             self._query_cpu_start = None
             self._query_io_start = None
@@ -777,6 +783,13 @@ class SQLSessionWorker:
             progress = None
         else:
             progress = min(100.0, progress)
+        wait_started = float(self.result_wait_started.value)
+        waiting_for_client = state == "running" and wait_started > 0.0
+        waiting_for_client_seconds = (
+            max(0.0, time.time() - wait_started)
+            if waiting_for_client
+            else 0.0
+        )
         cpu_seconds = None
         memory_bytes = None
         query_read_bytes = query_write_bytes = None
@@ -816,6 +829,8 @@ class SQLSessionWorker:
                 datetime.fromtimestamp(started_at) if started_at else None
             ),
             "progress_percent": progress,
+            "waiting_for_client": waiting_for_client,
+            "waiting_for_client_seconds": waiting_for_client_seconds,
             "pid": self.worker.pid if self.worker else None,
             "cpu_seconds": cpu_seconds,
             "memory_bytes": memory_bytes,
@@ -1622,7 +1637,14 @@ class SQLSessionWorker:
                         produced = True
                         result_batches += 1
                         result_rows += batch.num_rows
-                        slot = empty_queue.get()
+                        # Mark the window while the child waits for the parent
+                        # to free a result slot. Long windows mean a suspended
+                        # portal/result stream rather than active execution.
+                        self.result_wait_started.value = time.time()
+                        try:
+                            slot = empty_queue.get()
+                        finally:
+                            self.result_wait_started.value = 0.0
                         batch = annotate_json_batch(batch, json_indices)
                         batch = annotate_timetz_batch(batch, timetz_indices)
                         batch = annotate_uuid_batch(batch, uuid_indices)

@@ -58,6 +58,8 @@ SESSIONS_SCHEMA = pa.schema(
         ("locked_by", pa.string()),
         ("blocked_by", pa.string()),
         ("lock_state", pa.string()),
+        ("waiting_for_client", pa.bool_()),
+        ("waiting_for_client_seconds", pa.float64()),
     ]
 )
 
@@ -140,6 +142,8 @@ ACTIVE_QUERIES_SCHEMA = pa.schema(
         ("operation_id", pa.string()),
         ("kind", pa.string()),
         ("table_name", pa.string()),
+        ("waiting_for_client", pa.bool_()),
+        ("waiting_for_client_seconds", pa.float64()),
     ]
 )
 

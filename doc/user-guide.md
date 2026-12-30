@@ -682,6 +682,21 @@ shows small/candidate files and pending GC; `compaction_runs` keeps the last 50
 runs; `compaction_errors` the last 100 errors. `compaction_files` scans parquet
 folders and is intended for incident diagnostics, not for frequent polling.
 
+
+`waiting_for_client` is true while the session worker is blocked waiting for a
+free result slot; `waiting_for_client_seconds` is the current wait duration.
+A large value together with a frozen `progress_percent` usually indicates a
+suspended portal/result stream (a “zombie” query) that the client is not
+consuming. Find it with:
+
+```sql
+SELECT session_id, user_name, query, duration_seconds,
+       progress_percent, waiting_for_client_seconds
+FROM mdp.active_queries
+WHERE waiting_for_client
+ORDER BY waiting_for_client_seconds DESC;
+```
+
 ### Suspending idle sessions
 
 Temporary tables live in a separate DuckDB file

@@ -20,6 +20,10 @@ Notable changes in each released version. The same notes are published on the
   Allowlisted session settings set via `PRAGMA`, including
   `PRAGMA explain_output='ALL'`, are also remembered and restored after a
   worker restart. Explicit DuckDB `FORMAT` options remain available.
+- `mdp.active_queries` now exposes `waiting_for_client` and
+  `waiting_for_client_seconds`: a worker blocked on result slots identifies a
+  suspended portal/result stream that the client is not consuming. Added
+  `waiting_for_client` diagnostics to `mdp.sessions` as well.
 
 ## [0.8.0] — 2026-12-30
 
