@@ -185,3 +185,23 @@ def test_worker_session_setting_persists_across_resume(worker):
     )
     assert rows == 1
     assert pq.read_table(final_path).to_pylist() == [{"tz": "UTC"}]
+
+
+def test_worker_is_duckdb_explain_setting_persists(worker):
+    assert worker.get_session_setting("is_duckdb_explain") == {
+        "name": "is_duckdb_explain",
+        "value": "false",
+    }
+    result = worker.set_session_setting("is_duckdb_explain", "true")
+    assert result == {
+        "name": "is_duckdb_explain",
+        "previous": "false",
+        "value": "true",
+    }
+    assert worker.session.session_settings["is_duckdb_explain"] == "true"
+    assert worker.suspend() is True
+    worker.ensure_started()
+    assert worker.get_session_setting("is_duckdb_explain") == {
+        "name": "is_duckdb_explain",
+        "value": "true",
+    }

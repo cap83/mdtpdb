@@ -3,6 +3,8 @@ import pytest
 from mdtpdb.runtime.session_settings import (
     SessionSettingError,
     canonical_session_setting,
+    session_setting_read_sql,
+    session_setting_reply_value,
     session_setting_sql,
 )
 from mdtpdb.sql.admin import parse_admin_call
@@ -52,3 +54,26 @@ def test_mdp_get_setting_call_is_parsed():
     assert call is not None
     assert call.name == "mdp_get_setting"
     assert call.args == {"name": "TimeZone"}
+
+
+def test_is_duckdb_explain_is_a_boolean_custom_setting():
+    assert canonical_session_setting("is_duckdb_explain") == "is_duckdb_explain"
+    assert session_setting_sql("is_duckdb_explain", "true") == (
+        "SET VARIABLE is_duckdb_explain = true"
+    )
+    assert session_setting_sql("is_duckdb_explain", "false") == (
+        "SET VARIABLE is_duckdb_explain = false"
+    )
+    assert session_setting_sql("is_duckdb_explain", "on") == (
+        "SET VARIABLE is_duckdb_explain = true"
+    )
+    assert session_setting_read_sql("is_duckdb_explain") == (
+        "SELECT getvariable('is_duckdb_explain')"
+    )
+    assert session_setting_reply_value("is_duckdb_explain", None) == "false"
+    assert session_setting_reply_value("is_duckdb_explain", True) == "true"
+
+
+def test_is_duckdb_explain_rejects_non_boolean_values():
+    with pytest.raises(SessionSettingError):
+        session_setting_sql("is_duckdb_explain", "maybe")

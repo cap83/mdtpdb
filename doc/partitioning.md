@@ -124,10 +124,12 @@ when the predicate is a direct comparison on the partition key. Any other
 expression is treated as unknown and therefore reads all partitions. There is
 no dynamic join pruning in this MVP.
 
-`EXPLAIN` on a query that touches a partitioned table appends an extra row:
-`explain_key = 'partition_pruning'`, `explain_value` is JSON with the selected
-partition names and their files per resolved table. This is produced after
-static pruning, so an empty selection is shown explicitly.
+By default `EXPLAIN` renders a PostgreSQL-style `QUERY PLAN` and appends a
+`Partition pruning:` section with the selected partition names and files. With
+`is_duckdb_explain = true`, the raw DuckDB output additionally contains an
+`explain_key = 'partition_pruning'` row whose `explain_value` is JSON with the
+same per-table selection; static pruning is still reflected, including an
+explicit empty selection.
 
 `mdp.table_partitions` exposes the catalog state:
 

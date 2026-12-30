@@ -156,8 +156,11 @@ PostgreSQL-команды транзакций используются толь
   Расширить существующие query history/query log полями профиля, retention,
   redaction и ограниченным overhead; добавить top-N slow-query и recent-error
   views и корреляцию между protocol/session путями.
-- **Читаемый EXPLAIN:** opt-in `EXPLAIN READABLE` физического плана DuckDB с
-  выбранными партициями/файлами; стандартный `EXPLAIN` не меняется.
+- **Читаемый EXPLAIN:** вывод `EXPLAIN` в стиле PostgreSQL по умолчанию (один
+  столбец `QUERY PLAN` с деревом `->`, временем для `ANALYZE` и статическим
+  partition pruning). Сессионная опция `is_duckdb_explain` (по умолчанию false)
+  возвращает исходные столбцы DuckDB `explain_key`/`explain_value` при true;
+  явные DuckDB `FORMAT`-опции остаются доступны.
 - **Производительность:** по результатам профайлинга и репрезентативных
   бенчмарков выбрать и ускорить небольшой набор горячих путей (например,
   session/query overhead, разрешение metadata, DML/ingestion или compaction —
@@ -185,8 +188,8 @@ PostgreSQL-команды транзакций используются толь
   нагрузки показывают профиль.
 - Query log/profile history покрывает документированные protocol/session пути с
   настраиваемыми retention и redaction, а overhead ограничен.
-- `EXPLAIN READABLE` включён только по opt-in, задокументирован и протестирован;
-  стандартный `EXPLAIN` не меняется.
+- `EXPLAIN` по умолчанию в стиле PostgreSQL, исходный вывод DuckDB доступен
+  через `is_duckdb_explain`, оба пути задокументированы и протестированы.
 - Для выбранных горячих путей есть измеренные before/after и regression
   coverage.
 - Найденные в ходе релизной работы баги исправлены или зафиксированы с
@@ -323,7 +326,7 @@ API из 0.7 — фундамент. После 1.0 `ansodp` может стат
   корреляцию span и долгосрочное хранение trace.
 - Расширения `mdp.query_log`, не входящие в объём 0.9 (дополнительные фильтры,
   export и retention policies).
-- Расширения `EXPLAIN READABLE` сверх opt-in объёма 0.9.
+- Дополнительные режимы/расширения EXPLAIN сверх PostgreSQL-вывода 0.9.
 
 ### Уникальный индекс и UPSERT
 
@@ -342,7 +345,7 @@ API из 0.7 — фундамент. После 1.0 `ansodp` может стат
 | Движок / каталог | — | — | DuckDB 2.0.1 + mdp catalog parity | — | engine contract |
 | API ansodp | — | typed agent API | — | — | API contract frozen |
 | Backup / операции | — | — | текущий file-level контракт; без PITR | — | runbooks и контракт |
-| Профайлинг | — | — | — | query profiling, query log, EXPLAIN READABLE | profiling contract |
+| Профайлинг | — | — | — | query profiling, query log, PostgreSQL-style EXPLAIN | profiling contract |
 | Производительность | — | — | — | targeted measured hot-path improvements | — |
 | Контракты | tool contracts | ansodp contract | engine/catalog contract | API versioning model | все контракты frozen |
 

@@ -38,7 +38,10 @@ from mdtpdb.session.slots import (
 )
 from mdtpdb.runtime.duckdb_extensions import configure_duckdb_extensions
 from mdtpdb.runtime.session_settings import (
+    CUSTOM_SESSION_SETTING_DEFAULTS,
     canonical_session_setting,
+    session_setting_read_sql,
+    session_setting_reply_value,
     session_setting_sql,
 )
 from mdtpdb.runtime.trace import start_trace, trace_stage
@@ -129,6 +132,17 @@ def _query_relation(connection, sql: str, first_word: str):
     return connection.execute(sql)
 
 
+def _is_duckdb_explain_enabled(connection) -> bool:
+    """Read the per-session explain-format option, defaulting to false."""
+    try:
+        value = connection.execute(
+            session_setting_read_sql("is_duckdb_explain")
+        ).fetchone()[0]
+    except Exception:
+        return False
+    return session_setting_reply_value("is_duckdb_explain", value) == "true"
+
+
 # Kill switch for rollout/benchmarking: when disabled, JSON remains text OID 25.
 _JSON_OID_ENABLED = os.environ.get(
     "MDTPDB_JSON_OID", "1"
@@ -165,6 +179,11 @@ def _storage_export_sql(sql: str, columns: list[dict]) -> str:
     return _storage_export_sql_v2(sql, columns)
 from mdtpdb.runtime.proc_io import process_io
 from mdtpdb.runtime.proc_stats import process_stats
+from mdtpdb.sql.explain import (
+    POSTGRES_EXPLAIN_COLUMN,
+    parse_explain,
+    render_postgres_explain,
+)
 from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
 from mdtpdb.sql.text import quote_string_literal
 from mdtpdb.storage.files.store import fsync_directory, fsync_file
@@ -1032,6 +1051,8 @@ class SQLSessionWorker:
         )
         if s3_config is not None and getattr(s3_config, "enabled", False):
             configure_duckdb_s3(conn, s3_config, install=False)
+        for setting_name, setting_value in CUSTOM_SESSION_SETTING_DEFAULTS.items():
+            conn.execute(session_setting_sql(setting_name, setting_value))
         for setting_name, setting_value in (session_settings or {}).items():
             try:
                 conn.execute(session_setting_sql(setting_name, setting_value))
@@ -1130,19 +1151,24 @@ class SQLSessionWorker:
                 _, setting_name, setting_value = command
                 apply_limits()
                 try:
-                    query = (
-                        "SELECT current_setting("
-                        + quote_string_literal(setting_name)
-                        + ")"
-                    )
-                    previous = conn.execute(query).fetchone()[0]
+                    read_sql = session_setting_read_sql(setting_name)
+                    previous = conn.execute(read_sql).fetchone()[0]
                     conn.execute(session_setting_sql(setting_name, setting_value))
-                    current = conn.execute(query).fetchone()[0]
+                    current = conn.execute(read_sql).fetchone()[0]
                 except Exception as exc:
                     ready_queue.put(("error", f"XX000: {exc}"))
                 else:
                     ready_queue.put(
-                        ("setting", setting_name, previous, current)
+                        (
+                            "setting",
+                            setting_name,
+                            session_setting_reply_value(
+                                setting_name, previous
+                            ),
+                            session_setting_reply_value(
+                                setting_name, current
+                            ),
+                        )
                     )
                 self._publish_io()
                 continue
@@ -1155,14 +1181,18 @@ class SQLSessionWorker:
                 apply_limits()
                 try:
                     value = conn.execute(
-                        "SELECT current_setting("
-                        + quote_string_literal(setting_name)
-                        + ")"
+                        session_setting_read_sql(setting_name)
                     ).fetchone()[0]
                 except Exception as exc:
                     ready_queue.put(("error", f"XX000: {exc}"))
                 else:
-                    ready_queue.put(("setting_value", setting_name, value))
+                    ready_queue.put(
+                        (
+                            "setting_value",
+                            setting_name,
+                            session_setting_reply_value(setting_name, value),
+                        )
+                    )
                 self._publish_io()
                 continue
 
@@ -1340,6 +1370,12 @@ class SQLSessionWorker:
                     implicit_alias=True,
                     trace=trace,
                 )
+                explain_spec = parse_explain(sql)
+                postgres_explain = False
+                if explain_spec is not None and not _is_duckdb_explain_enabled(conn):
+                    postgres_explain = True
+                    if explain_spec.uses_text_plan:
+                        sql = explain_spec.to_json_sql()
                 self.query_running.value = 1
                 execute_started = (
                     time.perf_counter() if trace is not None else None
@@ -1470,6 +1506,32 @@ class SQLSessionWorker:
                             array_indices = set()
                             flight_extension_markers = {}
                     reader = relation.to_arrow_reader(5000)
+                    if postgres_explain:
+                        table = reader.read_all()
+                        rows = table.to_pylist()
+                        if explain_spec.uses_text_plan:
+                            plan_text = ""
+                            for row in rows:
+                                if row.get("explain_value") is not None:
+                                    plan_text = str(row["explain_value"])
+                                    break
+                            lines = render_postgres_explain(
+                                plan_text,
+                                partition_log=partition_log,
+                            )
+                        else:
+                            lines = [
+                                ""
+                                if row.get("explain_value") is None
+                                else str(row["explain_value"])
+                                for row in rows
+                            ]
+                        table = pa.table(
+                            {POSTGRES_EXPLAIN_COLUMN: lines}
+                        )
+                        reader = pa.RecordBatchReader.from_batches(
+                            table.schema, table.to_batches()
+                        )
                     if (
                         partition_log
                         and command.lstrip().lower().startswith("explain")

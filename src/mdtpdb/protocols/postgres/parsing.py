@@ -305,6 +305,36 @@ def _default_privileges_call(sql: str, *, text: str | None = None):
     )
 
 
+_SET_IS_DUCKDB_EXPLAIN = re.compile(
+    r"^\s*set\s+(?:session\s+|local\s+)?is_duckdb_explain"
+    r"\s*(?:=\s*|\s+to\s+|\s+)"
+    r"(?P<value>'[^']*'|\"[^\"]*\"|[^\s;]+)\s*;?\s*$",
+    re.IGNORECASE,
+)
+_RESET_IS_DUCKDB_EXPLAIN = re.compile(
+    r"^\s*reset\s+is_duckdb_explain\s*;?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _is_duckdb_explain_setting(
+    sql: str,
+    *,
+    text: str | None = None,
+) -> str | None:
+    """Decode SET/RESET is_duckdb_explain, or return None."""
+    value_text = text if text is not None else sql
+    if _RESET_IS_DUCKDB_EXPLAIN.match(value_text):
+        return "false"
+    match = _SET_IS_DUCKDB_EXPLAIN.match(value_text)
+    if match is None:
+        return None
+    value = match.group("value").strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+        value = value[1:-1]
+    return value
+
+
 def _is_client_setting(
     sql: str,
     *,

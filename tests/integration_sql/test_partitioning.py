@@ -359,6 +359,16 @@ def test_explain_shows_selected_partitions(live_server):
             "INSERT INTO events VALUES "
             "(DATE '2026-01-10', 1), (DATE '2026-02-10', 2) WAIT 5"
         )
+        default_plan = conn.execute(
+            "EXPLAIN SELECT * FROM events "
+            "WHERE event_date = DATE '2026-01-10'"
+        ).fetchall()
+        default_text = "\n".join(row[0] for row in default_plan)
+        assert "Partition pruning:" in default_text
+        assert "p2026_01" in default_text
+        assert "p2026_02" not in default_text
+
+        conn.execute("SET is_duckdb_explain = true")
         rows = conn.execute(
             "EXPLAIN SELECT * FROM events "
             "WHERE event_date = DATE '2026-01-10'"

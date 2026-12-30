@@ -121,10 +121,12 @@ ALTER TABLE uber.trips
 прямого сравнения с ключом. Остальные выражения считаются неизвестными и
 читают все партиции. Динамического pruning по JOIN в MVP нет.
 
-`EXPLAIN` для запроса к партиционированной таблице добавляет строку:
-`explain_key = 'partition_pruning'`, `explain_value` — JSON с выбранными
-именами партиций и их файлами по каждой resolved таблице. Это результат уже
-статического pruning, поэтому пустой выбор отображается явно.
+По умолчанию `EXPLAIN` выводит `QUERY PLAN` в стиле PostgreSQL и добавляет
+секцию `Partition pruning:` с выбранными именами партиций и файлами. При
+`is_duckdb_explain = true` в исходном выводе DuckDB дополнительно появляется
+строка `explain_key = 'partition_pruning'`, где `explain_value` — JSON с тем же
+выбором по таблицам; статический pruning по-прежнему отражён, включая явный
+пустой выбор.
 
 ```sql
 SELECT partition_name, lower_bound, upper_bound, rows, file_count, state

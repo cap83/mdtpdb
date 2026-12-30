@@ -11,6 +11,13 @@ Notable changes in each released version. The same notes are published on the
   `supported_api_versions=["v1"]`, while `server_version` remains the MDTPDB
   server version. v1 remains beta until 1.0; incompatible changes after 1.0
   require a new major API version.
+- `EXPLAIN` now returns PostgreSQL-style output by default: one `QUERY PLAN`
+  text column with a `->` plan tree, `ANALYZE` timing and partition-pruning
+  details. The new per-session `is_duckdb_explain` option (default `false`)
+  returns the raw DuckDB `explain_key`/`explain_value` output when set to
+  `true`; it can be set through PostgreSQL `SET is_duckdb_explain` or
+  `mdp_set_setting` and is restored after a session-worker restart. Explicit
+  DuckDB `FORMAT` options remain available.
 
 ## [0.8.0] — 2026-12-30
 

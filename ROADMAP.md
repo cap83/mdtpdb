@@ -156,8 +156,11 @@ introduce an explicit versioning model for the public API before 1.0.
   available. Extend the existing query history/query log with profile fields,
   retention, redaction and bounded overhead; add top-N slow-query and
   recent-error views and correlation across protocol/session paths.
-- **Readable EXPLAIN:** opt-in `EXPLAIN READABLE` rendering of DuckDB's physical
-  plan with selected partitions/files; standard `EXPLAIN` remains unchanged.
+- **Readable EXPLAIN:** PostgreSQL-style `EXPLAIN` output by default (one
+  `QUERY PLAN` column with a `->` tree, timing for `ANALYZE` and static
+  partition pruning). The per-session `is_duckdb_explain` option (default
+  false) returns raw DuckDB `explain_key`/`explain_value` output when true;
+  explicit DuckDB `FORMAT` options remain available.
 - **Performance:** use profiling and representative benchmarks to select and
   speed up a small set of hot paths (for example session/query overhead,
   metadata resolution, DML/ingestion or compaction where measurements justify
@@ -184,8 +187,8 @@ introduce an explicit versioning model for the public API before 1.0.
   data.
 - Query log/profile history covers the documented protocol/session paths with
   configurable retention and redaction, and bounded overhead.
-- `EXPLAIN READABLE` is opt-in, documented and tested; standard `EXPLAIN` is
-  unchanged.
+- `EXPLAIN` is PostgreSQL-style by default, raw DuckDB output is available
+  through `is_duckdb_explain`, and both paths are documented and tested.
 - Selected performance hot paths have measured before/after results and
   regression coverage.
 - Bugs found during the release work are fixed or recorded with severity and
@@ -320,7 +323,8 @@ are moved here intentionally; none is a current release commitment.
   span correlation and long-term trace storage.
 - `mdp.query_log` extensions that are not required by the 0.9 scope (additional
   filters, export and retention policies).
-- `EXPLAIN READABLE` extensions beyond the 0.9 opt-in scope.
+- Additional EXPLAIN render modes/extensions beyond the 0.9 PostgreSQL-style
+  output.
 
 ### Unique index and UPSERT
 
@@ -340,7 +344,7 @@ are moved here intentionally; none is a current release commitment.
 | Engine / catalog | — | — | DuckDB 2.0.1 + mdp catalog parity | — | engine contract |
 | ansodp API | — | typed agent API | — | — | API contract frozen |
 | Backup / operations | — | — | current file-level contract; no PITR | — | runbooks and contract |
-| Profiling | — | — | — | query profiling, query log, EXPLAIN READABLE | profiling contract |
+| Profiling | — | — | — | query profiling, query log, PostgreSQL-style EXPLAIN | profiling contract |
 | Performance | — | — | — | targeted measured hot-path improvements | — |
 | Contracts | tool contracts | ansodp contract | engine/catalog contract | API versioning model | all contracts frozen |
 

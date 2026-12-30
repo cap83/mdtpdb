@@ -491,9 +491,10 @@ included. Registered external tables script as `REGISTER TABLE ... FROM ...
 
 ### Session settings
 
-`mdp_set_setting` is the supported way to set DuckDB session options. It
-works through both PostgreSQL and Flight SQL, is session-local, and is
-reapplied if the session's DuckDB child is reopened. Use `mdp_get_setting` to
+`mdp_set_setting` is the supported way to set session options. Most names map
+to DuckDB settings; `is_duckdb_explain` is an MDTPDB output option. It works
+through both PostgreSQL and Flight SQL, is session-local, and is reapplied if
+the session's DuckDB child is reopened. Use `mdp_get_setting` to
 read the actual worker value across protocols; `current_setting` is a
 DuckDB-level function and its PostgreSQL compatibility view may differ.
 
@@ -510,10 +511,32 @@ Allowed names (case-insensitive):
 
 `TimeZone`, `Calendar`, `default_collation`, `default_null_order`,
 `default_order`, `preserve_insertion_order`, `integer_division`,
-`ieee_floating_point_ops`, `binary_as_string`, `old_implicit_casting`.
+`ieee_floating_point_ops`, `binary_as_string`, `old_implicit_casting`,
+`is_duckdb_explain`.
+
+`is_duckdb_explain` is an MDTPDB output option, not a DuckDB setting. It
+defaults to `false` and is stored as a per-session DuckDB variable. It can be
+changed with `SET is_duckdb_explain = true` on PostgreSQL or
+`mdp_set_setting('is_duckdb_explain', 'true')` on either protocol; `RESET
+is_duckdb_explain` restores the default. `mdp_get_setting` returns the
+normalized `"true"` or `"false"` value.
 
 Memory/thread limits remain the separate resource API (`SET mdp_memory_limit`,
 `SET mdp_threads`). Extension-policy settings cannot be changed by users.
+
+### EXPLAIN output
+
+By default `EXPLAIN` returns a PostgreSQL-style result: one text column named
+`QUERY PLAN`, with one row per plan line and `->` for child nodes. DuckDB plan
+node names and `extra_info` are preserved. `EXPLAIN ANALYZE` adds actual
+time/rows and the `Planning Time` / `Execution Time` summary. Partition pruning
+is appended as a `Partition pruning:` section.
+
+With `is_duckdb_explain = true`, `EXPLAIN` returns DuckDB's raw
+`explain_key` / `explain_value` columns (including the extra
+`partition_pruning` row for partitioned tables). Explicit DuckDB `FORMAT`
+options (for example `EXPLAIN (FORMAT JSON)`) are passed through as a single
+`QUERY PLAN` text value while the option is false.
 
 > **0.4.1:** the old `mdtpdb_*` SQL names and `mdtpdb.*` schema were removed; the Python package and `MDTPDB_*` environment variables are unchanged.
 

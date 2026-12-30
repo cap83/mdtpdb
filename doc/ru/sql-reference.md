@@ -500,8 +500,9 @@ PostgreSQL, и MDTPDB теперь принимает их в `CREATE TABLE` и
 
 ### Настройки сессии
 
-`mdp_set_setting` — поддерживаемый способ задать DuckDB session options.
-Работает через PostgreSQL и Flight SQL, действует в пределах сессии и
+`mdp_set_setting` — поддерживаемый способ задать параметры сессии. Большинство
+имён соответствуют настройкам DuckDB; `is_duckdb_explain` — опция вывода
+MDTPDB. Работает через PostgreSQL и Flight SQL, действует в пределах сессии и
 повторно применяется, если DuckDB-процесс сессии перезапускается. Для чтения
 фактического значения используйте `mdp_get_setting`; `current_setting` —
 функция уровня DuckDB, и её совместимое представление через PostgreSQL может
@@ -520,10 +521,32 @@ SELECT mdp_get_setting('TimeZone');
 
 `TimeZone`, `Calendar`, `default_collation`, `default_null_order`,
 `default_order`, `preserve_insertion_order`, `integer_division`,
-`ieee_floating_point_ops`, `binary_as_string`, `old_implicit_casting`.
+`ieee_floating_point_ops`, `binary_as_string`, `old_implicit_casting`,
+`is_duckdb_explain`.
+
+`is_duckdb_explain` — опция вывода MDTPDB, а не настройка DuckDB. По умолчанию
+она `false` и хранится как переменная DuckDB в рамках сессии. Её можно менять
+через `SET is_duckdb_explain = true` в PostgreSQL или
+`mdp_set_setting('is_duckdb_explain', 'true')` в любом протоколе; `RESET
+is_duckdb_explain` возвращает значение по умолчанию. `mdp_get_setting`
+возвращает нормализованное `"true"` или `"false"`.
 
 Лимиты памяти/потоков остаются отдельным resource API (`SET mdp_memory_limit`,
 `SET mdp_threads`). Настройки политики расширений пользователи менять не могут.
+
+### Вывод EXPLAIN
+
+По умолчанию `EXPLAIN` возвращает результат в стиле PostgreSQL: один
+текстовый столбец `QUERY PLAN`, по одной строке на элемент плана, с `->` для
+дочерних узлов. Имена узлов DuckDB и `extra_info` сохраняются. `EXPLAIN
+ANALYZE` добавляет actual time/rows и итог `Planning Time` / `Execution Time`.
+Статический partition pruning добавляется секцией `Partition pruning:`.
+
+При `is_duckdb_explain = true` `EXPLAIN` возвращает исходные столбцы DuckDB
+`explain_key` / `explain_value` (включая дополнительную строку
+`partition_pruning` для партиционированных таблиц). Явные `FORMAT`-опции
+DuckDB (например, `EXPLAIN (FORMAT JSON)`) при включённом по умолчанию
+PostgreSQL-стиле передаются как одно текстовое значение `QUERY PLAN`.
 
 > **0.4.1:** старые SQL-имена `mdtpdb_*` и схема `mdtpdb.*` удалены; Python-пакет и переменные окружения `MDTPDB_*` не менялись.
 

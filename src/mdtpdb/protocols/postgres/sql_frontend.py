@@ -35,6 +35,7 @@ from mdtpdb.protocols.postgres.parsing import (
     _dml_result_table,
     _default_privileges_call,
     _is_client_setting,
+    _is_duckdb_explain_setting,
     _kill_target,
     _query_call,
     _show_setting,
@@ -325,6 +326,15 @@ def handle_pg_query(
     if dml_job is not None:
         connection.send_reader(
             connection._arrow_reader(_dml_result_table(dml_job)), callback
+        )
+        return
+
+    explain_setting = _is_duckdb_explain_setting(sql, text=query.text)
+    if explain_setting is not None:
+        connection._handle_session_setting(
+            "is_duckdb_explain",
+            explain_setting,
+            callback,
         )
         return
 

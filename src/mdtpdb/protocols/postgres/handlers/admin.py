@@ -159,6 +159,33 @@ class AdminCommandMixin:
             code, message = split_sqlstate(first_line(exc))
             callback(("ERROR", code, message), is_error=True)
 
+    def _handle_session_setting(
+        self,
+        name: str,
+        value: str,
+        callback: Callable[..., None],
+    ) -> None:
+        """Apply a session option addressed through PostgreSQL SET/RESET."""
+        try:
+            self._cancel_active_reader()
+            self._login()
+            self.server.set_session_setting(
+                self._session_id,
+                name,
+                value,
+                requester=self.user,
+            )
+        except RewriteError as exc:
+            self.server.record_error()
+            callback(("ERROR", exc.code, str(exc)), is_error=True)
+            return
+        except Exception as exc:
+            self.server.record_error()
+            code, message = split_sqlstate(first_line(exc))
+            callback(("ERROR", code, message), is_error=True)
+            return
+        self.send_reader(_empty_reader(), callback)
+
     def _handle_resource_request(self, request, callback) -> None:
         try:
             self._login()
