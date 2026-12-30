@@ -134,9 +134,9 @@ parquet-хранилищем и выполнением в DuckDB.
 
 ### 0.8 — DuckDB 2.0 и совместимость PostgreSQL-каталога (0.8.0 выпущен)
 
-`0.8.0` доставил совместимость с DuckDB 2.0.1, `TIMESTAMPTZ_NS`, discovery версии
-DuckDB, видимость `mdp` views/functions в PostgreSQL-каталоге и ленивую потоковую
-отдачу SELECT. Расширенный Backup API и ревью достаточности операций отложены и
+`0.8.0` включает совместимость с DuckDB 2.0.1, `TIMESTAMPTZ_NS`, получение
+версии DuckDB, видимость `mdp` views/functions в PostgreSQL-каталоге и ленивую
+потоковую отдачу SELECT. Расширенный Backup API и ревью достаточности операций отложены и
 не являются текущим обязательством. Backup остаётся документированным
 контрактом снимков metadata + managed-файлов; PITR не поддерживается и не
 планируется, потому что у MDTPDB нет transaction log для постоянных таблиц, а
@@ -308,7 +308,7 @@ API из 0.7 — фундамент. После 1.0 `ansodp` может стат
 | Направление | 0.6 | 0.7 | 0.8 | 0.9 | 1.0 |
 |---|---|---|---|---|---|
 | Tooling / BI | dbt, SQLAlchemy, JDBC, BI slices | — | — | — | tool support contract |
-| Engine / catalog | — | — | DuckDB 2.0.1 + mdp catalog parity | — | engine contract |
+| Движок / каталог | — | — | DuckDB 2.0.1 + mdp catalog parity | — | engine contract |
 | API ansodp | — | typed agent API | — | — | API contract frozen |
 | Backup / операции | — | — | текущий file-level контракт; без PITR | — | runbooks и контракт |
 | Профайлинг | — | — | — | query profiling и query log | profiling contract |
