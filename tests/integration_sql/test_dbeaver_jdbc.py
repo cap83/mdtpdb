@@ -10,6 +10,8 @@ import pytest
 
 psycopg = pytest.importorskip("psycopg")
 
+from mdtpdb.system_views.registry import SYSTEM_VIEW_NAMES
+
 from live_server import ADMIN_PASSWORD, INITIAL_PASSWORD, LiveServer
 
 pytestmark = pytest.mark.integration
@@ -106,6 +108,34 @@ def test_dbeaver_catalog_metadata_queries(live_server):
             "WHERE relname = 'dbeaver_table'"
         ).fetchall()
         assert classes == [("dbeaver_table", "r")]
+
+        system_views = conn.execute(
+            "SELECT c.relname FROM pg_catalog.pg_class c "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+            "WHERE n.nspname = 'mdp' AND c.relkind = 'v' "
+            "ORDER BY c.relname"
+        ).fetchall()
+        assert {row[0] for row in system_views} == SYSTEM_VIEW_NAMES
+        information_schema_views = conn.execute(
+            "SELECT table_name FROM information_schema.tables "
+            "WHERE table_schema = 'mdp' AND table_type = 'VIEW'"
+        ).fetchall()
+        assert {row[0] for row in information_schema_views} == SYSTEM_VIEW_NAMES
+        information_schema_viewdefs = conn.execute(
+            "SELECT table_name FROM information_schema.views "
+            "WHERE table_schema = 'mdp'"
+        ).fetchall()
+        assert {row[0] for row in information_schema_viewdefs} == SYSTEM_VIEW_NAMES
+        pg_views = conn.execute(
+            "SELECT viewname FROM pg_catalog.pg_views "
+            "WHERE schemaname = 'mdp'"
+        ).fetchall()
+        assert {row[0] for row in pg_views} == SYSTEM_VIEW_NAMES
+        session_columns = conn.execute(
+            "SELECT column_name FROM information_schema.columns "
+            "WHERE table_schema = 'mdp' AND table_name = 'sessions'"
+        ).fetchall()
+        assert "session_id" in {row[0] for row in session_columns}
 
         attributes = conn.execute(
             "SELECT attname FROM pg_catalog.pg_attribute "

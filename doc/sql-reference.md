@@ -517,6 +517,9 @@ Memory/thread limits remain the separate resource API (`SET mdp_memory_limit`,
 
 System views (selected with `SELECT * FROM mdp.<name>`):
 
+The views are also advertised as PostgreSQL views in `pg_catalog.pg_class`/`pg_views` and `information_schema.tables`/`views`, so object browsers such as DBeaver list them under the `mdp` schema.
+
+
 ```text
 sessions, session_metrics, resources, backup_manifest, active_queries,
 database_sizes, table_sizes, system_metrics, privileges,

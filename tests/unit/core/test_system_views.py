@@ -22,6 +22,8 @@ from mdtpdb.system_views.system import (
 )
 from mdtpdb.runtime.proc_stats import process_stats
 from mdtpdb.runtime.server_view import server_info_row
+from mdtpdb.system_views.catalog import system_view_schema
+from mdtpdb.system_views.registry import SYSTEM_VIEW_NAMES, system_view_oid
 from mdtpdb.system_views.replication import replication_status_table
 
 
@@ -216,3 +218,11 @@ def test_process_stats_reads_this_process():
     assert stats is not None
     assert stats["cpu_seconds"] >= 0
     assert stats["memory_bytes"] is not None and stats["memory_bytes"] > 0
+
+
+def test_system_views_have_catalog_identity_and_columns():
+    for name in SYSTEM_VIEW_NAMES:
+        assert system_view_oid(name) is not None
+        schema = system_view_schema(name)
+        assert schema is not None
+        assert schema.names

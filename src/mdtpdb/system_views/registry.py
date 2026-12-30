@@ -48,6 +48,19 @@ SYSTEM_VIEWS: tuple[SystemViewInfo, ...] = (
 
 SYSTEM_VIEW_NAMES = frozenset(view.name for view in SYSTEM_VIEWS)
 
+# Stable OIDs for PostgreSQL catalog introspection. The mdp schema itself is
+# created by the catalog bootstrap; these relation OIDs sit in a reserved high
+# range and are not persisted as user objects.
+SYSTEM_VIEW_OID_BASE = 1_900_100_000
+SYSTEM_VIEW_OIDS = {
+    view.name: SYSTEM_VIEW_OID_BASE + index
+    for index, view in enumerate(SYSTEM_VIEWS, start=1)
+}
+
+
+def system_view_oid(name: str) -> int | None:
+    return SYSTEM_VIEW_OIDS.get(name.lower())
+
 SYSTEM_VIEW_SCHEMA = pa.schema(
     [
         ("name", pa.string()),

@@ -26,6 +26,8 @@
 
 - Добавлена функция `mdp_duckdb_version()` для версии встроенного DuckDB и поле `duckdb_version` в `mdp.server_info` / `GetServerInfo`.
 
+- Системные view `mdp.*` снова публикуются как PostgreSQL-views в `pg_class`/`pg_views` и `information_schema.tables`/`views` с метаданными колонок, поэтому DBeaver снова показывает их в схеме `mdp`.
+
 ## [0.7.7] — 2026-12-29
 
 - Добавлена команда `mdp_cancel_dml('<operation_id>')` для отмены queued и

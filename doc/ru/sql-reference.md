@@ -526,6 +526,9 @@ SELECT mdp_get_setting('TimeZone');
 
 Системные view (запрос `SELECT * FROM mdp.<name>`):
 
+Эти view также публикуются как PostgreSQL-views в `pg_catalog.pg_class`/`pg_views` и `information_schema.tables`/`views`, поэтому объектные браузеры вроде DBeaver показывают их в схеме `mdp`.
+
+
 ```text
 sessions, session_metrics, resources, backup_manifest, active_queries,
 database_sizes, table_sizes, system_metrics, privileges,

@@ -27,6 +27,8 @@ Notable changes in each released version. The same notes are published on the
 
 - Added `mdp_duckdb_version()` to report the bundled DuckDB version, and exposed `duckdb_version` in `mdp.server_info` / `GetServerInfo`.
 
+- Exposed the `mdp.*` system views as PostgreSQL views in `pg_class`, `pg_views`, `information_schema.tables` and `information_schema.views`, with column metadata, so DBeaver and other object browsers list them again.
+
 ## [0.7.7] — 2026-12-29
 
 - Added `mdp_cancel_dml('<operation_id>')` to cancel queued or running permanent
