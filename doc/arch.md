@@ -529,6 +529,18 @@ Use Arrow Flight for bulk ingestion, or multi-row `INSERT ... SELECT` for
 moderate batches. Single-row INSERT is acceptable only for genuinely small
 changes. The DML queue is not an ingestion fast path.
 
+For unpartitioned tables, the permanent single-job `INSERT` path writes its
+parquet directly with DuckDB `COPY` from a lazy view that casts the INSERT
+source to the target schema. It does not materialize an intermediate DuckDB
+table or an Arrow result. Coalesced multi-job batches still share one temporary
+DuckDB table so that each job's row count is known, and then write the same
+direct `COPY` file. Partitioned inserts route rows through a catalog-derived SQL
+condition and use `COPY ... PARTITION_BY` into staging before the catalog
+commit; the source is a lazy view when the operation is a single job with
+existing partitions, while RANGE auto-creation and coalesced batches may first
+materialize one temporary table. The DML worker's `threads` and `memory_limit`
+remain governed by `dml.worker_threads` and `dml.worker_memory_mb`.
+
 ### 5.5 UPDATE and DELETE cost
 
 Permanent `UPDATE` and `DELETE` are not in-place row operations. They must read

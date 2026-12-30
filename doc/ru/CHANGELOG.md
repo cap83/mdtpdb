@@ -25,6 +25,13 @@
   `waiting_for_client_seconds`: worker, заблокированный на result-slot,
   обозначает suspended portal/result stream, который клиент не вычитывает.
   Диагностика `waiting_for_client` добавлена и в `mdp.sessions`.
+- Permanent `INSERT` теперь пишет parquet напрямую через DuckDB `COPY`, а не
+  материализует DuckDB-таблицу в Arrow с записью через PyArrow. INSERT с одной
+  задачей использует lazy view с приведением к схеме target-таблицы; объединённый
+  батч нескольких задач по-прежнему использует одну временную таблицу.
+  Партиционированный INSERT использует `COPY ... PARTITION_BY` в staging и
+  существующий partitioned catalog commit; автосоздание RANGE-партиций и
+  маршрутизация LIST сохраняют семантику каталога.
 
 ## [0.8.0] — 2026-12-30
 

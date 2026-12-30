@@ -141,10 +141,15 @@ WHERE table_name = 'events';
 
 ## Write path
 
-Permanent `INSERT` and Flight append split the incoming Arrow table by the
-partition key and write one parquet file per touched partition. Operation ids
-keep the per-partition files idempotent. A row whose key matches no partition,
-or a NULL key, fails the DML operation.
+Permanent `INSERT` routes rows with a partition condition derived from the
+catalog and writes a staging tree with `COPY ... PARTITION_BY`. The single-job
+path reads the INSERT source through a lazy target-typed DuckDB view; coalesced
+batches and RANGE auto-creation may first materialize one temporary DuckDB
+table. The catalog commit then moves the files into the touched partition
+folders. Flight append still splits the incoming Arrow batch by the partition
+key and writes one parquet file per touched partition.
+Operation ids keep the per-partition files idempotent. A row whose key matches
+no partition, or a NULL key, fails the DML operation.
 
 ## UPDATE and DELETE
 

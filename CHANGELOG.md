@@ -24,6 +24,12 @@ Notable changes in each released version. The same notes are published on the
   `waiting_for_client_seconds`: a worker blocked on result slots identifies a
   suspended portal/result stream that the client is not consuming. Added
   `waiting_for_client` diagnostics to `mdp.sessions` as well.
+- Permanent `INSERT` now writes parquet directly with DuckDB `COPY` instead
+  of materializing a DuckDB temporary table to Arrow and writing through
+  PyArrow. Single-job `INSERT` uses a lazy target-typed view; coalesced multi-job
+  batches still share a temporary table. Partitioned `INSERT` uses
+  `COPY ... PARTITION_BY` into staging and the existing partitioned catalog
+  commit; RANGE auto-creation and LIST routing retain the catalog semantics.
 
 ## [0.8.0] — 2026-12-30
 

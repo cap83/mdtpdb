@@ -125,7 +125,6 @@ class LocalDmlExecutor:
             previous = current
         return counts
 
-
     def _selected_insert_columns(self, spec, table) -> list:
         names = spec.target_columns or [column.name for column in table.columns]
         by_name = {column.name.lower(): column for column in table.columns}
@@ -154,8 +153,6 @@ class LocalDmlExecutor:
         table,
         *,
         view_name: str = "__dmp_insert_view",
-        with_job_id: bool = False,
-        job_column: str = "__mdp_job",
     ) -> str:
         """Create a lazy view that casts INSERT sources to the target schema.
 
@@ -192,11 +189,6 @@ class LocalDmlExecutor:
                         f"CAST(NULL AS {column.data_type}) "
                         f"AS {self._q(column.name)}"
                     )
-            if with_job_id:
-                expressions.append(
-                    f"CAST({job_index} AS INTEGER) "
-                    f"AS {self._q(job_column)}"
-                )
             connection.execute(
                 f"CREATE TEMP VIEW {self._q(job_view)} AS "
                 f"SELECT {', '.join(expressions)} "
@@ -211,24 +203,6 @@ class LocalDmlExecutor:
         )
         return view_name
 
-    @staticmethod
-    def view_job_counts(
-        connection,
-        view_name: str,
-        job_column: str,
-        job_count: int,
-    ) -> list[int]:
-        rows = connection.execute(
-            f"SELECT {LocalDmlExecutor._q(job_column)}, count(*) "
-            f"FROM {LocalDmlExecutor._q(view_name)} GROUP BY 1"
-        ).fetchall()
-        counts = [0] * job_count
-        for job_id, count in rows:
-            index = int(job_id)
-            if 0 <= index < job_count:
-                counts[index] = int(count)
-        return counts
-
     def insert_export_sql(self, query_sql: str, table) -> str:
         """Apply the managed-parquet storage representation to a query."""
         columns = [
@@ -236,15 +210,6 @@ class LocalDmlExecutor:
             for column in table.columns
         ]
         return storage_export_sql(query_sql, columns)
-
-    def _insert_rows(self, connection, job: DmlJob, table) -> pa.Table:
-        """Compatibility helper: execute one job and return Arrow rows."""
-        self.create_insert_table(connection, table)
-        self.insert_into_table(connection, job, table)
-        data = connection.execute(
-            "SELECT * FROM __dmp_insert"
-        ).to_arrow_table()
-        return self._json_ready(data, table)
 
     def _dml_expression(self, spec, job):
         modified = spec.expression.copy()
