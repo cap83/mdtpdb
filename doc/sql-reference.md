@@ -1,6 +1,6 @@
 # MDTPDB SQL reference
 
-**Current version: 0.8.0 · DuckDB 2.0.1.**
+**Engine: DuckDB 2.0.1.**
 
 MDTPDB has no SQL engine or SQL dialect of its own. Queries are executed by
 DuckDB 2.0.1 inside the session process. The MDTPDB layer adds catalog
@@ -540,7 +540,7 @@ With `is_duckdb_explain = true`, `EXPLAIN` returns DuckDB's raw
 options (for example `EXPLAIN (FORMAT JSON)`) are passed through as a single
 `QUERY PLAN` text value while the option is false.
 
-> **0.4.1:** the old `mdtpdb_*` SQL names and `mdtpdb.*` schema were removed; the Python package and `MDTPDB_*` environment variables are unchanged.
+> The old `mdtpdb_*` SQL names and `mdtpdb.*` schema were removed; the Python package and `MDTPDB_*` environment variables are unchanged.
 
 System views (selected with `SELECT * FROM mdp.<name>`):
 

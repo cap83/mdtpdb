@@ -1,5 +1,5 @@
 -- Run as a superuser over the PostgreSQL port.
--- PostgreSQL-compatible user management (MDTPDB 0.1.3+).
+-- PostgreSQL-compatible user management.
 
 CREATE USER alice WITH PASSWORD 'initial-password';
 

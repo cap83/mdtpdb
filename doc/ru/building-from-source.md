@@ -117,12 +117,12 @@ Unit-тесты:
 powershell -ExecutionPolicy Bypass -File packaging\windows\build_installer.ps1
 ```
 
-Скрипт создаёт:
+Скрипт создаёт (в именах артефактов используется версия из `pyproject.toml`):
 
 ```text
 dist\mdtpdb\mdtpdb.exe
-dist\installer\MDTPDB-Setup-0.8.0.exe
-dist\installer\MDTPDB-AllUsers-Setup-0.8.0.exe
+dist\installer\MDTPDB-Setup-<version>.exe
+dist\installer\MDTPDB-AllUsers-Setup-<version>.exe
 ```
 
 Portable bundle — каталог `dist\mdtpdb`. Структура установщика, работа службы
@@ -169,11 +169,11 @@ CPython 3.12 Linux x86_64 wheels.
 sh packaging/linux/build.sh
 ```
 
-Скрипт создаёт:
+Скрипт создаёт (в именах артефактов используется версия из `pyproject.toml`):
 
 ```text
-dist/linux/mdtpdb-0.8.0-linux-x86_64.tar.gz
-dist/linux/mdtpdb-0.8.0-linux-x86_64.tar.gz.sha256
+dist/linux/mdtpdb-<version>-linux-x86_64.tar.gz
+dist/linux/mdtpdb-<version>-linux-x86_64.tar.gz.sha256
 ```
 
 В tar входят `install.sh`, `README-INSTALL.md`, `config/server.yaml`,
@@ -181,8 +181,8 @@ dist/linux/mdtpdb-0.8.0-linux-x86_64.tar.gz.sha256
 tools и офлайн-каталог `wheels/`. Установка на целевом Linux-хосте:
 
 ```bash
-tar -xzf mdtpdb-0.8.0-linux-x86_64.tar.gz
-cd mdtpdb-0.8.0
+tar -xzf mdtpdb-<version>-linux-x86_64.tar.gz
+cd mdtpdb-<version>
 sudo ./install.sh
 ```
 

@@ -1,6 +1,6 @@
 # MDTPDB type-system gaps
 
-**Status:** current for `0.8.0` (2026-12-30; DuckDB 2.0.1).
+**Status:** current (2026-12-30; DuckDB 2.0.1).
 **Contract:** [type-system.md](type-system.md)
 **Wire matrix:** [type-compatibility.md](type-compatibility.md)
 **Verification:** [`tests/integration_sql/test_type_matrix.py`](../tests/integration_sql/test_type_matrix.py) and
@@ -83,7 +83,7 @@ see the storage notes in [type compatibility](type-compatibility.md).
 
 ## Historical note
 
-The baseline gap list (2026-12-21, server 0.6.0) described missing type gates,
+The baseline gap list (2026-12-21) described missing type gates,
 loss of logical types in empty-parquet catalog creation, incomplete PostgreSQL
 metadata/DDL round-trips, unsupported import validation, and type candidates
 outside v1. Those items are either resolved for built-in types or represented

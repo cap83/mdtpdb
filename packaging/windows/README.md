@@ -101,10 +101,12 @@ Requires administrator rights (UAC). It:
 - on uninstall stops and removes the service and firewall rules, but keeps
   `%ProgramData%\MDTPDB` (config and data).
 
+Replace `<version>` with the installer version in the commands below.
+
 For unattended installation the ports can be passed explicitly:
 
 ```powershell
-MDTPDB-AllUsers-Setup-0.1.11.exe /VERYSILENT /SUPPRESSMSGBOXES `
+MDTPDB-AllUsers-Setup-<version>.exe /VERYSILENT /SUPPRESSMSGBOXES `
     /PGPORT=55432 /FLIGHTPORT=58815 /METRICSPORT=9090
 ```
 

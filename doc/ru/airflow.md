@@ -11,7 +11,7 @@
 
 - Python 3.12;
 - Apache Airflow 3.4.1;
-- `mdtpdb-client` 0.7.0;
+- `mdtpdb-client`;
 - MDTPDB с включённым Flight-listener (по умолчанию порт 8815; на тестовом
   стенде используется 58850).
 

@@ -1,4 +1,4 @@
--- Administrator checks for MDTPDB 0.0.10+.
+-- Administrator checks for MDTPDB.
 -- All mdp.* views below require a superuser.
 
 \pset pager off

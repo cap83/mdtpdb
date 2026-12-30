@@ -2,7 +2,7 @@
 
 Измерения выполнены на тестовом стенде:
 
-- MDTPDB 0.5.3, Apache Spark 3.5.10, Scala 2.12.18, Java 17;
+- Apache Spark 3.5.10, Scala 2.12.18, Java 17;
 - `mdtpdb-spark` 0.1.0;
 - PostgreSQL JDBC driver 42.7.15 для чтения через Spark JDBC;
 - Spark `local[4]`, driver memory 2 GiB;

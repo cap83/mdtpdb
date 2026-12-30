@@ -1,6 +1,6 @@
 # Бенчмарк: MDTPDB SELECT и INSERT
 
-Отчёт по бенчмарку MDTPDB 0.7.x: измерения на тестовом стенде, TPC-H SF10,
+Отчёт по бенчмарку MDTPDB: измерения на тестовом стенде, TPC-H SF10,
 с одинаковыми ресурсами на операцию.
 
 ## Стенд
@@ -10,7 +10,7 @@
 - RAM: 31 GiB.
 - Диск: локальный SSD.
 - ОС: Manjaro Linux, ядро `6.18.68-1-MANJARO`.
-- MDTPDB 0.7.3 — нативный systemd-сервис (PostgreSQL-порт 55450, Arrow Flight
+- MDTPDB — нативный systemd-сервис (PostgreSQL-порт 55450, Arrow Flight
   порт 58850).
 - DuckDB 1.5.4 in-process (PyArrow 24.0.0); ClickHouse 26.12.7.8 в
   Docker-контейнере `chbench` (HTTP-порт 18123).

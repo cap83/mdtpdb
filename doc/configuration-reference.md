@@ -104,7 +104,7 @@ background compaction indefinitely; inspect `deferred_runs` and
 
 | Key | Type | Default | Constraints | Env | Purpose |
 |---|---|---|---:|---|---|
-| `compression` | string | `snappy` | `snappy`, `zstd`, `none` | `MDTPDB_PARQUET_COMPRESSION` | Compression for every managed parquet file written by MDTPDB: Flight ingestion, CTAS, DML INSERT/UPDATE/DELETE, partition rewrites, compaction and DuckDB import. `none` writes uncompressed files. A config change affects new writes and rewrites (DML/compaction), not existing files; readers support mixed compression. `snappy` keeps files compressed at a modest CPU cost, `zstd` gives smaller files, and `none` maximizes write throughput or preserves the uncompressed output behavior of 0.4.1. |
+| `compression` | string | `snappy` | `snappy`, `zstd`, `none` | `MDTPDB_PARQUET_COMPRESSION` | Compression for every managed parquet file written by MDTPDB: Flight ingestion, CTAS, DML INSERT/UPDATE/DELETE, partition rewrites, compaction and DuckDB import. `none` writes uncompressed files. A config change affects new writes and rewrites (DML/compaction), not existing files; readers support mixed compression. `snappy` keeps files compressed at a modest CPU cost, `zstd` gives smaller files, and `none` maximizes write throughput or keeps output uncompressed. |
 
 This is **file** compression, not Flight stream compression. Stream
 compression is a separate client-side choice:

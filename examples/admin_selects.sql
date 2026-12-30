@@ -1,4 +1,4 @@
--- Administrator SELECT examples for MDTPDB 0.1.0+.
+-- Administrator SELECT examples for MDTPDB.
 -- Run as a superuser: all mdp.* views are available to superusers.
 --
 --   psql "postgresql://admin:secret@127.0.0.1:55432/demo?sslmode=require" \

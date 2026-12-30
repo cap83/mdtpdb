@@ -12,7 +12,7 @@ DML.
 
 - Python 3.12;
 - Apache Airflow 3.4.1;
-- `mdtpdb-client` 0.7.0;
+- `mdtpdb-client`;
 - MDTPDB with the Flight listener (default port 8815; the test host uses
   58850).
 

@@ -4,7 +4,7 @@
 > типов MDTPDB. Поддерживаемые типы и их гарантии определены в
 > [контракте системы типов](type-system.md).
 
-**Статус:** актуально для `0.8.0` (DuckDB 2.0.1; с пропатченным riffq)
+**Статус:** актуально (DuckDB 2.0.1; с пропатченным riffq)
 **Исполняемый источник истины:** [`tests/integration_sql/test_type_matrix.py`](../../tests/integration_sql/test_type_matrix.py)
 **Поведение по клиентам:** [поведение типов в клиентах](clients/README.md)
 

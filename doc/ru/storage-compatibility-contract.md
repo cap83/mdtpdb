@@ -97,7 +97,7 @@ manifest commit в пути записи parquet не было. После 2026-
 - `ensure_catalog_db()` добавляет недостающие колонки и служебные таблицы
   `catalog_move`, `catalog_change_log` и `catalog_request`.
 - In-place downgrade не поддерживается (`downgrade_supported=false`).
-  Штатный откат на 0.4.1 — восстановление полной резервной копии схемы 3;
+  Штатный откат на более старую версию — восстановление полной резервной копии схемы 3;
   после восстановления нужно удалить производный `metadata_service.state.json`.
   Политика подробно описана в [versioning.md](versioning.md).
 - `catalog_change_log` хранит версию и change set каждого commit. Запись

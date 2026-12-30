@@ -40,7 +40,7 @@ RUN uv pip install --python /app/.venv/bin/python --no-cache \
 USER superset
 ```
 
-Требуется MDTPDB 0.6.0 или новее: Superset использует `pg_backend_pid()` для
+Требуется версия с поддержкой `pg_backend_pid()`: Superset использует её для
 метаданных отмены запроса.
 
 ## Подключение
@@ -55,7 +55,7 @@ Backend и engine Superset — `mdtpdb`; SQLAlchemy driver — `psycopg2`.
 
 ## Проверенный объём
 
-Проверенный стек: MDTPDB 0.6.0, Apache Superset 6.1.0, SQLAlchemy 1.4.54,
+Проверенный стек: MDTPDB, Apache Superset 6.1.0, SQLAlchemy 1.4.54,
 psycopg2 2.9.13 и Python 3.10. Проверены:
 
 - engine spec MDTPDB (`engine=mdtpdb`, driver `psycopg2`);

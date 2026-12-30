@@ -6,7 +6,7 @@ MDTPDB; его описание находится в [`tools/powerbi/README.md`
 Общая матрица инструментов: [Совместимость инструментов](tool-compatibility.md).
 
 Проверка выполнена 2026-12-20 в Power BI Desktop 2.161.851.0 (26.12) на модели
-`bigdata`, таблица `public products_dim`, MDTPDB 0.5.1.
+`bigdata`, таблица `public products_dim`.
 
 ## Что говорит документация Microsoft
 

@@ -2,7 +2,7 @@
 
 Measured on the test host on 2026-12-21 with:
 
-- MDTPDB 0.5.3, Kafka 4.4.0, Kafka Connect 4.4.0, Java 17;
+- Kafka 4.4.0, Kafka Connect 4.4.0, Java 17;
 - connector `mdtpdb-kafka-connect` 0.1.0;
 - 4-partition topic `kafka_perf_orders`;
 - connector `mdtpdb-perf-sink`, database `kafka_perf`, table

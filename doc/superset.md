@@ -45,8 +45,8 @@ RUN uv pip install --python /app/.venv/bin/python --no-cache \
 USER superset
 ```
 
-MDTPDB 0.6.0 or newer is required for `pg_backend_pid()` support, which
-Superset uses for query cancellation metadata.
+A release with `pg_backend_pid()` support is required; Superset uses it for
+query cancellation metadata.
 
 ## Connect
 
@@ -61,7 +61,7 @@ SQLAlchemy driver is `psycopg2`.
 
 ## Checked scope
 
-The checked stack is MDTPDB 0.6.0, Apache Superset 6.1.0, SQLAlchemy 1.4.54,
+The checked stack is MDTPDB, Apache Superset 6.1.0, SQLAlchemy 1.4.54,
 psycopg2 2.9.13 and Python 3.10. The verified path covers:
 
 - the MDTPDB engine spec (`engine=mdtpdb`, driver `psycopg2`);

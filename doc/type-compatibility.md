@@ -4,7 +4,7 @@
 > product type contract. Supported types and their guarantees are defined in
 > [the type system contract](type-system.md).
 
-**Status:** current for `0.8.0` (DuckDB 2.0.1; with the patched riffq wheel)
+**Status:** current (DuckDB 2.0.1; with the patched riffq wheel)
 **Executable source of truth:** [`tests/integration_sql/test_type_matrix.py`](../tests/integration_sql/test_type_matrix.py)
 **Per-client behavior:** [client type behavior](clients/README.md)
 

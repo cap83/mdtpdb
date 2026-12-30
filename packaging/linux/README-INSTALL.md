@@ -63,9 +63,11 @@ the tarball.
 
 ## Install
 
+Replace `<version>` with the archive version in the commands below.
+
 ```bash
-tar -xzf mdtpdb-0.8.0-linux-x86_64.tar.gz
-cd mdtpdb-0.8.0
+tar -xzf mdtpdb-<version>-linux-x86_64.tar.gz
+cd mdtpdb-<version>
 sudo ./install.sh
 ```
 

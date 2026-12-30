@@ -129,7 +129,7 @@ MDTPDB_RIFFQ_PASSTHROUGH=1 python -m mdtpdb.server --config config/server.yaml
 `MdtpPostgresServer` logs `pg: riffq query passthrough enabled` when the
 method is present and the variable is set.
 
-## Spike results (Linux, MDTPDB 0.0.7)
+## Spike results (Linux)
 
 Verified on a separate test container:
 

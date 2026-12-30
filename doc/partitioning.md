@@ -1,12 +1,12 @@
-# Partitioning (0.6.0)
+# Partitioning
 
 Partitioning is catalog-managed: the catalog stores the partition specification,
 bounds/list values, and a file manifest for every partition. Directory names are
 never used to infer the partition key.
 
-0.3.4 implemented the first MVP: RANGE and LIST, one partition column, and
-explicitly created partitions. 0.4.0 adds declarative RANGE lifecycle: automatic
-partition creation and retention.
+The implementation supports RANGE and LIST partitioning, one partition column
+per table, explicitly created partitions, and declarative RANGE lifecycle with
+automatic partition creation and retention.
 
 ## SQL
 
@@ -122,7 +122,7 @@ replaced with an empty relation that preserves the table schema.
 Pruning supports `=`, `<`, `<=`, `>`, `>=`, `BETWEEN`, `IN`, `AND` and `OR`
 when the predicate is a direct comparison on the partition key. Any other
 expression is treated as unknown and therefore reads all partitions. There is
-no dynamic join pruning in this MVP.
+no dynamic join pruning is implemented.
 
 By default `EXPLAIN` renders a PostgreSQL-style `QUERY PLAN` and appends a
 `Partition pruning:` section with the selected partition names and files. With
@@ -188,7 +188,7 @@ compatibility; managed partitioning uses `partition_strategy` and
 ## Compatibility notes
 
 - Existing tables are unpartitioned; no data is moved during upgrade.
-- The catalog upsert now names every column explicitly, so adding catalog fields
+- The catalog upsert names every column explicitly, so adding catalog fields
   to an older catalog does not shift values by column position.
 - `ALTER TABLE ... SET SCHEMA` moves the whole managed table folder, including
   `partitions/`.

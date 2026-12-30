@@ -2,7 +2,7 @@
 
 Измерения выполнены на тестовом стенде 21.12.2026:
 
-- MDTPDB 0.5.3, Kafka 4.4.0, Kafka Connect 4.4.0, Java 17;
+- Kafka 4.4.0, Kafka Connect 4.4.0, Java 17;
 - коннектор `mdtpdb-kafka-connect` 0.1.0;
 - topic `kafka_perf_orders`, 4 партиции;
 - connector `mdtpdb-perf-sink`, БД `kafka_perf`, таблица
