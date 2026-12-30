@@ -815,7 +815,8 @@ catalog file and parent directory); a failed commit reloads in-memory metadata,
 and a failed reload puts the service into degraded mode. Metadata service state
 is a derived cache and must be rebuilt after restore. The storage contract and
 `backup.md` document current guarantees, RPO/RTO and remaining boundaries:
-external/S3 data, cross-filesystem moves, and the absence of PITR. The HA
+external/S3 data, cross-filesystem moves, and the absence of PITR (PITR is not
+planned because there is no table transaction log). The HA
 topology adds asynchronous catalog replication, but parquet files still come
 from the shared or replicated filesystem, and `dml.wal`/the DML queue remain
 node-local.
@@ -1002,7 +1003,7 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 - Exactly-once Flight ingestion/CTAS applies only when a `request_id` or SQL hint
   is supplied; without one, append remains at-least-once. A `request_id` must be
   stable across retries and must not be reused for a different operation.
-- RPO/RTO are defined for a single node and backups; there is no PITR or
+- RPO/RTO are defined for a single node and backups; there is no PITR (not planned) or
   automatic failover. In an HA topology, replica RPO equals the catalog
   replication lag and data-file availability depends on the shared/replicated
   filesystem. Backups remain manual and RPO equals the interval between

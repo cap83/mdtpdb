@@ -67,7 +67,7 @@ extension binary is not present in the extension directory. For an offline or
 air-gapped server, set `install: false` and preinstall the `.duckdb_extension`
 binaries.
 
-MDTPDB 0.7.7 uses **DuckDB 2.0.1**. The official MDTPDB packages target
+MDTPDB 0.8.0 uses **DuckDB 2.0.1**. The official MDTPDB packages target
 `linux_amd64` (Docker and Linux tar) and `windows_amd64` (Windows installers and
 portable zip). DuckDB expects this layout under `duckdb_extensions.directory`:
 

@@ -22,6 +22,6 @@ custom `mdp.*` PostgreSQL type names. Use the PostgreSQL JDBC path when custom
 PostgreSQL type metadata is required, or the Python Arrow client when native
 Arrow types are required.
 
-This client path is not covered by the automated new-type matrix in 0.7.7;
+This client path is not covered by the automated new-type matrix in 0.8.0;
 the JSON Flight SQL JDBC limitation remains documented in
 [tool compatibility](../tool-compatibility.md).

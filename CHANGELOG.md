@@ -3,7 +3,12 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## [Unreleased]
+## [0.8.0] — 2026-12-30
+
+Minor release moving the query engine to **DuckDB 2.0.1**, completing the
+PostgreSQL catalog surface for MDTPDB objects, and restoring lazy result
+streaming. MDTPDB remains beta until 1.0. Server is 0.8.0; `mdtpdb-client`
+remains 0.7.3 (no client changes).
 
 - Upgraded the query engine from DuckDB 1.5.4 to **DuckDB 2.0.1**. The Python
   integration uses the 2.0 relation/Arrow APIs, and the MDTPDB DuckDB dialect
@@ -13,25 +18,31 @@ Notable changes in each released version. The same notes are published on the
   historical `INTEGER` inference and the old single-arrow lambda syntax remains
   accepted (the new `lambda x: ...` syntax is also supported).
 - Added `TIMESTAMPTZ_NS` support as the extended text type
-  `mdp.timestamptz_ns` (OID 1900000025) with Arrow
-  `timestamp[ns, tz]`.
+  `mdp.timestamptz_ns` (OID 1900000025) with Arrow `timestamp[ns, tz]`.
 - Regenerated the DuckDB function coverage manifest for 2.0.1: 3,327 overloads,
   1,166 names and 1,364 smoke cases; added the new 2.0 file-reader, external
   resource and parser-extension functions to the blocked-function policy.
-- Added targeted tests for untyped NULL, B/X literals, partial regex matching,
-  new parser/type behavior and the existing type/function matrix.
+- Added `mdp_duckdb_version()` and exposed `duckdb_version` in
+  `mdp.server_info` and typed `GetServerInfo`.
+- Exposed the `mdp.*` system views in `pg_class`, `pg_views`,
+  `information_schema.tables` and `information_schema.views` with column
+  metadata, and the public `mdp_*` SQL functions in `pg_proc`, so DBeaver lists
+  them in the `mdp` schema.
+- Restored lazy SELECT streaming after the DuckDB 2.0 upgrade: session workers
+  use `connection.sql(...).to_arrow_reader(...)` for SELECT/WITH/VALUES instead
+  of the DB-API `execute(...).to_arrow_reader(...)` path, which materialized the
+  complete result and broke DBeaver portal batching.
+- Added targeted tests for untyped NULL, B/X literals, partial regex, parser and
+  type behavior, surviving type/function/catalog matrices, and DBeaver metadata
+  discovery.
 - Note: new DuckDB 2.0 database files use storage version 69 and cannot be
   opened by DuckDB 1.5; existing catalog files remain readable by 1.5 unless
   converted. DuckDB 2.0 also changes integer division/modulo by zero to an
   error and aborts explicit transactions on errors.
-
-- Added `mdp_duckdb_version()` to report the bundled DuckDB version, and exposed `duckdb_version` in `mdp.server_info` / `GetServerInfo`.
-
-- Exposed the `mdp.*` system views as PostgreSQL views in `pg_class`, `pg_views`, `information_schema.tables` and `information_schema.views`, with column metadata, so DBeaver and other object browsers list them again.
-
-- Exposed the public `mdp_*` SQL functions in `pg_proc` for the `mdp` schema (with signatures and descriptions), so DBeaver lists them in the schema Functions folder.
-
-- Restored lazy SELECT streaming after the DuckDB 2.0 upgrade: session workers use `connection.sql(...).to_arrow_reader(...)` for SELECT/WITH/VALUES instead of the DB-API `execute(...).to_arrow_reader(...)` path, which materialized the complete result and broke DBeaver portal batching.
+- Backup scope: backups remain the documented metadata + managed file snapshot
+  contract. Point-in-time recovery is not supported or planned; MDTPDB has no
+  transaction log for table changes and uses PostgreSQL transaction commands
+  only for client compatibility. See [backup.md](doc/backup.md).
 
 ## [0.7.7] — 2026-12-29
 

@@ -172,7 +172,7 @@ docker run --rm \
 
 ## RPO and RTO
 
-For a single node without replication or PITR:
+For a single node without replication (PITR is not supported):
 
 - **Backup RPO** is the interval between successful backups. A daily schedule is
   the recommended minimum; use shorter intervals for critical data.
@@ -184,6 +184,15 @@ For a single node without replication or PITR:
 - **RTO** is the time to copy parquet + metadata backup, start the server and
   verify tables. There is no fixed SLA; measure it with a restore drill on the
   target data volume.
+
+### No point-in-time recovery
+
+MDTPDB does not support point-in-time recovery (PITR), and PITR is not planned.
+Permanent table changes are stored as parquet files outside a transactional log;
+the DML WAL is an operation queue, and PostgreSQL transaction commands are
+accepted only for client compatibility. A backup restores the metadata and
+managed files to the point at which they were captured, not to an arbitrary
+timestamp.
 
 A backup does not replace upstream data. Check consistency after copying:
 

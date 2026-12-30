@@ -3,7 +3,12 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
-## [Unreleased]
+## [0.8.0] — 2026-12-30
+
+Минорный релиз: переход на **DuckDB 2.0.1**, завершение PostgreSQL-каталога для
+объектов MDTPDB и возврат ленивой потоковой отдачи результатов. MDTPDB остаётся
+beta до 1.0. Сервер — 0.8.0; `mdtpdb-client` остаётся 0.7.3 (изменений клиента
+нет).
 
 - Query engine обновлён с DuckDB 1.5.4 до **DuckDB 2.0.1**. Python-интеграция
   переведена на relation/Arrow API 2.0, а диалект MDTPDB для DuckDB разбирает
@@ -17,20 +22,27 @@
 - Function coverage manifest перегенерирован для 2.0.1: 3 327 overloads,
   1 166 имён и 1 364 smoke-случая; новые файловые, external-resource и
   parser-extension функции DuckDB 2.0 добавлены в blocked-policy.
-- Добавлены тесты для нетипизированного NULL, B/X-литералов, частичного regex,
-  нового парсера/типов и прежней матрицы типов/функций.
+- Добавлена функция `mdp_duckdb_version()` и поле `duckdb_version` в
+  `mdp.server_info` / `GetServerInfo`.
+- Системные view `mdp.*` опубликованы в `pg_class`, `pg_views`,
+  `information_schema.tables` и `information_schema.views` с колонками, а
+  публичные SQL-функции `mdp_*` — в `pg_proc`; DBeaver показывает их в схеме
+  `mdp`.
+- Восстановлена ленивая потоковая отдача SELECT после перехода на DuckDB 2.0:
+  session worker использует `connection.sql(...).to_arrow_reader(...)` для
+  SELECT/WITH/VALUES вместо DB-API `execute(...).to_arrow_reader(...)`, которая
+  материализовала весь результат и ломала батчинг portal у DBeaver.
+- Добавлены целевые тесты для NULL, B/X-литералов, частичного regex, парсера,
+  типов, function/type/catalog-матриц и метаданных DBeaver.
 - Примечание: новые файлы DuckDB 2.0 используют storage version 69 и не
   открываются DuckDB 1.5; существующие catalog-файлы остаются читаемыми для 1.5,
   если их явно не переводить. DuckDB 2.0 также меняет целочисленное деление и
   modulo на ноль на ошибку и прерывает явные транзакции при ошибке.
-
-- Добавлена функция `mdp_duckdb_version()` для версии встроенного DuckDB и поле `duckdb_version` в `mdp.server_info` / `GetServerInfo`.
-
-- Системные view `mdp.*` снова публикуются как PostgreSQL-views в `pg_class`/`pg_views` и `information_schema.tables`/`views` с метаданными колонок, поэтому DBeaver снова показывает их в схеме `mdp`.
-
-- Публичные SQL-функции `mdp_*` добавлены в `pg_proc` для схемы `mdp` (сигнатуры и описания), поэтому DBeaver показывает их в папке Functions схемы.
-
-- Восстановлена ленивая потоковая отдача SELECT после перехода на DuckDB 2.0: session worker использует `connection.sql(...).to_arrow_reader(...)` для SELECT/WITH/VALUES вместо DB-API `execute(...).to_arrow_reader(...)`, которая материализовала весь результат и ломала батчинг portal у DBeaver.
+- Граница backup: backup остаётся документированным контрактом metadata +
+  снимков managed-файлов. Point-in-time recovery не поддерживается и не
+  планируется: у MDTPDB нет transaction log для табличных изменений, а
+  PostgreSQL-команды транзакций используются только для совместимости клиентов.
+  См. [backup.md](backup.md).
 
 ## [0.7.7] — 2026-12-29
 

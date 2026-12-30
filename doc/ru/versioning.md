@@ -38,6 +38,7 @@ MDTPDB использует версии вида `X.Y.Z`:
 - `0.7.5` — патч: full backup одной базы через `mdp_full_backup`, однобазый фильтр metadata, source aliases для восстановления на другом сервере и `--metadata-backup`; `mdtpdb-client` остаётся 0.7.3.
 - `0.7.6` — feature patch: серверный read-only режим, асинхронная репликация каталога через Flight action, read-only реплики, административные view репликации, ручной promote и HA-runbook на MooseFS; `mdtpdb-client` остаётся 0.7.3.
 - `0.7.7` — feature patch: отмена queued/running permanent DML-задач через `mdp_cancel_dml` и обновлённая архитектурная документация по HA/репликации; `mdtpdb-client` остаётся 0.7.3.
+- `0.8.0` — minor: переход на DuckDB 2.0.1 с совместимостью типов/функций/диалекта, `TIMESTAMPTZ_NS`, `mdp_duckdb_version()`, публикация mdp view/functions в PostgreSQL-каталоге и ленивая потоковая отдача SELECT; backup остаётся текущим file-level контрактом, PITR не планируется; `mdtpdb-client` остаётся 0.7.3.
 Темы релизов см. в [ROADMAP.md](ROADMAP.md).
 
 ## Схема каталога и миграции

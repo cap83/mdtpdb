@@ -1,7 +1,7 @@
 # Roadmap проекта
 
 **Имя проекта:** ModiTopDB  
-**Статус:** активный beta-релиз, обновлён 2026-12-29 после `0.7.7`
+**Статус:** активный beta-релиз, обновлён 2026-12-30 после `0.8.0`
 
 > `0.7.0` добавил SQL query log с retention, `ALTER TABLE ... REORDER BY` и
 > усиление таймаутов control-plane для DML. `0.7.1` исправил scheme параметров
@@ -15,8 +15,12 @@
 > на другом сервере. `0.7.6` добавил асинхронную репликацию каталога, read-only
 > реплики, ручной promote и HA-runbook на MooseFS. `0.7.7` добавил отмену
 > queued/running permanent DML-задач и обновил архитектурную документацию по HA.
-> API ansodp остаётся следующим этапом серии `0.7.x`; `0.8` остаётся за
-> расширенным Backup API и ревью достаточности операций.
+> `0.8.0` перевёл движок на DuckDB 2.0.1 с совместимостью типов/функций/диалекта,
+> опубликовал метаданные DuckDB и `mdp` в PostgreSQL-каталоге и вернул ленивую
+> потоковую отдачу SELECT. Backup остаётся текущим контрактом снимков metadata +
+> managed-файлов; PITR не поддерживается и не планируется, поскольку у MDTPDB
+> нет transaction log для табличных изменений. API ansodp остаётся будущим этапом.
+
 **Цель:** production-usable аналитическая СУБД с единственным записывающим
 primary, опциональными асинхронными read-only репликами, PostgreSQL frontend,
 parquet-хранилищем и выполнением в DuckDB.
@@ -42,7 +46,7 @@ parquet-хранилищем и выполнением в DuckDB.
 - Ломающие изменения SQL, схемы каталога, on-disk формата, упаковки и
   конфигурации допускаются между beta-релизами.
 - `1.0` — точка, где фиксируются поддержанный SQL surface, схема каталога,
-  metadata API, backup API, API для ansodp и контракты профайлинга, после
+  metadata API, backup и restore-контракт, API для ansodp и контракты профайлинга, после
   чего начинается deprecation policy.
 - Пункты облака мыслей — не обязательства. Чтобы поднять пункт в релизный
   план, нужен конкретный сценарий и явное решение.
@@ -128,34 +132,16 @@ parquet-хранилищем и выполнением в DuckDB.
 - Граница API для кластерной работы явно отделяет будущий контракт от
   реализованного.
 
-### 0.8 — API для бэкапа и ревью достаточности операций
+### 0.8 — DuckDB 2.0 и совместимость PostgreSQL-каталога (0.8.0 выпущен)
 
-**Тема:** сделать backup first-class API и провести инвентаризацию того, хватает
-ли текущей поверхности операций.
-
-**Объём**
-
-- **Backup API:** версионируемый идемпотентный API для снимков каталога,
-  manifest-ов и managed parquet; создание, verify, status/cancel и
-  identity/точка восстановления; checksums, target locations и audit.
-- Определить restore-контракт и его предпосылки. Если автоматизация restore на
-  чистом хосте или restore drill всё ещё отсутствуют — явно зафиксировать это
-  как gap, а не выдавать за покрытое.
-- **Ревью достаточности операций:** инвентаризация backup/restore, compaction,
-  retention, DML, DDL, сессий, maintenance и monitoring; опубликовать матрицу
-  «поддерживается / отсутствует / только вручную».
-- Приоритизировать найденные пробелы; 0.8 не обещает реализовать все
-  отсутствующие операции.
-
-**Критерии выхода**
-
-- Backup API задокументирован и покрыт contract/integration-тестами.
-- Backup можно создать, inspect и verify через API с определённой семантикой
-  ошибок.
-- Ревью достаточности операций опубликовано и превращено в приоритизированный
-  список пробелов.
-- Нет заявления о неподдержанном restore; пробелы остаются видимыми в облаке
-  мыслей или в следующем релизном плане.
+`0.8.0` доставил совместимость с DuckDB 2.0.1, `TIMESTAMPTZ_NS`, discovery версии
+DuckDB, видимость `mdp` views/functions в PostgreSQL-каталоге и ленивую потоковую
+отдачу SELECT. Расширенный Backup API и ревью достаточности операций отложены и
+не являются текущим обязательством. Backup остаётся документированным
+контрактом снимков metadata + managed-файлов; PITR не поддерживается и не
+планируется, потому что у MDTPDB нет transaction log для постоянных таблиц, а
+PostgreSQL-команды транзакций используются только для совместимости клиентов.
+См. [backup.md](backup.md) и [CHANGELOG.md](CHANGELOG.md).
 
 ### 0.9 — Профайлинг
 
@@ -192,7 +178,8 @@ parquet-хранилищем и выполнением в DuckDB.
 - SQL surface, поддержанная матрица типов и документированные оговорки
   совместимости.
 - Схема каталога, on-disk layout, metadata API и политика миграций каталога.
-- Backup API и restore-контракт.
+- Backup и restore-контракт (текущая модель снимков metadata + managed-файлов;
+  без PITR).
 - API ansodp и контракт capability/versioning.
 - Profiling/query-log API и views.
 - Контракты конфигурации, упаковки, подписи и кодов ошибок.
@@ -254,8 +241,8 @@ API из 0.7 — фундамент. После 1.0 `ansodp` может стат
 перенесены сюда; ни один не является текущим релизным обязательством.
 
 - Автоматизация full clean-host backup/restore drill, документированные RPO/RTO
-  и проверка restore сверх текущего backup-контракта; это отдельно от Backup
-  API и ревью операций в 0.8.
+  и проверка restore сверх текущего backup-контракта. PITR не планируется:
+  у MDTPDB нет transaction log для табличных изменений.
 - Закрытие performance gap чтения/ingestion относительно 0.4.1,
   репрезентативные compression-бенчмарки и сжатие результатов Flight.
 - Journaled cross-filesystem move.
@@ -321,10 +308,11 @@ API из 0.7 — фундамент. После 1.0 `ansodp` может стат
 | Направление | 0.6 | 0.7 | 0.8 | 0.9 | 1.0 |
 |---|---|---|---|---|---|
 | Tooling / BI | dbt, SQLAlchemy, JDBC, BI slices | — | — | — | tool support contract |
+| Engine / catalog | — | — | DuckDB 2.0.1 + mdp catalog parity | — | engine contract |
 | API ansodp | — | typed agent API | — | — | API contract frozen |
-| Backup / операции | — | — | backup API + operations review | — | runbooks и контракт |
+| Backup / операции | — | — | текущий file-level контракт; без PITR | — | runbooks и контракт |
 | Профайлинг | — | — | — | query profiling и query log | profiling contract |
-| Контракты | tool contracts | ansodp contract | backup contract | profiling contract | все контракты frozen |
+| Контракты | tool contracts | ansodp contract | engine/catalog contract | profiling contract | все контракты frozen |
 
 ## Открытые решения
 
@@ -336,25 +324,27 @@ API из 0.7 — фундамент. После 1.0 `ansodp` может стат
    read-only репликами как границу 1.0.
 5. **Security/compliance:** нужны ли OIDC/LDAP, RLS и audit для 1.0 или они
    остаются в облаке мыслей?
-6. **Backup destinations/RPO/RTO:** что требуется для API 0.8, а что остаётся
-   отдельным operations-проектом?
+6. **Backup destinations/RPO/RTO:** backup остаётся текущим file-level
+   контрактом; PITR не поддерживается и не планируется без transaction log.
 7. **Объём SQLAlchemy/dbt:** какое подмножество транзакций, reflection и
    incremental strategies является контрактным?
 8. **Стратегия riffq:** поддерживать fork и pinning или отдавать type/viewdef
    исправления в upstream?
 
-## Ближайшие шаги после 0.7.7
+## Ближайшие шаги после 0.8.0
 
-1. Завершить API ansodp и модель capability/versioning для серии 0.7.x.
-2. Описать Backup API и матрицу достаточности операций для 0.8.
-3. Держать облако мыслей в порядке; не возвращать обязательства до 0.5.0 в
+1. Завершить API ansodp и модель capability/versioning.
+2. Описать контракт профайлинга для 0.9.
+3. Оставить backup на текущем file-level контракте; не возвращать PITR без
+   проекта transaction log.
+4. Держать облако мыслей в порядке; не возвращать обязательства до 0.5.0 в
    релизный план без явного решения.
 
 ## Метрики успеха
 
 - integration-тесты тулинга проходят в CI, неподдержанное поведение явное;
 - contract-тесты API ansodp и capability discovery зелёные;
-- Backup API проходит тесты, ревью достаточности операций опубликовано;
+- текущий backup-контракт и restore-drill тесты проходят, заявлений о PITR нет;
 - overhead профайлинга ограничен, покрытие query history/query log
   задокументировано;
 - чек-лист фиксации контрактов 1.0 выполнен;

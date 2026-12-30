@@ -1,6 +1,6 @@
 # Разрывы контракта системы типов MDTPDB
 
-**Статус:** актуально для `0.7.7` (2026-12-30; DuckDB 2.0.1, не выпущено после 0.7.7).
+**Статус:** актуально для `0.8.0` (2026-12-30; DuckDB 2.0.1).
 **Контракт:** [type-system.md](type-system.md)
 **Wire-матрица:** [type-compatibility.md](type-compatibility.md)
 **Проверка:** [`tests/integration_sql/test_type_matrix.py`](../../tests/integration_sql/test_type_matrix.py) и

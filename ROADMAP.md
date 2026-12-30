@@ -1,7 +1,7 @@
 # Project Roadmap
 
 **Project name:** ModiTopDB  
-**Status:** active beta, updated 2026-12-29 after `0.7.7`
+**Status:** active beta, updated 2026-12-30 after `0.8.0`
 
 > `0.7.0` delivered the SQL query log with retention, `ALTER TABLE ... REORDER BY`
 > and DML control-plane timeout hardening. `0.7.1` fixed Flight SQL JDBC
@@ -15,8 +15,12 @@
 > support. `0.7.6` added asynchronous catalog replication, read-only replicas,
 > manual promotion and the MooseFS-backed HA runbook. `0.7.7` added cancellation
 > of queued/running permanent DML jobs and refreshed the HA architecture
-> documentation. The ansodp API remains a subsequent `0.7.x` milestone; `0.8`
-> remains reserved for the broader Backup API and operations sufficiency review.
+> documentation. `0.8.0` moved the engine to DuckDB 2.0.1 with
+> type/function/dialect compatibility, exposed DuckDB and `mdp` catalog metadata,
+> and restored lazy SELECT streaming. Backups remain the current file-level
+> snapshot contract; PITR is not supported or planned because MDTPDB has no
+> transaction log for table changes. The ansodp API remains a future milestone.
+
 **Goal:** a production-usable analytical database with a single-writer primary,
 optional asynchronous read-only replicas, a PostgreSQL frontend, parquet storage
 and DuckDB execution.
@@ -43,7 +47,8 @@ multi-node warehouse in the 1.0 scope.
 - Breaking changes to SQL, the catalog schema, on-disk layout, packaging and
   configuration are allowed between beta releases.
 - `1.0` is the point where the supported SQL surface, catalog schema, metadata,
-  backup, ansodp and profiling contracts are frozen and a deprecation policy
+  backup/restore, ansodp and profiling contracts are frozen and a deprecation
+  policy
   starts.
 - Items in the cloud of thoughts are not commitments. A concrete scenario and
   an explicit release decision are required before any of them is promoted.
@@ -127,34 +132,16 @@ need, without claiming that the agent platform itself is delivered.
 - The API boundary for cluster work is explicit about what is only a future
   contract.
 
-### 0.8 — Backup API and operations sufficiency review
+### 0.8 — DuckDB 2.0 and PostgreSQL catalog parity (0.8.0 delivered)
 
-**Theme:** make backup a first-class API and take an inventory of whether the
-operation surface is complete.
-
-**Scope**
-
-- **Backup API:** versioned, idempotent API for catalog + manifests + managed
-  parquet snapshots; creation, verification, status/cancellation and
-  point-in-time/backup identity; checksums, target locations and audit.
-- Define the restore contract and prerequisites. If clean-host restore
-  automation or a restore drill is still missing, record it explicitly as a
-  gap rather than presenting it as covered.
-- **Operations sufficiency review:** inventory backup/restore, compaction,
-  retention, DML, DDL, session, maintenance and monitoring operations; publish
-  a matrix of what is supported, what is missing and what is only manual.
-- Prioritise the identified gaps; 0.8 is not a promise to implement every
-  missing operation.
-
-**Exit criteria**
-
-- Backup API is documented and covered by contract/integration tests.
-- A backup can be created, inspected and verified through the API with defined
-  error semantics.
-- The operations sufficiency review is published and converted into a
-  prioritised gap list.
-- No unsupported restore claim is made; gaps remain visible in the cloud of
-  thoughts or in the next release plan.
+`0.8.0` delivered DuckDB 2.0.1 compatibility, `TIMESTAMPTZ_NS`, DuckDB version
+discovery, PostgreSQL-visible `mdp` views/functions, and lazy SELECT streaming.
+The broader Backup API and operations sufficiency review is deferred and is not
+a current commitment. Backups remain the documented metadata + managed file
+snapshot contract; PITR is not supported or planned because MDTPDB has no
+transaction log for permanent table changes and PostgreSQL transaction commands
+are compatibility only. See [backup.md](doc/backup.md) and
+[CHANGELOG.md](CHANGELOG.md).
 
 ### 0.9 — Profiling
 
@@ -190,7 +177,8 @@ operation surface is complete.
 
 - SQL surface, supported type matrix and documented compatibility caveats.
 - Catalog schema, on-disk layout, metadata API and catalog migration policy.
-- Backup API and restore contract.
+- Backup and restore contract (current metadata + managed-file snapshot model;
+  no PITR).
 - ansodp API and capability/versioning contract.
 - Profiling/query-log APIs and views.
 - Configuration, packaging, signing and error-code contracts.
@@ -252,8 +240,8 @@ These items appeared in earlier roadmaps and were not completed by 0.5. They
 are moved here intentionally; none is a current release commitment.
 
 - Full clean-host backup/restore drill automation, documented RPO/RTO and
-  restore verification beyond the current backup contract; this remains
-  separate from the 0.8 backup API and operations review.
+  restore verification beyond the current backup contract. PITR is not planned:
+  MDTPDB has no transaction log for table changes.
 - Closing the 0.4.1 → 0.5 read/ingestion performance gap, representative
   compression benchmarks and Flight query-result compression.
 - Journaled cross-filesystem move path.
@@ -320,10 +308,11 @@ are moved here intentionally; none is a current release commitment.
 | Workstream | 0.6 | 0.7 | 0.8 | 0.9 | 1.0 |
 |---|---|---|---|---|---|
 | Tooling / BI | dbt, SQLAlchemy, JDBC, BI slices | — | — | — | tool support contract |
+| Engine / catalog | — | — | DuckDB 2.0.1 + mdp catalog parity | — | engine contract |
 | ansodp API | — | typed agent API | — | — | API contract frozen |
-| Backup / operations | — | — | backup API + operations review | — | runbooks and contract |
+| Backup / operations | — | — | current file-level contract; no PITR | — | runbooks and contract |
 | Profiling | — | — | — | query profiling and query log | profiling contract |
-| Contracts | tool contracts | ansodp contract | backup contract | profiling contract | all contracts frozen |
+| Contracts | tool contracts | ansodp contract | engine/catalog contract | profiling contract | all contracts frozen |
 
 ## Open decisions
 
@@ -335,25 +324,27 @@ are moved here intentionally; none is a current release commitment.
    replicas as the 1.0 boundary.
 5. **Security/compliance:** are OIDC/LDAP, RLS and audit required for 1.0, or
    stay in the cloud of thoughts?
-6. **Backup destinations/RPO/RTO:** what is required for the 0.8 API and what
-   remains a later operations project?
+6. **Backup destinations/RPO/RTO:** backups stay on the current file-level
+   contract; PITR is not supported or planned without a transaction-log design.
 7. **SQLAlchemy/dbt scope:** which subset of transactions, reflection and
    incremental strategies is contractual?
 8. **riffq strategy:** keep the fork and pin releases, or upstream the
    type/viewdef fixes?
 
-## Immediate next steps after 0.7.7
+## Immediate next steps after 0.8.0
 
-1. Complete the 0.7.x ansodp API surface and capability/versioning model.
-2. Draft the 0.8 backup API and operations sufficiency matrix.
-3. Keep the cloud of thoughts triaged; do not promote pre-0.5 promises back into
+1. Complete the ansodp API surface and capability/versioning model.
+2. Draft the 0.9 profiling contract.
+3. Keep backups on the current file-level contract; do not reintroduce PITR
+   without a transaction-log design.
+4. Keep the cloud of thoughts triaged; do not promote pre-0.5 promises back into
    the release plan without an explicit decision.
 
 ## Success metrics
 
 - tooling integration tests pass in CI and unsupported behavior is explicit;
 - ansodp API contract tests and capability discovery are green;
-- backup API tests pass and the operations sufficiency review is published;
+- current backup contract and restore-drill tests pass, with no PITR claim;
 - profiling overhead is bounded and query history/query log coverage is
   documented;
 - the 1.0 contract freeze checklist is complete;

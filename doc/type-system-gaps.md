@@ -1,6 +1,6 @@
 # MDTPDB type-system gaps
 
-**Status:** current for `0.7.7` (2026-12-30; DuckDB 2.0.1, unreleased after 0.7.7).
+**Status:** current for `0.8.0` (2026-12-30; DuckDB 2.0.1).
 **Contract:** [type-system.md](type-system.md)
 **Wire matrix:** [type-compatibility.md](type-compatibility.md)
 **Verification:** [`tests/integration_sql/test_type_matrix.py`](../tests/integration_sql/test_type_matrix.py) and

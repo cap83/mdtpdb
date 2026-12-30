@@ -818,7 +818,8 @@ DuckDB-каталог проходит `CHECKPOINT` после commit (POSIX: fs
 неудачном reload сервис переходит в degraded mode. Metadata service state —
 производный кэш и при restore должен быть перестроен. Storage Contract и
 `backup.md` описывают текущие гарантии, RPO/RTO и остаточные ограничения:
-внешние/S3-данные, cross-filesystem moves и отсутствие PITR. HA-топология
+внешние/S3-данные, cross-filesystem moves и отсутствие PITR (PITR не
+планируется: нет transaction log таблиц). HA-топология
 добавляет асинхронную репликацию каталога, но parquet-файлы по-прежнему берутся
 из общей/реплицируемой файловой системы, а `dml.wal`/DML-очередь остаются
 локальными для ноды.
@@ -1008,7 +1009,7 @@ Session и data workers изолируют исполнение, но не яв�
   `request_id`/hint; без него append остаётся at-least-once. `request_id`
   должен быть стабильным для повтора и не переиспользоваться для другой
   операции.
-- RPO/RTO определены для single-node и backup; PITR и автоматического failover
+- RPO/RTO определены для single-node и backup; PITR (не планируется) и автоматического failover
   нет. В HA-топологии RPO реплики равен lag репликации каталога, а доступность
   data-файлов зависит от общей/реплицируемой файловой системы. Backup
   по-прежнему ручной, RPO равен интервалу между успешными копиями. Lagging
