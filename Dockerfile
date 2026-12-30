@@ -5,7 +5,8 @@
 FROM python:3.12-slim AS riffq-builder
 
 ENV PIP_DEFAULT_TIMEOUT=120 \
-    PIP_RETRIES=20
+    PIP_RETRIES=20 \
+    CARGO_BUILD_JOBS=2
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \

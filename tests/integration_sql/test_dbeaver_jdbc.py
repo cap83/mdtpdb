@@ -525,3 +525,59 @@ def test_bootstrap_password_change_allows_dbeaver_editor(monkeypatch):
             assert conn.execute("SELECT 1").fetchone()[0] == 1
     finally:
         server.close()
+
+
+_DBEAVER_MDP_FUNCTIONS = {
+    "mdp_version",
+    "mdp_duckdb_version",
+    "mdp_session_id",
+    "mdp_current_user",
+    "mdp_current_database",
+    "mdp_current_schema",
+    "mdp_uptime_seconds",
+    "mdp_catalog_version",
+    "mdp_refresh_metadata",
+    "mdp_is_superuser",
+    "mdp_alter_default_privileges",
+    "mdp_import_duckdb",
+    "mdp_backup_metadata",
+    "mdp_full_backup",
+    "mdp_replication_status",
+    "mdp_promote_replica",
+    "mdp_query",
+    "mdp_cancel",
+    "mdp_cancel_dml",
+    "mdp_kill",
+    "mdp_dml_wal_reset",
+    "mdp_compact",
+    "mdp_set_setting",
+    "mdp_get_setting",
+    "mdp_get_ddl",
+    "mdp_script_ddl",
+}
+
+
+def test_dbeaver_function_list_for_mdp(live_server):
+    if os.environ.get("MDTPDB_TEST_RIFFQ_FUNCTIONS") != "1":
+        pytest.skip("requires riffq build with pg_proc mdp function rows")
+    admin = live_server.connect_admin()
+    admin.close()
+    with live_server.connect() as conn:
+        mdp_oid = conn.execute(
+            "SELECT oid FROM pg_catalog.pg_namespace WHERE nspname = 'mdp'"
+        ).fetchone()[0]
+        query = (
+            "SELECT p.oid as poid,p.*,"
+            " pg_catalog.pg_get_expr(p.proargdefaults, 0) as arg_defaults,"
+            " d.description\n"
+            "FROM pg_catalog.pg_proc p\n"
+            "LEFT OUTER JOIN pg_catalog.pg_description d "
+            "ON d.objoid=p.oid and d.classoid='pg_proc'::regclass "
+            "AND d.objsubid = 0\n"
+            "WHERE p.pronamespace=%s ORDER BY p.proname"
+        )
+        cursor = conn.execute(query, (mdp_oid,))
+        names = [item.name for item in cursor.description]
+        rows = cursor.fetchall()
+        name_index = names.index("proname")
+        assert {row[name_index] for row in rows} == _DBEAVER_MDP_FUNCTIONS
