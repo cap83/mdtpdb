@@ -136,21 +136,43 @@ def execute_insert_batch_payload(
     )
     try:
         with watch_cancellation(connection, cancel_event):
-            counts = executor.execute_insert_jobs(
-                connection, jobs, table
-            )
-            if cancel_event is not None and cancel_event.is_set():
-                raise DmlCancelled("DML operation canceled")
-            export_sql = executor.insert_export_sql(
-                "SELECT * FROM __dmp_insert",
-                table,
-            )
-            copy_query_to_parquet(
-                connection,
-                export_sql,
-                file_path,
-                compression=parquet_compression,
-            )
+            if len(jobs) == 1:
+                view = executor.create_insert_view(
+                    connection,
+                    jobs,
+                    table,
+                    view_name="__dmp_insert_view",
+                )
+                export_sql = executor.insert_export_sql(
+                    f"SELECT * FROM {executor._q(view)}",
+                    table,
+                )
+                if cancel_event is not None and cancel_event.is_set():
+                    raise DmlCancelled("DML operation canceled")
+                counts = [
+                    copy_query_to_parquet(
+                        connection,
+                        export_sql,
+                        file_path,
+                        compression=parquet_compression,
+                    )
+                ]
+            else:
+                counts = executor.execute_insert_jobs(
+                    connection, jobs, table
+                )
+                if cancel_event is not None and cancel_event.is_set():
+                    raise DmlCancelled("DML operation canceled")
+                export_sql = executor.insert_export_sql(
+                    "SELECT * FROM __dmp_insert",
+                    table,
+                )
+                copy_query_to_parquet(
+                    connection,
+                    export_sql,
+                    file_path,
+                    compression=parquet_compression,
+                )
     finally:
         connection.close()
     return counts
@@ -188,24 +210,51 @@ def execute_partitioned_insert_payload(
         temp_directory=temp_directory,
     )
     try:
+        auto_capable = (
+            table.partition_strategy == "range"
+            and bool(table.partition_interval)
+        )
         with watch_cancellation(connection, cancel_event):
-            counts = executor.execute_insert_jobs(
-                connection, jobs, table
-            )
-            if cancel_event is not None and cancel_event.is_set():
-                raise DmlCancelled("DML operation canceled")
-            export_sql = executor.insert_export_sql(
-                "SELECT * FROM __dmp_insert",
-                table,
-            )
-            result = copy_partitioned_insert(
-                connection,
-                table,
-                export_sql,
-                staging_dir,
-                operation_id=operation_id,
-                parquet_compression=parquet_compression,
-            )
+            if len(jobs) == 1 and not auto_capable:
+                view = executor.create_insert_view(
+                    connection,
+                    jobs,
+                    table,
+                    view_name="__dmp_insert_view",
+                )
+                export_sql = executor.insert_export_sql(
+                    f"SELECT * FROM {executor._q(view)}",
+                    table,
+                )
+                if cancel_event is not None and cancel_event.is_set():
+                    raise DmlCancelled("DML operation canceled")
+                result = copy_partitioned_insert(
+                    connection,
+                    table,
+                    export_sql,
+                    staging_dir,
+                    operation_id=operation_id,
+                    parquet_compression=parquet_compression,
+                )
+                counts = [int(result.get("rows") or 0)]
+            else:
+                counts = executor.execute_insert_jobs(
+                    connection, jobs, table
+                )
+                if cancel_event is not None and cancel_event.is_set():
+                    raise DmlCancelled("DML operation canceled")
+                export_sql = executor.insert_export_sql(
+                    "SELECT * FROM __dmp_insert",
+                    table,
+                )
+                result = copy_partitioned_insert(
+                    connection,
+                    table,
+                    export_sql,
+                    staging_dir,
+                    operation_id=operation_id,
+                    parquet_compression=parquet_compression,
+                )
     finally:
         connection.close()
     result["rows"] = counts

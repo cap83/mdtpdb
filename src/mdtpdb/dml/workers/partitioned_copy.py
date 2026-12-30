@@ -14,6 +14,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+import pyarrow.parquet as pq
+
 from mdtpdb.catalog.partitioning import (
     DATE_TYPES,
     TIMESTAMP_TYPES,
@@ -76,25 +78,38 @@ def _move_partitioned_files(
     staging_dir: Path,
     hidden_column: str,
     routes: list[dict],
-    counts: dict[int, int],
     *,
     operation_id: str,
-) -> tuple[list[dict], int]:
+) -> tuple[list[dict], int, int]:
+    route_by_index = {int(route["index"]): route for route in routes}
+    unexpected = [
+        child
+        for child in staging_dir.iterdir()
+        if child.is_dir()
+        and child.name.startswith(f"{hidden_column}=")
+        and child.name.split("=", 1)[1] not in {
+            str(index) for index in route_by_index
+        }
+    ]
+    if unexpected:
+        folder = sorted(unexpected)[0]
+        raise ValueError(
+            f"partitioned COPY wrote an unmatched partition "
+            f"directory '{folder.name}'"
+        )
     groups = []
     total_bytes = 0
+    total_rows = 0
     for route in routes:
         index = int(route["index"])
-        rows = int(counts.get(index, 0))
-        if rows == 0:
-            continue
         folder = staging_dir / f"{hidden_column}={index}"
+        if not folder.is_dir():
+            continue
         files = sorted(folder.rglob("*.parquet"))
         if not files:
-            raise RuntimeError(
-                f"partitioned COPY produced no files for partition "
-                f"'{route['name']}'"
-            )
+            continue
         staged_files = []
+        rows = 0
         for file_index, source in enumerate(files):
             if file_index == 0:
                 name = (
@@ -110,7 +125,11 @@ def _move_partitioned_files(
             fsync_file(target)
             size = target.stat().st_size
             total_bytes += size
+            rows += int(pq.ParquetFile(target).metadata.num_rows)
             staged_files.append({"name": name, "path": str(target)})
+        total_rows += rows
+        if rows == 0:
+            continue
         groups.append(
             {
                 "partition": route["name"],
@@ -120,8 +139,7 @@ def _move_partitioned_files(
             }
         )
     fsync_directory(staging_dir)
-    return groups, total_bytes
-
+    return groups, total_bytes, total_rows
 
 def copy_partitioned_insert(
     connection,
@@ -167,96 +185,57 @@ def copy_partitioned_insert(
         f"({route['condition']})" for route in routes
     ) or "FALSE"
 
-    null_total = connection.execute(
-        f"SELECT count(*) FROM {base_from} "
-        f"WHERE {key_sql} IS NULL"
-    ).fetchone()[0]
-    if int(null_total or 0):
-        raise ValueError(
-            f"partition key '{key_name}' cannot be NULL"
-        )
-
-    missing = connection.execute(
-        f"SELECT count(*), min({key_sql}), max({key_sql}) "
-        f"FROM {base_from} "
-        f"WHERE {key_sql} IS NOT NULL "
-        f"AND NOT ({existing_predicate})"
-    ).fetchone()
-    missing_count = int(missing[0] or 0)
-    if missing_count:
-        auto = (
-            strategy == "range"
-            and bool(table.partition_interval)
-            and type_name(data_type) in DATE_TYPES | TIMESTAMP_TYPES
-        )
-        if not auto:
-            value = connection.execute(
-                f"SELECT {key_sql} FROM {base_from} "
-                f"WHERE {key_sql} IS NOT NULL "
-                f"AND NOT ({existing_predicate}) LIMIT 1"
-            ).fetchone()[0]
-            raise ValueError(
-                f"no partition for {key_name}="
-                f"{canonical_value(value, data_type)}"
+    auto = (
+        strategy == "range"
+        and bool(table.partition_interval)
+        and type_name(data_type) in DATE_TYPES | TIMESTAMP_TYPES
+    )
+    if auto:
+        missing = connection.execute(
+            f"SELECT count(*), min({key_sql}), max({key_sql}) "
+            f"FROM {base_from} "
+            f"WHERE {key_sql} IS NOT NULL "
+            f"AND NOT ({existing_predicate})"
+        ).fetchone()
+        if int(missing[0] or 0):
+            entries = partition_plan(
+                missing[1],
+                missing[2],
+                data_type,
+                table.partition_interval,
             )
-        entries = partition_plan(
-            missing[1],
-            missing[2],
-            data_type,
-            table.partition_interval,
-        )
-        for entry in entries:
-            existing = next(
-                (
-                    item
-                    for item in table.partitions
-                    if item.name.lower() == entry["name"].lower()
-                ),
-                None,
-            )
-            if existing is not None:
-                if getattr(existing, "state", "active") != "active":
-                    raise ValueError(
-                        f"partition '{existing.name}' is not active"
-                    )
-                continue
-            routes.append(
-                {
-                    "name": entry["name"],
-                    "key": str(entry["lower"]),
-                    "condition": _range_condition(
-                        key_sql,
-                        entry["lower"],
-                        entry["upper"],
-                        data_type,
+            for entry in entries:
+                existing = next(
+                    (
+                        item
+                        for item in table.partitions
+                        if item.name.lower() == entry["name"].lower()
                     ),
-                }
-            )
+                    None,
+                )
+                if existing is not None:
+                    if getattr(existing, "state", "active") != "active":
+                        raise ValueError(
+                            f"partition '{existing.name}' is not active"
+                        )
+                    continue
+                routes.append(
+                    {
+                        "name": entry["name"],
+                        "key": str(entry["lower"]),
+                        "condition": _range_condition(
+                            key_sql,
+                            entry["lower"],
+                            entry["upper"],
+                            data_type,
+                        ),
+                    }
+                )
 
     for index, route in enumerate(routes):
         route["index"] = index
 
     case_sql = _case_sql(key_sql, routes)
-    unmatched = connection.execute(
-        f"SELECT {key_sql} FROM {base_from} "
-        f"WHERE ({case_sql}) IS NULL LIMIT 1"
-    ).fetchone()
-    if unmatched is not None:
-        raise ValueError(
-            f"no partition for {key_name}="
-            f"{canonical_value(unmatched[0], data_type)}"
-        )
-
-    row_counts = {
-        int(index): int(rows)
-        for index, rows in connection.execute(
-            f"SELECT {case_sql} AS index, count(*) "
-            f"FROM {base_from} GROUP BY 1"
-        ).fetchall()
-    }
-    if not row_counts:
-        return {"groups": [], "bytes": 0}
-
     copy_sql = (
         f"SELECT *, {case_sql} AS {quote_identifier(hidden)} "
         f"FROM {base_from}"
@@ -268,11 +247,31 @@ def copy_partitioned_insert(
         hidden,
         compression=parquet_compression,
     )
-    groups, total_bytes = _move_partitioned_files(
-        staging,
-        hidden,
-        routes,
-        row_counts,
-        operation_id=str(operation_id),
-    )
-    return {"groups": groups, "bytes": total_bytes}
+    try:
+        groups, total_bytes, total_rows = _move_partitioned_files(
+            staging,
+            hidden,
+            routes,
+            operation_id=str(operation_id),
+        )
+    except ValueError:
+        null_row = connection.execute(
+            f"SELECT {key_sql} FROM {base_from} "
+            f"WHERE {key_sql} IS NULL LIMIT 1"
+        ).fetchone()
+        if null_row is not None:
+            raise ValueError(
+                f"partition key '{key_name}' cannot be NULL"
+            )
+        missing_row = connection.execute(
+            f"SELECT {key_sql} FROM {base_from} "
+            f"WHERE {key_sql} IS NOT NULL "
+            f"AND ({case_sql}) IS NULL LIMIT 1"
+        ).fetchone()
+        if missing_row is not None:
+            raise ValueError(
+                f"no partition for {key_name}="
+                f"{canonical_value(missing_row[0], data_type)}"
+            )
+        raise
+    return {"groups": groups, "bytes": total_bytes, "rows": total_rows}

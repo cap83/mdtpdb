@@ -26,18 +26,18 @@ def copy_query_to_parquet(
     target_path: Path | str,
     *,
     compression: str,
-) -> Path:
+) -> int:
     """Write a query result directly to parquet with atomic promotion."""
     target = Path(target_path)
     target.parent.mkdir(parents=True, exist_ok=True)
     temporary = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
     try:
-        connection.execute(
+        result = connection.execute(
             f"COPY ({query_sql}) TO "
             f"{quote_string_literal(str(temporary).replace('\\', '/'))} "
             "(FORMAT PARQUET, "
             f"COMPRESSION {duckdb_compression(compression)})"
-        )
+        ).fetchone()
         fsync_file(temporary)
         os.replace(temporary, target)
         fsync_directory(target.parent)
@@ -47,7 +47,7 @@ def copy_query_to_parquet(
         except OSError:
             pass
         raise
-    return target
+    return int(result[0]) if result else 0
 
 
 def copy_query_to_partitioned_staging(

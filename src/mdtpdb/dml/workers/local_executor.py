@@ -125,6 +125,110 @@ class LocalDmlExecutor:
             previous = current
         return counts
 
+
+    def _selected_insert_columns(self, spec, table) -> list:
+        names = spec.target_columns or [column.name for column in table.columns]
+        by_name = {column.name.lower(): column for column in table.columns}
+        selected = []
+        seen = set()
+        for name in names:
+            column = by_name.get(str(name).lower())
+            if column is None:
+                raise CatalogError(
+                    f"column '{name}' does not exist in table "
+                    f"'{table.name}'"
+                )
+            key = column.name.lower()
+            if key in seen:
+                raise CatalogError(
+                    f"duplicate INSERT target column '{column.name}'"
+                )
+            seen.add(key)
+            selected.append(column)
+        return selected
+
+    def create_insert_view(
+        self,
+        connection,
+        jobs: list[DmlJob],
+        table,
+        *,
+        view_name: str = "__dmp_insert_view",
+        with_job_id: bool = False,
+        job_column: str = "__mdp_job",
+    ) -> str:
+        """Create a lazy view that casts INSERT sources to the target schema.
+
+        The view is consumed directly by ``COPY``, so a bulk INSERT does not
+        materialize a temporary DuckDB table or an Arrow table.
+        """
+        if not jobs:
+            raise ValueError("INSERT requires at least one job")
+        job_views = []
+        for job_index, job in enumerate(jobs):
+            selected = self._selected_insert_columns(job.spec, table)
+            source_view = f"{view_name}_src_{job_index}"
+            job_view = f"{view_name}_job_{job_index}"
+            source_columns = ", ".join(
+                self._q(column.name) for column in selected
+            )
+            source_sql = self._insert_source_sql(job)
+            connection.execute(
+                f"CREATE TEMP VIEW {self._q(source_view)} "
+                f"({source_columns}) AS {source_sql}"
+            )
+            selected_names = {
+                column.name.lower() for column in selected
+            }
+            expressions = []
+            for column in table.columns:
+                if column.name.lower() in selected_names:
+                    expressions.append(
+                        f"CAST({self._q(column.name)} AS {column.data_type}) "
+                        f"AS {self._q(column.name)}"
+                    )
+                else:
+                    expressions.append(
+                        f"CAST(NULL AS {column.data_type}) "
+                        f"AS {self._q(column.name)}"
+                    )
+            if with_job_id:
+                expressions.append(
+                    f"CAST({job_index} AS INTEGER) "
+                    f"AS {self._q(job_column)}"
+                )
+            connection.execute(
+                f"CREATE TEMP VIEW {self._q(job_view)} AS "
+                f"SELECT {', '.join(expressions)} "
+                f"FROM {self._q(source_view)}"
+            )
+            job_views.append(job_view)
+        combined = " UNION ALL ".join(
+            f"SELECT * FROM {self._q(name)}" for name in job_views
+        )
+        connection.execute(
+            f"CREATE TEMP VIEW {self._q(view_name)} AS {combined}"
+        )
+        return view_name
+
+    @staticmethod
+    def view_job_counts(
+        connection,
+        view_name: str,
+        job_column: str,
+        job_count: int,
+    ) -> list[int]:
+        rows = connection.execute(
+            f"SELECT {LocalDmlExecutor._q(job_column)}, count(*) "
+            f"FROM {LocalDmlExecutor._q(view_name)} GROUP BY 1"
+        ).fetchall()
+        counts = [0] * job_count
+        for job_id, count in rows:
+            index = int(job_id)
+            if 0 <= index < job_count:
+                counts[index] = int(count)
+        return counts
+
     def insert_export_sql(self, query_sql: str, table) -> str:
         """Apply the managed-parquet storage representation to a query."""
         columns = [
