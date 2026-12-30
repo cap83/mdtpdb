@@ -205,3 +205,34 @@ def test_worker_is_duckdb_explain_setting_persists(worker):
         "name": "is_duckdb_explain",
         "value": "true",
     }
+
+
+def test_worker_pragma_session_settings_persist(worker):
+    worker.exec_sql("PRAGMA explain_output='ALL'")
+    _schema, stream = worker.get_schema_and_generator_raw()
+    list(stream)
+    assert worker.session.session_settings["explain_output"] == "ALL"
+    assert worker.get_session_setting("explain_output") == {
+        "name": "explain_output",
+        "value": "ALL",
+    }
+
+    worker.exec_sql("PRAGMA is_duckdb_explain='true'")
+    _schema, stream = worker.get_schema_and_generator_raw()
+    list(stream)
+    assert worker.session.session_settings["is_duckdb_explain"] == "true"
+    assert worker.get_session_setting("is_duckdb_explain") == {
+        "name": "is_duckdb_explain",
+        "value": "true",
+    }
+
+    assert worker.suspend() is True
+    worker.ensure_started()
+    assert worker.get_session_setting("explain_output") == {
+        "name": "explain_output",
+        "value": "ALL",
+    }
+    assert worker.get_session_setting("is_duckdb_explain") == {
+        "name": "is_duckdb_explain",
+        "value": "true",
+    }

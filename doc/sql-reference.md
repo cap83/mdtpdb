@@ -530,7 +530,9 @@ By default `EXPLAIN` returns a PostgreSQL-style result: one text column named
 `QUERY PLAN`, with one row per plan line and `->` for child nodes. DuckDB plan
 node names and `extra_info` are preserved. `EXPLAIN ANALYZE` adds actual
 time/rows and the `Planning Time` / `Execution Time` summary. Partition pruning
-is appended as a `Partition pruning:` section.
+is appended as a `Partition pruning:` section. With `explain_output = 'ALL'`,
+the default text output includes labelled `Logical Plan`, `Optimized Logical
+Plan` and `Physical Plan` sections.
 
 With `is_duckdb_explain = true`, `EXPLAIN` returns DuckDB's raw
 `explain_key` / `explain_value` columns (including the extra

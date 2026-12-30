@@ -85,3 +85,27 @@ def test_postgres_style_explain_and_duckdb_toggle(live_server):
             "explain_key",
             "explain_value",
         ]
+
+
+def test_pragma_explain_settings_are_applied_and_remembered(live_server):
+    with live_server.connect() as conn:
+        conn.execute("PRAGMA explain_output='ALL'")
+        assert conn.execute(
+            "SELECT mdp_get_setting('explain_output')"
+        ).fetchone()[1] == "ALL"
+        cursor = conn.execute("EXPLAIN SELECT 1")
+        assert [item.name for item in cursor.description] == ["QUERY PLAN"]
+        plan = _text_rows(cursor)
+        assert "Logical Plan:" in plan
+        assert "Physical Plan:" in plan
+
+        conn.execute("PRAGMA is_duckdb_explain='true'")
+        cursor = conn.execute("EXPLAIN SELECT 1")
+        assert [item.name for item in cursor.description] == [
+            "explain_key",
+            "explain_value",
+        ]
+        conn.execute("PRAGMA is_duckdb_explain='false'")
+        assert conn.execute(
+            "SELECT mdp_get_setting('is_duckdb_explain')"
+        ).fetchone()[1] == "false"

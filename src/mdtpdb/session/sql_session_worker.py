@@ -39,7 +39,9 @@ from mdtpdb.session.slots import (
 from mdtpdb.runtime.duckdb_extensions import configure_duckdb_extensions
 from mdtpdb.runtime.session_settings import (
     CUSTOM_SESSION_SETTING_DEFAULTS,
+    CUSTOM_SESSION_SETTINGS,
     canonical_session_setting,
+    parse_pragma_session_setting,
     session_setting_read_sql,
     session_setting_reply_value,
     session_setting_sql,
@@ -182,7 +184,7 @@ from mdtpdb.runtime.proc_stats import process_stats
 from mdtpdb.sql.explain import (
     POSTGRES_EXPLAIN_COLUMN,
     parse_explain,
-    render_postgres_explain,
+    render_postgres_explain_rows,
 )
 from mdtpdb.sql.rewrite import RewriteError, SessionContext, rewrite_sql
 from mdtpdb.sql.text import quote_string_literal
@@ -834,6 +836,7 @@ class SQLSessionWorker:
         # None — the command produced no result (DDL/SET etc.),
         # a tuple ("error", message) — an execution error.
         if first is None:
+            self._discard_pragma_setting()
             self.end_query()
             raise RuntimeError("query returned no result")
 
@@ -841,13 +844,16 @@ class SQLSessionWorker:
             if first[0] == "empty":
                 # Command without rows: keep the schema for prepared
                 # statements, but return no batches.
+                self._remember_pragma_setting()
                 schema = first[1] if len(first) > 1 else pa.schema([])
                 self.end_query()
                 return schema, iter(())
 
+            self._discard_pragma_setting()
             self.end_query()
             raise RuntimeError(first[1])
 
+        self._remember_pragma_setting()
         first_batch = self.read_slot(first)
         schema = first_batch.schema
 
@@ -884,15 +890,19 @@ class SQLSessionWorker:
             self.end_query()
             raise
         if first is None:
+            self._discard_pragma_setting()
             self.end_query()
             raise RuntimeError("query returned no result")
         if isinstance(first, (list, tuple)):
             if first[0] == "empty":
+                self._remember_pragma_setting()
                 schema = first[1] if len(first) > 1 else pa.schema([])
                 self.end_query()
                 return {"kind": "empty", "schema": schema}
+            self._discard_pragma_setting()
             self.end_query()
             raise RuntimeError(first[1])
+        self._remember_pragma_setting()
         return {
             "kind": "slot",
             "slot": first,
@@ -913,7 +923,27 @@ class SQLSessionWorker:
     def finish_result(self) -> None:
         self.end_query()
 
+    def _remember_pragma_setting(self) -> None:
+        pending = getattr(self, "_pending_pragma_setting", None)
+        self._pending_pragma_setting = None
+        if pending is None:
+            return
+        name, value = pending
+        self.session.session_settings[name] = value
+
+    def _discard_pragma_setting(self) -> None:
+        self._pending_pragma_setting = None
+
     def exec_sql(self, command):
+        self._pending_pragma_setting = None
+        if isinstance(command, str):
+            pragma = parse_pragma_session_setting(command)
+            if pragma is not None:
+                name, value = pragma
+                if name in CUSTOM_SESSION_SETTINGS:
+                    command = session_setting_sql(name, value)
+                    value = session_setting_reply_value(name, value) or value
+                self._pending_pragma_setting = (name, value)
         with self._lifecycle_lock:
             if self.worker is None or not self.worker.is_alive():
                 self._start_process()
@@ -1510,13 +1540,8 @@ class SQLSessionWorker:
                         table = reader.read_all()
                         rows = table.to_pylist()
                         if explain_spec.uses_text_plan:
-                            plan_text = ""
-                            for row in rows:
-                                if row.get("explain_value") is not None:
-                                    plan_text = str(row["explain_value"])
-                                    break
-                            lines = render_postgres_explain(
-                                plan_text,
+                            lines = render_postgres_explain_rows(
+                                rows,
                                 partition_log=partition_log,
                             )
                         else:

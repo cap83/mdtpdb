@@ -16,8 +16,10 @@ Notable changes in each released version. The same notes are published on the
   details. The new per-session `is_duckdb_explain` option (default `false`)
   returns the raw DuckDB `explain_key`/`explain_value` output when set to
   `true`; it can be set through PostgreSQL `SET is_duckdb_explain` or
-  `mdp_set_setting` and is restored after a session-worker restart. Explicit
-  DuckDB `FORMAT` options remain available.
+  `mdp_set_setting` and is restored after a session-worker restart.
+  Allowlisted session settings set via `PRAGMA`, including
+  `PRAGMA explain_output='ALL'`, are also remembered and restored after a
+  worker restart. Explicit DuckDB `FORMAT` options remain available.
 
 ## [0.8.0] — 2026-12-30
 

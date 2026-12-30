@@ -196,3 +196,42 @@ def render_postgres_explain(
         lines.append("(no plan)")
     lines.extend(_partition_log_lines(partition_log or []))
     return lines
+
+
+_PLAN_LABELS = {
+    "logical_plan": "Logical Plan",
+    "logical_opt": "Optimized Logical Plan",
+    "physical_plan": "Physical Plan",
+    "analyzed_plan": "Analyzed Plan",
+}
+
+
+def render_postgres_explain_rows(
+    rows: list[dict],
+    *,
+    partition_log: list | None = None,
+) -> list[str]:
+    """Render one or more DuckDB EXPLAIN rows as PostgreSQL-style lines."""
+    plans = [
+        (str(row.get("explain_key") or ""), str(row.get("explain_value") or ""))
+        for row in rows
+        if row.get("explain_value") is not None
+    ]
+    if len(plans) == 1:
+        return render_postgres_explain(
+            plans[0][1],
+            partition_log=partition_log,
+        )
+    lines: list[str] = []
+    for key, plan in plans:
+        label = _PLAN_LABELS.get(key.lower(), key or "Query plan")
+        lines.append(f"{label}:")
+        lines.extend(
+            "  " + line
+            for line in render_postgres_explain(plan)
+        )
+    if partition_log:
+        lines.extend(_partition_log_lines(partition_log))
+    if not lines:
+        lines.append("(no plan)")
+    return lines

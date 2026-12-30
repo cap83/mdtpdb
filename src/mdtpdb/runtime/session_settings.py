@@ -13,6 +13,8 @@ is stored in DuckDB session variables instead (currently
 
 from __future__ import annotations
 
+import re
+
 from mdtpdb.sql.text import quote_string_literal
 
 
@@ -32,6 +34,7 @@ _ALLOWED = {
     "ieee_floating_point_ops": "ieee_floating_point_ops",
     "binary_as_string": "binary_as_string",
     "old_implicit_casting": "old_implicit_casting",
+    "explain_output": "explain_output",
     "is_duckdb_explain": "is_duckdb_explain",
 }
 
@@ -113,3 +116,54 @@ def session_setting_reply_value(name: str, value: object) -> str | None:
             return "false"
         return "true" if _boolean_session_setting(value) else "false"
     return None if value is None else str(value)
+
+
+_PRAGMA_VALUE = (
+    r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|[^\s;)]+"
+)
+_PRAGMA_SET = re.compile(
+    r"^\s*pragma\s+(?P<name>[a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*"
+    r"(?P<value>" + _PRAGMA_VALUE + r")\s*;?\s*$",
+    re.IGNORECASE,
+)
+_PRAGMA_CALL = re.compile(
+    r"^\s*pragma\s+(?P<name>[a-zA-Z_][a-zA-Z0-9_]*)\s*\(\s*"
+    r"(?P<value>" + _PRAGMA_VALUE + r")\s*\)\s*;?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _unquote_setting_literal(value: str) -> str:
+    value = value.strip()
+    if (
+        len(value) >= 2
+        and value[0] == value[-1]
+        and value[0] in ("'", '"')
+    ):
+        quote = value[0]
+        value = value[1:-1]
+        if quote == "'":
+            value = value.replace("''", "'")
+        else:
+            value = value.replace('""', '"')
+    return value
+
+
+def parse_pragma_session_setting(sql: str) -> tuple[str, str] | None:
+    """Return (canonical name, value) for an allowlisted PRAGMA setter.
+
+    PRAGMA statements for settings outside the session allowlist continue to
+    be passed to DuckDB unchanged and are not remembered.
+    """
+    text = sql.strip()
+    match = _PRAGMA_SET.match(text)
+    if match is None:
+        match = _PRAGMA_CALL.match(text)
+    if match is None:
+        return None
+    try:
+        canonical = canonical_session_setting(match.group("name"))
+    except SessionSettingError:
+        return None
+    value = _unquote_setting_literal(match.group("value"))
+    return canonical, value

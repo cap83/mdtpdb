@@ -17,8 +17,10 @@
   (по умолчанию `false`) при значении `true` возвращает исходные столбцы
   DuckDB `explain_key`/`explain_value`; её можно задать через PostgreSQL
   `SET is_duckdb_explain` или `mdp_set_setting`, значение восстанавливается
-  после перезапуска session worker. Явные DuckDB `FORMAT`-опции остаются
-  доступны.
+  после перезапуска session worker. Разрешённые настройки, заданные через
+  `PRAGMA`, включая `PRAGMA explain_output='ALL'`, также запоминаются и
+  восстанавливаются после перезапуска worker. Явные DuckDB `FORMAT`-опции
+  остаются доступны.
 
 ## [0.8.0] — 2026-12-30
 

@@ -540,7 +540,9 @@ is_duckdb_explain` возвращает значение по умолчанию
 текстовый столбец `QUERY PLAN`, по одной строке на элемент плана, с `->` для
 дочерних узлов. Имена узлов DuckDB и `extra_info` сохраняются. `EXPLAIN
 ANALYZE` добавляет actual time/rows и итог `Planning Time` / `Execution Time`.
-Статический partition pruning добавляется секцией `Partition pruning:`.
+Статический partition pruning добавляется секцией `Partition pruning:`. При
+`explain_output = 'ALL'` текстовый вывод содержит разделы `Logical Plan`,
+`Optimized Logical Plan` и `Physical Plan`.
 
 При `is_duckdb_explain = true` `EXPLAIN` возвращает исходные столбцы DuckDB
 `explain_key` / `explain_value` (включая дополнительную строку

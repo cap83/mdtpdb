@@ -3,6 +3,7 @@ import pytest
 from mdtpdb.runtime.session_settings import (
     SessionSettingError,
     canonical_session_setting,
+    parse_pragma_session_setting,
     session_setting_read_sql,
     session_setting_reply_value,
     session_setting_sql,
@@ -77,3 +78,15 @@ def test_is_duckdb_explain_is_a_boolean_custom_setting():
 def test_is_duckdb_explain_rejects_non_boolean_values():
     with pytest.raises(SessionSettingError):
         session_setting_sql("is_duckdb_explain", "maybe")
+
+
+def test_pragma_session_setting_parser():
+    assert parse_pragma_session_setting("PRAGMA explain_output='ALL'") == (
+        "explain_output",
+        "ALL",
+    )
+    assert parse_pragma_session_setting(
+        "PRAGMA is_duckdb_explain(true)"
+    ) == ("is_duckdb_explain", "true")
+    assert parse_pragma_session_setting("PRAGMA table_info('t')") is None
+    assert parse_pragma_session_setting("PRAGMA database_list") is None
