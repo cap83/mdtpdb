@@ -1,21 +1,22 @@
 # MDTPDB type-system gaps
 
-**Status:** current for `0.7.7` (2026-12-26).
+**Status:** current for `0.7.7` (2026-12-30; DuckDB 2.0.1, unreleased after 0.7.7).
 **Contract:** [type-system.md](type-system.md)
 **Wire matrix:** [type-compatibility.md](type-compatibility.md)
 **Verification:** [`tests/integration_sql/test_type_matrix.py`](../tests/integration_sql/test_type_matrix.py) and
 [`tests/integration_sql/test_extended_types.py`](../tests/integration_sql/test_extended_types.py)
 
 This document records the remaining boundaries of the type contract. The
-original 2026-12-21 gap list is closed for all built-in DuckDB 1.5.4 types;
+original 2026-12-21 gap list is closed for all built-in DuckDB 2.0.1 types;
 historical details are available in git history.
 
 ## Resolved for built-in types
 
-- All built-in DuckDB 1.5.4 scalar and structured types are listed in the
+- All built-in DuckDB 2.0.1 scalar and structured types are listed in the
   contract, including the extended types `HUGEINT`, `UHUGEINT`,
   `BIGNUM`/`VARINT`, `TIME_NS`, `TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/
-  `TIMESTAMP_NS`, `INTERVAL`, `BIT`, `UNION`, `GEOMETRY` and `VARIANT`.
+  `TIMESTAMP_NS`/`TIMESTAMPTZ_NS`, `INTERVAL`, `BIT`, `UNION`, `GEOMETRY` and
+  `VARIANT`.
 - SQL `CREATE TABLE`, managed CTAS and empty-table catalog records preserve
   the logical type for these types. Types that Parquet cannot round-trip are
   stored in a documented text/JSON form and cast back by the read rewrite.
@@ -23,7 +24,7 @@ historical details are available in git history.
   storage form and preserves them in Parquet. Flight reads use native Arrow
   where exact and explicit string extensions where Arrow has no exact form.
 - Named types live in the `mdp` system schema: ENUM, pguint-compatible unsigned
-  types, and the extended text types `uint16`, `time_ns`, `timestamp_ns`,
+  types, and the extended text types `uint16`, `time_ns`, `timestamp_ns`, `timestamptz_ns`,
   `bignum`, `union`, `geometry`, `variant`. `pg_type`, `pg_attribute`,
   `information_schema`, `format_type` and `mdp_get_ddl` preserve type identity.
 - `JSON`, lists/arrays, `MAP`/`STRUCT` and named ENUM behavior previously
@@ -39,7 +40,7 @@ historical details are available in git history.
 
 ### 1. General gate for unknown extension types
 
-All built-in DuckDB 1.5.4 types are covered, but the resolved-type gate for
+All built-in DuckDB 2.0.1 types are covered, but the resolved-type gate for
 types outside the contract is not enforced at every SQL, CTAS, DML, Flight
 and import boundary. Third-party extension types and user-defined types other
 than named ENUM can therefore reach execution when the runtime provides them.

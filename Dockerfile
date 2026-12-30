@@ -86,7 +86,7 @@ RUN python -m pip install --upgrade pip wheel \
  && python -m pip wheel --no-deps ./packages/mdtpdb-client -w /out/wheels \
  && python -m pip wheel --no-deps . -w /out/wheels \
  && python -m pip download --only-binary=:all: --dest /out/wheels \
-      "duckdb==1.5.4" \
+      "duckdb==2.0.1" \
       "numpy==2.5.5" \
       "pyarrow==24.0.0" \
       "protobuf==7.36.2" \

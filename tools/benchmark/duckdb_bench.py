@@ -39,7 +39,7 @@ for _ in range(3):
 con.close()
 result = {
     "generated_at": datetime.now(timezone.utc).isoformat(),
-    "server_version": "1.5.4",
+    "server_version": "2.0.1",
     "client": "in-process DuckDB Python API",
     "database": "/tmp/tpch-sf10.db",
     "runs": 3,

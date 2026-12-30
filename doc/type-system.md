@@ -2,7 +2,7 @@
 
 This is the product type contract for MDTPDB. It defines the SQL types that
 MDTPDB supports, the operations included in that support, and the types that
-remain outside the contract. All built-in DuckDB 1.5.4 types are covered.
+remain outside the contract. All built-in DuckDB 2.0.1 types are covered.
 
 Storage engines, Arrow schemas, Parquet encodings and PostgreSQL wire OIDs are
 implementation details. They are not the product type contract and may change
@@ -24,7 +24,7 @@ The contract has two lifecycle levels:
   table are DuckDB-dependent and are not part of the extended minimum.
 
 The extended types are `HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`, `TIME_NS`,
-`TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`, `INTERVAL`, `BIT`,
+`TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`/`TIMESTAMPTZ_NS`, `INTERVAL`, `BIT`,
 `UNION`, `GEOMETRY` and `VARIANT`. Everything else in the tables below is a
 core type.
 
@@ -44,7 +44,7 @@ in [client type behavior](clients/README.md).
 ## Typing gates
 
 The gates below define the requirement for a type outside the current
-contract. All built-in DuckDB 1.5.4 types are covered by the tables above;
+contract. All built-in DuckDB 2.0.1 types are covered by the tables above;
 general enforcement for unknown third-party extension types remains a tracked
 boundary in [type system gaps](type-system-gaps.md).
 
@@ -120,6 +120,7 @@ type into a supported one.
 | `TIMESTAMP` | Timestamp without time zone, microsecond precision. |
 | `TIMESTAMP_S` / `TIMESTAMP_MS` | Timestamp without time zone with second or millisecond unit. |
 | `TIMESTAMP_NS` | Timestamp without time zone, nanosecond precision. |
+| `TIMESTAMPTZ_NS` | Timestamp with time zone, nanosecond precision; values denote instants. |
 | `TIMESTAMPTZ` | Timestamp with time zone; values denote instants normalized to UTC. |
 | `INTERVAL` | Calendar-day and time interval, microsecond precision. |
 | `UUID` | 128-bit UUID. |
@@ -259,7 +260,7 @@ the native `UNION(...)` and `GEOMETRY` signatures are restored by
 
 ## Types outside the v1 contract
 
-All built-in scalar and structured types advertised by DuckDB 1.5.4 in the
+All built-in scalar and structured types advertised by DuckDB 2.0.1 in the
 pinned MDTPDB runtime are covered by this contract. Third-party DuckDB
 extension types are supported only when the extension that provides them is
 already available in the runtime; automatic extension installation is not
@@ -275,7 +276,7 @@ derive product support from a particular transport mapping. Type compatibility
 details are kept separately in [type compatibility](type-compatibility.md).
 
 Named types (ENUM, the pguint-compatible unsigned types, and the extended
-text types `uint16`, `time_ns`, `timestamp_ns`, `bignum`, `union`,
+text types `uint16`, `time_ns`, `timestamp_ns`, `timestamptz_ns`, `bignum`, `union`,
 `geometry`, `variant`) live in the `mdp` system schema. The catalog wire OIDs
 for these types are fixed high OIDs; clients that do not know a custom type
 still receive its exact text representation. `HUGEINT`, `TIMESTAMPTZ`,

@@ -138,7 +138,7 @@ class InfoCommandMixin:
             # schema; the only relation in this diagnostic query is the
             # catalog table, so dropping the qualifier is equivalent.
             query = re.sub(r"\bpg_catalog\.", "", sql, flags=re.IGNORECASE)
-            result = connection.execute(query).to_arrow_table()
+            result = connection.sql(query).to_arrow_table()
         finally:
             connection.close()
         self.send_reader(self._arrow_reader(result), callback)

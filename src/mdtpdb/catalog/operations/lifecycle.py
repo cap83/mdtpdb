@@ -114,9 +114,9 @@ class CatalogLifecycleService:
             connection.execute(
                 f"CREATE TABLE __truncate ({definitions})"
             )
-            data = connection.execute(
+            data = connection.sql(
                 "SELECT * FROM __truncate WHERE FALSE"
-            ).fetch_arrow_table()
+            ).to_arrow_table()
             data = with_json_columns(data, json_column_names(table.columns))
             FileStore.write_parquet_atomic(
                 data,

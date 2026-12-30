@@ -14,7 +14,7 @@ distributions.
 | [riffq](https://github.com/ybrs/riffq) — modified | 0.4.1 | Apache-2.0 / MIT | `licenses/riffq/` |
 | [pgwire](https://github.com/sunng87/pgwire) — modified | 0.42.1 | Apache-2.0 / MIT | `licenses/pgwire/` |
 | [datafusion_pg_catalog](https://github.com/ybrs/pg_catalog) — modified | b39f8bc | Apache-2.0 / MIT | `licenses/pg_catalog/` |
-| [DuckDB](https://duckdb.org/) | 1.5.4 | MIT | `licenses/duckdb/` |
+| [DuckDB](https://duckdb.org/) | 2.0.1 | MIT | `licenses/duckdb/` |
 | [NumPy](https://numpy.org/) | 2.5.5 | BSD-3-Clause (plus bundled notices) | `licenses/numpy/` |
 | [Apache Arrow / pyarrow](https://arrow.apache.org/) | 24.0.0 | Apache-2.0 | `licenses/pyarrow/` |
 | [Protocol Buffers](https://protobuf.dev/) | 7.36.2 | BSD-3-Clause | `licenses/protobuf/` |

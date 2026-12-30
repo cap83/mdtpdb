@@ -747,13 +747,13 @@ print(flight.health())
 
 Full reference: [sql-reference.md](sql-reference.md) — statements, catalog
 commands, the type table (DuckDB → PostgreSQL → Arrow/parquet), and every
-DuckDB 1.5.4 function with its restrictions
-([DuckDB 1.5 function documentation](https://duckdb.org/docs/1.5/sql/functions/overview)).
+DuckDB 2.0.1 function with its restrictions
+([DuckDB 2.0 function documentation](https://duckdb.org/docs/2.0/sql/functions/overview)).
 
-In short: all built-in DuckDB 1.5.4 types are covered by the
+In short: all built-in DuckDB 2.0.1 types are covered by the
 [type system contract](type-system.md), including the extended types
 `HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`, `TIME_NS`, `TIMETZ`,
-`TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`, `INTERVAL`, `BIT`, `UNION`,
+`TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`/`TIMESTAMPTZ_NS`, `INTERVAL`, `BIT`, `UNION`,
 `GEOMETRY` and `VARIANT`; permanent tables accept queued DML, but bulk loading
 should use Arrow Flight. File functions are blocked. With the patched riffq wheel,
 `TIME`/`INTERVAL` are returned as proper PostgreSQL types; `TIMETZ` uses
@@ -775,6 +775,7 @@ contain UTC-normalized values. The conversion may slow `TIMETZ` queries; see
 | `TIMETZ` | `timetz` OID **1266** | `string` + `mdtpdb.timetz` |
 | `TIMESTAMP_S` / `TIMESTAMP_MS` | `timestamp` OID **1114** | native timestamp unit |
 | `TIMESTAMP_NS` | `mdp.timestamp_ns` (OID 1900000015), text | `timestamp[ns]` |
+| `TIMESTAMPTZ_NS` | `mdp.timestamptz_ns` (OID 1900000025), text | `timestamp[ns, tz]` |
 | `INTERVAL` | `interval` OID **1186** | `month_day_nano_interval` |
 | `BIT` | `varbit` OID **1562** | `string` + `mdtpdb.bit` |
 | `UNION(...)` | `mdp.union` (OID 1900000019), text JSON | native sparse union |

@@ -40,6 +40,7 @@ def test_system_types_are_detected_and_annotated():
     assert system_type_for_duckdb("UNION(i INTEGER, v VARCHAR)").pg_name == "union"
     assert system_type_for_duckdb("GEOMETRY('OGC:CRS84')").pg_name == "geometry"
     assert system_type_for_duckdb("VARIANT").pg_name == "variant"
+    assert system_type_for_duckdb("TIMESTAMPTZ_NS").pg_name == "timestamptz_ns"
     assert flight_extension_name("UHUGEINT") == b"mdtpdb.uint16"
     assert flight_extension_name("VARIANT") == b"mdtpdb.variant"
     markers = system_type_field_markers(
@@ -60,6 +61,7 @@ def test_table_attribute_oids_for_extended_types():
     assert _pg_type_oid("TIMESTAMP_S") == 1114
     assert _pg_type_oid("TIME_NS") == 1_900_000_013
     assert _pg_type_oid("TIMESTAMP_NS") == 1_900_000_015
+    assert _pg_type_oid("TIMESTAMPTZ_NS") == 1_900_000_025
 
 
 def test_storage_and_read_expressions_for_extended_types():
@@ -116,11 +118,11 @@ def test_extended_array_codec_expressions():
         "u", "UNION(i INTEGER, v VARCHAR)[]"
     ) == 'CAST(CAST("u" AS JSON) AS UNION(i INTEGER, v VARCHAR)[])'
     assert result_array_expression("u", "UHUGEINT[]") == (
-        'list_transform("u", x1 -> CAST(x1 AS VARCHAR))'
+        'list_transform("u", lambda x1: CAST(x1 AS VARCHAR))'
     )
     assert result_array_expression(
         "u", "UNION(i INTEGER, v VARCHAR)[]"
-    ) == 'list_transform("u", x1 -> to_json(x1))'
+    ) == 'list_transform("u", lambda x1: to_json(x1))'
 
 
 def test_prepare_type_input_converts_union_array_to_json_text():
@@ -137,3 +139,32 @@ def test_prepare_type_input_converts_union_array_to_json_text():
 def test_prepare_type_input_keeps_native_types_untouched():
     source = pa.table({"id": [1, 2]})
     assert prepare_type_input(source, []) is source
+
+
+def test_duckdb2_compatibility_defaults():
+    import duckdb
+    from mdtpdb.runtime.worker_limits import configure_duckdb_compatibility
+
+    connection = duckdb.connect(":memory:")
+    try:
+        configure_duckdb_compatibility(connection)
+        cursor = connection.execute("SELECT NULL AS x")
+        assert cursor.description[0][1] == "INTEGER"
+        assert connection.execute(
+            "SELECT list_transform([1, 2], x -> x + 1)"
+        ).fetchall() == [([2, 3],)]
+    finally:
+        connection.close()
+
+
+def test_duckdb2_parser_literals_and_regex():
+    import sqlglot
+    from mdtpdb.sql.dialect import MdtpDuckDB
+
+    regex = sqlglot.parse_one("SELECT 'abc' ~ 'b'", read=MdtpDuckDB)
+    assert regex.sql(dialect=MdtpDuckDB) == "SELECT REGEXP_MATCHES('abc', 'b')"
+
+    bits = sqlglot.parse_one("SELECT B'1010'", read=MdtpDuckDB)
+    blob = sqlglot.parse_one("SELECT X'ff'", read=MdtpDuckDB)
+    assert bits.sql(dialect=MdtpDuckDB) == "SELECT b'1010'"
+    assert blob.sql(dialect=MdtpDuckDB) == "SELECT UNHEX('ff')"

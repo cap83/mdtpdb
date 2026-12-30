@@ -1,8 +1,8 @@
 # Поведение типов в клиентах
 
 Раздел описывает, как клиенты MDTPDB работают с расширенными типами DuckDB
-1.5.4: `HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`, `TIME_NS`, `TIMETZ`,
-`TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`, `INTERVAL`, `BIT`, `UNION`,
+2.0.1: `HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`, `TIME_NS`, `TIMETZ`,
+`TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`/`TIMESTAMPTZ_NS`, `INTERVAL`, `BIT`, `UNION`,
 `GEOMETRY` и `VARIANT`. Общая wire-матрица — в
 [совместимости типов](../type-compatibility.md), продуктовый контракт — в
 [контракте системы типов](../type-system.md).

@@ -1,6 +1,6 @@
 # Расширения DuckDB
 
-MDTPDB использует DuckDB 1.5.4 как движок запросов. Несколько расширений
+MDTPDB использует DuckDB 2.0.1 как движок запросов. Несколько расширений
 встроены в DuckDB и доступны всегда:
 
 - `core_functions`;
@@ -49,7 +49,7 @@ duckdb_extensions:
 - `install: true` разрешает catalog-сервису выполнить `INSTALL` для этих имён
   при старте. Нужен доступ к официальному репозиторию расширений DuckDB.
 - `install: false` — режим по умолчанию/для air-gapped окружений: бинарники
-  уже должны быть установлены для точной сборки DuckDB 1.5.4 и платформы.
+  уже должны быть установлены для точной сборки DuckDB 2.0.1 и платформы.
 - `directory` задаёт общий `extension_directory` DuckDB для всех процессов.
   Catalog-сервис создаёт его во время установки; session worker требует, чтобы
   он существовал. Пустое значение — стандартный пользовательский каталог
@@ -68,14 +68,14 @@ session worker загружает тот же список. Отсутствую
 offline/air-gapped сервера установите `install: false` и заранее положите
 бинарники `.duckdb_extension`.
 
-MDTPDB 0.7.7 использует **DuckDB 1.5.4**. Официальные пакеты MDTPDB
+MDTPDB 0.7.7 использует **DuckDB 2.0.1**. Официальные пакеты MDTPDB
 предназначены для `linux_amd64` (Docker и Linux tar) и `windows_amd64`
 (Windows installers/portable). DuckDB ожидает такое дерево внутри
 `duckdb_extensions.directory`:
 
 ```text
 /opt/mdtpdb/extensions/
-└── v1.5.4/
+└── v2.0.1/
     ├── linux_amd64/
     │   ├── excel.duckdb_extension
     │   └── fts.duckdb_extension
@@ -87,7 +87,7 @@ MDTPDB 0.7.7 использует **DuckDB 1.5.4**. Официальные па�
 Официальные файлы расширений отдаются как gzip-сжатые бинарники:
 
 ```text
-https://extensions.duckdb.org/v1.5.4/<platform>/<name>.duckdb_extension.gz
+https://extensions.duckdb.org/v2.0.1/<platform>/<name>.duckdb_extension.gz
 ```
 
 Распакуйте каждый файл и уберите суффикс `.gz`; sidecar
@@ -100,9 +100,9 @@ https://extensions.duckdb.org/v1.5.4/<platform>/<name>.duckdb_extension.gz
 с которой идёт скачивание, главное — тот же platform):
 
 ```bash
-VERSION=1.5.4
+VERSION=2.0.1
 PLATFORM=linux_amd64
-DEST=/opt/mdtpdb/extensions/v1.5.4/$PLATFORM
+DEST=/opt/mdtpdb/extensions/v2.0.1/$PLATFORM
 
 mkdir -p "$DEST"
 for name in excel encodings fts avro; do
@@ -118,7 +118,7 @@ done
 gzip, .NET распакует его напрямую:
 
 ```powershell
-$Version  = '1.5.4'
+$Version  = '2.0.1'
 $Platform = 'windows_amd64'
 $Dest     = "C:\ProgramData\MDTPDB\extensions\$Version\$Platform"
 New-Item -ItemType Directory -Force $Dest | Out-Null
@@ -141,7 +141,7 @@ foreach ($Name in 'excel', 'encodings', 'fts', 'avro') {
 
 ### Альтернатива: скачивание подходящим DuckDB
 
-Если на машине с интернетом уже есть DuckDB 1.5.4 для **целевой платформы**,
+Если на машине с интернетом уже есть DuckDB 2.0.1 для **целевой платформы**,
 можно позволить DuckDB самому заполнить дерево:
 
 ```python

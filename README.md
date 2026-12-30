@@ -79,9 +79,9 @@ and async semantics. The permission model and commands mirror PostgreSQL: roles,
 
 ### Type system
 
-All built-in DuckDB 1.5.4 types are covered, including `HUGEINT`, `UHUGEINT`,
+All built-in DuckDB 2.0.1 types are covered, including `HUGEINT`, `UHUGEINT`,
 `BIGNUM`/`VARINT`, `TIME_NS`, `TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/
-`TIMESTAMP_NS`, `INTERVAL`, `BIT`, `UNION`, `GEOMETRY`, `VARIANT`, arrays,
+`TIMESTAMP_NS`/`TIMESTAMPTZ_NS`, `INTERVAL`, `BIT`, `UNION`, `GEOMETRY`, `VARIANT`, arrays,
 `STRUCT`, `MAP` and named `ENUM`. The contract is in
 [the type system document](doc/type-system.md); PostgreSQL/Arrow wire details
 are in [type compatibility](doc/type-compatibility.md).

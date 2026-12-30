@@ -13,6 +13,22 @@ from uuid import uuid4
 from mdtpdb.sql.text import quote_string_literal
 
 
+def configure_duckdb_compatibility(connection) -> None:
+    """Apply DuckDB 2.0 compatibility defaults used by MDTPDB.
+
+    Untyped NULL stays INTEGER and the pre-2.0 lambda arrow remains accepted
+    during the 2.0 migration. Unknown settings are ignored for older DuckDB.
+    """
+    for statement in (
+        "SET legacy_disable_null_type=true",
+        "SET lambda_syntax='enable_single_arrow'",
+    ):
+        try:
+            connection.execute(statement)
+        except Exception:
+            pass
+
+
 def configure_duckdb_connection(
     connection,
     *,
@@ -26,6 +42,7 @@ def configure_duckdb_connection(
     keeps background workers from taking the whole host through their own
     query engine while cgroup/Job Object enforcement remains a later layer.
     """
+    configure_duckdb_compatibility(connection)
     if temp_directory:
         connection.execute(
             f"SET temp_directory={quote_string_literal(str(temp_directory))}"

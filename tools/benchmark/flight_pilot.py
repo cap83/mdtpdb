@@ -2,7 +2,7 @@ import duckdb
 from mdtpdb_client import MdtpFlightClient
 
 con = duckdb.connect("/tmp/tpch-sf10.db", read_only=True)
-table = con.execute("SELECT * FROM region").fetch_arrow_table()
+table = con.execute("SELECT * FROM region").to_arrow_table()
 con.close()
 client = MdtpFlightClient("grpc://127.0.0.1:58850")
 try:

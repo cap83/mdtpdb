@@ -698,12 +698,12 @@ print(flight.health())
 
 Полный справочник: [sql-reference.md](sql-reference.md) — операторы, команды
 каталога, таблица типов (DuckDB → PostgreSQL → Arrow/parquet) и все функции
-DuckDB 1.5.4 с ограничениями ([документация функций DuckDB 1.5](https://duckdb.org/docs/1.5/sql/functions/overview)).
+DuckDB 2.0.1 с ограничениями ([документация функций DuckDB 2.0](https://duckdb.org/docs/2.0/sql/functions/overview)).
 
-Коротко: все встроенные типы DuckDB 1.5.4 покрыты
+Коротко: все встроенные типы DuckDB 2.0.1 покрыты
 [контрактом системы типов](type-system.md), включая расширенные `HUGEINT`,
 `UHUGEINT`, `BIGNUM`/`VARINT`, `TIME_NS`, `TIMETZ`,
-`TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`, `INTERVAL`, `BIT`, `UNION`,
+`TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`/`TIMESTAMPTZ_NS`, `INTERVAL`, `BIT`, `UNION`,
 `GEOMETRY` и `VARIANT`; постоянные таблицы принимают очередь DML, но массовую
 загрузку лучше делать через Arrow Flight. Файловые функции заблокированы.
 С пропатченным riffq
@@ -719,6 +719,7 @@ DuckDB 1.5.4 с ограничениями ([документация функц
 | `TIMETZ` | `timetz` OID **1266** | `string` + `mdtpdb.timetz` |
 | `TIMESTAMP_S` / `TIMESTAMP_MS` | `timestamp` OID **1114** | native timestamp unit |
 | `TIMESTAMP_NS` | `mdp.timestamp_ns` (OID 1900000015), text | `timestamp[ns]` |
+| `TIMESTAMPTZ_NS` | `mdp.timestamptz_ns` (OID 1900000025), text | `timestamp[ns, tz]` |
 | `INTERVAL` | `interval` OID **1186** | `month_day_nano_interval` |
 | `BIT` | `varbit` OID **1562** | `string` + `mdtpdb.bit` |
 | `UNION(...)` | `mdp.union` (OID 1900000019), text JSON | native sparse union |

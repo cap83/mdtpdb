@@ -1,8 +1,8 @@
 # Client type behavior
 
-This section documents how each MDTPDB client handles the DuckDB 1.5.4
+This section documents how each MDTPDB client handles the DuckDB 2.0.1
 extended types: `HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`, `TIME_NS`, `TIMETZ`,
-`TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`, `INTERVAL`, `BIT`, `UNION`,
+`TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`/`TIMESTAMPTZ_NS`, `INTERVAL`, `BIT`, `UNION`,
 `GEOMETRY` and `VARIANT`. The shared wire matrix is in
 [type compatibility](../type-compatibility.md), and the product contract is in
 [the type system](../type-system.md).

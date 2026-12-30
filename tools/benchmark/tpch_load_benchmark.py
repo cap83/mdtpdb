@@ -66,9 +66,9 @@ def main() -> int:
             database=args.database,
         )
         for name in TPCH_TABLES:
-            reader = source.execute(
+            reader = source.sql(
                 f"SELECT * FROM {name}"
-            ).fetch_record_batch(args.batch_rows)
+            ).to_arrow_reader(args.batch_rows)
             table_started = time.perf_counter()
             rows = 0
             batches = 0

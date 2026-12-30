@@ -184,14 +184,14 @@ class CatalogDDLService:
             # Write parquet-lossy logical types in their storage form.  The
             # catalog is restored from DESCRIBE below, so the read rewrite
             # can cast the physical text back to the logical DuckDB type.
-            data = connection.execute(
+            data = connection.sql(
                 storage_export_sql(
                     'SELECT * FROM "__mdtp_empty" WHERE FALSE',
                     empty_columns,
                 )
-            ).fetch_arrow_table()
+            ).to_arrow_table()
 
-            # Arrow has no native JSON type: fetch_arrow_table() turns
+            # Arrow has no native JSON type: to_arrow_table() turns
             # DuckDB JSON into a plain string.  Restore the arrow.json
             # extension before the empty parquet is written.
             json_columns = [

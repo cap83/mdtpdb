@@ -20,6 +20,8 @@ A dedicated dialect instead of regular expressions is needed for two reasons:
 
 from sqlglot import exp
 from sqlglot.dialects.duckdb import DuckDB
+from sqlglot.parser import binary_range_parser
+from sqlglot.tokens import TokenType
 
 
 def _literal_value(value) -> str:
@@ -69,7 +71,17 @@ class RegisterTable(exp.Expression):
 class MdtpDuckDB(DuckDB):
     """DuckDB plus MDTPDB catalog commands."""
 
+    class Tokenizer(DuckDB.Tokenizer):
+        # DuckDB 2.0 treats B'...' and X'...' as BIT and BLOB literals.
+        BIT_STRINGS = [("b'", "'"), ("B'", "'")]
+        HEX_STRINGS = [("x'", "'"), ("X'", "'")]
+
     class Parser(DuckDB.Parser):
+        # DuckDB 2.0 made '~' a partial-match operator (RegexpLike).
+        RANGE_PARSERS = {
+            **DuckDB.Parser.RANGE_PARSERS,
+            TokenType.TILDE: binary_range_parser(exp.RegexpLike),
+        }
 
         def _parse_statement(self):
             if self._match_text_seq("REGISTER", "TABLE"):

@@ -95,7 +95,13 @@ certificates or `config/server.yaml`.
 The SQL function returns the server-side path, file size, source database and
 snapshot version. If the target exists, it refuses to overwrite it.
 
-### Restore after a full server loss
+> **DuckDB 2.0 note:** a new database file created by DuckDB 2.0 (including a new
+> metadata backup target) uses storage version 69 and cannot be opened by DuckDB
+> 1.5. Existing catalog files created by DuckDB 1.5 remain readable by 1.5 unless
+> they are explicitly converted to the new storage format; restore backups with
+> the same MDTPDB/DuckDB version.
+
+## Restore after a full server loss
 
 1. Stop MDTPDB.
 2. Restore the managed parquet files from the file backup to the paths recorded

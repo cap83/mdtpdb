@@ -217,9 +217,9 @@ def _arrow_schema(types: Iterable[str | None]) -> pa.Schema:
             name = str(index)
             type_sql = type_name or "VARCHAR"
             try:
-                schema = connection.execute(
+                schema = connection.sql(
                     f"SELECT CAST(NULL AS {type_sql}) AS value LIMIT 0"
-                ).arrow().schema
+                ).to_arrow_table().schema
                 arrow_type = schema.field("value").type
             except Exception:
                 arrow_type = pa.string()

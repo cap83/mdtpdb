@@ -1,9 +1,9 @@
 # MDTPDB: справочник SQL
 
-**Текущая версия: 0.7.7 · DuckDB 1.5.4.**
+**Текущая версия: 0.7.7 · DuckDB 2.0.1.**
 
 У MDTPDB нет собственного SQL-движка или диалекта. Запросы исполняет DuckDB
-1.5.4 в процессе сессии. Слой MDTPDB добавляет команды каталога, проверку
+2.0.1 в процессе сессии. Слой MDTPDB добавляет команды каталога, проверку
 прав, переписывание таблиц/view и функции/view `mdp.*`. Путь запроса
 описан в [архитектуре](arch.md#путь-запроса).
 
@@ -541,15 +541,15 @@ operation_id. `mdp.query_log` показывает retained SQL query log; см.
 
 ## 5. Диалект DuckDB
 
-Для самого SQL MDTPDB поддерживает **диалект DuckDB 1.5.4**. SELECT-выражения,
+Для самого SQL MDTPDB поддерживает **диалект DuckDB 2.0.1**. SELECT-выражения,
 JOIN, CTE, оконные функции, агрегаты, scalar-функции, типы и большинство
 возможностей DuckDB передаются в DuckDB, кроме запрещённых операций ниже.
 
-Документация DuckDB 1.5:
+Документация DuckDB 2.0:
 
-- [DuckDB 1.5 documentation](https://duckdb.org/docs/1.5/)
-- [SQL functions overview](https://duckdb.org/docs/1.5/sql/functions/overview)
-- [SQL statements](https://duckdb.org/docs/1.5/sql/statements/overview)
+- [DuckDB 2.0 documentation](https://duckdb.org/docs/2.0/)
+- [SQL functions overview](https://duckdb.org/docs/2.0/sql/functions/overview)
+- [SQL statements](https://duckdb.org/docs/2.0/sql/statements/overview)
 
 Особенности использования DuckDB SQL через MDTPDB:
 
@@ -559,7 +559,7 @@ JOIN, CTE, оконные функции, агрегаты, scalar-функци�
 - Расширенные типы DuckDB доступны через SQL DDL, вставку и чтение через
   Flight, а также текстовые PostgreSQL-типы в `mdp`: `UHUGEINT` → `mdp.uint16`,
   `BIGNUM`/`VARINT` → `mdp.bignum`, `TIME_NS` → `mdp.time_ns`,
-  `TIMESTAMP_NS` → `mdp.timestamp_ns`, `UNION` → `mdp.union`,
+  `TIMESTAMP_NS` → `mdp.timestamp_ns`, `TIMESTAMPTZ_NS` → `mdp.timestamptz_ns`, `UNION` → `mdp.union`,
   `GEOMETRY` → `mdp.geometry`, `VARIANT` → `mdp.variant`. `HUGEINT` сохраняет
   PostgreSQL `numeric`; `TIMETZ` — `timetz`; `INTERVAL` — `interval`;
   `BIT` — `varbit`; `TIMESTAMP_S`/`TIMESTAMP_MS` — `timestamp`.
@@ -576,7 +576,21 @@ JOIN, CTE, оконные функции, агрегаты, scalar-функци�
   DuckDB.
 
 Полный список функций для конкретной версии — в
-[документации DuckDB 1.5](https://duckdb.org/docs/1.5/sql/functions/overview).
+[документации DuckDB 2.0](https://duckdb.org/docs/2.0/sql/functions/overview).
+
+
+
+### Совместимость с DuckDB 2.0
+
+MDTPDB 2.0.1 сохраняет исторический вывод `INTEGER` для нетипизированного
+`NULL` и принимает старый синтаксис lambda со стрелкой наряду с новым
+`lambda x: ...`. По умолчанию действуют правила DuckDB 2.0: `~`/`!~` выполняют
+частичное совпадение регулярных выражений, `X'...'`/`B'...'` возвращают
+`BLOB`/`BIT`, целочисленные `//` и `%` на ноль дают ошибку, а ошибка в явной
+транзакции прерывает её. `TIMESTAMPTZ_NS` отдаётся как `mdp.timestamptz_ns`.
+Файлы баз данных, созданные процессом DuckDB 2.0, используют storage version 69
+и не открываются DuckDB 1.5; существующие catalog-файлы сохраняют свою версию
+формата. См. [руководство миграции DuckDB 2.0](https://duckdb.org/docs/2.0/operations_manual/migration).
 
 ## 6. Что сейчас запрещено
 
@@ -586,8 +600,13 @@ JOIN, CTE, оконные функции, агрегаты, scalar-функци�
   `IMPORT DATABASE`;
 - прямые файловые/табличные функции: `read_parquet`, `parquet_scan`,
   `read_csv`, `read_json`, `read_text`, `read_blob`, `glob`, `read_duckdb`,
-  `sqlite_scan`, `postgres_scan`, `mysql_scan`, `delta_scan`, `iceberg_scan`
-  и связанные metadata-функции;
+  `read_single_csv_file`, `read_single_json_file`, `read_single_parquet_file`,
+  `parquet_page_index`, `sqlite_scan`, `postgres_scan`, `mysql_scan`,
+  `delta_scan`, `iceberg_scan` и связанные metadata-функции;
+- parser/external-resource функции DuckDB 2.0: `add_grammar_extension`,
+  `remove_grammar_extension`, `create_external_resource`,
+  `register_external_resource`, `register_external_resource_type`,
+  `deregister_external_resource`, `destroy_external_resource`;
 - динамический SQL: `query`, `query_table`, `json_execute_serialized_sql`;
 - профилирование/логирование: `enable_profiling`, `enable_logging`;
 - постоянный `CREATE TABLE` без `AS SELECT`, `CREATE MACRO` и
@@ -610,4 +629,4 @@ JOIN, CTE, оконные функции, агрегаты, scalar-функци�
 - [Руководство администратора](admin-guide.md#роли) — роли и эксплуатация;
 - [Query log](query-log.md) — SQL-история, retention и редакция;
 - [Загрузка данных](data-loading.md#импорт-базы-duckdb) — импорт DuckDB;
-- [DuckDB 1.5 documentation](https://duckdb.org/docs/1.5/).
+- [DuckDB 2.0 documentation](https://duckdb.org/docs/2.0/).

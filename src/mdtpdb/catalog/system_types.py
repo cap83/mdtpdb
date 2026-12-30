@@ -61,6 +61,13 @@ SYSTEM_TYPES: tuple[SystemType, ...] = (
         array_oid=1_900_000_016,
     ),
     SystemType(
+        key="timestamptz_ns",
+        duckdb_name="TIMESTAMPTZ_NS",
+        pg_name="timestamptz_ns",
+        oid=1_900_000_025,
+        array_oid=1_900_000_026,
+    ),
+    SystemType(
         key="bignum",
         duckdb_name="BIGNUM",
         pg_name="bignum",

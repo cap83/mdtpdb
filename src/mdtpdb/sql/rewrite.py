@@ -73,6 +73,9 @@ FORBIDDEN_FUNCTIONS = frozenset(
         "read_ndjson_auto",
         "read_ndjson_objects",
         "read_duckdb",
+        "read_single_csv_file",
+        "read_single_json_file",
+        "read_single_parquet_file",
         "sniff_csv",
         "glob",
         # Parquet metadata and keys
@@ -82,6 +85,7 @@ FORBIDDEN_FUNCTIONS = frozenset(
         "parquet_kv_metadata",
         "parquet_bloom_probe",
         "parquet_full_metadata",
+        "parquet_page_index",
         "add_parquet_key",
         # Database copies and imports
         "copy_database",
@@ -90,6 +94,7 @@ FORBIDDEN_FUNCTIONS = frozenset(
         "arrow_scan",
         "arrow_scan_dumb",
         "pandas_scan",
+        "python_arrow_scan",
         # Profiling/logging writes
         "enable_profiling",
         "enable_logging",
@@ -113,6 +118,16 @@ FORBIDDEN_FUNCTIONS = frozenset(
         "iceberg_metadata",
         "read_xlsx",
         "st_read",
+        "add_grammar_extension",
+        "remove_grammar_extension",
+        "create_external_resource",
+        "register_external_resource",
+        "register_external_resource_type",
+        "deregister_external_resource",
+        "destroy_external_resource",
+        "duckdb_external_resources",
+        "duckdb_external_resource_types",
+        "duckdb_extension_repositories",
     }
 )
 

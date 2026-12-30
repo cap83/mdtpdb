@@ -1,9 +1,9 @@
 # MDTPDB SQL reference
 
-**Current version: 0.7.7 · DuckDB 1.5.4.**
+**Current version: 0.7.7 · DuckDB 2.0.1.**
 
 MDTPDB has no SQL engine or SQL dialect of its own. Queries are executed by
-DuckDB 1.5.4 inside the session process. The MDTPDB layer adds catalog
+DuckDB 2.0.1 inside the session process. The MDTPDB layer adds catalog
 commands, privilege checks, table/view rewriting and `mdp.*` functions and
 views. The query path is described in
 [Architecture](arch.md#query-path).
@@ -532,16 +532,16 @@ operation id. `mdp.query_log` exposes the retained SQL query log; see
 
 ## 5. DuckDB SQL dialect
 
-For SQL itself, MDTPDB supports the **DuckDB 1.5.4 dialect**. SELECT
+For SQL itself, MDTPDB supports the **DuckDB 2.0.1 dialect**. SELECT
 expressions, joins, CTEs, window functions, aggregates, scalar functions,
 types and most DuckDB SQL features are passed through to DuckDB, except for
 the forbidden operations listed below.
 
-DuckDB 1.5 documentation:
+DuckDB 2.0 documentation:
 
-- [DuckDB 1.5 documentation](https://duckdb.org/docs/1.5/)
-- [SQL functions overview](https://duckdb.org/docs/1.5/sql/functions/overview)
-- [SQL statements](https://duckdb.org/docs/1.5/sql/statements/overview)
+- [DuckDB 2.0 documentation](https://duckdb.org/docs/2.0/)
+- [SQL functions overview](https://duckdb.org/docs/2.0/sql/functions/overview)
+- [SQL statements](https://duckdb.org/docs/2.0/sql/statements/overview)
 
 Notes when using DuckDB SQL through MDTPDB:
 
@@ -553,7 +553,7 @@ Notes when using DuckDB SQL through MDTPDB:
 - Extended DuckDB types are available through SQL DDL, Flight ingestion and
   read, and PostgreSQL text types in `mdp`: `UHUGEINT` → `mdp.uint16`,
   `BIGNUM`/`VARINT` → `mdp.bignum`, `TIME_NS` → `mdp.time_ns`,
-  `TIMESTAMP_NS` → `mdp.timestamp_ns`, `UNION` → `mdp.union`,
+  `TIMESTAMP_NS` → `mdp.timestamp_ns`, `TIMESTAMPTZ_NS` → `mdp.timestamptz_ns`, `UNION` → `mdp.union`,
   `GEOMETRY` → `mdp.geometry`, `VARIANT` → `mdp.variant`. `HUGEINT` keeps
   PostgreSQL `numeric`; `TIMETZ` keeps `timetz`; `INTERVAL` keeps `interval`;
   `BIT` keeps `varbit`; `TIMESTAMP_S`/`TIMESTAMP_MS` keep `timestamp`.
@@ -570,7 +570,21 @@ Notes when using DuckDB SQL through MDTPDB:
   they exist in DuckDB.
 
 The complete and version-specific function list is in the
-[DuckDB 1.5 documentation](https://duckdb.org/docs/1.5/sql/functions/overview).
+[DuckDB 2.0 documentation](https://duckdb.org/docs/2.0/sql/functions/overview).
+
+
+
+### DuckDB 2.0 compatibility
+
+MDTPDB 2.0.1 keeps the historical `INTEGER` inference for untyped `NULL`
+columns and accepts the old single-arrow lambda syntax alongside the new
+`lambda x: ...` form. The following follow DuckDB 2.0 defaults: `~`/`!~` use
+partial regular-expression matching, `X'...'`/`B'...'` produce `BLOB`/`BIT`
+values, integer `//` and `%` by zero raise an error, and an error in an explicit
+transaction aborts it. `TIMESTAMPTZ_NS` is exposed as `mdp.timestamptz_ns`.
+Database files created by a DuckDB 2.0 process use storage version 69 and
+cannot be opened by DuckDB 1.5; existing catalog files keep their storage
+version. See [the DuckDB 2.0 migration guide](https://duckdb.org/docs/2.0/operations_manual/migration).
 
 ## 6. Currently forbidden / unsupported
 
@@ -579,9 +593,15 @@ The following are rejected (`42501`, `0A000` or a parser error):
 - `ATTACH`, `DETACH`, `COPY`, `INSTALL`, `LOAD`, `EXPORT DATABASE`,
   `IMPORT DATABASE`;
 - direct file/table functions: `read_parquet`, `parquet_scan`, `read_csv`,
-  `read_json`, `read_text`, `read_blob`, `glob`, `read_duckdb`, `sqlite_scan`,
-  `postgres_scan`, `mysql_scan`, `delta_scan`, `iceberg_scan` and related
-  metadata functions;
+  `read_json`, `read_text`, `read_blob`, `glob`, `read_duckdb`,
+  `read_single_csv_file`, `read_single_json_file`, `read_single_parquet_file`,
+  `parquet_page_index`, `sqlite_scan`, `postgres_scan`, `mysql_scan`,
+  `delta_scan`, `iceberg_scan` and related metadata functions;
+- parser/external-resource functions added by DuckDB 2.0:
+  `add_grammar_extension`, `remove_grammar_extension`,
+  `create_external_resource`, `register_external_resource`,
+  `register_external_resource_type`, `deregister_external_resource`,
+  `destroy_external_resource`;
 - dynamic SQL: `query`, `query_table`, `json_execute_serialized_sql`;
 - profiling/logging functions such as `enable_profiling` and `enable_logging`;
 - persistent `CREATE TABLE` without `AS SELECT`, `CREATE MACRO`, and
@@ -605,4 +625,4 @@ DuckDB extensions are an administrator-only feature: configure
 - [Administrator guide](admin-guide.md#roles) — roles and operations;
 - [Query log](query-log.md) — SQL history, retention and redaction;
 - [Data loading](data-loading.md#4-importing-a-duckdb-database) — DuckDB import;
-- [DuckDB 1.5 documentation](https://duckdb.org/docs/1.5/).
+- [DuckDB 2.0 documentation](https://duckdb.org/docs/2.0/).

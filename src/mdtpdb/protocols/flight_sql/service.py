@@ -454,9 +454,9 @@ class FlightSqlService:
                     f"AS {_quote_identifier(column.name)}"
                     for column in columns
                 )
-                schema = connection.execute(
+                schema = connection.sql(
                     f"SELECT {expressions} LIMIT 0"
-                ).arrow().schema
+                ).to_arrow_table().schema
             finally:
                 connection.close()
             return schema.serialize().to_pybytes()

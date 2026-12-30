@@ -27,6 +27,7 @@ from mdtpdb.storage.parquet import (
     normalize_parquet_compression,
 )
 from mdtpdb.runtime.process_job import ProcessJob
+from mdtpdb.runtime.worker_limits import configure_duckdb_compatibility
 from mdtpdb.runtime.process_watchdog import start_parent_watchdog
 from mdtpdb.runtime.rpc_codec import decode_value, encode_value
 from mdtpdb.session.slots import (
@@ -1006,6 +1007,7 @@ class SQLSessionWorker:
             except Exception:
                 pass
 
+        configure_duckdb_compatibility(conn)
         configure_duckdb_extensions(
             conn,
             extensions_config,

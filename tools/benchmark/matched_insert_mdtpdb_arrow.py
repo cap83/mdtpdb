@@ -38,9 +38,9 @@ try:
         table_started = time.perf_counter()
         rows = 0
         batches = 0
-        reader = source.execute(
+        reader = source.sql(
             f"SELECT * FROM {table}"
-        ).fetch_record_batch(BATCH_ROWS)
+        ).to_arrow_reader(BATCH_ROWS)
         for batch in reader:
             if batch.num_rows == 0:
                 continue

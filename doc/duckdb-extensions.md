@@ -1,6 +1,6 @@
 # DuckDB extensions
 
-MDTPDB uses DuckDB 1.5.4 as its query engine. A few extensions are built into
+MDTPDB uses DuckDB 2.0.1 as its query engine. A few extensions are built into
 DuckDB and always available:
 
 - `core_functions`;
@@ -48,7 +48,7 @@ duckdb_extensions:
 - `install: true` lets the catalog service run `INSTALL` for those names at
   startup. It needs network access to DuckDB's official extension repository.
 - `install: false` is the air-gapped/default mode: extension binaries must
-  already be installed for the exact DuckDB 1.5.4 build and platform.
+  already be installed for the exact DuckDB 2.0.1 build and platform.
 - `directory` points all processes at one shared DuckDB
   `extension_directory`. The catalog service creates it during installation;
   session workers require it to exist. When empty, DuckDB's user-level default
@@ -67,13 +67,13 @@ extension binary is not present in the extension directory. For an offline or
 air-gapped server, set `install: false` and preinstall the `.duckdb_extension`
 binaries.
 
-MDTPDB 0.7.7 uses **DuckDB 1.5.4**. The official MDTPDB packages target
+MDTPDB 0.7.7 uses **DuckDB 2.0.1**. The official MDTPDB packages target
 `linux_amd64` (Docker and Linux tar) and `windows_amd64` (Windows installers and
 portable zip). DuckDB expects this layout under `duckdb_extensions.directory`:
 
 ```text
 /opt/mdtpdb/extensions/
-└── v1.5.4/
+└── v2.0.1/
     ├── linux_amd64/
     │   ├── excel.duckdb_extension
     │   └── fts.duckdb_extension
@@ -85,7 +85,7 @@ portable zip). DuckDB expects this layout under `duckdb_extensions.directory`:
 Official extension files are served as gzip-compressed binaries:
 
 ```text
-https://extensions.duckdb.org/v1.5.4/<platform>/<name>.duckdb_extension.gz
+https://extensions.duckdb.org/v2.0.1/<platform>/<name>.duckdb_extension.gz
 ```
 
 Decompress each file and remove the `.gz` suffix; the `.duckdb_extension.info`
@@ -98,9 +98,9 @@ Prepare the directory for the target Linux server (not necessarily for the
 machine running the download, as long as it has the same platform):
 
 ```bash
-VERSION=1.5.4
+VERSION=2.0.1
 PLATFORM=linux_amd64
-DEST=/opt/mdtpdb/extensions/v1.5.4/$PLATFORM
+DEST=/opt/mdtpdb/extensions/v2.0.1/$PLATFORM
 
 mkdir -p "$DEST"
 for name in excel encodings fts avro; do
@@ -116,7 +116,7 @@ For a `windows_amd64` target, run in PowerShell. `Invoke-WebRequest` downloads
 the gzip; .NET decompresses it directly:
 
 ```powershell
-$Version  = '1.5.4'
+$Version  = '2.0.1'
 $Platform = 'windows_amd64'
 $Dest     = "C:\ProgramData\MDTPDB\extensions\$Version\$Platform"
 New-Item -ItemType Directory -Force $Dest | Out-Null
@@ -139,7 +139,7 @@ foreach ($Name in 'excel', 'encodings', 'fts', 'avro') {
 
 ### Alternative: download with a matching DuckDB
 
-If you already have DuckDB 1.5.4 for the **target platform** on an
+If you already have DuckDB 2.0.1 for the **target platform** on an
 internet-connected host, let DuckDB populate the same directory layout:
 
 ```python

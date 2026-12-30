@@ -23,6 +23,7 @@ BASE_STORAGE_TEXT_TYPES = {
     "BIT",
     "UUID",
     "TIMESTAMP_NS",
+    "TIMESTAMPTZ_NS",
     "HUGEINT",
     "TIMESTAMP_S",
     "TIMESTAMP_MS",
@@ -121,7 +122,7 @@ def result_array_expression(name: str, data_type: object) -> str | None:
             inner = _array_element_text(variable, base)
         else:
             inner = wrap(variable, level + 1)
-        return f"list_transform({expression}, {variable} -> {inner})"
+        return f"list_transform({expression}, lambda {variable}: {inner})"
 
     return wrap(_quote(name), 1)
 
@@ -171,7 +172,7 @@ def _ingest_expression(source: str, source_type, target: str) -> str:
                 logical = f"CAST({source} AS {target})"
             else:
                 logical = (
-                    f"list_transform({source}, x -> "
+                    f"list_transform({source}, lambda x: "
                     f"CAST(CAST(x AS JSON) AS {base}))"
                 )
             return f"to_json({logical})"
@@ -229,10 +230,10 @@ def prepare_type_input(data, column_types):
     connection = duckdb.connect(":memory:")
     try:
         connection.register("__mdtpdb_type_input", table)
-        result = connection.execute(
+        result = connection.sql(
             "SELECT " + ", ".join(expressions)
             + " FROM __mdtpdb_type_input"
-        ).fetch_arrow_table()
+        ).to_arrow_table()
     finally:
         connection.close()
     if not is_batch:

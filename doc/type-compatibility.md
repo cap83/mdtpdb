@@ -4,7 +4,7 @@
 > product type contract. Supported types and their guarantees are defined in
 > [the type system contract](type-system.md).
 
-**Status:** current for `0.7.7` (with the patched riffq wheel)
+**Status:** current for `0.7.7` (DuckDB 2.0.1, unreleased after 0.7.7; with the patched riffq wheel)
 **Executable source of truth:** [`tests/integration_sql/test_type_matrix.py`](../tests/integration_sql/test_type_matrix.py)
 **Per-client behavior:** [client type behavior](clients/README.md)
 
@@ -48,6 +48,7 @@ Legend:
 | `TIMESTAMP_MS` | `timestamp[ms]` | 1114 | `datetime` | exact value; unit is not exposed in PG |
 | `TIMESTAMP` | `timestamp[us]` | 1114 | `datetime` | exact |
 | `TIMESTAMP_NS` | `timestamp[ns]` | `mdp.timestamp_ns` (1900000015) | `str` | exact nanoseconds; PG type is textual |
+| `TIMESTAMPTZ_NS` | `timestamp[ns, tz]` | `mdp.timestamptz_ns` (1900000025) | `str` | exact nanoseconds; PG type is textual in the session timezone |
 | `TIMESTAMPTZ` | `timestamp[us, tz]` | 1184 | aware `datetime` | exact instant, normalized to UTC |
 | `INTERVAL` | `month_day_nano_interval` | 1186 | `timedelta` | exact with patched riffq |
 | `UUID` | `string` + `mdtpdb.uuid` extension | 2950 | `uuid.UUID` | exact |
@@ -64,6 +65,9 @@ Legend:
 | `GEOMETRY` | `binary`, extension `geoarrow.wkb` | `mdp.geometry` (1900000021) | `str` (WKT) | exact geometry in Flight; PG is textual |
 | `VARIANT` | `string`, extension `mdtpdb.variant` | `mdp.variant` (1900000023) | `str` (JSON) | exact JSON representation; PG type is textual |
 
+- Untyped `NULL` keeps the historical `INTEGER` inference through a DuckDB
+  compatibility setting; cast it explicitly when another type is intended.
+
 ## Notes
 
 - The extended type rows require the patched riffq wheel built from the
@@ -73,15 +77,15 @@ Legend:
   `mdp` system schema: `uint1`, `uint2`, `uint4`, `uint8`, `uint16` (and their
   `_uint*` arrays). They use fixed high OIDs (1900000001…1900000012) and text
   wire format. `UHUGEINT` is `mdp.uint16`; `BIGNUM`/`VARINT` are
-  `mdp.bignum`; `TIME_NS`, `TIMESTAMP_NS`, `UNION`, `GEOMETRY` and `VARIANT`
-  are `mdp.time_ns`, `mdp.timestamp_ns`, `mdp.union`, `mdp.geometry` and
+  `mdp.bignum`; `TIME_NS`, `TIMESTAMP_NS`, `TIMESTAMPTZ_NS`, `UNION`, `GEOMETRY` and `VARIANT`
+  are `mdp.time_ns`, `mdp.timestamp_ns`, `mdp.timestamptz_ns`, `mdp.union`, `mdp.geometry` and
   `mdp.variant`. Clients without a matching decoder receive exact text.
 - `TIMETZ` uses PostgreSQL `timetz` OID `1266` through a private
   `mdtpdb.timetz` marker and a text wire form. Storage is text; older parquet
   tables may already contain UTC-normalized values; see
   [TIMETZ offset preservation](#timetz-offset-preservation).
 - `TIME_NS` and `TIMESTAMP_NS` keep nanoseconds in Flight and in DuckDB.
-  In PostgreSQL they are textual `mdp.time_ns`/`mdp.timestamp_ns` types; the
+  In PostgreSQL they are textual `mdp.time_ns`/`mdp.timestamp_ns`, `mdp.timestamptz_ns` types; the
   built-in `timestamp` OID 1114 is not used for them.
 - `HUGEINT` keeps PostgreSQL `numeric` OID 1700 and Arrow `decimal128(38,0)`,
   which covers the full signed 128-bit range.
@@ -126,7 +130,7 @@ Legend:
   table from a Flight dictionary column therefore creates `VARCHAR`, not a
   named ENUM; create ENUM tables with SQL DDL and load into them.
 - Managed CTAS tables preserve `HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`,
-  `TIME_NS`, `TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`,
+  `TIME_NS`, `TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`/`TIMESTAMPTZ_NS`,
   `INTERVAL`, `BIT`, `UNION`, `GEOMETRY`, `VARIANT`, and `UUID` by storing a
   text representation for parquet and casting it back on read. Tables created
   before this change cannot recover values already normalized or rounded by

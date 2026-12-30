@@ -130,6 +130,6 @@ def settings_query(sql: str, *, expression=None) -> pa.Table | None:
     connection = duckdb.connect(":memory:")
     try:
         connection.register("__mdtpdb_pg_settings", settings_table())
-        return connection.execute(rendered).to_arrow_table()
+        return connection.sql(rendered).to_arrow_table()
     finally:
         connection.close()

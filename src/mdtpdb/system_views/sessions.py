@@ -842,7 +842,7 @@ def execute_system_query(
             "AS SELECT * FROM sys_query_log"
         )
 
-        return connection.execute(
+        return connection.sql(
             normalize_system_query(sql)
         ).to_arrow_table()
     finally:

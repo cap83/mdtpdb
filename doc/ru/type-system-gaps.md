@@ -1,20 +1,20 @@
 # Разрывы контракта системы типов MDTPDB
 
-**Статус:** актуально для `0.7.7` (2026-12-26).
+**Статус:** актуально для `0.7.7` (2026-12-30; DuckDB 2.0.1, не выпущено после 0.7.7).
 **Контракт:** [type-system.md](type-system.md)
 **Wire-матрица:** [type-compatibility.md](type-compatibility.md)
 **Проверка:** [`tests/integration_sql/test_type_matrix.py`](../../tests/integration_sql/test_type_matrix.py) и
 [`tests/integration_sql/test_extended_types.py`](../../tests/integration_sql/test_extended_types.py)
 
 Документ фиксирует оставшиеся границы контракта типов. Исходный список
-разрывов от 2026-12-21 закрыт для всех встроенных типов DuckDB 1.5.4;
+разрывов от 2026-12-21 закрыт для всех встроенных типов DuckDB 2.0.1;
 исторические подробности доступны в git history.
 
 ## Закрыто для встроенных типов
 
-- Все встроенные скалярные и структурированные типы DuckDB 1.5.4 перечислены
+- Все встроенные скалярные и структурированные типы DuckDB 2.0.1 перечислены
   в контракте, включая расширенные `HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`,
-  `TIME_NS`, `TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`,
+  `TIME_NS`, `TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`/`TIMESTAMPTZ_NS`,
   `INTERVAL`, `BIT`, `UNION`, `GEOMETRY` и `VARIANT`.
 - SQL `CREATE TABLE`, managed CTAS и пустые записи каталога сохраняют
   логический тип. Типы, которые не проходят round-trip через Parquet,
@@ -25,7 +25,7 @@
   Arrow там, где он точен, и явные строковые extension-ы там, где точной
   Arrow-формы нет.
 - Именованные типы живут в системной схеме `mdp`: ENUM, pguint-совместимые
-  unsigned-типы и расширенные текстовые `uint16`, `time_ns`, `timestamp_ns`,
+  unsigned-типы и расширенные текстовые `uint16`, `time_ns`, `timestamp_ns`, `timestamptz_ns`,
   `bignum`, `union`, `geometry`, `variant`. `pg_type`, `pg_attribute`,
   `information_schema`, `format_type` и `mdp_get_ddl` сохраняют идентичность
   типа.
@@ -42,7 +42,7 @@
 
 ### 1. Общий контроль неизвестных extension-типов
 
-Все встроенные типы DuckDB 1.5.4 покрыты, но resolved-type gate для типов вне
+Все встроенные типы DuckDB 2.0.1 покрыты, но resolved-type gate для типов вне
 контракта не применяется на каждой границе SQL, CTAS, DML, Flight и импорта.
 Поэтому сторонние extension-типы и пользовательские типы, кроме именованных
 ENUM, могут дойти до выполнения, если runtime предоставляет такой тип. Для

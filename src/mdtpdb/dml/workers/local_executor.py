@@ -90,7 +90,7 @@ class LocalDmlExecutor:
         )
         data = connection.execute(
             "SELECT * FROM __dmp_insert"
-        ).fetch_arrow_table()
+        ).to_arrow_table()
         return self._json_ready(data, table)
 
     def _dml_expression(self, spec, job):
@@ -300,7 +300,7 @@ class LocalDmlExecutor:
                     data = self._json_ready(
                         connection.execute(
                             "SELECT * FROM __dmp_file"
-                        ).fetch_arrow_table(),
+                        ).to_arrow_table(),
                         table,
                     )
                     new_name = f"{prefix}{partition.name}-{index:06d}.parquet"
@@ -399,7 +399,7 @@ class LocalDmlExecutor:
                 data = self._json_ready(
                     connection.execute(
                         "SELECT * FROM __dmp_file"
-                    ).fetch_arrow_table(),
+                    ).to_arrow_table(),
                     table,
                 )
                 new_name = f"{prefix}{index:06d}.parquet"
@@ -422,7 +422,7 @@ class LocalDmlExecutor:
                 data = self._json_ready(
                     connection.execute(
                         "SELECT * FROM __dmp_file"
-                    ).fetch_arrow_table(),
+                    ).to_arrow_table(),
                     table,
                 )
                 new_name = f"{prefix}empty.parquet"

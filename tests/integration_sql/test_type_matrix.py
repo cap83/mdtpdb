@@ -60,6 +60,7 @@ def _oid_and_value(server, expression: str):
 
 EXACT_CASES = [
     ("boolean", "true::BOOLEAN", 16, True),
+    ("untyped_null", "NULL", 23, None),
     ("tinyint", "1::TINYINT", 21, 1),
     ("smallint", "1::SMALLINT", 21, 1),
     ("integer", "1::INTEGER", 23, 1),
@@ -133,6 +134,19 @@ def test_exact_type_matrix(live_server, name, expression, expected_oid, expected
         assert value == json.loads(expected)
     else:
         assert value == expected
+
+
+def test_timestamptz_ns_type_and_nanoseconds(live_server):
+    admin = live_server.connect_admin()
+    admin.close()
+    with live_server.connect() as conn:
+        conn.execute("SELECT * FROM mdp_set_setting('TimeZone', 'UTC')")
+        cursor = conn.execute(
+            "SELECT mdp_query("
+            "'SELECT ''2026-01-02 12:34:56.123456789+00''::TIMESTAMPTZ_NS AS v')"
+        )
+        assert cursor.description[0].type_code == 1_900_000_025
+        assert cursor.fetchone()[0] == "2026-01-02 12:34:56.123456789+00"
 
 
 def test_documented_lossy_cases(live_server):

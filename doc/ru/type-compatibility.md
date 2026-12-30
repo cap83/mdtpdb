@@ -4,7 +4,7 @@
 > типов MDTPDB. Поддерживаемые типы и их гарантии определены в
 > [контракте системы типов](type-system.md).
 
-**Статус:** актуально для `0.7.7` (с пропатченным riffq)
+**Статус:** актуально для `0.7.7` (DuckDB 2.0.1, не выпущено после 0.7.7; с пропатченным riffq)
 **Исполняемый источник истины:** [`tests/integration_sql/test_type_matrix.py`](../../tests/integration_sql/test_type_matrix.py)
 **Поведение по клиентам:** [поведение типов в клиентах](clients/README.md)
 
@@ -48,6 +48,7 @@ PostgreSQL wire. Таблица описывает фактический Postgr
 | `TIMESTAMP_MS` | `timestamp[ms]` | 1114 | `datetime` | точное значение; unit в PG не передаётся |
 | `TIMESTAMP` | `timestamp[us]` | 1114 | `datetime` | exact |
 | `TIMESTAMP_NS` | `timestamp[ns]` | `mdp.timestamp_ns` (1900000015) | `str` | точные наносекунды; PG-тип текстовый |
+| `TIMESTAMPTZ_NS` | `timestamp[ns, tz]` | `mdp.timestamptz_ns` (1900000025) | `str` | точные наносекунды; PG-тип текстовый в часовом поясе сессии |
 | `TIMESTAMPTZ` | `timestamp[us, tz]` | 1184 | aware `datetime` | exact instant, нормализуется в UTC |
 | `INTERVAL` | `month_day_nano_interval` | 1186 | `timedelta` | exact с патчем riffq |
 | `UUID` | `string` + extension `mdtpdb.uuid` | 2950 | `uuid.UUID` | exact |
@@ -64,6 +65,10 @@ PostgreSQL wire. Таблица описывает фактический Postgr
 | `GEOMETRY` | `binary`, extension `geoarrow.wkb` | `mdp.geometry` (1900000021) | `str` (WKT) | точная геометрия во Flight; PG-тип текстовый |
 | `VARIANT` | `string`, extension `mdtpdb.variant` | `mdp.variant` (1900000023) | `str` (JSON) | точное JSON-представление; PG-тип текстовый |
 
+- Нетипизированный `NULL` сохраняет исторический вывод `INTEGER` через
+  compatibility-setting DuckDB; при необходимости другого типа используйте
+  явный cast.
+
 ## Примечания
 
 - Расширенные строки требуют пропатченного riffq из packaging-патчей.
@@ -73,14 +78,14 @@ PostgreSQL wire. Таблица описывает фактический Postgr
   схеме `mdp`: `uint1`, `uint2`, `uint4`, `uint8`, `uint16` (и массивы
   `_uint*`). Используются фиксированные старшие OID (1900000001…1900000012) и
   текстовый wire-формат. `UHUGEINT` — `mdp.uint16`; `BIGNUM`/`VARINT` —
-  `mdp.bignum`; `TIME_NS`, `TIMESTAMP_NS`, `UNION`, `GEOMETRY` и `VARIANT` —
-  `mdp.time_ns`, `mdp.timestamp_ns`, `mdp.union`, `mdp.geometry` и
+  `mdp.bignum`; `TIME_NS`, `TIMESTAMP_NS`, `TIMESTAMPTZ_NS`, `UNION`, `GEOMETRY` и `VARIANT` —
+  `mdp.time_ns`, `mdp.timestamp_ns`, `mdp.timestamptz_ns`, `mdp.union`, `mdp.geometry` и
   `mdp.variant`. Клиент без декодера получает точный текст.
 - `TIMETZ` использует `timetz` OID 1266 и текстовую wire-форму;
   worker повторно выполняет read-only результат, поэтому запросы могут быть
   медленнее. Старые parquet-таблицы могут содержать UTC.
 - `TIME_NS` и `TIMESTAMP_NS` сохраняют наносекунды во Flight и DuckDB.
-  В PostgreSQL это текстовые типы `mdp.time_ns`/`mdp.timestamp_ns`;
+  В PostgreSQL это текстовые типы `mdp.time_ns`/`mdp.timestamp_ns`, `mdp.timestamptz_ns`;
   встроенный `timestamp` OID 1114 для них не используется.
 - `HUGEINT` сохраняет PostgreSQL `numeric` OID 1700 и Arrow
   `decimal128(38,0)`, покрывающий полный знаковый 128-битный диапазон.
@@ -139,7 +144,7 @@ PostgreSQL wire. Таблица описывает фактический Postgr
   восстанавливает нативный тип массива DuckDB, и `mdp_get_ddl` его сохраняет.
   Массивы pguint и ENUM сохраняют custom array OID.
 - Managed CTAS-таблицы сохраняют `HUGEINT`, `UHUGEINT`, `BIGNUM`/`VARINT`,
-  `TIME_NS`, `TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`,
+  `TIME_NS`, `TIMETZ`, `TIMESTAMP_S`/`TIMESTAMP_MS`/`TIMESTAMP_NS`/`TIMESTAMPTZ_NS`,
   `INTERVAL`, `BIT`, `UNION`, `GEOMETRY`, `VARIANT` и `UUID`, сохраняя
   текстовое представление в parquet и приводя его обратно при чтении. Старые
   таблицы не могут восстановить значения, уже округлённые или потерянные

@@ -3,6 +3,28 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [Unreleased]
+
+- Upgraded the query engine from DuckDB 1.5.4 to **DuckDB 2.0.1**. The Python
+  integration uses the 2.0 relation/Arrow APIs, and the MDTPDB DuckDB dialect
+  parses `B'...'`/`X'...'` literals and `~`/`!~` with DuckDB 2.0 partial-match
+  semantics.
+- Preserved compatibility defaults for existing queries: untyped `NULL` keeps
+  historical `INTEGER` inference and the old single-arrow lambda syntax remains
+  accepted (the new `lambda x: ...` syntax is also supported).
+- Added `TIMESTAMPTZ_NS` support as the extended text type
+  `mdp.timestamptz_ns` (OID 1900000025) with Arrow
+  `timestamp[ns, tz]`.
+- Regenerated the DuckDB function coverage manifest for 2.0.1: 3,327 overloads,
+  1,166 names and 1,364 smoke cases; added the new 2.0 file-reader, external
+  resource and parser-extension functions to the blocked-function policy.
+- Added targeted tests for untyped NULL, B/X literals, partial regex matching,
+  new parser/type behavior and the existing type/function matrix.
+- Note: new DuckDB 2.0 database files use storage version 69 and cannot be
+  opened by DuckDB 1.5; existing catalog files remain readable by 1.5 unless
+  converted. DuckDB 2.0 also changes integer division/modulo by zero to an
+  error and aborts explicit transactions on errors.
+
 ## [0.7.7] — 2026-12-29
 
 - Added `mdp_cancel_dml('<operation_id>')` to cancel queued or running permanent

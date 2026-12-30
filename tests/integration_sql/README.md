@@ -34,8 +34,8 @@ branch pushes do not start CI.
 - superuser-only checks (`42501`);
 - superuser system views;
 - DuckDB function/operator coverage: all catalog names are classified,
-  blocked functions must return `42501`, 1,190 generated simple scalar/aggregate
-  signatures are planned with `LIMIT 0`, and 35 operator expressions are
+  blocked functions must return `42501`, 1,364 generated simple scalar/aggregate
+  signatures are planned with `LIMIT 0`, and 41 operator expressions are
   evaluated.
 
 ## Function and operator coverage
@@ -46,8 +46,8 @@ branch pushes do not start CI.
 .venv/Scripts/python.exe tools/build_function_coverage.py
 ```
 
-The manifest contains all 2,948 DuckDB 1.5.4 overloads (945 names), their
-parameters/types, the blocked-function policy and 1,190 executable smoke cases
+The manifest contains all 3,327 DuckDB 2.0.1 overloads (1,166 names), their
+parameters/types, the blocked-function policy and 1,364 executable smoke cases
 for simple scalar/aggregate signatures. `test_function_operator_coverage.py`
 checks:
 
