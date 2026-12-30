@@ -169,8 +169,12 @@ PostgreSQL-команды транзакций используются толь
 - **Версионирование API:** определить и реализовать явную модель
   версионирования, capability discovery и deprecation для публичных
   поверхностей (typed Flight/ansodp, SQL functions/views и protocol capability
-  discovery), с contract-тестами. Это завершает часть, отвечающую за
-  версионирование, в API-работе 0.7, и не фиксирует контракты.
+  discovery), с contract-тестами. Текущий protobuf-пакет `mdtpdb.flight` —
+  контракт v1; `api_version="v1"`/`api_major=1` отдаются вместе с
+  `supported_api_versions`. v1 остаётся beta до 1.0; после 1.0 breaking changes
+  требуют новой мажорной версии, окно поддержки определяется для каждого
+  изменения. Flight SQL сохраняет стандартное версионирование; legacy
+  JSON-actions остаются unversioned/deprecated. Контракты это не фиксирует.
 - Profiling API/views и модель версионирования API должны быть описаны
   достаточно хорошо, чтобы их можно было зафиксировать в 1.0; но фиксация
   контрактов и финальное ревью — это работа 1.0.
@@ -358,9 +362,6 @@ API из 0.7 — фундамент. После 1.0 `ansodp` может стат
    incremental strategies является контрактным?
 8. **Стратегия riffq:** поддерживать fork и pinning или отдавать type/viewdef
    исправления в upstream?
-9. **Версионирование API:** какие публичные поверхности получают независимую
-   версию (typed Flight/ansodp, SQL functions/views, protocol capability
-   discovery) и какое окно совместимости/deprecation?
 
 ## Ближайшие шаги после 0.8.0
 

@@ -207,6 +207,9 @@ def test_server_info_reports_mode_and_read_only():
     row = server_info_row(FakeServer())
     assert row["mode"] == "replica"
     assert row["duckdb_version"] == duckdb.__version__
+    assert row["api_version"] == "v1"
+    assert row["api_major"] == 1
+    assert row["supported_api_versions"] == ["v1"]
     assert row["read_only"] is True
     assert "catalog_replication" in row["capabilities"]
 

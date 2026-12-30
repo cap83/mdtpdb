@@ -5,8 +5,9 @@
 // and return Arrow tables. Mutation requests are packed into the Action body
 // of "mdtpdb.flight.Command" and return an Any-wrapped CommandResult.
 //
-// The API version is the MDTPDB server version; there is no independent
-// protocol version before 1.0.
+// The current typed API is v1. GetServerInfo reports api_version and api_major
+// separately from the MDTPDB server version; supported_api_versions lists the
+// major versions this server accepts. The v1 contract is beta until 1.0.
 
 syntax = "proto3";
 

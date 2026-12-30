@@ -9,6 +9,11 @@ import duckdb
 import pyarrow as pa
 
 from mdtpdb import __version__
+from mdtpdb.runtime.api_version import (
+    API_MAJOR,
+    API_VERSION,
+    SUPPORTED_API_VERSIONS,
+)
 
 CAPABILITIES = (
     "flight_sql",
@@ -38,6 +43,8 @@ SERVER_INFO_SCHEMA = pa.schema(
         ("catalog_snapshot", pa.int64()),
         ("mode", pa.string()),
         ("read_only", pa.bool_()),
+        ("api_major", pa.int32()),
+        ("supported_api_versions", pa.list_(pa.string())),
     ]
 )
 
@@ -55,7 +62,7 @@ def server_info_row(server) -> dict:
         "product_name": "ModiTopDB",
         "server_version": __version__,
         "duckdb_version": duckdb.__version__,
-        "api_version": __version__,
+        "api_version": API_VERSION,
         "wire_protocol": "mdtpdb.flight",
         "capabilities": list(CAPABILITIES),
         "flight_sql": True,
@@ -66,4 +73,6 @@ def server_info_row(server) -> dict:
         "catalog_snapshot": int(health.get("catalog_snapshot") or 0),
         "mode": mode,
         "read_only": read_only,
+        "api_major": API_MAJOR,
+        "supported_api_versions": list(SUPPORTED_API_VERSIONS),
     }

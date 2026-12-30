@@ -3,6 +3,15 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [Unreleased]
+
+- Added independent versioning for the typed MDTP Flight API. The current
+  protobuf package `mdtpdb.flight` is the v1 contract; `GetServerInfo` and
+  `mdp.server_info` now report `api_version="v1"`, `api_major=1` and
+  `supported_api_versions=["v1"]`, while `server_version` remains the MDTPDB
+  server version. v1 remains beta until 1.0; incompatible changes after 1.0
+  require a new major API version.
+
 ## [0.8.0] — 2026-12-30
 
 Minor release moving the query engine to **DuckDB 2.0.1**, completing the

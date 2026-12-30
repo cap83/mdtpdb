@@ -5,11 +5,15 @@
 использует protobuf-пакет `mdtpdb.flight` и типизированные запросы вместо
 JSON-body в actions.
 
-Версия API равна версии сервера MDTPDB. Отдельной версии API пока нет:
-`GetServerInfo` возвращает одно и то же значение в `server_version` и
-`api_version`. В workstream 0.9 вводится явная модель версионирования и
-capability для публичного API; фиксация контрактов и финальное ревью остаются
-работой 1.0.
+У typed API есть независимая мажорная версия. Текущий контракт — **v1**
+(protobuf-пакет `mdtpdb.flight`): `GetServerInfo` возвращает
+`api_version = "v1"`, `api_major = 1` и
+`supported_api_versions = ["v1"]`, а `server_version` остаётся версией сервера
+MDTPDB. Контракт v1 остаётся beta до 1.0 и может меняться до этого момента;
+после 1.0 несовместимые изменения требуют новой мажорной версии API.
+Capability-флаги остаются механизмом discovery для аддитивных возможностей.
+Окно поддержки старой мажорной версии определяется для каждого breaking
+change и объявляется через `supported_api_versions`.
 
 ## Транспорт
 
@@ -31,7 +35,7 @@ capability для публичного API; фиксация контракто�
 
 | Request | Arrow-результат |
 |---|---|
-| `GetServerInfoRequest` | `product_name`, `server_version`, `duckdb_version`, `api_version`, `wire_protocol`, `capabilities`, `flight_sql`, `system_views`, `transactions_supported`, `substrait_supported`, `active_sessions`, `catalog_snapshot`, `mode`, `read_only` |
+| `GetServerInfoRequest` | `product_name`, `server_version`, `duckdb_version`, `api_version`, `wire_protocol`, `capabilities`, `flight_sql`, `system_views`, `transactions_supported`, `substrait_supported`, `active_sessions`, `catalog_snapshot`, `mode`, `read_only`, `api_major`, `supported_api_versions` |
 | `ListSystemViewsRequest` | `name`, `description`, `example_sql` |
 | `ListUsersRequest` | `name`, `oid`, `superuser`, `must_change_password`, `password_set` |
 | `GetUserRequest` | те же колонки, одна строка |
@@ -177,7 +181,8 @@ from mdtpdb_client import MdtpFlightClient
 with MdtpFlightClient("grpc://127.0.0.1:8815") as client:
     client.login(user="admin", password="secret", database="main")
 
-    print(client.typed.get_server_info()["api_version"])
+    info = client.typed.get_server_info()
+    print(info["api_version"], info["api_major"], info["supported_api_versions"])
     print(client.typed.get_session_resources())
     client.typed.set_session_resources(threads=2)
     print(client.typed.get_session_resources())
@@ -201,4 +206,6 @@ mutations (`set_session_resources`, `create_user`, `drop_user`,
 время миграции. Новым клиентам следует использовать typed commands выше.
 Стандартные Flight SQL sessions продолжают использовать actions
 `CreatePreparedStatement`, `ClosePreparedStatement`, `SetSessionOptions`,
-`GetSessionOptions` и `CloseSession`.
+`GetSessionOptions` и `CloseSession`. Legacy actions не версионируются и
+объявлены deprecated для новых возможностей; новые возможности идут через
+typed v1 API и его политику версионирования.

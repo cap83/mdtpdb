@@ -66,7 +66,7 @@ with MdtpFlightClient("grpc://127.0.0.1:8815") as client:
     client.login(user="admin", password="secret", database="demo")
 
     info = client.typed.get_server_info()
-    print(info["api_version"])
+    print(info["api_version"], info["api_major"], info["supported_api_versions"])
 
     views = client.typed.list_system_views()
     resources = client.typed.get_session_resources()

@@ -5,11 +5,15 @@ same Flight listener as Flight SQL and the legacy custom Flight API. It uses
 the `mdtpdb.flight` protobuf package and typed requests instead of JSON action
 payloads.
 
-The API version is the MDTPDB server version. There is no independent API
-version yet: `GetServerInfo` returns the same value in `server_version` and
-`api_version`. The 0.9 workstream introduces an explicit public API
-versioning/capability model; final contract freeze and final review remain 1.0
-work.
+The typed API has an independent major version. The current contract is **v1**
+(protobuf package `mdtpdb.flight`): `GetServerInfo` returns
+`api_version = "v1"`, `api_major = 1` and
+`supported_api_versions = ["v1"]`, while `server_version` remains the MDTPDB
+server version. The v1 contract is still beta until 1.0 and may change before
+that; after 1.0, incompatible changes require a new major API version. Capability
+flags remain the mechanism for additive feature discovery. The support window
+for an older major version is decided for each breaking change and advertised
+through `supported_api_versions`.
 
 ## Transport
 
@@ -31,7 +35,7 @@ message. For example, `SetSessionResources` returns
 
 | Request | Arrow result |
 |---|---|
-| `GetServerInfoRequest` | `product_name`, `server_version`, `duckdb_version`, `api_version`, `wire_protocol`, `capabilities`, `flight_sql`, `system_views`, `transactions_supported`, `substrait_supported`, `active_sessions`, `catalog_snapshot`, `mode`, `read_only` |
+| `GetServerInfoRequest` | `product_name`, `server_version`, `duckdb_version`, `api_version`, `wire_protocol`, `capabilities`, `flight_sql`, `system_views`, `transactions_supported`, `substrait_supported`, `active_sessions`, `catalog_snapshot`, `mode`, `read_only`, `api_major`, `supported_api_versions` |
 | `ListSystemViewsRequest` | `name`, `description`, `example_sql` |
 | `ListUsersRequest` | `name`, `oid`, `superuser`, `must_change_password`, `password_set` |
 | `GetUserRequest` | Same columns as `ListUsers`; one row |
@@ -177,7 +181,8 @@ from mdtpdb_client import MdtpFlightClient
 with MdtpFlightClient("grpc://127.0.0.1:8815") as client:
     client.login(user="admin", password="secret", database="main")
 
-    print(client.typed.get_server_info()["api_version"])
+    info = client.typed.get_server_info()
+    print(info["api_version"], info["api_major"], info["supported_api_versions"])
     print(client.typed.get_session_resources())
     client.typed.set_session_resources(threads=2)
     print(client.typed.get_session_resources())
@@ -200,4 +205,6 @@ The existing custom Flight actions (`login`, `logout`, `health`, the raw JSON
 available during migration. New clients should use the typed commands above.
 Standard Flight SQL sessions continue to use the Flight SQL actions
 `CreatePreparedStatement`, `ClosePreparedStatement`, `SetSessionOptions`,
-`GetSessionOptions` and `CloseSession`.
+`GetSessionOptions` and `CloseSession`. The legacy actions are unversioned and
+deprecated for new capabilities; new work goes through the typed v1 API and its
+versioning policy.

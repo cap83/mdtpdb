@@ -10,9 +10,13 @@ The project is beta until 1.0. Breaking changes to SQL, the catalog schema, the
 on-disk layout, packaging and configuration are possible between releases; no
 migration guide is guaranteed before the stable 1.0 contract.
 
-The 0.9 workstream introduces an explicit API versioning, capability-discovery
-and deprecation model for the public surfaces; final contract freeze and final
-review remain 1.0 work.
+The typed MDTP Flight API exposes an independent major version through
+`GetServerInfo` / `mdp.server_info`: `api_version = "v1"`, `api_major = 1` and
+`supported_api_versions = ["v1"]`. The current protobuf package
+`mdtpdb.flight` is the v1 contract; it remains beta until 1.0 and may change
+before that. After 1.0, incompatible API changes require a new major version,
+with the support window decided per change and advertised in
+`supported_api_versions`.
 
 Examples:
 

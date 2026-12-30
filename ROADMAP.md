@@ -169,8 +169,12 @@ introduce an explicit versioning model for the public API before 1.0.
 - **API versioning:** define and implement an explicit versioning,
   capability-discovery and deprecation model for the public surfaces (typed
   Flight/ansodp, SQL functions/views and protocol capability discovery), with
-  contract tests. This completes the versioning part of the 0.7 API work and
-  does not freeze the contracts.
+  contract tests. The current protobuf package `mdtpdb.flight` is the v1
+  contract; `api_version="v1"`/`api_major=1` are exposed together with
+  `supported_api_versions`. v1 remains beta until 1.0; after 1.0 breaking
+  changes use a new major version, with the support window decided per change.
+  Flight SQL keeps its standard versioning; legacy JSON actions remain
+  unversioned/deprecated. This does not freeze the contracts.
 - Profiling APIs/views and the API versioning model must be documented well
   enough to be frozen in 1.0, but contract freeze and final review are 1.0 work.
 
@@ -356,9 +360,6 @@ are moved here intentionally; none is a current release commitment.
    incremental strategies is contractual?
 8. **riffq strategy:** keep the fork and pin releases, or upstream the
    type/viewdef fixes?
-9. **API versioning:** which public surfaces get an independent version
-   (typed Flight/ansodp, SQL functions/views, protocol capability discovery),
-   and what is the compatibility/deprecation window?
 
 ## Immediate next steps after 0.8.0
 
