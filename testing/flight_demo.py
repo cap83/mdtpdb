@@ -6,7 +6,7 @@ port, e.g. with psql or psycopg); Flight itself does not run catalog DDL.
 
 Run against the test server:
 
-    .\\.venv\\Scripts\\python.exe tools\\flight_demo.py ^
+    .\\.venv\\Scripts\\python.exe testing\\flight_demo.py ^
         --uri grpc://localhost:58815 ^
         --user admin --password secret --database demo
 

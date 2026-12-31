@@ -17,6 +17,9 @@ Notable changes in each released version. The same notes are published on the
 - Added an English translation of the internal developer operation-path map and
   linked it from the English and Russian architecture documents; it remains
   outside the public documentation index.
+- Reorganized `tools/`: only administrator scripts remain; benchmark,
+  stabilization, Power BI and developer test utilities moved under `testing/`.
+  Updated documentation, CI, Docker and ignore-file references.
 
 ## [0.9.1] — 2026-12-31
 
@@ -199,7 +202,7 @@ documentation and tooling. MDTPDB remains beta until 1.0. Server is 0.7.4;
   identifiers retain the `mdtpdb` name.
 - Added the benchmark report (EN/RU) with matched-resource DuckDB and
   ClickHouse comparisons, plus the benchmark scripts, ClickHouse schema assets
-  and selected raw results under `tools/benchmark/`.
+  and selected raw results under `testing/benchmark/`.
 - Documented the query-performance interpretation and reproduction details.
 - Cleaned official documentation and examples: removed personal host/path
   examples, private test addresses and real test credentials.
@@ -490,7 +493,7 @@ MDTPDB remains beta until 1.0.
 - Added a central [Tool compatibility](doc/tool-compatibility.md) documentation
   page (and Russian version) with the tested client/BI matrix and the checked
   Power BI DAX function list.
-- Added a manual Power BI DAX coverage harness in `tools/powerbi/`: it connects
+- Added a manual Power BI DAX coverage harness in `testing/powerbi/`: it connects
   to the local Analysis Services instance started by Power BI Desktop, runs a
   JSON manifest of DAX queries and reports coverage and folding failures.
 - Expanded the Power BI DAX manual manifest to 69 cases and added a checked
@@ -1429,7 +1432,7 @@ First stable release.
 ### Removed
 
 - Legacy `sqlgate` implementation and its test.
-- Old `src/client.py` example (replaced by `tools/flight_demo.py`).
+- Old `src/client.py` example (replaced by `testing/flight_demo.py`).
 
 ## [0.0.1] — 2026-12-04
 

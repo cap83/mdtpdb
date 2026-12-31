@@ -25,27 +25,27 @@ time.
 Run from the repository root with Windows PowerShell:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\powerbi\Invoke-PowerBIDaxCoverage.ps1 -ListInstances
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\testing\powerbi\Invoke-PowerBIDaxCoverage.ps1 -ListInstances
 ```
 
 The script auto-discovers a single running `msmdsrv.exe` listener. If several
 Power BI Desktop instances are open, pass the port:
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\powerbi\Invoke-PowerBIDaxCoverage.ps1 -Port 60964
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\testing\powerbi\Invoke-PowerBIDaxCoverage.ps1 -Port 60964
 ```
 
 Useful options:
 
 ```powershell
 # List tables in the currently open Power BI Desktop model
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\powerbi\Invoke-PowerBIDaxCoverage.ps1 -Port 60964 -ListModel
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\testing\powerbi\Invoke-PowerBIDaxCoverage.ps1 -Port 60964 -ListModel
 
 # Show returned columns/rows for passed cases
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\powerbi\Invoke-PowerBIDaxCoverage.ps1 -Port 60964 -ShowResults
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\testing\powerbi\Invoke-PowerBIDaxCoverage.ps1 -Port 60964 -ShowResults
 
 # Save a machine-readable report
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\tools\powerbi\Invoke-PowerBIDaxCoverage.ps1 -Port 60964 -ReportPath .\dax-report.local.json
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\testing\powerbi\Invoke-PowerBIDaxCoverage.ps1 -Port 60964 -ReportPath .\dax-report.local.json
 ```
 
 `-DataSource` accepts an explicit ADOMD data source (for example

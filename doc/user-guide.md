@@ -153,7 +153,7 @@ parts (`YEAR`, `MONTH`, `QUARTER`) or native SQL with `date_trunc`/`EXTRACT`.
 Deeper DirectQuery, relationship and time-intelligence coverage is not part of
 the basic compatibility check yet. For a manual DAX coverage harness against the
 local SSAS instance started by Power BI Desktop, see
-[`tools/powerbi/README.md`](../tools/powerbi/README.md) and the checked-function
+[`testing/powerbi/README.md`](../testing/powerbi/README.md) and the checked-function
 report [`doc/powerbi-dax-coverage.md`](powerbi-dax-coverage.md).
 
 ### Large tables in DBeaver
@@ -269,14 +269,14 @@ Modes:
 When the catalog has users, `put` requires an active session (`login`).
 Permissions: `CREATE` on the schema for a new table, `INSERT` for an existing one.
 
-Runnable example: [`tools/flight_demo.py`](../tools/flight_demo.py) — health,
+Runnable example: [`testing/flight_demo.py`](../testing/flight_demo.py) — health,
 login, Arrow upload, Arrow/pandas queries, rerun with `--mode append` or
 `overwrite`. The pandas preview needs the examples extra
 (`pip install -e ".[examples]"`, or `pip install "mdtpdb-client[pandas]"` for a
 separate client):
 
 ```powershell
-.\.venv\Scripts\python.exe tools\flight_demo.py --uri grpc://localhost:58815 `
+.\.venv\Scripts\python.exe testing\flight_demo.py --uri grpc://localhost:58815 `
     --user admin --password secret --database demo
 ```
 

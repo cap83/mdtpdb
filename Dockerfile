@@ -129,6 +129,7 @@ RUN pip install --upgrade pip \
 COPY config ./config
 COPY examples ./examples
 COPY tests ./tests
+COPY testing ./testing
 COPY tools ./tools
 COPY doc ./doc
 

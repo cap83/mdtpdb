@@ -4,7 +4,7 @@ Rebuild the empty catalog template (`config/catalog_template.duckdb`).
 Run after changing the metadata model: the server copies the template when
 the configured catalog file does not exist yet.
 
-    python tools/build_catalog_template.py [path]
+    python testing/build_catalog_template.py [path]
 """
 
 import sys

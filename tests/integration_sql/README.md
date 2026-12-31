@@ -43,7 +43,7 @@ branch pushes do not start CI.
 `coverage/duckdb_functions.json` is generated from `duckdb_functions()` by:
 
 ```bash
-.venv/Scripts/python.exe tools/build_function_coverage.py
+.venv/Scripts/python.exe testing/build_function_coverage.py
 ```
 
 The manifest contains all 3,327 DuckDB 2.0.1 overloads (1,166 names), their

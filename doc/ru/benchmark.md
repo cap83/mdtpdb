@@ -188,9 +188,9 @@ API-сравнение, и в этот отчёт не входит.
 
 ## Источники
 
-- [Результаты SELECT DuckDB](../../tools/benchmark/results/matched-resource-select-trace.json)
-- [Результаты SELECT MDTPDB на близкой схеме](../../tools/benchmark/results/mdtpdb-select-same-schema-4t2g.json)
-- [Результаты SELECT ClickHouse на близкой схеме](../../tools/benchmark/results/clickhouse-select-same-schema-4t2g.json)
-- [Результаты вставки MDTPDB Arrow](../../tools/benchmark/results/mdtpdb-insert-arrow-matched-resources.json)
-- [Результаты вставки ClickHouse ArrowStream](../../tools/benchmark/results/clickhouse-insert-arrow-matched-resources.json)
-- [Скрипты бенчмарка](../../tools/benchmark/README.md)
+- [Результаты SELECT DuckDB](../../testing/benchmark/results/matched-resource-select-trace.json)
+- [Результаты SELECT MDTPDB на близкой схеме](../../testing/benchmark/results/mdtpdb-select-same-schema-4t2g.json)
+- [Результаты SELECT ClickHouse на близкой схеме](../../testing/benchmark/results/clickhouse-select-same-schema-4t2g.json)
+- [Результаты вставки MDTPDB Arrow](../../testing/benchmark/results/mdtpdb-insert-arrow-matched-resources.json)
+- [Результаты вставки ClickHouse ArrowStream](../../testing/benchmark/results/clickhouse-insert-arrow-matched-resources.json)
+- [Скрипты бенчмарка](../../testing/benchmark/README.md)

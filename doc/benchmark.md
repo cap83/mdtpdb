@@ -188,9 +188,9 @@ report.
 
 ## Sources
 
-- [matched-resource DuckDB SELECT results](../tools/benchmark/results/matched-resource-select-trace.json)
-- [same-schema MDTPDB SELECT results](../tools/benchmark/results/mdtpdb-select-same-schema-4t2g.json)
-- [same-schema ClickHouse SELECT results](../tools/benchmark/results/clickhouse-select-same-schema-4t2g.json)
-- [MDTPDB Arrow insert results](../tools/benchmark/results/mdtpdb-insert-arrow-matched-resources.json)
-- [ClickHouse ArrowStream insert results](../tools/benchmark/results/clickhouse-insert-arrow-matched-resources.json)
-- [Benchmark scripts](../tools/benchmark/README.md)
+- [matched-resource DuckDB SELECT results](../testing/benchmark/results/matched-resource-select-trace.json)
+- [same-schema MDTPDB SELECT results](../testing/benchmark/results/mdtpdb-select-same-schema-4t2g.json)
+- [same-schema ClickHouse SELECT results](../testing/benchmark/results/clickhouse-select-same-schema-4t2g.json)
+- [MDTPDB Arrow insert results](../testing/benchmark/results/mdtpdb-insert-arrow-matched-resources.json)
+- [ClickHouse ArrowStream insert results](../testing/benchmark/results/clickhouse-insert-arrow-matched-resources.json)
+- [Benchmark scripts](../testing/benchmark/README.md)

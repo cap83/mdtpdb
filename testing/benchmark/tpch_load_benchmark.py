@@ -6,7 +6,7 @@ Schema creation is therefore also performed by Flight from the Arrow batches.
 
 Example:
 
-    python tools/tpch_load_benchmark.py --host 127.0.0.1 \
+    python testing/benchmark/tpch_load_benchmark.py --host 127.0.0.1 \
         --flight-port 58850 --user admin --password secret \
         --database bench_tpch_flight_500k \
         --source-duckdb /tmp/tpch-sf10.db --batch-rows 500000 \

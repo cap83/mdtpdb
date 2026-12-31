@@ -14,7 +14,7 @@ queries.  It does not send DAX to MDTPDB; MDTPDB receives the PostgreSQL SQL
 that Power BI generates.
 
 The coverage manifest is JSON.  Model placeholders are replaced before each
-query; see tools/powerbi/README.md and dax_coverage.json.
+query; see testing/powerbi/README.md and dax_coverage.json.
 
 .PARAMETER Manifest
 Path to the DAX coverage manifest.  Defaults to dax_coverage.json next to this

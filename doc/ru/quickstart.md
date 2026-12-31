@@ -137,7 +137,7 @@ DROP TABLE demo;
   если используется DML — только батчевые INSERT.
 - `CREATE TABLE ... AS SELECT` создаёт обычную таблицу каталога; `CREATE TABLE`
   без `AS SELECT` не поддерживается.
-- Загрузка данных из Python — в [`tools/flight_demo.py`](../../tools/flight_demo.py)
+- Загрузка данных из Python — в [`testing/flight_demo.py`](../../testing/flight_demo.py)
   и руководстве пользователя.
 - Отдельную базу DuckDB можно импортировать командой
   `SELECT mdp_import_duckdb('/path/file.duckdb', 'name');` (только

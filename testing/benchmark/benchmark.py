@@ -9,7 +9,7 @@ flag, user_id) and `bench_users` (user_id, segment).
 
 Run (with the server already up):
 
-    .\\.venv\\Scripts\\python.exe tools\\benchmark.py --pg-port 55447 --flight-port 58830
+    .\\.venv\\Scripts\\python.exe testing\\benchmark\\benchmark.py --pg-port 55447 --flight-port 58830
 """
 
 import argparse

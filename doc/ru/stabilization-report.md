@@ -267,7 +267,7 @@ rollback через полную резервную копию, без in-place 
 
 ## 6. Воспроизведение
 
-Скрипты: [`tools/stabilization/`](../../tools/stabilization/).
+Скрипты: [`testing/stabilization/`](../../testing/stabilization/).
 Сырые результаты бенчмарков сохранены на тестовом стенде в
 `/srv/mdtpdb-stabilization/` (ingest_*.json, read-results.jsonl,
 stress_*.json).
@@ -385,7 +385,7 @@ partitioned Flight ingest, INSERT/UPDATE/DELETE, CTAS и compaction; у всех
   read-запросы new медленнее на ~1.3–1.6× при абсолютных 5–17 мс. На
   прежнем 1B-профиле чтения разница составляла ~6–25% (раздел 2.4).
 
-CI perf-gate: [perf_gate.py](../../tools/perf_gate.py) загружает 500 000 строк
+CI perf-gate: [perf_gate.py](../../testing/perf_gate.py) загружает 500 000 строк
 через Flight, проверяет compression policy и измеряет три read-запроса; порог
 по умолчанию — не ниже 50 000 строк/с и не дольше 5 с на запрос. Джоба Docker
 в CI запускает gate внутри контейнера после SQL regression (пароль

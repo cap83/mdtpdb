@@ -17,7 +17,7 @@
 Пример запуска внутри контейнера:
 
 ```bash
-docker cp tools/stabilization/bench_ingest.py <container>:/tmp/bench_ingest.py
+docker cp testing/stabilization/bench_ingest.py <container>:/tmp/bench_ingest.py
 docker exec <container> python /tmp/bench_ingest.py \
   --password '...' --rows-per-batch 5000000 --batches 4
 ```
@@ -26,7 +26,7 @@ docker exec <container> python /tmp/bench_ingest.py \
 серверного `parquet.compression`):
 
 ```powershell
-.\.venv\Scripts\python.exe tools\stabilization\bench_ingest.py `
+.\.venv\Scripts\python.exe testing\stabilization\bench_ingest.py `
   --host test-host --pg-port 55575 --flight-port 58885 `
   --password '...' --rows-per-batch 5000000 --batches 4 `
   --stream-compression zstd

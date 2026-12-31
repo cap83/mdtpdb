@@ -155,7 +155,7 @@ Power BI не разрешает часть DAX-выражений, наприм
 Углублённые сценарии DirectQuery, связи и time intelligence пока не входят в
 базовую проверку совместимости. Для ручного DAX-харнесса к локальному SSAS,
 который запускает Power BI Desktop, см.
-[`tools/powerbi/README.md`](../../tools/powerbi/README.md) и отчёт
+[`testing/powerbi/README.md`](../../testing/powerbi/README.md) и отчёт
 [`doc/ru/powerbi-dax-coverage.md`](powerbi-dax-coverage.md).
 
 ### Большие таблицы в DBeaver
@@ -266,14 +266,14 @@ print(result)
 Если в каталоге есть пользователи, `put` требует активной сессии (`login`).
 Права: `CREATE` на схему для новой таблицы, `INSERT` для существующей.
 
-Готовый пример: [`tools/flight_demo.py`](../../tools/flight_demo.py) — health,
+Готовый пример: [`testing/flight_demo.py`](../../testing/flight_demo.py) — health,
 login, загрузка Arrow-таблицы, запросы в Arrow/pandas, повторный запуск с
 `--mode append`/`overwrite`. Для pandas-вывода нужен extra examples
 (`pip install -e ".[examples]"` или `pip install "mdtpdb-client[pandas]"` для
 отдельного клиента):
 
 ```powershell
-.\.venv\Scripts\python.exe tools\flight_demo.py --uri grpc://localhost:58815 `
+.\.venv\Scripts\python.exe testing\flight_demo.py --uri grpc://localhost:58815 `
     --user admin --password secret --database demo
 ```
 

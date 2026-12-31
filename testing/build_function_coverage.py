@@ -9,7 +9,7 @@ MDTPDB, not a hand-written web-page scrape. The generated manifest contains:
 * the list of blocked file/dynamic-SQL functions.
 
 Run:
-    .venv/Scripts/python.exe tools/build_function_coverage.py
+    .venv/Scripts/python.exe testing/build_function_coverage.py
 """
 
 from __future__ import annotations
