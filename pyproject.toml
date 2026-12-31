@@ -6,7 +6,7 @@ build-backend = "setuptools.build_meta"
 
 name = "mdtpdb"
 version = "0.9.1"
-description = "Metadata-Driven Tabular Platform, DuckDB Backend (PostgreSQL wire + Arrow Flight + parquet)"
+description = "ModiTopDB is an OLAP DBMS powered by the DuckDB engine with managed Parquet storage"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "licenses/**/*"]
 requires-python = ">=3.12"
