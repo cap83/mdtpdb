@@ -7,7 +7,9 @@ Notable changes in each released version. The same notes are published on the
 
 - Added an English version of the storage compatibility and durability
   contract; the English documentation indexes now link it, while the Russian
-  version remains in the Russian docs index.
+  version remains in the Russian docs index. Both versions were reduced to the
+  current operation matrix; draft markers and historical audit sections were
+  removed.
 
 ## [0.9.1] — 2026-12-31
 
