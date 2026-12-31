@@ -550,6 +550,11 @@ ANALYZE` добавляет actual time/rows и итог `Planning Time` / `Exec
 DuckDB (например, `EXPLAIN (FORMAT JSON)`) при включённом по умолчанию
 PostgreSQL-стиле передаются как одно текстовое значение `QUERY PLAN`.
 
+`EXPLAIN` для постоянных `INSERT`/`UPDATE`/`DELETE` не поддерживается: эти
+операторы выполняются асинхронно через DML-очередь. Отправьте DML-запрос без
+`EXPLAIN`; после завершения смотрите `mdp.dml_queue` и профили
+(`mdp.query_profiles` / `mdp.query_profile_plan_nodes`) по его `operation_id`.
+
 > Старые SQL-имена `mdtpdb_*` и схема `mdtpdb.*` удалены; Python-пакет и переменные окружения `MDTPDB_*` не менялись.
 
 Системные view (запрос `SELECT * FROM mdp.<name>`):

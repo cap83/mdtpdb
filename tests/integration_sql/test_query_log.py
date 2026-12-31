@@ -294,6 +294,11 @@ def test_ctas_and_dml_profiles_are_correlated(live_server):
             f"WHERE profile_id = '{dml_id}'"
         ).fetchone()
         assert all(value is not None for value in dml_resources)
+        dml_plan_nodes = conn.execute(
+            "SELECT count(*) FROM mdp.query_profile_plan_nodes "
+            f"WHERE profile_id = '{dml_id}'"
+        ).fetchone()[0]
+        assert dml_plan_nodes > 0
 
         updated = conn.execute(
             f"UPDATE public.{table} SET label = 'z' WHERE id = 1 WAIT 60"

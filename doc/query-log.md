@@ -178,8 +178,9 @@ profiles with `mdp.dml_queue`. Coalesced INSERT batches write one profile per
 job with its own `operation_id`, SQL, `rows_affected` and queue wait while the
 `prepare`/`worker`/`commit` timings are shared batch timings. Session/CTAS
 resources come from DuckDB's per-query JSON profile plus process I/O/CPU
-snapshots; DML resource counters come from the worker DuckDB profile when
-available, with process-level fallback. Plan nodes are retained according to
-`plan_mode` and `slow_threshold_ms`; DML profiles do not currently store
-operator trees. Compaction run phase timings are exposed by
+snapshots; DML resource counters and worker operator plan nodes come from the
+worker DuckDB profile when available, with process-level fallback. Plan nodes
+are retained according to `plan_mode` and `slow_threshold_ms`; DML plans are
+captured from the worker's last DuckDB query for the job. Compaction run phase
+timings are exposed by
 `mdp.compaction_runs` (`scan_ms`, `merge_ms`, `commit_ms`).

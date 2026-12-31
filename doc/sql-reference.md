@@ -540,6 +540,12 @@ With `is_duckdb_explain = true`, `EXPLAIN` returns DuckDB's raw
 options (for example `EXPLAIN (FORMAT JSON)`) are passed through as a single
 `QUERY PLAN` text value while the option is false.
 
+`EXPLAIN` of permanent `INSERT`/`UPDATE`/`DELETE` is not supported: those
+statements run asynchronously through the DML queue. Submit the DML statement
+without `EXPLAIN`; after completion, inspect `mdp.dml_queue` and the profile
+views (`mdp.query_profiles` / `mdp.query_profile_plan_nodes`) for its
+`operation_id`.
+
 > The old `mdtpdb_*` SQL names and `mdtpdb.*` schema were removed; the Python package and `MDTPDB_*` environment variables are unchanged.
 
 System views (selected with `SELECT * FROM mdp.<name>`):

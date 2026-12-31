@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+- `EXPLAIN` для постоянных `INSERT`/`UPDATE`/`DELETE` теперь возвращает
+  понятную ошибку про асинхронный DML вместо сообщения про temporary tables;
+  operator plans DML worker сохраняются в профилях и доступны через
+  `mdp.query_profile_plan_nodes`.
 - Профайлинг расширен DuckDB resource fields (CPU, peak memory, spill,
   read/write bytes, rows scanned), operator plan nodes для slow/all-запросов,
   selected partitions/files, DML queue wait и локальными PostgreSQL

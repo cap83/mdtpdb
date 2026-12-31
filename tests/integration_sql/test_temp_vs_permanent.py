@@ -240,3 +240,21 @@ def test_create_permanent_table_from_temp_uses_ctas(live_server):
         assert conn.execute(
             "SELECT count(*) FROM public.permanent_from_temp"
         ).fetchone()[0] == 3
+
+
+def test_explain_permanent_dml_reports_async_limitation(live_server):
+    database = _database(live_server)
+    with live_server.connect(database=database) as conn:
+        conn.autocommit = True
+        conn.execute("CREATE TABLE public.perm_explain (id INT)")
+        for statement in (
+            "EXPLAIN DELETE FROM public.perm_explain WHERE id = 1",
+            "EXPLAIN UPDATE public.perm_explain SET id = 2 WHERE id = 1",
+        ):
+            with pytest.raises(psycopg.Error) as exc:
+                conn.execute(statement)
+            assert exc.value.sqlstate == "0A000"
+            message = str(exc.value)
+            assert "EXPLAIN is not supported for permanent" in message
+            assert "asynchronously in the DML queue" in message
+            assert "mdp.query_profile_plan_nodes" in message

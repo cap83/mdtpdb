@@ -1097,16 +1097,31 @@ def rewrite_sql(
             expression = statements[0]
 
     if explain is not None:
-        inner = rewrite_sql(
-            explain.group("query"),
-            metadata,
-            context,
-            temp_tables=temp,
-            enforce_permissions=enforce_permissions,
-            implicit_alias=implicit_alias,
-            partition_log=partition_log,
-            trace=trace,
-        )
+        try:
+            inner = rewrite_sql(
+                explain.group("query"),
+                metadata,
+                context,
+                temp_tables=temp,
+                enforce_permissions=enforce_permissions,
+                implicit_alias=implicit_alias,
+                partition_log=partition_log,
+                trace=trace,
+            )
+        except RewriteError as exc:
+            if (
+                exc.code == "0A000"
+                and "only temporary tables can be modified" in str(exc)
+            ):
+                raise RewriteError(
+                    "EXPLAIN is not supported for permanent INSERT/UPDATE/DELETE: "
+                    "these statements run asynchronously in the DML queue. "
+                    "Submit the statement without EXPLAIN; after it completes, "
+                    "inspect mdp.dml_queue and mdp.query_profiles/"
+                    "mdp.query_profile_plan_nodes using its operation_id.",
+                    "0A000",
+                ) from exc
+            raise
         return f"{explain.group('prefix')} {inner}"
 
     with trace_stage(trace, "rewrite"):

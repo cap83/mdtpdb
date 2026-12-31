@@ -5,6 +5,10 @@ Notable changes in each released version. The same notes are published on the
 
 ## [Unreleased]
 
+- `EXPLAIN` over permanent `INSERT`/`UPDATE`/`DELETE` now returns an explicit
+  async-DML error instead of the temporary-table-only message; DML worker
+  operator plans are captured in query profiles and available through
+  `mdp.query_profile_plan_nodes`.
 - Expanded profiling with DuckDB resource fields (CPU, peak memory, spill,
   read/write bytes, rows scanned), operator plan nodes for slow/all queries,
   selected partitions/files, DML queue wait and local PostgreSQL gateway

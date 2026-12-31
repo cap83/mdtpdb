@@ -27,6 +27,7 @@ from mdtpdb.runtime.logger import log
 from mdtpdb.runtime.query_profile import query_hash
 from mdtpdb.runtime.proc_stats import process_stats
 from mdtpdb.runtime.duckdb_profile import (
+    flatten_plan_nodes,
     profile_resource_fields,
     read_duckdb_profile,
     resource_deltas,
@@ -92,9 +93,13 @@ class DmlExecutor:
             return
         try:
             if trace is not None:
-                fields = profile_resource_fields(read_duckdb_profile(path))
+                data = read_duckdb_profile(path)
+                fields = profile_resource_fields(data)
                 if fields:
                     trace.update(**fields)
+                plan_nodes = flatten_plan_nodes(data)
+                if plan_nodes:
+                    trace.update(plan_nodes=plan_nodes)
         finally:
             try:
                 os.unlink(path)

@@ -179,6 +179,7 @@ DML-очереди — стадия `queue_wait`; `operation_id` связыва�
 `prepare`/`worker`/`commit` — общие для батча. Ресурсы session/CTAS берутся
 из DuckDB JSON profile и process I/O/CPU snapshots; DML resource counters
 берутся из worker DuckDB profile, если он есть, с process-level fallback.
-Operator plans сохраняются по `plan_mode` и `slow_threshold_ms`; DML-профили
-пока не сохраняют operator trees. Тайминги фаз compaction доступны в
+Operator plans сохраняются по `plan_mode` и `slow_threshold_ms`; для DML
+operator plan берётся из последнего DuckDB-запроса worker’а. Тайминги фаз
+compaction доступны в
 `mdp.compaction_runs` (`scan_ms`, `merge_ms`, `commit_ms`).
