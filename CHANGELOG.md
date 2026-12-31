@@ -24,6 +24,9 @@ Notable changes in each released version. The same notes are published on the
   Updated documentation, CI, Docker and ignore-file references.
 - Fixed full-suite CI collection by giving colliding unit test modules unique
   names, and updated the Power BI manifest test after the tooling move.
+- Fixed a Linux-only session-worker startup race: the profiler queue now stays
+  alive until the child process has stopped, so closing a session immediately
+  after login no longer fails with a `SemLock` `FileNotFoundError`.
 
 ## [0.9.1] — 2026-12-31
 

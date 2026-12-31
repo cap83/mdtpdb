@@ -459,7 +459,6 @@ class SQLSessionWorker:
         )
 
     def _stop_process(self) -> None:
-        self._stop_profile_thread()
         worker = self.worker
         if worker is not None and worker.is_alive():
             # Let a running query unwind before asking the loop to stop.
@@ -479,6 +478,13 @@ class SQLSessionWorker:
             if worker.is_alive():
                 worker.kill()
                 worker.join(timeout=2)
+
+        # Keep the profile queue alive until the child has fully stopped. A
+        # spawned child unpickles that queue at startup; dropping the parent
+        # reference first can unlink its POSIX semaphores while the child is
+        # still starting, which fails with SemLock FileNotFoundError and can
+        # wedge a session that is closed immediately after login.
+        self._stop_profile_thread()
 
         if self._job is not None:
             self._job.close()
