@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import queue
+import random
 import re
 import socket
 import threading
@@ -66,9 +67,10 @@ def query_hash(sql: str) -> str:
 class QueryProfileWriter:
     """Best-effort bounded asynchronous writer for query profile records."""
 
-    def __init__(self, config, *, protocol: str = "profiles") -> None:
+    def __init__(self, config, *, protocol: str = "profiles", metrics=None) -> None:
         self.config = config
         self.protocol = protocol
+        self.metrics = metrics
         self.directory = Path(config.directory)
         self.enabled = bool(getattr(config, "enabled", False))
         self._queue: queue.Queue = queue.Queue(
@@ -79,6 +81,7 @@ class QueryProfileWriter:
         self._stats_lock = threading.Lock()
         self._recorded = 0
         self._dropped = 0
+        self._sampled_out = 0
         self._last_prune = 0.0
         self.host = socket.gethostname()
 
@@ -100,6 +103,19 @@ class QueryProfileWriter:
     def record(self, record: dict) -> bool:
         if not self.enabled:
             return False
+        sample_rate = float(getattr(self.config, "sample_rate", 1.0))
+        if sample_rate <= 0.0:
+            with self._stats_lock:
+                self._sampled_out += 1
+            if self.metrics is not None:
+                self.metrics.profile_sampled_out()
+            return False
+        if sample_rate < 1.0 and random.random() >= sample_rate:
+            with self._stats_lock:
+                self._sampled_out += 1
+            if self.metrics is not None:
+                self.metrics.profile_sampled_out()
+            return False
         if self._thread is None:
             self.start()
         row = self._prepare(record)
@@ -108,9 +124,16 @@ class QueryProfileWriter:
         except queue.Full:
             with self._stats_lock:
                 self._dropped += 1
+            if self.metrics is not None:
+                self.metrics.profile_dropped("queue_full")
             return False
         with self._stats_lock:
             self._recorded += 1
+        if self.metrics is not None:
+            try:
+                self.metrics.profile_recorded(row)
+            except Exception:
+                pass
         return True
 
     def stats(self) -> dict:
@@ -120,6 +143,7 @@ class QueryProfileWriter:
                 "directory": str(self.directory),
                 "recorded": self._recorded,
                 "dropped": self._dropped,
+                "sampled_out": self._sampled_out,
             }
 
     def close(self) -> None:

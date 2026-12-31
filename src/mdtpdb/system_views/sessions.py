@@ -316,11 +316,21 @@ QUERY_PROFILE_SCHEMA = pa.schema(
         ("error", pa.string()),
         ("sql", pa.string()),
         ("duration_ms", pa.float64()),
+        ("plan_ms", pa.float64()),
+        ("execution_ms", pa.float64()),
+        ("cpu_ms", pa.float64()),
+        ("peak_memory_bytes", pa.int64()),
+        ("spill_bytes", pa.int64()),
+        ("read_bytes", pa.int64()),
+        ("write_bytes", pa.int64()),
+        ("rows_scanned", pa.int64()),
         ("rows_returned", pa.int64()),
         ("rows_affected", pa.int64()),
         ("bytes_returned", pa.int64()),
         ("bytes_written", pa.int64()),
         ("client_wait_ms", pa.float64()),
+        ("selected_partitions", pa.list_(pa.string())),
+        ("selected_files", pa.list_(pa.string())),
     ]
 )
 
@@ -330,6 +340,23 @@ QUERY_PROFILE_STAGE_SCHEMA = pa.schema(
         ("stage", pa.string()),
         ("sequence", pa.int64()),
         ("duration_ms", pa.float64()),
+    ]
+)
+
+QUERY_PLAN_NODE_SCHEMA = pa.schema(
+    [
+        ("profile_id", pa.string()),
+        ("node_id", pa.string()),
+        ("parent_id", pa.string()),
+        ("depth", pa.int64()),
+        ("operator_type", pa.string()),
+        ("operator_name", pa.string()),
+        ("timing_ms", pa.float64()),
+        ("rows", pa.int64()),
+        ("bytes", pa.int64()),
+        ("rows_scanned", pa.int64()),
+        ("row_groups_scanned", pa.int64()),
+        ("extra_info", pa.string()),
     ]
 )
 
@@ -417,6 +444,9 @@ COMPACTION_RUNS_SCHEMA = pa.schema(
         ("started_at", pa.timestamp("us")),
         ("finished_at", pa.timestamp("us")),
         ("duration_seconds", pa.float64()),
+        ("scan_ms", pa.float64()),
+        ("merge_ms", pa.float64()),
+        ("commit_ms", pa.float64()),
         ("status", pa.string()),
         ("tables_scanned", pa.int64()),
         ("tables_compacted", pa.int64()),
@@ -488,6 +518,7 @@ SYSTEM_TABLES = frozenset(
         "query_log",
         "query_profiles",
         "query_profile_stages",
+        "query_profile_plan_nodes",
         "slow_queries",
         "recent_errors",
     }
@@ -799,11 +830,20 @@ def execute_system_query(
                 "statement_class, "
                 "query_hash, status, sqlstate, error, sql, "
                 "CAST(duration_ms AS DOUBLE) AS duration_ms, "
+                "CAST(plan_ms AS DOUBLE) AS plan_ms, "
+                "CAST(execution_ms AS DOUBLE) AS execution_ms, "
+                "CAST(cpu_ms AS DOUBLE) AS cpu_ms, "
+                "CAST(peak_memory_bytes AS BIGINT) AS peak_memory_bytes, "
+                "CAST(spill_bytes AS BIGINT) AS spill_bytes, "
+                "CAST(read_bytes AS BIGINT) AS read_bytes, "
+                "CAST(write_bytes AS BIGINT) AS write_bytes, "
+                "CAST(rows_scanned AS BIGINT) AS rows_scanned, "
                 "CAST(rows_returned AS BIGINT) AS rows_returned, "
                 "CAST(rows_affected AS BIGINT) AS rows_affected, "
                 "CAST(bytes_returned AS BIGINT) AS bytes_returned, "
                 "CAST(bytes_written AS BIGINT) AS bytes_written, "
-                "CAST(client_wait_ms AS DOUBLE) AS client_wait_ms "
+                "CAST(client_wait_ms AS DOUBLE) AS client_wait_ms, "
+                "selected_partitions, selected_files "
                 f"FROM {raw} WHERE record_type = 'query'"
             )
             connection.execute(
@@ -814,6 +854,22 @@ def execute_system_query(
                 "FROM (SELECT profile_id, UNNEST(stages) AS stage "
                 f"FROM {raw} WHERE record_type = 'query')"
             )
+            connection.execute(
+                "CREATE OR REPLACE VIEW sys_query_profile_plan_nodes AS "
+                "SELECT profile_id, node.node_id AS node_id, "
+                "node.parent_id AS parent_id, "
+                "CAST(node.depth AS BIGINT) AS depth, "
+                "node.operator_type AS operator_type, "
+                "node.operator_name AS operator_name, "
+                "CAST(node.timing_ms AS DOUBLE) AS timing_ms, "
+                "CAST(node.rows AS BIGINT) AS rows, "
+                "CAST(node.bytes AS BIGINT) AS bytes, "
+                "CAST(node.rows_scanned AS BIGINT) AS rows_scanned, "
+                "CAST(node.row_groups_scanned AS BIGINT) AS row_groups_scanned, "
+                "node.extra_info AS extra_info "
+                "FROM (SELECT profile_id, UNNEST(plan_nodes) AS node "
+                f"FROM {raw} WHERE record_type = 'query')"
+            )
         else:
             connection.register(
                 "sys_query_profiles",
@@ -822,6 +878,10 @@ def execute_system_query(
             connection.register(
                 "sys_query_profile_stages",
                 pa.Table.from_pylist([], schema=QUERY_PROFILE_STAGE_SCHEMA),
+            )
+            connection.register(
+                "sys_query_profile_plan_nodes",
+                pa.Table.from_pylist([], schema=QUERY_PLAN_NODE_SCHEMA),
             )
 
         connection.execute("CREATE SCHEMA IF NOT EXISTS mdp")
@@ -935,6 +995,10 @@ def execute_system_query(
         connection.execute(
             "CREATE OR REPLACE VIEW mdp.query_profile_stages "
             "AS SELECT * FROM sys_query_profile_stages"
+        )
+        connection.execute(
+            "CREATE OR REPLACE VIEW mdp.query_profile_plan_nodes "
+            "AS SELECT * FROM sys_query_profile_plan_nodes"
         )
         connection.execute(
             "CREATE OR REPLACE VIEW mdp.slow_queries AS "

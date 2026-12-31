@@ -304,7 +304,28 @@ with the same password masking as server logs. Query log is not a replacement
 for durable audit infrastructure; choose retention and access controls
 accordingly.
 
-## 14. Environment variables
+## 14. `profiling`
+
+Query profiles are separate bounded JSONL files (`profile-*.jsonl`) written
+asynchronously. They share DuckDB profiling/resource data and are exposed via
+`mdp.query_profiles`, `mdp.query_profile_stages` and
+`mdp.query_profile_plan_nodes`. See [Query log](query-log.md) for fields and
+examples.
+
+| Key | Type | Default | Constraints | Purpose |
+|---|---|---|---:|---|
+| `enabled` | bool | `true` | boolean | Enable profile collection and files. |
+| `directory` | string | `query_log.directory` | non-empty path | Directory for `profile-*.jsonl`; defaults to the query-log directory when omitted. |
+| `retention_days` | int | `7` | `>=0` | Delete profile files older than this; `0` keeps them forever. |
+| `max_query_chars` | int | `65536` | `>=1` | Truncate SQL text stored in profiles. |
+| `max_file_mb` | int | `64` | `>=1` | Rotate a profile file before it grows beyond this size. |
+| `queue_size` | int | `10000` | `>=1` | Bounded per-process async queue; excess records are dropped. |
+| `flush_interval_seconds` | float | `1.0` | `>0` | Background flush interval. |
+| `sample_rate` | float | `1.0` | `0..1` | Share of profiles written; `0` disables sampled writes. |
+| `slow_threshold_ms` | float | `500` | `>=0` | Plan-capture threshold for `plan_mode: slow`. |
+| `plan_mode` | string | `slow` | `off`, `slow`, `all` | Retain no DuckDB plan nodes, slow-only plans, or all plans. |
+
+## 15. Environment variables
 
 ### 13.1. Core and bootstrap
 
@@ -329,7 +350,7 @@ else as false. For DML, unparseable numeric env values fall back to the
 YAML/default value, and values below the minimum are raised to the minimum;
 neither case aborts startup.
 
-## 15. `replication`
+## 16. `replication`
 
 Optional catalog change-log replication. Disabled by default. The primary
 serves committed catalog metadata through a token-authenticated Arrow Flight
@@ -350,7 +371,7 @@ for the topology, seeding and promotion procedure.
 | `batch_size` | int | `256` | `>=1` | Maximum number of change sets per request. |
 | `verify_files` | bool | `true` | boolean | Before applying a change set, wait until referenced local Parquet files exist. |
 
-## 16. Practical notes
+## 17. Practical notes
 
 - **Secrets.** Prefer env/secret stores for `s3.secret_access_key`, session
   tokens, `metrics.token`, TLS keys and the bootstrap password. User passwords

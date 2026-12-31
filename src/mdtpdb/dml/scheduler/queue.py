@@ -78,6 +78,7 @@ class DmlJob:
     error_code: str | None = None
     generation: int = 0
     cancel_requested: bool = False
+    queue_wait_seconds: float | None = None
     done: threading.Event = field(default_factory=threading.Event, init=False)
 
     def wait(self, timeout: float | None = None) -> bool:

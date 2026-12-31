@@ -5,6 +5,12 @@
 
 ## [Unreleased]
 
+- Профайлинг расширен DuckDB resource fields (CPU, peak memory, spill,
+  read/write bytes, rows scanned), operator plan nodes для slow/all-запросов,
+  selected partitions/files, DML queue wait и локальными PostgreSQL
+  gateway-профилями. Добавлена отдельная секция `profiling` (sampling,
+  thresholds, plan mode, retention) и Prometheus-метрики профилей/drop;
+  `compaction_runs` теперь содержит `scan_ms`/`merge_ms`/`commit_ms`.
 - Добавлен первый срез профайлинга: ограниченные `profile-*.jsonl` профили
   запросов со стадиями session, CTAS и DML, rows/bytes и корреляцией по DML
   `operation_id`; доступны через `mdp.query_profiles` и

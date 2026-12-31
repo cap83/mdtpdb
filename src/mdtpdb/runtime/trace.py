@@ -139,6 +139,7 @@ class Trace:
                 key: value
                 for key, value in self.fields.items()
                 if value is not None
+                and key not in {"plan_nodes", "selected_files"}
             },
         }
         log.info(
@@ -200,6 +201,19 @@ class Trace:
                 float(self.fields.get("client_wait_seconds") or 0.0) * 1000.0,
                 3,
             ),
+            "plan_ms": self.fields.get("plan_ms"),
+            "execution_ms": self.fields.get("execution_ms"),
+            "cpu_ms": self.fields.get("cpu_ms"),
+            "peak_memory_bytes": self.fields.get("peak_memory_bytes"),
+            "spill_bytes": self.fields.get("spill_bytes"),
+            "read_bytes": self.fields.get("read_bytes"),
+            "write_bytes": self.fields.get("write_bytes"),
+            "rows_scanned": self.fields.get("rows_scanned"),
+            "selected_partitions": list(
+                self.fields.get("selected_partitions") or []
+            ),
+            "selected_files": list(self.fields.get("selected_files") or []),
+            "plan_nodes": list(self.fields.get("plan_nodes") or []),
             "stages": [
                 {
                     "stage": name,

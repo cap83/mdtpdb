@@ -24,6 +24,15 @@ def _linux(pid: int) -> dict | None:
         with open(f"/proc/{pid}/statm", encoding="ascii") as source:
             rss_pages = int(source.read().split()[1])
         memory_bytes = rss_pages * os.sysconf("SC_PAGE_SIZE")
+        peak_memory_bytes = memory_bytes
+        try:
+            with open(f"/proc/{pid}/status", encoding="ascii") as source:
+                for line in source:
+                    if line.startswith("VmHWM:"):
+                        peak_memory_bytes = int(line.split()[1]) * 1024
+                        break
+        except (OSError, ValueError, IndexError):
+            pass
         io = {}
         try:
             with open(f"/proc/{pid}/io", encoding="ascii") as source:
@@ -35,6 +44,7 @@ def _linux(pid: int) -> dict | None:
         return {
             "cpu_seconds": cpu_seconds,
             "memory_bytes": memory_bytes,
+            "peak_memory_bytes": peak_memory_bytes,
             "read_bytes": io.get("read_bytes"),
             "write_bytes": io.get("write_bytes"),
             "read_ops": io.get("syscr"),
@@ -124,10 +134,12 @@ def _windows(pid: int) -> dict | None:
         memory = MemoryCounters()
         memory.cb = ctypes.sizeof(memory)
         memory_bytes = None
+        peak_memory_bytes = None
         if psapi.GetProcessMemoryInfo(
             handle, ctypes.byref(memory), memory.cb
         ):
             memory_bytes = int(memory.WorkingSetSize)
+            peak_memory_bytes = int(memory.PeakWorkingSetSize)
         io = IoCounters()
         read_bytes = write_bytes = read_ops = write_ops = None
         if kernel32.GetProcessIoCounters(handle, ctypes.byref(io)):
@@ -138,6 +150,7 @@ def _windows(pid: int) -> dict | None:
         return {
             "cpu_seconds": cpu_seconds,
             "memory_bytes": memory_bytes,
+            "peak_memory_bytes": peak_memory_bytes,
             "read_bytes": read_bytes,
             "write_bytes": write_bytes,
             "read_ops": read_ops,

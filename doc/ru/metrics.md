@@ -119,6 +119,21 @@ Flight-сессии и подготовку результата. Для Flight 
 | `mdp_catalog_objects` | gauge | `kind=database\|schema\|table\|view` |
 | `mdp_catalog_snapshot_version` | gauge | — |
 
+### Профили запросов
+
+| Метрика | Тип | Labels |
+|---|---|---|
+| `mdp_query_profiles_total` | counter | `protocol`, `kind`, `status` |
+| `mdp_query_profile_duration_seconds` | histogram | `protocol`, `kind` |
+| `mdp_query_profile_rows_total` | counter | `protocol` |
+| `mdp_query_profile_bytes_total` | counter | `protocol`, `direction=returned\|written` |
+| `mdp_query_profile_spill_bytes_total` | counter | `protocol` |
+| `mdp_query_profile_dropped_total` | counter | `reason` |
+| `mdp_query_profile_sampled_out_total` | counter | — |
+
+Профили пишутся асинхронно и с sampling; текущая причина drop —
+`queue_full`. SQL/user/database/table намеренно не используются как labels.
+
 ### Загрузка через Flight
 
 | Метрика | Тип |
@@ -139,7 +154,8 @@ Flight-сессии и подготовку результата. Для Flight 
 - Токен опционален: при пустом `metrics.token` endpoint без аутентификации
   (нужен loopback/firewall/reverse proxy).
 - TLS защищает канал, но не заменяет токен.
-- Строки/байты результатов запросов пока не экспортируются; гистограммы
-  покрывают только длительность.
-- Метрики компактизации, память по сессиям и query fingerprints — следующий
-  этап.
+- Строки/байты экспортируются только из captured-профилей, а не из каждого
+  запроса; обычные query-duration гистограммы по-прежнему покрывают только
+  длительность.
+- Compaction stage metrics, память по сессиям и per-operator plan metrics —
+  следующий этап.

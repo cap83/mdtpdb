@@ -107,6 +107,17 @@ DEFAULT_QUERY_LOG_MAX_FILE_MB = 64
 DEFAULT_QUERY_LOG_QUEUE_SIZE = 10000
 DEFAULT_QUERY_LOG_FLUSH_INTERVAL_SECONDS = 1.0
 
+DEFAULT_PROFILING_ENABLED = True
+DEFAULT_PROFILING_RETENTION_DAYS = 7
+DEFAULT_PROFILING_MAX_QUERY_CHARS = 65536
+DEFAULT_PROFILING_MAX_FILE_MB = 64
+DEFAULT_PROFILING_QUEUE_SIZE = 10000
+DEFAULT_PROFILING_FLUSH_INTERVAL_SECONDS = 1.0
+DEFAULT_PROFILING_SAMPLE_RATE = 1.0
+DEFAULT_PROFILING_SLOW_THRESHOLD_MS = 500.0
+DEFAULT_PROFILING_PLAN_MODE = "slow"
+PROFILING_PLAN_MODES = ("off", "slow", "all")
+
 
 @dataclass
 class SessionsConfig:
@@ -677,6 +688,22 @@ class S3Config:
 
 
 @dataclass
+class ProfilingConfig:
+    """Bounded query-profile storage and collection controls."""
+
+    enabled: bool = DEFAULT_PROFILING_ENABLED
+    directory: str = DEFAULT_QUERY_LOG_DIRECTORY
+    retention_days: int = DEFAULT_PROFILING_RETENTION_DAYS
+    max_query_chars: int = DEFAULT_PROFILING_MAX_QUERY_CHARS
+    max_file_mb: int = DEFAULT_PROFILING_MAX_FILE_MB
+    queue_size: int = DEFAULT_PROFILING_QUEUE_SIZE
+    flush_interval_seconds: float = DEFAULT_PROFILING_FLUSH_INTERVAL_SECONDS
+    sample_rate: float = DEFAULT_PROFILING_SAMPLE_RATE
+    slow_threshold_ms: float = DEFAULT_PROFILING_SLOW_THRESHOLD_MS
+    plan_mode: str = DEFAULT_PROFILING_PLAN_MODE
+
+
+@dataclass
 class QueryLogConfig:
     """Structured SQL query log with age-based retention."""
 
@@ -769,6 +796,107 @@ def _query_log_config(data: dict, config_path) -> QueryLogConfig:
             1,
         ),
         flush_interval_seconds=flush_interval,
+    )
+
+
+def _profiling_config(data: dict, config_path, query_log: QueryLogConfig) -> ProfilingConfig:
+    raw = data.get("profiling")
+    if raw is None:
+        return ProfilingConfig(directory=query_log.directory)
+    if not isinstance(raw, dict):
+        raise StartupError(
+            f"Config file '{config_path}': 'profiling' must be a mapping"
+        )
+
+    def _int(key: str, default: int, minimum: int) -> int:
+        try:
+            value = int(raw.get(key, default))
+        except (TypeError, ValueError) as exc:
+            raise StartupError(
+                f"Config file '{config_path}': "
+                f"'profiling.{key}' must be an integer"
+            ) from exc
+        if value < minimum:
+            raise StartupError(
+                f"Config file '{config_path}': "
+                f"'profiling.{key}' must be >= {minimum}"
+            )
+        return value
+
+    def _float(key: str, default: float, minimum: float, maximum: float | None = None) -> float:
+        try:
+            value = float(raw.get(key, default))
+        except (TypeError, ValueError) as exc:
+            raise StartupError(
+                f"Config file '{config_path}': "
+                f"'profiling.{key}' must be a number"
+            ) from exc
+        if value < minimum or (maximum is not None and value > maximum):
+            upper = f" and <= {maximum}" if maximum is not None else ""
+            raise StartupError(
+                f"Config file '{config_path}': "
+                f"'profiling.{key}' must be >= {minimum}{upper}"
+            )
+        return value
+
+    enabled = raw.get("enabled", DEFAULT_PROFILING_ENABLED)
+    if not isinstance(enabled, bool):
+        raise StartupError(
+            f"Config file '{config_path}': 'profiling.enabled' must be a boolean"
+        )
+    directory = raw.get("directory", query_log.directory)
+    if not isinstance(directory, str) or not directory.strip():
+        raise StartupError(
+            f"Config file '{config_path}': "
+            "'profiling.directory' must be a non-empty string"
+        )
+    flush_interval = _float(
+        "flush_interval_seconds",
+        DEFAULT_PROFILING_FLUSH_INTERVAL_SECONDS,
+        0.001,
+    )
+    plan_mode = str(raw.get("plan_mode", DEFAULT_PROFILING_PLAN_MODE)).lower()
+    if plan_mode not in PROFILING_PLAN_MODES:
+        raise StartupError(
+            f"Config file '{config_path}': 'profiling.plan_mode' must be "
+            + ", ".join(PROFILING_PLAN_MODES)
+        )
+    return ProfilingConfig(
+        enabled=enabled,
+        directory=directory,
+        retention_days=_int(
+            "retention_days",
+            DEFAULT_PROFILING_RETENTION_DAYS,
+            0,
+        ),
+        max_query_chars=_int(
+            "max_query_chars",
+            DEFAULT_PROFILING_MAX_QUERY_CHARS,
+            1,
+        ),
+        max_file_mb=_int(
+            "max_file_mb",
+            DEFAULT_PROFILING_MAX_FILE_MB,
+            1,
+        ),
+        queue_size=_int(
+            "queue_size",
+            DEFAULT_PROFILING_QUEUE_SIZE,
+            1,
+        ),
+        flush_interval_seconds=flush_interval,
+        sample_rate=_float(
+            "sample_rate",
+            DEFAULT_PROFILING_SAMPLE_RATE,
+            0.0,
+            1.0,
+        ),
+        slow_threshold_ms=_float(
+            "slow_threshold_ms",
+            DEFAULT_PROFILING_SLOW_THRESHOLD_MS,
+            0.0,
+        ),
+        plan_mode=plan_mode,
     )
 
 
@@ -1030,6 +1158,7 @@ class ServerConfig:
         default_factory=DuckDbExtensionsConfig
     )
     query_log: QueryLogConfig = field(default_factory=QueryLogConfig)
+    profiling: ProfilingConfig = field(default_factory=ProfilingConfig)
     read_only: bool = False
     replication: ReplicationConfig = field(
         default_factory=ReplicationConfig
@@ -1114,6 +1243,10 @@ class ServerConfig:
         else:
             flight_port = _as_port(data, "port", DEFAULT_FLIGHT_PORT)
 
+        query_log_config = _query_log_config(data, config_path)
+        profiling_config = _profiling_config(
+            data, config_path, query_log_config
+        )
         return cls(
             metadata_db=metadata_db,
             metadata_template=metadata_template,
@@ -1134,7 +1267,8 @@ class ServerConfig:
             tls=_tls_config(data),
             s3=_s3_config(data),
             duckdb_extensions=_duckdb_extensions_config(data, config_path),
-            query_log=_query_log_config(data, config_path),
+            query_log=query_log_config,
+            profiling=profiling_config,
             read_only=read_only,
             replication=replication,
         )

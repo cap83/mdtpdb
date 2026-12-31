@@ -10,7 +10,9 @@ pool. The coordinator never opens DuckDB or writes parquet for DML.
 
 from __future__ import annotations
 
+import os
 import shutil
+import tempfile
 from pathlib import Path
 from typing import Callable
 from uuid import uuid4
@@ -23,6 +25,12 @@ from mdtpdb.dml.reorder import ReorderExecutor
 from mdtpdb.dml.scheduler.queue import DmlJob
 from mdtpdb.runtime.logger import log
 from mdtpdb.runtime.query_profile import query_hash
+from mdtpdb.runtime.proc_stats import process_stats
+from mdtpdb.runtime.duckdb_profile import (
+    profile_resource_fields,
+    read_duckdb_profile,
+    resource_deltas,
+)
 from mdtpdb.runtime.trace import start_trace, trace_stage
 from mdtpdb.sql.rewrite import (
     PermissionChecker,
@@ -69,6 +77,30 @@ class DmlExecutor:
             return False
         return bool(cancel(str(operation_id)))
 
+    def _new_worker_profile_path(self, trace) -> str | None:
+        if trace is None:
+            return None
+        handle, path = tempfile.mkstemp(
+            prefix="mdtpdb-dml-profile-",
+            suffix=".json",
+        )
+        os.close(handle)
+        return path
+
+    def _consume_worker_profile(self, trace, path: str | None) -> None:
+        if not path:
+            return
+        try:
+            if trace is not None:
+                fields = profile_resource_fields(read_duckdb_profile(path))
+                if fields:
+                    trace.update(**fields)
+        finally:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+
     def _try_remote_insert(
         self,
         spec,
@@ -102,12 +134,17 @@ class DmlExecutor:
             }
             for job in jobs
         ]
-        with trace_stage(trace, "worker"):
-            rows = self.insert_worker.execute_insert_batch(
-                metadata=encode_metadata(self.metadata),
-                jobs=payload_jobs,
-                file_path=prepared["file_path"],
-            )
+        profile_path = self._new_worker_profile_path(trace)
+        try:
+            with trace_stage(trace, "worker"):
+                rows = self.insert_worker.execute_insert_batch(
+                    metadata=encode_metadata(self.metadata),
+                    jobs=payload_jobs,
+                    file_path=prepared["file_path"],
+                    profile_path=profile_path,
+                )
+        finally:
+            self._consume_worker_profile(trace, profile_path)
         with trace_stage(trace, "commit"):
             self.catalog.commit_ingest(
                 prepared,
@@ -153,6 +190,7 @@ class DmlExecutor:
             }
             for job in jobs
         ]
+        profile_path = self._new_worker_profile_path(trace)
         try:
             with trace_stage(trace, "worker"):
                 result = self.insert_worker.execute_partitioned_insert(
@@ -163,6 +201,7 @@ class DmlExecutor:
                     staging_dir=str(staging),
                     operation_id=token,
                     jobs=payload_jobs,
+                    profile_path=profile_path,
                 )
             rows = [int(item) for item in result.get("rows") or []]
             groups = result.get("groups") or []
@@ -179,6 +218,7 @@ class DmlExecutor:
                     )
             return rows
         finally:
+            self._consume_worker_profile(trace, profile_path)
             shutil.rmtree(staging, ignore_errors=True)
 
     def _can_delete_data(self) -> bool:
@@ -228,6 +268,7 @@ class DmlExecutor:
             if folder is not None
             else None
         )
+        profile_path = self._new_worker_profile_path(trace)
         try:
             with trace_stage(trace, "worker"):
                 result = self.insert_worker.execute_dml_rewrite(
@@ -239,6 +280,7 @@ class DmlExecutor:
                         "database": spec.database,
                         "file_prefilter": self.file_prefilter,
                     },
+                    profile_path=profile_path,
                 )
             if result.get("already_applied"):
                 return 0
@@ -261,6 +303,7 @@ class DmlExecutor:
                 )
             return rows
         finally:
+            self._consume_worker_profile(trace, profile_path)
             if staging is not None:
                 shutil.rmtree(staging, ignore_errors=True)
 
@@ -296,6 +339,7 @@ class DmlExecutor:
 
         lease_tokens: list[str] = []
         staging = folder_path / ".dml-staging" / job.operation_id
+        profile_path = self._new_worker_profile_path(trace)
         try:
             for name in sorted(candidate_names):
                 lease_tokens.append(
@@ -318,6 +362,7 @@ class DmlExecutor:
                         "file_prefilter": self.file_prefilter,
                     },
                     candidate_names=sorted(candidate_names),
+                    profile_path=profile_path,
                 )
             if result.get("already_applied"):
                 return 0
@@ -384,6 +429,7 @@ class DmlExecutor:
                     )
             return rows
         finally:
+            self._consume_worker_profile(trace, profile_path)
             for token in lease_tokens:
                 self.catalog.release_partition_lease(token)
             if staging is not None:
@@ -415,6 +461,11 @@ class DmlExecutor:
             return [0] * len(jobs)
 
         profile_records: list[dict] = []
+        batch_stats_start = (
+            process_stats(os.getpid())
+            if self._profile_sink is not None
+            else None
+        )
         trace = start_trace(
             "dml",
             protocol="dml",
@@ -437,6 +488,14 @@ class DmlExecutor:
             database=spec.database,
             schema=spec.schema,
         )
+        if (
+            trace is not None
+            and getattr(jobs[0], "queue_wait_seconds", None) is not None
+        ):
+            trace.add(
+                "queue_wait",
+                max(0.0, float(jobs[0].queue_wait_seconds)),
+            )
         try:
             if table.partition_strategy:
                 remote_rows = self._try_remote_partitioned_insert(
@@ -477,7 +536,19 @@ class DmlExecutor:
                 )
             raise
         if trace is not None:
-            trace.finish(rows_affected=sum(int(value or 0) for value in remote_rows))
+            resource_fields = resource_deltas(
+                batch_stats_start,
+                process_stats(os.getpid()),
+            )
+            resource_fields = {
+                key: value
+                for key, value in resource_fields.items()
+                if trace.fields.get(key) is None
+            }
+            trace.finish(
+                rows_affected=sum(int(value or 0) for value in remote_rows),
+                **resource_fields,
+            )
         if self._profile_sink is not None and profile_records:
             self._emit_batch_profiles(
                 jobs=jobs,
@@ -490,6 +561,25 @@ class DmlExecutor:
         for job, value in zip(jobs, rows):
             record = dict(base)
             record["profile_id"] = "qp_" + uuid4().hex[:16]
+            if (
+                getattr(job, "queue_wait_seconds", None) is not None
+                and isinstance(base.get("stages"), list)
+            ):
+                record["stages"] = [
+                    {
+                        **stage,
+                        "duration_ms": (
+                            round(
+                                max(0.0, float(job.queue_wait_seconds))
+                                * 1000.0,
+                                3,
+                            )
+                            if stage.get("stage") == "queue_wait"
+                            else stage.get("duration_ms")
+                        ),
+                    }
+                    for stage in base["stages"]
+                ]
             record["operation_id"] = job.operation_id
             record["target"] = f"{job.spec.schema}.{job.spec.table}"
             record["sql"] = job.spec.sql
@@ -523,6 +613,17 @@ class DmlExecutor:
             database=spec.database,
             schema=spec.schema,
         )
+        dml_stats_start = (
+            process_stats(os.getpid()) if trace is not None else None
+        )
+        if (
+            trace is not None
+            and getattr(job, "queue_wait_seconds", None) is not None
+        ):
+            trace.add(
+                "queue_wait",
+                max(0.0, float(job.queue_wait_seconds)),
+            )
         try:
             rows = self._execute_job(job, trace)
         except Exception as exc:
@@ -536,7 +637,19 @@ class DmlExecutor:
                 )
             raise
         if trace is not None:
-            trace.finish(rows_affected=int(rows or 0))
+            resource_fields = resource_deltas(
+                dml_stats_start,
+                process_stats(os.getpid()),
+            )
+            resource_fields = {
+                key: value
+                for key, value in resource_fields.items()
+                if trace.fields.get(key) is None
+            }
+            trace.finish(
+                rows_affected=int(rows or 0),
+                **resource_fields,
+            )
         return int(rows or 0)
 
     def _execute_job(self, job: DmlJob, trace=None) -> int:

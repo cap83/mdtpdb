@@ -214,7 +214,7 @@ def initialize_server(server, config: ServerConfig) -> None:
         protocol="flight",
     )
     server.query_log.start()
-    server.profile_log = QueryProfileWriter(config.query_log)
+    server.profile_log = QueryProfileWriter(config.profiling)
     server.profile_log.start()
 
     try:
@@ -325,6 +325,8 @@ def initialize_server(server, config: ServerConfig) -> None:
     server.stats = {"queries": 0, "errors": 0, "started_at": time.time()}
 
     server.metrics = Metrics(server)
+    if getattr(server, "profile_log", None) is not None:
+        server.profile_log.metrics = server.metrics
     server.metrics_server = None
     if config.metrics.enabled:
         try:

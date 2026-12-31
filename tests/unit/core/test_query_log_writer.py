@@ -154,3 +154,31 @@ def test_query_profile_writer_redacts_and_prunes(tmp_path):
     assert "'***'" in rows[0]["sql"]
     assert rows[0]["stages"][0]["stage"] == "execute"
     assert not old.exists()
+
+
+def test_query_profile_writer_sampling_disabled(tmp_path):
+    from mdtpdb.runtime.config import ProfilingConfig
+    from mdtpdb.runtime.query_profile import QueryProfileWriter
+
+    config = ProfilingConfig(
+        enabled=True,
+        directory=str(tmp_path),
+        retention_days=0,
+        max_query_chars=1024,
+        max_file_mb=1,
+        queue_size=10,
+        flush_interval_seconds=0.01,
+        sample_rate=0.0,
+        slow_threshold_ms=500.0,
+        plan_mode="off",
+    )
+    writer = QueryProfileWriter(config)
+    writer.start()
+    try:
+        assert writer.record({"profile_id": "qp_1", "protocol": "pg"}) is False
+        stats = writer.stats()
+        assert stats["sampled_out"] == 1
+        assert stats["recorded"] == 0
+    finally:
+        writer.close()
+    assert list(tmp_path.glob("profile-*.jsonl")) == []

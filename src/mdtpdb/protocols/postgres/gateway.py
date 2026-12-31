@@ -17,6 +17,7 @@ import time
 
 from mdtpdb.runtime.process_watchdog import start_parent_watchdog
 from mdtpdb.runtime.query_log import QueryLogWriter
+from mdtpdb.runtime.query_profile import QueryProfileWriter
 from mdtpdb.runtime.supervised_gateway import SupervisedGatewayProcess
 from mdtpdb.protocols.control.gateway_rpc import GatewayServerProxy
 from mdtpdb.protocols.postgres.server import MdtpPostgresServer
@@ -40,11 +41,18 @@ def _gateway_main(ready_queue, config, endpoints) -> None:
     start_parent_watchdog()
     proxy = None
     query_log = None
+    profile_log = None
     try:
         proxy = GatewayServerProxy(endpoints, config)
         query_log = QueryLogWriter(config.query_log, protocol="pg")
         query_log.start()
         proxy.query_log = query_log
+        profile_log = QueryProfileWriter(
+            config.profiling,
+            protocol="pg",
+        )
+        profile_log.start()
+        proxy.profile_log = profile_log
         listener = MdtpPostgresServer(proxy, config.host, config.pg_port)
         thread = threading.Thread(
             target=listener.serve,
@@ -64,6 +72,11 @@ def _gateway_main(ready_queue, config, endpoints) -> None:
         if query_log is not None:
             try:
                 query_log.close()
+            except Exception:
+                pass
+        if profile_log is not None:
+            try:
+                profile_log.close()
             except Exception:
                 pass
         if proxy is not None:

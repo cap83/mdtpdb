@@ -327,6 +327,18 @@ class FlightSessionService:
             process_memory_mb=self.server.config.workers.process_memory_mb,
             parquet_compression=self.server.config.parquet.compression,
             profile_sink=profile_sink,
+            profile_settings={
+                "plan_mode": getattr(
+                    getattr(self.server.config, "profiling", None),
+                    "plan_mode",
+                    "slow",
+                ),
+                "slow_threshold_ms": getattr(
+                    getattr(self.server.config, "profiling", None),
+                    "slow_threshold_ms",
+                    500.0,
+                ),
+            },
         )
         session_id = worker.session.session_id
         session_token = secrets.token_urlsafe(32)

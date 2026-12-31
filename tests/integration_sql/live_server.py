@@ -95,6 +95,17 @@ query_log:
   max_file_mb: 64
   queue_size: 10000
   flush_interval_seconds: 0.1
+profiling:
+  enabled: true
+  directory: {self.root / 'query_log'}
+  retention_days: 30
+  max_query_chars: 65536
+  max_file_mb: 64
+  queue_size: 10000
+  flush_interval_seconds: 0.1
+  sample_rate: 1.0
+  slow_threshold_ms: 0
+  plan_mode: slow
 s3:
   enabled: false
 tls:

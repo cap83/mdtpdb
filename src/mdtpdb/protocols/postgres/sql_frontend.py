@@ -324,6 +324,7 @@ def handle_pg_query(
             callback(("ERROR", exc.code, str(exc)), is_error=True)
             return
     if dml_job is not None:
+        connection._query_session_used = True
         connection.send_reader(
             connection._arrow_reader(_dml_result_table(dml_job)), callback
         )

@@ -534,3 +534,67 @@ def test_duckdb_extensions_must_be_mapping(workdir):
         ServerConfig.load(
             write_config(workdir, "duckdb_extensions: [excel]\n")
         )
+
+
+def test_profiling_defaults(workdir):
+    cfg = ServerConfig.load(str(workdir / "missing.yaml"))
+
+    assert cfg.profiling.enabled is True
+    assert cfg.profiling.directory == "data/query_log"
+    assert cfg.profiling.retention_days == 7
+    assert cfg.profiling.max_query_chars == 65536
+    assert cfg.profiling.max_file_mb == 64
+    assert cfg.profiling.queue_size == 10000
+    assert cfg.profiling.flush_interval_seconds == 1.0
+    assert cfg.profiling.sample_rate == 1.0
+    assert cfg.profiling.slow_threshold_ms == 500.0
+    assert cfg.profiling.plan_mode == "slow"
+
+
+def test_profiling_is_parsed_and_follows_query_log_directory(workdir):
+    cfg = ServerConfig.load(
+        write_config(
+            workdir,
+            "query_log:\n"
+            "  directory: logs/query\n"
+            "profiling:\n"
+            "  enabled: false\n"
+            "  directory: logs/profiles\n"
+            "  retention_days: 3\n"
+            "  max_query_chars: 1024\n"
+            "  max_file_mb: 8\n"
+            "  queue_size: 50\n"
+            "  flush_interval_seconds: 0.5\n"
+            "  sample_rate: 0.25\n"
+            "  slow_threshold_ms: 250\n"
+            "  plan_mode: all\n",
+        )
+    )
+
+    assert cfg.profiling.enabled is False
+    assert cfg.profiling.directory == "logs/profiles"
+    assert cfg.profiling.retention_days == 3
+    assert cfg.profiling.max_query_chars == 1024
+    assert cfg.profiling.max_file_mb == 8
+    assert cfg.profiling.queue_size == 50
+    assert cfg.profiling.flush_interval_seconds == 0.5
+    assert cfg.profiling.sample_rate == 0.25
+    assert cfg.profiling.slow_threshold_ms == 250
+    assert cfg.profiling.plan_mode == "all"
+
+    followed = ServerConfig.load(
+        write_config(workdir, "query_log:\n  directory: logs/query\n")
+    )
+    assert followed.profiling.directory == "logs/query"
+
+
+def test_profiling_rejects_invalid_values(workdir):
+    for yaml_text in (
+        "profiling:\n  sample_rate: 1.1\n",
+        "profiling:\n  sample_rate: -0.1\n",
+        "profiling:\n  plan_mode: expensive\n",
+        "profiling:\n  retention_days: -1\n",
+        "profiling:\n  flush_interval_seconds: 0\n",
+    ):
+        with pytest.raises(StartupError):
+            ServerConfig.load(write_config(workdir, yaml_text))

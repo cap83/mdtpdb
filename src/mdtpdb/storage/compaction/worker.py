@@ -223,7 +223,10 @@ class CompactionWorker(threading.Thread):
 
     def _record_run(self, run_id, trigger, force, started_at, finished_at,
                     status, scanned, compacted, skipped, errors,
-                    files_before, files_after, bytes_before, bytes_after):
+                    files_before, files_after, bytes_before, bytes_after,
+                    merge_seconds=0.0, commit_seconds=0.0):
+        duration = max(0.0, finished_at - started_at)
+        scan_seconds = max(0.0, duration - merge_seconds - commit_seconds)
         with self._stats_lock:
             self._runs.append(
                 {
@@ -232,7 +235,10 @@ class CompactionWorker(threading.Thread):
                     "force": bool(force),
                     "started_at": started_at,
                     "finished_at": finished_at,
-                    "duration_seconds": max(0.0, finished_at - started_at),
+                    "duration_seconds": duration,
+                    "scan_ms": round(scan_seconds * 1000.0, 3),
+                    "merge_ms": round(max(0.0, merge_seconds) * 1000.0, 3),
+                    "commit_ms": round(max(0.0, commit_seconds) * 1000.0, 3),
                     "status": status,
                     "tables_scanned": scanned,
                     "tables_compacted": compacted,
@@ -252,6 +258,7 @@ class CompactionWorker(threading.Thread):
         started_at = time.time()
         scanned = compacted = skipped = errors = 0
         files_before = files_after = bytes_before = bytes_after = 0
+        merge_seconds = commit_seconds = 0.0
 
         deadline = self._deadline()
         stopped_early = False
@@ -312,6 +319,12 @@ class CompactionWorker(threading.Thread):
                                     stopped_early = True
                                 if outcome.get("deferred"):
                                     deferred = True
+                                merge_seconds += float(
+                                    outcome.get("merge_seconds") or 0.0
+                                )
+                                commit_seconds += float(
+                                    outcome.get("commit_seconds") or 0.0
+                                )
                                 if outcome.get("compacted"):
                                     compacted += 1
                                     files_before += outcome.get("merged_from", 0)
@@ -350,6 +363,8 @@ class CompactionWorker(threading.Thread):
                 run_id, "background", False, started_at, finished_at, status,
                 scanned, compacted, skipped, errors,
                 files_before, files_after, bytes_before, bytes_after,
+                merge_seconds=merge_seconds,
+                commit_seconds=commit_seconds,
             )
             with self._stats_lock:
                 self.stats["runs"] += 1
@@ -388,6 +403,7 @@ class CompactionWorker(threading.Thread):
         stopped_early = False
         scanned = compacted_count = skipped = errors = 0
         files_before = files_after = bytes_before = bytes_after = 0
+        merge_seconds = commit_seconds = 0.0
 
         with self._run_lock:
             metadata = self.snapshot()
@@ -445,6 +461,12 @@ class CompactionWorker(threading.Thread):
                         results.append(outcome)
                         if outcome.get("timeout"):
                             stopped_early = True
+                        merge_seconds += float(
+                            outcome.get("merge_seconds") or 0.0
+                        )
+                        commit_seconds += float(
+                            outcome.get("commit_seconds") or 0.0
+                        )
                         if outcome.get("compacted"):
                             compacted_count += 1
                             files_before += outcome.get("merged_from", 0)
@@ -484,6 +506,8 @@ class CompactionWorker(threading.Thread):
             run_id, "manual", force, started_at, finished_at,
             status, scanned, compacted_count, skipped,
             errors, files_before, files_after, bytes_before, bytes_after,
+            merge_seconds=merge_seconds,
+            commit_seconds=commit_seconds,
         )
         with self._stats_lock:
             self.stats["runs"] += 1
@@ -542,6 +566,8 @@ class CompactionWorker(threading.Thread):
             "bytes_after": 0,
             "timeout": False,
             "deferred": False,
+            "merge_seconds": 0.0,
+            "commit_seconds": 0.0,
             "partitions": [],
         }
         if is_s3_uri(table.location):
@@ -595,6 +621,12 @@ class CompactionWorker(threading.Thread):
                 continue
             outcome["partitions"].append(partition_outcome)
             outcome["files"] += partition_outcome.get("files", 0)
+            outcome["merge_seconds"] += float(
+                partition_outcome.get("merge_seconds") or 0.0
+            )
+            outcome["commit_seconds"] += float(
+                partition_outcome.get("commit_seconds") or 0.0
+            )
             if partition_outcome.get("compacted"):
                 outcome["compacted"] = True
                 outcome["merged_from"] += partition_outcome.get("merged_from", 0)
@@ -660,6 +692,8 @@ class CompactionWorker(threading.Thread):
             "bytes_after": 0,
             "timeout": False,
             "deferred": False,
+            "merge_seconds": 0.0,
+            "commit_seconds": 0.0,
         }
         base = Path(
             table.location
@@ -700,6 +734,7 @@ class CompactionWorker(threading.Thread):
             return outcome
 
         batches = self._batches(candidates, sizes)
+        merge_started = time.perf_counter()
         merged_from, merged_to = self._merge_batches(
             database,
             schema,
@@ -713,10 +748,14 @@ class CompactionWorker(threading.Thread):
             deadline=deadline,
             partition=partition,
         )
+        outcome["merge_seconds"] = outcome.get("merge_seconds", 0.0) + (
+            time.perf_counter() - merge_started
+        )
 
         if not merged_to:
             return outcome
 
+        commit_started = time.perf_counter()
         applied = self.catalog.apply_partition_compaction(
             database.name,
             schema.name,
@@ -724,6 +763,9 @@ class CompactionWorker(threading.Thread):
             partition.name,
             merged_from,
             merged_to,
+        )
+        outcome["commit_seconds"] = outcome.get("commit_seconds", 0.0) + (
+            time.perf_counter() - commit_started
         )
         if not applied:
             for name in merged_to:
@@ -994,6 +1036,8 @@ class CompactionWorker(threading.Thread):
             "bytes_after": 0,
             "timeout": False,
             "deferred": False,
+            "merge_seconds": 0.0,
+            "commit_seconds": 0.0,
         }
 
         if is_s3_uri(table.location):
@@ -1041,6 +1085,7 @@ class CompactionWorker(threading.Thread):
             return outcome
 
         batches = self._batches(candidates, sizes)
+        merge_started = time.perf_counter()
         merged_from, merged_to = self._merge_batches(
             database,
             schema,
@@ -1053,16 +1098,23 @@ class CompactionWorker(threading.Thread):
             respect_dml=respect_dml,
             deadline=deadline,
         )
+        outcome["merge_seconds"] = outcome.get("merge_seconds", 0.0) + (
+            time.perf_counter() - merge_started
+        )
 
         if not merged_to:
             return outcome
 
+        commit_started = time.perf_counter()
         applied = self.catalog.apply_compaction(
             database.name,
             schema.name,
             table.name,
             merged_from,
             merged_to,
+        )
+        outcome["commit_seconds"] = outcome.get("commit_seconds", 0.0) + (
+            time.perf_counter() - commit_started
         )
 
         if not applied:

@@ -45,6 +45,7 @@ SYSTEM_VIEWS: tuple[SystemViewInfo, ...] = (
     SystemViewInfo("query_log", "Retained SQL query log (superuser only)."),
     SystemViewInfo("query_profiles", "Completed query profiles with stage timings and row/byte counters (superuser only)."),
     SystemViewInfo("query_profile_stages", "Stage rows from completed query profiles (superuser only)."),
+    SystemViewInfo("query_profile_plan_nodes", "DuckDB operator plan nodes from captured query profiles (superuser only)."),
     SystemViewInfo("slow_queries", "Top retained queries ordered by duration (superuser only)."),
     SystemViewInfo("recent_errors", "Recent failed or canceled statements (superuser only)."),
 )

@@ -552,12 +552,13 @@ sessions, session_metrics, resources, backup_manifest, active_queries,
 database_sizes, table_sizes, system_metrics, privileges,
 default_privileges, roles, compaction_status, compaction_tables,
 compaction_runs, compaction_errors, compaction_files, dml_queue, dml_wal,
-query_log, query_profiles, query_profile_stages, slow_queries, recent_errors
+query_log, query_profiles, query_profile_stages, query_profile_plan_nodes,
+slow_queries, recent_errors
 ```
 
 `privileges`, `default_privileges`, `roles`, storage, compaction, `dml_queue`,
 `dml_wal`, `query_log`, `query_profiles`, `query_profile_stages`,
-`slow_queries` and `recent_errors` views are superuser-only. `mdp.dml_wal`
+`query_profile_plan_nodes`, `slow_queries` and `recent_errors` views are superuser-only. `mdp.dml_wal`
 reports the number of `append_done`/`compact` failures and the last error, phase
 and operation id. `mdp.query_log` exposes the retained SQL query log;
 `mdp.query_profiles` and `mdp.query_profile_stages` expose bounded query/stage

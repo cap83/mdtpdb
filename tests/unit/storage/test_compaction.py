@@ -111,6 +111,10 @@ def test_compaction_merges_small_files(catalog, workdir):
     # old files are deleted and no data is lost
     assert len(list(Path(table.location).glob("*.parquet"))) == 1
     assert count_rows(Path(table.location)) == 10
+    run = worker.runs_snapshot()[0]
+    assert {"scan_ms", "merge_ms", "commit_ms"} <= set(run)
+    assert run["merge_ms"] >= 0
+    assert run["commit_ms"] >= 0
 
 
 def test_manual_compact_ignores_min_files(catalog, workdir):

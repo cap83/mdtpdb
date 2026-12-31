@@ -176,6 +176,12 @@ class DmlWriteScheduler:
             )
         )
 
+    @staticmethod
+    def _queue_wait_seconds(job) -> float | None:
+        if job.enqueued_at is None or job.started_at is None:
+            return None
+        return max(0.0, (job.started_at - job.enqueued_at).total_seconds())
+
     def _execute(self, job):
         return self._coordinator.call(
             "execute_dml_job",
@@ -184,6 +190,7 @@ class DmlWriteScheduler:
                 "sql": job.spec.sql,
                 "user": job.user,
                 "database": job.spec.database,
+                "queue_wait_seconds": self._queue_wait_seconds(job),
             },
         )
 
@@ -196,6 +203,7 @@ class DmlWriteScheduler:
                     "sql": job.spec.sql,
                     "user": job.user,
                     "database": job.spec.database,
+                    "queue_wait_seconds": self._queue_wait_seconds(job),
                 }
                 for job in jobs
             ],

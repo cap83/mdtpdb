@@ -13,6 +13,7 @@ import shutil
 import struct
 import threading
 import time
+import uuid
 from datetime import datetime
 from pathlib import Path
 import duckdb
@@ -47,6 +48,14 @@ from mdtpdb.runtime.session_settings import (
     session_setting_sql,
 )
 from mdtpdb.runtime.trace import start_trace, trace_stage
+from mdtpdb.runtime.proc_stats import process_stats
+from mdtpdb.runtime.duckdb_profile import (
+    finish_duckdb_profile,
+    flatten_plan_nodes,
+    profile_resource_fields,
+    resource_deltas,
+    start_duckdb_profile,
+)
 from mdtpdb.metadata_service import MetadataServiceClient, MetadataServiceError
 from mdtpdb.protocols.postgres.pg_arrays import array_type_for_duckdb
 from mdtpdb.protocols.postgres.pg_enums import (
@@ -220,6 +229,35 @@ class _ZmqReplyOutbox:
         self.socket.send(json.dumps(encode_value(value)).encode("utf-8"))
 
 
+def _profile_selection(partition_log: list, *, limit: int = 200) -> tuple[list[str], list[str]]:
+    """Return bounded partition names and file paths from rewrite selection logs."""
+    partitions: list[str] = []
+    files: list[str] = []
+    for entry in partition_log or []:
+        if not isinstance(entry, dict):
+            continue
+        table = ".".join(
+            str(value)
+            for value in (
+                entry.get("database"),
+                entry.get("schema"),
+                entry.get("table"),
+            )
+            if value
+        )
+        for name in entry.get("partitions") or []:
+            if len(partitions) >= limit:
+                break
+            partitions.append(f"{table}/{name}" if table else str(name))
+        for path in entry.get("files") or []:
+            if len(files) >= limit:
+                break
+            files.append(str(path))
+        if len(partitions) >= limit and len(files) >= limit:
+            break
+    return partitions, files
+
+
 class SQLSessionWorker:
 
     def __init__(
@@ -239,9 +277,11 @@ class SQLSessionWorker:
         protocol: str = "flight",
         client_ip: str | None = None,
         profile_sink=None,
+        profile_settings=None,
     ):
         self.process_memory_mb = int(process_memory_mb or 0)
         self._profile_sink = profile_sink
+        self._profile_settings = dict(profile_settings or {})
         self._profile_queue = None
         self._profile_thread = None
         self._profile_stop = None
@@ -408,6 +448,7 @@ class SQLSessionWorker:
                 self.extensions_config,
                 dict(self.session.session_settings),
                 self._profile_queue,
+                self._profile_settings,
             ),
         )
 
@@ -1066,6 +1107,7 @@ class SQLSessionWorker:
             "_profile_thread",
             "_profile_stop",
             "_profile_sink",
+            "_profile_settings",
         ):
             state.pop(name, None)
         return state
@@ -1104,6 +1146,7 @@ class SQLSessionWorker:
         extensions_config=None,
         session_settings=None,
         profile_queue=None,
+        profile_settings=None,
     ):
         start_parent_watchdog()
         context = SessionContext(user=user, database=database, schema=schema)
@@ -1342,6 +1385,19 @@ class SQLSessionWorker:
                     database=context.database,
                     schema=context.schema,
                 )
+                ctas_plan_mode = str(
+                    (profile_settings or {}).get("plan_mode", "slow")
+                ).lower()
+                ctas_slow_threshold_ms = float(
+                    (profile_settings or {}).get("slow_threshold_ms", 500.0)
+                )
+                ctas_stats_start = (
+                    process_stats(os.getpid())
+                    if ctas_trace is not None
+                    else None
+                )
+                ctas_profile_path = None
+                ctas_profile_data = None
                 try:
                     with trace_stage(ctas_trace, "metadata"):
                         metadata = metadata_client.resolve(
@@ -1380,12 +1436,25 @@ class SQLSessionWorker:
 
                     self.query_running.value = 1
                     try:
-                        with trace_stage(ctas_trace, "copy"):
-                            copied = conn.execute(
-                                f"COPY ({export_sql}) TO '{target}' "
-                                "(FORMAT PARQUET, "
-                                f"COMPRESSION {duckdb_compression(parquet_compression)})"
-                            ).fetchone()
+                        if ctas_trace is not None:
+                            ctas_profile_path = (
+                                Path(db_path).parent
+                                / f".ctas-profile-{os.getpid()}-{uuid.uuid4().hex}.json"
+                            )
+                            if not start_duckdb_profile(conn, ctas_profile_path):
+                                ctas_profile_path = None
+                        try:
+                            with trace_stage(ctas_trace, "copy"):
+                                copied = conn.execute(
+                                    f"COPY ({export_sql}) TO '{target}' "
+                                    "(FORMAT PARQUET, "
+                                    f"COMPRESSION {duckdb_compression(parquet_compression)})"
+                                ).fetchone()
+                        finally:
+                            ctas_profile_data = finish_duckdb_profile(
+                                conn, ctas_profile_path
+                            )
+                            ctas_profile_path = None
                         rows = int(copied[0]) if copied else 0
                         with trace_stage(ctas_trace, "fsync"):
                             fsync_file(temp_path)
@@ -1396,9 +1465,30 @@ class SQLSessionWorker:
                         self.query_running.value = 0
 
                     if ctas_trace is not None:
+                        resource_fields = resource_deltas(
+                            ctas_stats_start,
+                            process_stats(os.getpid()),
+                        )
+                        resource_fields.update(
+                            profile_resource_fields(ctas_profile_data)
+                        )
+                        plan_nodes: list = []
+                        if ctas_profile_data is not None:
+                            duration_ms = (
+                                time.perf_counter() - ctas_trace.started
+                            ) * 1000.0
+                            if ctas_plan_mode == "all" or (
+                                ctas_plan_mode == "slow"
+                                and duration_ms >= ctas_slow_threshold_ms
+                            ):
+                                plan_nodes = flatten_plan_nodes(
+                                    ctas_profile_data
+                                )
                         ctas_trace.finish(
                             rows=rows,
                             bytes_written=bytes_written,
+                            plan_nodes=plan_nodes,
+                            **resource_fields,
                         )
                     ready_queue.put(("exported", rows, columns))
 
@@ -1449,6 +1539,9 @@ class SQLSessionWorker:
                         ready_queue.put(("error", f"XX000: {e}"))
 
                 finally:
+                    if ctas_profile_path is not None:
+                        finish_duckdb_profile(conn, ctas_profile_path)
+                        ctas_profile_path = None
                     self.cancel_event.clear()
                     try:
                         os.unlink(temp_path)
@@ -1505,6 +1598,23 @@ class SQLSessionWorker:
                 if (profile_queue is not None and bool(first_word)) or trace_eligible
                 else None
             )
+            profile_plan_mode = str(
+                (profile_settings or {}).get("plan_mode", "slow")
+            ).lower()
+            profile_slow_threshold_ms = float(
+                (profile_settings or {}).get("slow_threshold_ms", 500.0)
+            )
+            profile_query_stats_start = None
+            profile_path = None
+            partition_log: list = []
+            if trace is not None and trace_eligible:
+                profile_query_stats_start = process_stats(os.getpid())
+                profile_path = (
+                    Path(db_path).parent
+                    / f".query-profile-{os.getpid()}-{uuid.uuid4().hex}.json"
+                )
+                if not start_duckdb_profile(conn, profile_path):
+                    profile_path = None
             try:
                 with trace_stage(trace, "metadata"):
                     metadata = metadata_client.resolve(
@@ -1534,7 +1644,6 @@ class SQLSessionWorker:
                     )
 
                 with trace_stage(trace, "setup"):
-                    partition_log: list = []
                     with trace_stage(trace, "setup_enum"):
                         enum_registrar.ensure(conn, metadata.enum_types)
                     with trace_stage(trace, "setup_temp_tables"):
@@ -1808,11 +1917,39 @@ class SQLSessionWorker:
                             "result_return",
                             time.perf_counter() - result_started,
                         )
+                        duckdb_data = finish_duckdb_profile(
+                            conn, profile_path
+                        )
+                        profile_path = None
+                        resource_fields = resource_deltas(
+                            profile_query_stats_start,
+                            process_stats(os.getpid()),
+                        )
+                        resource_fields.update(
+                            profile_resource_fields(duckdb_data)
+                        )
+                        selected_partitions, selected_files = (
+                            _profile_selection(partition_log)
+                        )
+                        plan_nodes: list = []
+                        if duckdb_data is not None:
+                            duration_ms = (
+                                time.perf_counter() - trace.started
+                            ) * 1000.0
+                            if profile_plan_mode == "all" or (
+                                profile_plan_mode == "slow"
+                                and duration_ms >= profile_slow_threshold_ms
+                            ):
+                                plan_nodes = flatten_plan_nodes(duckdb_data)
                         trace.finish(
                             rows=result_rows,
                             batches=result_batches,
                             bytes=result_bytes,
                             client_wait_seconds=client_wait_seconds,
+                            selected_partitions=selected_partitions,
+                            selected_files=selected_files,
+                            plan_nodes=plan_nodes,
+                            **resource_fields,
                         )
                 finally:
                     self.query_running.value = 0
@@ -1876,6 +2013,9 @@ class SQLSessionWorker:
                 )
 
             finally:
+                if profile_path is not None:
+                    finish_duckdb_profile(conn, profile_path)
+                    profile_path = None
                 # A cancel that arrived at the very end must not affect the
                 # next query in this session.
                 self.cancel_event.clear()

@@ -42,6 +42,7 @@ class MdtpPostgresConnection(ConnectionLifecycleMixin, QueryCommandMixin, Descri
         self._active_lock = threading.Lock()
         self._active_reader = None
         self._session_query_active = False
+        self._query_session_used = False
         self._active_sql: Optional[str] = None
         self._active_schema = None
         self._temp_tables: set[str] = set()

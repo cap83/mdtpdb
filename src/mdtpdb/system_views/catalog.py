@@ -27,6 +27,7 @@ from mdtpdb.system_views.sessions import (
     QUERY_LOG_SCHEMA,
     QUERY_PROFILE_SCHEMA,
     QUERY_PROFILE_STAGE_SCHEMA,
+    QUERY_PLAN_NODE_SCHEMA,
     RESOURCES_SCHEMA,
     ROLES_SCHEMA,
     SESSIONS_SCHEMA,
@@ -65,6 +66,7 @@ SYSTEM_VIEW_SCHEMAS = {
     "query_log": QUERY_LOG_SCHEMA,
     "query_profiles": QUERY_PROFILE_SCHEMA,
     "query_profile_stages": QUERY_PROFILE_STAGE_SCHEMA,
+    "query_profile_plan_nodes": QUERY_PLAN_NODE_SCHEMA,
     "slow_queries": QUERY_LOG_SCHEMA,
     "recent_errors": QUERY_LOG_SCHEMA,
 }

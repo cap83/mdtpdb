@@ -315,7 +315,27 @@ retention пишутся ограниченные профили `profile-*.json
 маскируются так же, как в server logs. Это не замена durable audit-хранилищу;
 выбирайте retention и права доступа соответственно.
 
-## 14. Переменные окружения
+## 14. `profiling`
+
+Профили запросов — отдельные ограниченные JSONL-файлы (`profile-*.jsonl`),
+пишутся асинхронно. Они используют DuckDB profiling/resource data и доступны
+через `mdp.query_profiles`, `mdp.query_profile_stages` и
+`mdp.query_profile_plan_nodes`. Поля и примеры — в [Query log](query-log.md).
+
+| Параметр | Тип | По умолчанию | Ограничения | Назначение |
+|---|---|---|---:|---|
+| `enabled` | bool | `true` | boolean | Включить сбор и запись профилей. |
+| `directory` | string | `query_log.directory` | непустой путь | Каталог `profile-*.jsonl`; по умолчанию каталог query log. |
+| `retention_days` | int | `7` | `>=0` | Удалять файлы старше N дней; `0` — хранить всегда. |
+| `max_query_chars` | int | `65536` | `>=1` | Максимальная длина SQL в профиле. |
+| `max_file_mb` | int | `64` | `>=1` | Ротация файла при достижении размера. |
+| `queue_size` | int | `10000` | `>=1` | Ограниченная асинхронная очередь процесса; лишние записи отбрасываются. |
+| `flush_interval_seconds` | float | `1.0` | `>0` | Интервал фонового flush. |
+| `sample_rate` | float | `1.0` | `0..1` | Доля записываемых профилей; `0` отключает запись. |
+| `slow_threshold_ms` | float | `500` | `>=0` | Порог сохранения плана для `plan_mode: slow`. |
+| `plan_mode` | string | `slow` | `off`, `slow`, `all` | Не сохранять DuckDB plan nodes, только медленные или все. |
+
+## 15. Переменные окружения
 
 ### 13.1. Общие и bootstrap
 
@@ -341,7 +361,7 @@ retention пишутся ограниченные профили `profile-*.json
 разобрать, откатываются к значению из YAML/по умолчанию, а значения ниже
 минимума поднимаются до минимума; запуск при этом не завершается ошибкой.
 
-## 15. `replication`
+## 16. `replication`
 
 Необязательная логическая репликация каталога через change log. По умолчанию
 выключена. Primary отдаёт committed metadata каталога через token-authenticated
@@ -362,7 +382,7 @@ Arrow Flight action в своём обычном Flight-порту; таблич
 | `batch_size` | int | `256` | `>=1` | Максимум change-set’ов за запрос. |
 | `verify_files` | bool | `true` | boolean | Перед применением change-set’а ждать появления referenced Parquet-файлов. |
 
-## 16. Практические замечания
+## 17. Практические замечания
 
 - **Секреты.** `s3.secret_access_key`, `s3.session_token`, `metrics.token`,
   TLS private key и bootstrap-пароль лучше передавать через env/секреты

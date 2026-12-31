@@ -151,6 +151,27 @@ def test_query_profiles_capture_pg_and_flight_stages(live_server):
         assert kind == "select"
         assert duration >= 0
 
+        resources = _wait_rows(
+            conn,
+            "SELECT cpu_ms, peak_memory_bytes, spill_bytes, plan_ms, "
+            "execution_ms, read_bytes, write_bytes "
+            "FROM mdp.query_profiles "
+            f"WHERE profile_id = '{profile_id}'",
+        )[0]
+        assert resources[0] is not None
+        assert resources[1] is not None
+        assert resources[2] is not None
+        assert resources[3] is not None
+        assert resources[4] is not None
+        assert resources[5] is not None
+        assert resources[6] is not None
+
+        plan_nodes = conn.execute(
+            "SELECT count(*) FROM mdp.query_profile_plan_nodes "
+            f"WHERE profile_id = '{profile_id}'"
+        ).fetchone()[0]
+        assert plan_nodes > 0
+
         stages = _wait_rows(
             conn,
             "SELECT stage, duration_ms FROM mdp.query_profile_stages "
@@ -227,6 +248,12 @@ def test_ctas_and_dml_profiles_are_correlated(live_server):
         assert rows == 2
         assert bytes_written > 0
         assert status == "ok"
+        ctas_resources = conn.execute(
+            "SELECT cpu_ms, peak_memory_bytes, plan_ms, execution_ms "
+            "FROM mdp.query_profiles "
+            f"WHERE profile_id = '{profile_id}'"
+        ).fetchone()
+        assert all(value is not None for value in ctas_resources)
         stages = {
             row[0]
             for row in conn.execute(
@@ -260,7 +287,13 @@ def test_ctas_and_dml_profiles_are_correlated(live_server):
                 f"WHERE profile_id = '{dml_id}'"
             ).fetchall()
         }
-        assert {"prepare", "worker", "commit"} <= dml_stages
+        assert {"queue_wait", "prepare", "worker", "commit"} <= dml_stages
+        dml_resources = conn.execute(
+            "SELECT cpu_ms, peak_memory_bytes, spill_bytes, read_bytes, "
+            "write_bytes FROM mdp.query_profiles "
+            f"WHERE profile_id = '{dml_id}'"
+        ).fetchone()
+        assert all(value is not None for value in dml_resources)
 
         updated = conn.execute(
             f"UPDATE public.{table} SET label = 'z' WHERE id = 1 WAIT 60"
@@ -295,4 +328,56 @@ def test_ctas_and_dml_profiles_are_correlated(live_server):
         )[0]
         assert delete_profile[1] == 1
         assert delete_profile[2] == "DELETE"
+        conn.execute(f"DROP TABLE public.{table}")
+
+
+def test_local_pg_profile_and_partition_selection_profiles(live_server):
+    suffix = uuid.uuid4().hex[:8]
+    table = f"prof_part_{suffix}"
+    user = f"prof_user_{suffix}"
+    password = "ProfPass123!"
+    with live_server.connect() as conn:
+        conn.execute(f"CREATE USER {user} WITH PASSWORD '{password}'")
+        try:
+            local = _wait_rows(
+                conn,
+                "SELECT profile_id, statement_class, protocol, kind "
+                "FROM mdp.query_profiles "
+                "WHERE kind = 'pg_local' "
+                f"AND sql LIKE 'CREATE USER {user}%'",
+            )[0]
+            assert local[1] == "CREATE"
+            assert local[2] == "pg"
+            local_stages = conn.execute(
+                "SELECT stage FROM mdp.query_profile_stages "
+                f"WHERE profile_id = '{local[0]}'"
+            ).fetchall()
+            assert [row[0] for row in local_stages] == ["gateway"]
+        finally:
+            conn.execute(f"DROP USER {user}")
+
+        conn.execute(
+            f"CREATE TABLE public.{table} (d DATE, id BIGINT) "
+            "PARTITION BY RANGE (d)"
+        )
+        conn.execute(
+            f"ALTER TABLE public.{table} ADD PARTITION p1 "
+            "FOR VALUES FROM ('2026-01-01') TO ('2026-02-01')"
+        )
+        conn.execute(
+            f"INSERT INTO public.{table} VALUES "
+            "(DATE '2026-01-10', 1)"
+        )
+        conn.execute(
+            f"SELECT * FROM public.{table} "
+            "WHERE d = DATE '2026-01-10'"
+        ).fetchall()
+        selected = _wait_rows(
+            conn,
+            "SELECT selected_partitions, selected_files "
+            "FROM mdp.query_profiles "
+            f"WHERE sql LIKE 'SELECT * FROM public.{table}%'",
+        )[0]
+        assert any(str(name).endswith(f"{table}/p1") for name in selected[0])
+        assert selected[1]
         conn.execute(f"DROP TABLE public.{table}")

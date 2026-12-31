@@ -149,6 +149,7 @@ class ServerObservabilityMixin:
             "query_log",
             "query_profiles",
             "query_profile_stages",
+            "query_profile_plan_nodes",
             "slow_queries",
             "recent_errors",
             "replication_status",
@@ -224,11 +225,19 @@ class ServerObservabilityMixin:
             [
                 str(path)
                 for path in query_profile_files(
-                    self.config.query_log.directory
+                    getattr(
+                        getattr(self.config, "profiling", None),
+                        "directory",
+                        self.config.query_log.directory,
+                    )
                 )
             ]
             if referenced
-            & {"query_profiles", "query_profile_stages"}
+            & {
+                "query_profiles",
+                "query_profile_stages",
+                "query_profile_plan_nodes",
+            }
             else []
         )
         settings_data = (

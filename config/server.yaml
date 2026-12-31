@@ -122,6 +122,20 @@ query_log:
   queue_size: 10000
   flush_interval_seconds: 1.0
 
+# Bounded query profiles: per-query resources, stage timings and optional
+# DuckDB operator plans. Files use `profile-*.jsonl` prefix.
+profiling:
+  enabled: true
+  directory: data/query_log  # default follows query_log.directory if omitted
+  retention_days: 7          # profile files older than this are pruned
+  max_query_chars: 65536
+  max_file_mb: 64
+  queue_size: 10000
+  flush_interval_seconds: 1.0
+  sample_rate: 1.0           # 0..1; 0 disables sampled profile writes
+  slow_threshold_ms: 500     # plan capture threshold (plan_mode: slow)
+  plan_mode: slow            # off | slow | all
+
 # Read-only S3 external tables. Managed tables still use local parquet folders.
 # Prefer environment/IAM credentials over secrets in this file.
 s3:

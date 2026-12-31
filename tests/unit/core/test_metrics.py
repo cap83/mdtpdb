@@ -102,3 +102,31 @@ def test_metrics_http_token():
             assert "mdp_up" in response.read().decode("utf-8")
     finally:
         server.stop()
+
+
+def test_metrics_profile_families():
+    metrics = Metrics(_fake_server())
+    metrics.profile_recorded(
+        {
+            "protocol": "pg",
+            "kind": "select",
+            "status": "ok",
+            "duration_ms": 250.0,
+            "rows_returned": 10,
+            "rows_affected": 2,
+            "bytes_returned": 1024,
+            "bytes_written": 2048,
+            "spill_bytes": 4096,
+        }
+    )
+    metrics.profile_dropped("queue_full")
+    metrics.profile_sampled_out()
+    text = metrics.render()
+
+    assert 'mdp_query_profiles_total{protocol="pg",kind="select",status="ok"} 1' in text
+    assert 'mdp_query_profile_rows_total{protocol="pg"} 12' in text
+    assert 'mdp_query_profile_bytes_total{protocol="pg",direction="returned"} 1024' in text
+    assert 'mdp_query_profile_bytes_total{protocol="pg",direction="written"} 2048' in text
+    assert 'mdp_query_profile_spill_bytes_total{protocol="pg"} 4096' in text
+    assert 'mdp_query_profile_dropped_total{reason="queue_full"} 1' in text
+    assert "mdp_query_profile_sampled_out_total 1" in text

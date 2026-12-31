@@ -5,6 +5,12 @@ Notable changes in each released version. The same notes are published on the
 
 ## [Unreleased]
 
+- Expanded profiling with DuckDB resource fields (CPU, peak memory, spill,
+  read/write bytes, rows scanned), operator plan nodes for slow/all queries,
+  selected partitions/files, DML queue wait and local PostgreSQL gateway
+  profiles. Added a dedicated `profiling` configuration section (sampling,
+  thresholds, plan mode, retention) and Prometheus profile/drop metrics;
+  compaction runs now expose `scan_ms`/`merge_ms`/`commit_ms`.
 - Added the first profiling slice: bounded `profile-*.jsonl` query profiles with
   session, CTAS and DML stage timings, rows/bytes and DML `operation_id`
   correlation, exposed through superuser-only `mdp.query_profiles` and

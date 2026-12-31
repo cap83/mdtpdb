@@ -120,6 +120,21 @@ Flight session call and result preparation. For Flight queries it covers the
 | `mdp_catalog_objects` | gauge | `kind=database\|schema\|table\|view` |
 | `mdp_catalog_snapshot_version` | gauge | — |
 
+### Query profiles
+
+| Metric | Type | Labels |
+|---|---|---|
+| `mdp_query_profiles_total` | counter | `protocol`, `kind`, `status` |
+| `mdp_query_profile_duration_seconds` | histogram | `protocol`, `kind` |
+| `mdp_query_profile_rows_total` | counter | `protocol` |
+| `mdp_query_profile_bytes_total` | counter | `protocol`, `direction=returned\|written` |
+| `mdp_query_profile_spill_bytes_total` | counter | `protocol` |
+| `mdp_query_profile_dropped_total` | counter | `reason` |
+| `mdp_query_profile_sampled_out_total` | counter | — |
+
+Profiles are sampled/queued asynchronously; `queue_full` is the current drop
+reason. Profile SQL/user/database/table values are intentionally not labels.
+
 ### Flight ingestion
 
 | Metric | Type |
@@ -141,6 +156,7 @@ bounded.
 - The token is optional: with an empty `metrics.token` the endpoint is
   unauthenticated (loopback/firewall/reverse proxy is then required).
 - TLS protects the channel but does not replace the token.
-- Query rows/bytes are not exported yet; the histograms cover duration only.
-- Compaction metrics, per-session memory and query fingerprints are planned for
-  the next iteration.
+- Query rows/bytes are exported only from captured query profiles, not from
+  every query; ordinary query-duration histograms still cover duration only.
+- Compaction stage metrics, per-session memory and per-operator plan metrics
+  are planned for a later iteration.

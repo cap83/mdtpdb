@@ -113,22 +113,45 @@ at query time; it is not a live tail and does not block writers.
 
 ## Query profiles
 
-When `query_log.enabled` is true, MDTPDB also writes bounded query-profile
-records next to the query log. Profile files use the `profile-*.jsonl` prefix
-and the same directory, rotation, retention, queue and password-redaction
-settings as the query log. The writer is asynchronous and best-effort; profile
-failures never fail SQL.
+Query profiles use the separate `profiling` configuration section. Profile
+files use the `profile-*.jsonl` prefix; the default directory follows
+`query_log.directory` when `profiling.directory` is omitted. The writer is
+asynchronous and best-effort; profile failures never fail SQL.
 
-Profiles are available through four superuser-only system views:
+```yaml
+profiling:
+  enabled: true
+  directory: data/query_log
+  retention_days: 7
+  max_query_chars: 65536
+  max_file_mb: 64
+  queue_size: 10000
+  flush_interval_seconds: 1.0
+  sample_rate: 1.0
+  slow_threshold_ms: 500
+  plan_mode: slow
+```
+
+`sample_rate` is applied by the profile writer (1.0 records every profile,
+0 disables writes). `plan_mode` controls DuckDB operator-plan retention:
+`off` drops plan nodes, `slow` retains them for queries above
+`slow_threshold_ms`, and `all` retains them for every captured query. Resource
+counters are still taken from the same DuckDB profile.
+
+Profiles are available through five superuser-only system views:
 
 - `mdp.query_profiles` — one summary row per captured statement, including
   `profile_id`, `started_at`, protocol/user/database/schema/session,
   `operation_id` and `target` for DML/CTAS, statement class, query hash,
-  duration, rows returned/affected, bytes returned/written and client wait time.
+  duration, plan/execution/CPU counters, peak memory, spill, read/write bytes,
+  rows scanned/returned/affected, bytes returned/written, client wait,
+  selected partitions/files and DML/CTAS target.
 - `mdp.query_profile_stages` — stage timings for each profile: session stages
   `metadata`, `setup`, `execute`, `result_return`; CTAS stages `metadata`,
-  `rewrite`, `describe`, `copy`, `fsync`; DML stages `prepare`/`worker`/`commit`
-  where applicable.
+  `rewrite`, `describe`, `copy`, `fsync`; DML stages `queue_wait`,
+  `prepare`/`worker`/`commit` where applicable.
+- `mdp.query_profile_plan_nodes` — flattened DuckDB operator tree for captured
+  slow/all plans (`operator_type`, depth, timing, rows, bytes, extra info).
 - `mdp.slow_queries` — the 100 longest retained query-log statements.
 - `mdp.recent_errors` — the 100 most recent failed or canceled query-log
   statements.
@@ -148,13 +171,15 @@ WHERE profile_id = 'qp_...'
 ORDER BY sequence;
 ```
 
-The current MVP captures session-executed SELECT/WITH/EXPLAIN/DESCRIBE/SHOW
-queries, CTAS exports and permanent DML jobs. PostgreSQL statements handled
-locally by the gateway (for example catalog DDL or SET) remain visible in
-`mdp.query_log` but do not yet have a query profile. DML queue wait is visible
-through `mdp.dml_queue` timestamps and is correlated by `operation_id`; it is
-not yet a profile stage. Coalesced INSERT batches write one profile per job
-with its own `operation_id`, SQL and `rows_affected`, while the
-`prepare`/`worker`/`commit` timings are shared batch timings. Per-operator
-DuckDB plans, CPU, peak memory and spill counters are planned for a later
-profiling iteration.
+Profiles capture session-executed SELECT/WITH/EXPLAIN/DESCRIBE/SHOW queries,
+CTAS exports, permanent DML jobs and local PostgreSQL gateway statements
+(`pg_local`). DML queue wait is a `queue_wait` stage; `operation_id` correlates
+profiles with `mdp.dml_queue`. Coalesced INSERT batches write one profile per
+job with its own `operation_id`, SQL, `rows_affected` and queue wait while the
+`prepare`/`worker`/`commit` timings are shared batch timings. Session/CTAS
+resources come from DuckDB's per-query JSON profile plus process I/O/CPU
+snapshots; DML resource counters come from the worker DuckDB profile when
+available, with process-level fallback. Plan nodes are retained according to
+`plan_mode` and `slow_threshold_ms`; DML profiles do not currently store
+operator trees. Compaction run phase timings are exposed by
+`mdp.compaction_runs` (`scan_ms`, `merge_ms`, `commit_ms`).

@@ -211,6 +211,42 @@ class Metrics:
             (),
             INGEST_BUCKETS,
         )
+        self._profile_total = _CounterFamily(
+            "mdp_query_profiles_total",
+            "Query profiles recorded, by protocol, kind and status.",
+            ("protocol", "kind", "status"),
+        )
+        self._profile_duration = _HistogramFamily(
+            "mdp_query_profile_duration_seconds",
+            "Query profile duration, by protocol and kind.",
+            ("protocol", "kind"),
+            QUERY_BUCKETS,
+        )
+        self._profile_rows = _CounterFamily(
+            "mdp_query_profile_rows_total",
+            "Rows reported by query profiles, by protocol.",
+            ("protocol",),
+        )
+        self._profile_bytes = _CounterFamily(
+            "mdp_query_profile_bytes_total",
+            "Bytes reported by query profiles, by protocol and direction.",
+            ("protocol", "direction"),
+        )
+        self._profile_spill = _CounterFamily(
+            "mdp_query_profile_spill_bytes_total",
+            "Spill bytes reported by query profiles, by protocol.",
+            ("protocol",),
+        )
+        self._profile_dropped = _CounterFamily(
+            "mdp_query_profile_dropped_total",
+            "Query profiles dropped, by reason.",
+            ("reason",),
+        )
+        self._profile_sampled = _CounterFamily(
+            "mdp_query_profile_sampled_out_total",
+            "Query profiles excluded by sampling.",
+            (),
+        )
         self._active = {"pg": 0, "flight": 0}
 
     # --- query instrumentation -------------------------------------------
@@ -237,6 +273,47 @@ class Metrics:
                 self._errors.inc((code[:2] if len(code) >= 2 else "XX",))
                 if code == "42501":
                     self._permission_denied.inc(())
+
+    def profile_recorded(self, record: dict) -> None:
+        protocol = str(record.get("protocol") or "unknown")
+        kind = str(record.get("kind") or "query")
+        status = str(record.get("status") or "ok")
+        try:
+            duration = max(0.0, float(record.get("duration_ms") or 0.0) / 1000.0)
+        except (TypeError, ValueError):
+            duration = 0.0
+        rows = 0
+        for key in ("rows_returned", "rows_affected"):
+            try:
+                rows += max(0, int(record.get(key) or 0))
+            except (TypeError, ValueError):
+                pass
+        with self._lock:
+            self._profile_total.inc((protocol, kind, status))
+            self._profile_duration.observe((protocol, kind), duration)
+            self._profile_rows.inc((protocol,), rows)
+            for key, direction in (
+                ("bytes_returned", "returned"),
+                ("bytes_written", "written"),
+            ):
+                try:
+                    value = max(0, int(record.get(key) or 0))
+                except (TypeError, ValueError):
+                    value = 0
+                self._profile_bytes.inc((protocol, direction), value)
+            try:
+                spill = max(0, int(record.get("spill_bytes") or 0))
+            except (TypeError, ValueError):
+                spill = 0
+            self._profile_spill.inc((protocol,), spill)
+
+    def profile_dropped(self, reason: str) -> None:
+        with self._lock:
+            self._profile_dropped.inc((str(reason or "unknown"),))
+
+    def profile_sampled_out(self) -> None:
+        with self._lock:
+            self._profile_sampled.inc(())
 
     def auth_failure(self, reason: str = "invalid") -> None:
         with self._lock:
@@ -312,6 +389,13 @@ class Metrics:
                 + self._ingest_rows.render()
                 + self._ingest_bytes.render()
                 + self._ingest_duration.render()
+                + self._profile_total.render()
+                + self._profile_duration.render()
+                + self._profile_rows.render()
+                + self._profile_bytes.render()
+                + self._profile_spill.render()
+                + self._profile_dropped.render()
+                + self._profile_sampled.render()
             )
 
         stats = getattr(self.server, "stats", {})

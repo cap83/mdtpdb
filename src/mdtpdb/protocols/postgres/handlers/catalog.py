@@ -141,6 +141,7 @@ class CatalogCommandMixin:
             log.exception("pg: failed to refresh catalog context after enum DDL")
 
     def _handle_create_table_as(self, command, callback) -> None:
+        self._query_session_used = True
         try:
             self._login()
             self._sql_dispatcher.execute_create_table_as(

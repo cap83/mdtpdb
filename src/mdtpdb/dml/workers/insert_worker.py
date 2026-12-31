@@ -42,6 +42,7 @@ from mdtpdb.runtime.worker_limits import (
 )
 from mdtpdb.dml.workers.partitioned_copy import copy_partitioned_insert
 from mdtpdb.storage.ingestion.duckdb_copy import copy_query_to_parquet
+from mdtpdb.runtime.duckdb_profile import start_duckdb_profile
 
 
 class InsertWorkerError(RuntimeError):
@@ -114,6 +115,7 @@ def execute_insert_batch_payload(
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     temp_directory: str | None = None,
     cancel_event=None,
+    profile_path: str | None = None,
 ) -> list[int]:
     """Execute one INSERT batch and write one prepared parquet file."""
     file_path = payload.get("file_path")
@@ -134,6 +136,8 @@ def execute_insert_batch_payload(
         threads=threads,
         temp_directory=temp_directory,
     )
+    if profile_path:
+        start_duckdb_profile(connection, profile_path)
     try:
         with watch_cancellation(connection, cancel_event):
             if len(jobs) == 1:
@@ -186,6 +190,7 @@ def execute_partitioned_insert_payload(
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     temp_directory: str | None = None,
     cancel_event=None,
+    profile_path: str | None = None,
 ) -> dict:
     """Execute INSERT jobs and stage per-partition parquet files."""
     staging_dir = payload.get("staging_dir")
@@ -209,6 +214,8 @@ def execute_partitioned_insert_payload(
         threads=threads,
         temp_directory=temp_directory,
     )
+    if profile_path:
+        start_duckdb_profile(connection, profile_path)
     try:
         auto_capable = (
             table.partition_strategy == "range"
@@ -269,6 +276,7 @@ def execute_dml_rewrite_payload(
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     temp_directory: str | None = None,
     cancel_event=None,
+    profile_path: str | None = None,
 ) -> dict:
     """Run a non-partitioned UPDATE/DELETE and prepare staged files."""
     metadata = decode_metadata(payload.get("metadata"))
@@ -327,6 +335,8 @@ def execute_dml_rewrite_payload(
         threads=threads,
         temp_directory=temp_directory,
     )
+    if profile_path:
+        start_duckdb_profile(connection, profile_path)
     try:
         with watch_cancellation(connection, cancel_event):
             prepared = executor.prepare_nonpartitioned_dml(
@@ -367,6 +377,7 @@ def execute_partitioned_dml_payload(
     parquet_compression: str = DEFAULT_PARQUET_COMPRESSION,
     temp_directory: str | None = None,
     cancel_event=None,
+    profile_path: str | None = None,
 ) -> dict:
     """Run a partitioned UPDATE/DELETE and prepare staged files."""
     metadata = decode_metadata(payload.get("metadata"))
@@ -439,6 +450,8 @@ def execute_partitioned_dml_payload(
         threads=threads,
         temp_directory=temp_directory,
     )
+    if profile_path:
+        start_duckdb_profile(connection, profile_path)
     try:
         with watch_cancellation(connection, cancel_event):
             rows, replacements, staging = executor.prepare_partitioned_dml(
@@ -527,6 +540,7 @@ def _worker_main(
                                 parquet_compression=parquet_compression,
                                 temp_directory=temp_directory,
                                 cancel_event=cancel_event,
+                                profile_path=envelope.payload.get("profile_path"),
                             )
                             result = {"rows": rows}
                         elif envelope.op == "partitioned_insert":
@@ -537,6 +551,7 @@ def _worker_main(
                                 parquet_compression=parquet_compression,
                                 temp_directory=temp_directory,
                                 cancel_event=cancel_event,
+                                profile_path=envelope.payload.get("profile_path"),
                             )
                         elif envelope.op == "dml_rewrite":
                             result = execute_dml_rewrite_payload(
@@ -546,6 +561,7 @@ def _worker_main(
                                 parquet_compression=parquet_compression,
                                 temp_directory=temp_directory,
                                 cancel_event=cancel_event,
+                                profile_path=envelope.payload.get("profile_path"),
                             )
                         elif envelope.op == "partitioned_rewrite":
                             result = execute_partitioned_dml_payload(
@@ -555,6 +571,7 @@ def _worker_main(
                                 parquet_compression=parquet_compression,
                                 temp_directory=temp_directory,
                                 cancel_event=cancel_event,
+                                profile_path=envelope.payload.get("profile_path"),
                             )
                         elif envelope.op == "reorder":
                             result = execute_reorder_payload(
@@ -680,6 +697,7 @@ class InsertWorkerProcess:
         metadata: dict,
         jobs: list[dict],
         file_path: str,
+        profile_path: str | None = None,
     ) -> list[int]:
         request = encode_request(
             "insert_batch",
@@ -687,6 +705,7 @@ class InsertWorkerProcess:
                 "metadata": metadata,
                 "jobs": jobs,
                 "file_path": file_path,
+                "profile_path": profile_path,
             },
         )
         with self._lock:
@@ -720,6 +739,7 @@ class InsertWorkerProcess:
         staging_dir: str,
         operation_id: str,
         jobs: list[dict],
+        profile_path: str | None = None,
     ) -> dict:
         request = encode_request(
             "partitioned_insert",
@@ -731,6 +751,7 @@ class InsertWorkerProcess:
                 "staging_dir": staging_dir,
                 "operation_id": operation_id,
                 "jobs": jobs,
+                "profile_path": profile_path,
             },
         )
         with self._lock:
@@ -756,12 +777,14 @@ class InsertWorkerProcess:
         *,
         metadata: dict,
         job: dict,
+        profile_path: str | None = None,
     ) -> dict:
         request = encode_request(
             "dml_rewrite",
             {
                 "metadata": metadata,
                 "job": job,
+                "profile_path": profile_path,
             },
         )
         with self._lock:
@@ -788,6 +811,7 @@ class InsertWorkerProcess:
         metadata: dict,
         job: dict,
         candidate_names: list[str],
+        profile_path: str | None = None,
     ) -> dict:
         request = encode_request(
             "partitioned_rewrite",
@@ -795,6 +819,7 @@ class InsertWorkerProcess:
                 "metadata": metadata,
                 "job": job,
                 "candidate_names": candidate_names,
+                "profile_path": profile_path,
             },
         )
         with self._lock:

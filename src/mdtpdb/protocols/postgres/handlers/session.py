@@ -141,6 +141,7 @@ class SessionCommandMixin:
             self._cancel_active_reader()
         with self._lock:
             self._login()
+            self._query_session_used = True
             reader = self._client.query_reader(sql)
         self._active_reader = reader
         self._session_query_active = True
@@ -208,6 +209,7 @@ class SessionCommandMixin:
     def _execute(self, sql: str) -> pa.Table:
         with self._lock:
             self._login()
+            self._query_session_used = True
             return self._client.query(sql)
 
     def _reader(self, sql: str):

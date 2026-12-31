@@ -87,6 +87,7 @@ class ServerDmlMixin:
             operation_id=str(payload.get("operation_id") or ""),
             spec=spec,
             user=payload.get("user"),
+            queue_wait_seconds=payload.get("queue_wait_seconds"),
         )
         admission = getattr(self, "admission", None)
         if admission is not None:
@@ -118,6 +119,7 @@ class ServerDmlMixin:
                     operation_id=str(payload.get("operation_id") or ""),
                     spec=spec,
                     user=payload.get("user"),
+                    queue_wait_seconds=payload.get("queue_wait_seconds"),
                 )
             )
         admission = getattr(self, "admission", None)

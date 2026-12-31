@@ -113,23 +113,46 @@ LIMIT 50;
 
 ## Профили запросов
 
-При `query_log.enabled: true` MDTPDB также пишет ограниченные профили запросов
-рядом с query log. Файлы профилей имеют префикс `profile-*.jsonl` и
-используют тот же каталог, ротацию, retention, очередь и маскирование паролей,
-что и query log. Writer асинхронный и best-effort: сбой профайлинга не ломает
-SQL.
+Профили запросов используют отдельную секцию `profiling`. Файлы профилей
+имеют префикс `profile-*.jsonl`; `profiling.directory` по умолчанию следует
+`query_log.directory`, если не задан. Writer асинхронный и best-effort: сбой
+профайлинга не ломает SQL.
 
-Профили доступны через четыре системных представления только для
+```yaml
+profiling:
+  enabled: true
+  directory: data/query_log
+  retention_days: 7
+  max_query_chars: 65536
+  max_file_mb: 64
+  queue_size: 10000
+  flush_interval_seconds: 1.0
+  sample_rate: 1.0
+  slow_threshold_ms: 500
+  plan_mode: slow
+```
+
+`sample_rate` применяется writer’ом профилей (1.0 — писать все,
+0 — не писать). `plan_mode` управляет сохранением DuckDB operator plan:
+`off` — не сохранять, `slow` — сохранять для запросов дольше
+`slow_threshold_ms`, `all` — сохранять для всех captured-запросов.
+Ресурсные счётчики берутся из того же DuckDB profile.
+
+Профили доступны через пять системных представлений только для
 суперпользователя:
 
 - `mdp.query_profiles` — одна строка на запрос: `profile_id`, `started_at`,
   protocol/user/database/schema/session, `operation_id` и `target` для DML/CTAS,
-  class оператора, hash запроса, duration, rows returned/affected, bytes
-  returned/written и client wait;
+  class оператора, hash запроса, duration, plan/execution/CPU, peak memory,
+  spill, read/write bytes, rows scanned/returned/affected, bytes
+  returned/written, client wait, selected partitions/files и DML/CTAS target;
 - `mdp.query_profile_stages` — тайминги стадий: session-стадии `metadata`,
   `setup`, `execute`, `result_return`; CTAS-стадии `metadata`, `rewrite`,
-  `describe`, `copy`, `fsync`; DML-стадии `prepare`/`worker`/`commit`, где
-  применимо;
+  `describe`, `copy`, `fsync`; DML-стадии `queue_wait`/`prepare`/`worker`/
+  `commit`, где применимо;
+- `mdp.query_profile_plan_nodes` — flattened DuckDB operator tree для
+  сохранённых slow/all-планов (`operator_type`, depth, timing, rows, bytes,
+  extra info);
 - `mdp.slow_queries` — 100 самых долгих запросов из retained query log;
 - `mdp.recent_errors` — 100 последних failed/canceled запросов из query log.
 
@@ -148,12 +171,14 @@ WHERE profile_id = 'qp_...'
 ORDER BY sequence;
 ```
 
-В текущем MVP профилируются session-запросы SELECT/WITH/EXPLAIN/DESCRIBE/SHOW,
-CTAS export и permanent DML. PostgreSQL-операторы, обработанные локально
-gateway (например catalog DDL или SET), пока видны только в `mdp.query_log`.
-Ожидание в DML-очереди видно по timestamps `mdp.dml_queue` и связано через
-`operation_id`; отдельной стадии профиля пока нет. Объединённый батч INSERT
-пишет по одному профилю на задачу с собственными `operation_id`, SQL и
-`rows_affected`, но тайминги `prepare`/`worker`/`commit` — общие для батча.
-Пооператорные DuckDB-планы, CPU, peak memory и spill запланированы на
-следующую итерацию профайлинга.
+Профилируются session-запросы SELECT/WITH/EXPLAIN/DESCRIBE/SHOW, CTAS export,
+permanent DML и локальные PostgreSQL gateway-операторы (`pg_local`). Ожидание
+DML-очереди — стадия `queue_wait`; `operation_id` связывает профиль с
+`mdp.dml_queue`. Объединённый батч INSERT пишет по одному профилю на задачу с
+собственными `operation_id`, SQL, `rows_affected` и queue wait, но тайминги
+`prepare`/`worker`/`commit` — общие для батча. Ресурсы session/CTAS берутся
+из DuckDB JSON profile и process I/O/CPU snapshots; DML resource counters
+берутся из worker DuckDB profile, если он есть, с process-level fallback.
+Operator plans сохраняются по `plan_mode` и `slow_threshold_ms`; DML-профили
+пока не сохраняют operator trees. Тайминги фаз compaction доступны в
+`mdp.compaction_runs` (`scan_ms`, `merge_ms`, `commit_ms`).
