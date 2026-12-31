@@ -8,19 +8,17 @@
 > в том числе для восстановления после сбоев, повреждения файлов/каталога или
 > ошибки обновления. Ниже — описание текущих гарантий и открытых ограничений.
 
-**Статус:** аудит + контракт, 2026-12-16. Не является юридическим
-контрактом и не утверждён как публичная гарантия. Часть выводов требует
-экспериментального подтверждения на целевом железе и файловых системах.
-Часть P0-исправлений внесена 2026-12-17 — см. раздел 10. Изменения ветки
-`feature/process-isolation` внесены 2026-12-19 — см. раздел 11. Findings
-5.3–5.8, P0-3 и P2 закрыты в той же ветке 2026-12-19; итог, ограничения и
-команды проверки — раздел 12.
+**Статус:** аудит + контракт, 2026-12-16; актуализирован 2026-12-31 для
+0.9.0. Не является юридическим контрактом и не утверждён как публичная
+гарантия. Часть выводов требует экспериментального подтверждения на целевом
+железе и файловых системах. Findings 5.1–5.8, P0-3 и P2 закрыты
+2026-12-17/2026-12-19; итог, ограничения и проверки — разделы 10–13.
 
-**Как читать документ.** Разделы 2–3 и 5–8 сохранены как исторический снимок
+**Как читать документ.** Разделы 2 и 5–9 сохранены как исторический снимок
 исходного аудита (2026-12-16, до P0-исправлений), но у находок 5.3–5.8
 добавлены пометки о закрытии. Утверждения «сейчас» и «нет» в этих разделах
-без пометок относятся к тому состоянию, а не к текущему коду. Актуальная
-матрица гарантий — раздел 4; итоговый статус — разделы 10–12.
+без пометок относятся к тому состоянию, а не к текущему коду. Актуальные
+разделы — 3–4 (объекты и матрица), 10–13 (статус и актуальность на 0.9.0).
 `metadata-rollback-vision.md` и `reader-pinning-vision.md` остаются
 проектными заметками, которые объясняют мотивацию; реализация описана в
 разделе 12.
@@ -140,6 +138,17 @@ manifest commit в пути записи parquet не было. После 2026-
 - При старте `cleanup_session_storage()` удаляет старые session-каталоги.
 - Сессия может выжить idle-suspend, но не обязана переживать рестарт сервера.
 
+### Query log and profiles
+
+- `query-*.jsonl` и `profile-*.jsonl` — локальные best-effort файлы
+  наблюдаемости, а не authoritative storage.
+- Запись асинхронная; sampling/queue могут отбрасывать записи, а при падении
+  процесса последние буферизованные записи могут не сохраниться.
+- Они не входят в `mdp.backup_manifest`, не реплицируются и не являются
+  частью RPO acknowledged writes; retention задаётся `query_log`/`profiling`.
+- Для аудита и разбора инцидентов используйте их как вспомогательные данные,
+  а не как доказательство завершённости операции.
+
 ### External/S3 tables
 
 - Папка/URI принадлежит пользователю/внешней системе.
@@ -154,51 +163,59 @@ manifest commit в пути записи parquet не было. После 2026-
 - Консистентность достигается остановкой/quiesce или проверкой
   `snapshot_version` во время копирования; это ответственность оператора.
 
-## 4. Матрица операций (актуально после исправлений 2026-12-17)
+## 4. Матрица операций (актуально на 2026-12-31, 0.9.0)
 
 Таблица описывает текущие гарантии после P0-исправлений, process-isolation
-изменений и закрытия findings 2026-12-19 (см. разделы 11–12). Parquet
-синхронизируется fsync до manifest commit; DuckDB-каталог перед публикацией
-проходит `CHECKPOINT`, а на POSIX — fsync файла каталога и родительского
-каталога. Ошибка commit перезагружает in-memory metadata из repository
-(fail-closed при неудачном reload). Reader leases, idempotency `request_id`,
-общий orphan sweep, наблюдаемость DML WAL и restore drill реализованы;
-подробности и остаточные ограничения — раздел 12.
+изменений, закрытия findings 2026-12-19 и изменений 0.8.1/0.9.0 (см. разделы
+10–13). Parquet синхронизируется fsync до manifest commit; DuckDB-каталог перед
+публикацией проходит `CHECKPOINT`, а на POSIX — fsync файла каталога и
+родительского каталога. Ошибка commit перезагружает in-memory metadata из
+repository (fail-closed при неудачном reload). Reader leases, idempotency
+`request_id`, общий orphan sweep, наблюдаемость DML WAL и restore drill
+реализованы; подробности и остаточные ограничения — разделы 12–13.
 
 Обозначения:
 
 - **ACK** — момент, когда клиент получил успешный ответ;
 - **Process crash** — что будет, если процесс упадёт до/после ACK;
-- **Power loss** — потеря несинхронизированных данных; для parquet теперь
-  выполняется fsync, но durability DuckDB-каталога не формализована;
+- **Power loss** — потеря несинхронизированных данных; parquet, manifest и
+  DuckDB-каталог синхронизируются до/после commit, с оговоркой про Windows
+  directory fsync;
 - **Повтор** — можно ли безопасно повторить операцию.
 
 | Операция | ACK / фиксация | Process crash / окно | Power loss | Повтор |
 |---|---|---|---|---|
-| `CREATE DATABASE/SCHEMA`, view, grant, role | после catalog commit | незавершённая мета-операция откатывается; пустой каталог/файл может остаться; in-memory rollback при ошибке commit не реализован | зависит от DuckDB WAL/чекпоинтов; durability каталога не формализована | DDL повторять только после проверки состояния |
-| `REGISTER TABLE` (external) | после catalog commit | метаданные могут не сохраниться; файлы не принадлежат MDTPDB | внешние данные вне контракта | повтор безопасен, если объект ещё не создан |
+| Catalog DDL (`CREATE/ALTER DATABASE/SCHEMA/TYPE/VIEW`, user/role/grant) | после catalog commit | до commit операция не видна; пустая папка/файл могут остаться; ошибка commit перезагружает in-memory metadata, неудачный reload → degraded mode | commit + CHECKPOINT; POSIX fsync файла/каталога, на Windows без directory fsync | DDL повторять после проверки состояния; `IF NOT EXISTS`/`IF EXISTS` использовать явно |
+| `REGISTER TABLE` (external) | после catalog commit | до commit записи нет; после commit метаданные durable; файлы не принадлежат MDTPDB | внешние данные вне контракта | повтор безопасен, если объект ещё не создан |
 | `CREATE TABLE ... AS SELECT` / promotion | parquet fsync (файл + родительский каталог), затем manifest commit | до commit — orphan parquet; после commit — таблица видна | parquet fsynced; durability каталога: commit + CHECKPOINT, POSIX fsync | `/* mdtpdb_request_id=... */`: повтор возвращает записанный результат; без request_id — новые имена файлов и проверка существующего файла |
+| `CREATE TABLE (<columns>)` (empty managed table) | пустой parquet fsynced, затем manifest commit | до commit — пустой parquet/папка могут остаться orphan; после commit — таблица видна | parquet fsynced; catalog commit + CHECKPOINT, POSIX fsync | идемпотентного request_id нет; повторять после проверки существования таблицы |
 | Flight `do_put` append/overwrite | parquet fsync, manifest commit, затем ответ | до commit — orphan; после commit, но до ACK — повтор с тем же `request_id` возвращает результат, не добавляя данные | parquet fsynced; durability каталога: commit + CHECKPOINT, POSIX fsync | `request_id` в command JSON: durable registry, in-progress claim и startup cleanup; без `request_id` append остаётся at-least-once |
 | Permanent `INSERT` | `queued` после fsync WAL; результат — через `WAIT` | WAL replay; файлы с `operation_id`; узкое окно at-least-once | WAL fsync; parquet fsynced; durability каталога: commit + CHECKPOINT, POSIX fsync | операция имеет `operation_id`; replay проверяет manifest |
 | Permanent `UPDATE`/`DELETE` | `queued`; `WAIT` после manifest swap | staged-файлы; manifest CAS; старые файлы удаляются после commit; возможны orphan | parquet fsynced; durability каталога: commit + CHECKPOINT, POSIX fsync | replay по `operation_id`; CAS защищает от конкурентных изменений |
+| `ALTER TABLE ... REORDER BY` (permanent DML) | `queued` после fsync WAL; `WAIT` после manifest swap | WAL replay; старые файлы сохраняются при активных readers; возможны orphan | WAL fsync; parquet fsynced; catalog commit + CHECKPOINT, POSIX fsync | операция имеет `operation_id`; replay проверяет manifest/state |
 | `TRUNCATE` non-partitioned | manifest заменяется пустым файлом; старые файлы удаляются после commit | до commit старый manifest валиден; после commit старые файлы могут остаться orphan до GC | parquet fsynced; durability каталога: commit + CHECKPOINT, POSIX fsync | повторять после проверки состояния; старые файлы добирает GC |
 | `TRUNCATE` partitioned | commit каталога до удаления старых файлов; partition leases | до commit старый manifest валиден; после commit старые файлы остаются до GC | parquet fsynced; durability каталога: commit + CHECKPOINT, POSIX fsync | проверка состояния; GC позже |
 | `DROP TABLE` managed | commit каталога до удаления старых файлов | при активном reader lease `DROP TABLE` отклоняется до commit; после commit (без читателей) файлы удаляются | durability каталога: commit + CHECKPOINT, POSIX fsync | проверка состояния; GC позже |
 | `DROP TABLE` external | catalog commit | внешние файлы не удаляются | внешние данные вне контракта | повтор безопасен после проверки состояния |
+| `DROP DATABASE/SCHEMA ... CASCADE` | commit каталога до удаления файлов; reader lease-проверка | при активном reader lease отклоняется; до commit старые файлы валидны; после commit удаление best-effort | catalog commit + CHECKPOINT, POSIX fsync | проверять состояние; повторять после освобождения readers |
 | `DROP/TRUNCATE PARTITION` | commit каталога до удаления файлов; lease-проверка | `DROP PARTITION` при активном reader lease отклоняется до commit; `TRUNCATE` фиксирует manifest и не удаляет старые файлы, пока читатель активен | parquet fsynced; durability каталога: commit + CHECKPOINT, POSIX fsync | проверка состояния; GC позже |
 | retention (`prune_expired_partitions`) | commit каталога до удаления файлов; lease-проверка | при активном reader lease retention откладывается до следующего запуска; данные не теряются | durability каталога: commit + CHECKPOINT, POSIX fsync | проверка состояния; GC позже |
-| `ALTER TABLE ... SET SCHEMA` | journal intent до rename; metadata commit удаляет intent; startup recovery | при оставшемся intent startup откатывает `target -> source`; до commit target может существовать | fsync файлов/каталогов; durability каталога: commit + CHECKPOINT, POSIX fsync | проверка состояния; startup recovery |
-| `DETACH TABLE/PARTITION` | journal intent до rename; metadata commit удаляет intent; startup recovery | аналогично: незавершённое перемещение откатывается при старте | fsync файлов/каталогов; durability каталога: commit + CHECKPOINT, POSIX fsync | проверка состояния; startup recovery |
-| `mdp_import_duckdb()` | экспортированные файлы fsynced до catalog commit; rollback на исключении | при падении остаётся незарегистрированная папка | экспортированные файлы fsynced; durability каталога: commit + CHECKPOINT, POSIX fsync | требует очистки/уникального имени |
+| `ALTER TABLE ... PARTITION BY` (in-place repartition) | staged partition files fsynced; manifest commit переключает таблицу на partitions; старые flat-файлы удаляются после commit | при активном reader lease отклоняется; до commit старый flat manifest валиден; после commit новые partitions; `.repartition-*` может остаться orphan до startup sweep | parquet fsynced; catalog commit + CHECKPOINT, POSIX fsync | проверять состояние; повторять после проверки; staging cleanup |
+| `ATTACH/REPLACE/EXCHANGE PARTITION` | файлы копируются/hardlink-ятся и fsynced; один manifest commit; source staging table не потребляется | до commit старый manifest валиден; после commit новые файлы; при активных readers старые файлы сохраняются; orphan staging возможен | parquet fsynced; catalog commit + CHECKPOINT, POSIX fsync | проверять состояние; `EXCHANGE` требует same FS; source сохраняет старые данные target |
+| `ALTER TABLE ... RENAME` / `ALTER ... SET SCHEMA` | journal intent до rename; metadata commit удаляет intent; startup recovery | при активном reader lease отклоняется до commit; при оставшемся intent startup откатывает `target -> source`; до commit target может существовать | fsync файлов/каталогов; durability каталога: commit + CHECKPOINT, POSIX fsync | проверка состояния; startup recovery |
+| `DETACH TABLE/PARTITION` | journal intent до rename; metadata commit удаляет intent; startup recovery | при активном reader lease отклоняется; незавершённое перемещение откатывается при старте | fsync файлов/каталогов; durability каталога: commit + CHECKPOINT, POSIX fsync | проверка состояния; startup recovery |
+| `mdp_dml_wal_reset('RESET')` | superuser; ждёт running, отменяет queued, архивирует WAL и создаёт новый | running job завершается; queued отменяются с 55000; прерывание самой reset-операции требует проверки WAL/каталога | архив WAL + fsync нового WAL; не является заменой recovery | не идемпотентна; перед повтором проверить `mdp.dml_queue`/WAL |
+| `mdp_import_duckdb()` | экспортированные файлы fsynced до catalog commit; БД, схемы и таблицы регистрируются отдельными commit | до первого commit — orphan-папка; после создания БД/части таблиц crash может оставить частично зарегистрированную БД; при исключении — best-effort rollback | экспортированные файлы fsynced; catalog commit + CHECKPOINT, POSIX fsync | идемпотентного request_id нет; использовать уникальное имя; после crash проверить и очистить частичную БД/папку |
 | Compaction | merged-файлы fsynced; manifest CAS; старые файлы удаляются после grace | до CAS — старый manifest; после — новый; старые файлы могут остаться orphan | merged-файлы fsynced; durability каталога: commit + CHECKPOINT, POSIX fsync | CAS сохраняет конкурентные изменения; GC позже |
-| Query / read | не является durable-операцией | каждый query ticket держит version-pinned reader lease на время потока результата; managed-файлы не удаляются/не перемещаются, пока lease активен | — | DML/compaction сохраняют старые файлы, destructive DDL (DROP TABLE/PARTITION, DETACH, ALTER SET SCHEMA, PARTITION TABLE) отклоняется до освобождения lease; внешние данные вне контракта |
-| Backup metadata | `COPY FROM DATABASE`, fsync, `os.replace` | файл backup может быть неполным или отсутствовать; `mdp.backup_manifest` перечисляет catalog, `catalog_wal`, `dml_wal`, managed-файлы и партиционные файлы | файл fsynced; RPO/RTO и restore drill описаны в `backup.md` и разделе 12 | повтор в новый путь; для restore нужны catalog + parquet |
+| Query / read | не является durable-операцией | каждый query ticket держит version-pinned reader lease на время потока результата; managed-файлы не удаляются/не перемещаются, пока lease активен | — | DML/compaction сохраняют старые файлы; destructive DDL (DROP TABLE/DATABASE/SCHEMA/PARTITION, DETACH, ALTER ... RENAME/SET SCHEMA, PARTITION TABLE) отклоняется до освобождения lease; ATTACH/REPLACE/EXCHANGE и TRUNCATE сохраняют старые файлы; внешние данные вне контракта |
+| Query log / profiles | асинхронная локальная запись; ACK SQL не зависит от неё | буфер может не сохраниться при crash; sampling/queue могут отбрасывать записи; это не authoritative storage | вне durable-контракта; в backup/replication не входит | не использовать как доказательство завершённости операции |
+| Backup metadata | `COPY FROM DATABASE`, fsync, `os.replace` | до `os.replace` целевой файл отсутствует; после — полный; временный `.tmp` может остаться; `mdp.backup_manifest` перечисляет catalog, `catalog_wal`, `dml_wal`, managed-файлы и партиционные файлы | файл fsynced; RPO/RTO и restore drill описаны в `backup.md` и разделах 12–13 | повтор в новый путь; для restore нужны catalog + parquet |
 
 ## 5. Критические находки исходного аудита
 
-> **Статус находок.** 5.1 и 5.2 исправлены 2026-12-17 и сохранены как
-> исторический аудит. 5.3–5.8 остаются открытыми или частично открытыми;
-> текущие гарантии — раздел 4, список открытых пунктов — раздел 10.
+> **Статус находок.** 5.1 и 5.2 исправлены 2026-12-17; 5.3–5.8 закрыты
+> 2026-12-19 (итог — разделы 10–12). Этот раздел сохранён как исторический
+> аудит; актуальные гарантии — раздел 4, остаточные границы — раздел 13.
 
 ### 5.1. Destructive-операции удаляют/перемещают файлы до фиксации каталога
 
@@ -472,7 +489,13 @@ parquet, нет теста power-loss/restore. Для single-node без реп�
     claims, backup manifest и WAL corruption. Постоянная fuzz-кампания в CI
     не входит в эту ветку.
 
-## 9. Открытые вопросы
+## 9. Вопросы, открытые на момент аудита (2026-12-16)
+
+> **Историческая заметка.** Часть вопросов закрыта решениями 2026-12-17/19:
+> process-crash/power-loss уровни описаны в разделах 10–12, reader leases
+> защищают читателей, `request_id` введён для `do_put`/CTAS, `DROP TABLE`
+> использует commit-then-GC, а внешние данные явно вынесены из контракта.
+> Остаточные ограничения и актуальный статус — раздел 13.
 
 - Какой максимальный уровень durability обещаем после 1.0: process crash или
   power loss?
@@ -485,7 +508,7 @@ parquet, нет теста power-loss/restore. Для single-node без реп�
 - Какие части storage layout считаются публичным контрактом, а какие —
   внутренними?
 
-## 10. Статус исправлений (2026-12-17)
+## 10. Статус исправлений (2026-12-17 — 2026-12-19)
 
 Закрыто в текущей ветке `main`:
 
@@ -626,3 +649,35 @@ RPO/RTO (single-node, без репликации/PITR):
 Форматы не изменились относительно раздела 11: parquet/manifest, DML WAL v2,
 `CATALOG_SCHEMA_VERSION = 4`, metadata snapshot format 1. Матрица версий
 доступна в health, а несовместимые версии отвергаются при загрузке.
+
+## 13. Актуальность на 0.9.0 (2026-12-31)
+
+0.9.0 не меняет on-disk форматы: остаются catalog schema 4, metadata snapshot
+format 1, DML WAL v2 и replication protocol 1. Изменения 0.8.1/0.9.0 не
+меняют гарантии из матрицы:
+
+- permanent `INSERT`/`UPDATE`/`DELETE` теперь пишут parquet через DuckDB
+  `COPY`; WAL, operation_id, CAS и порядок commit остались прежними;
+- расширенный profiling и query log — локальные best-effort файлы, не входят
+  в backup/replication и не меняют RPO acknowledged writes;
+- `ALTER TABLE ... REORDER BY` и partition operations добавлены в матрицу
+  раздела 4; их надёжность определяется тем же WAL/manifest/reader-lease
+  механизмом.
+
+Остаточные ограничения на эту дату:
+
+- `mdp_import_duckdb()` не является crash-атомарным: после экспорта файлов
+  создание БД, схем и таблиц идёт отдельными catalog commit. Исключение
+  вызывает best-effort rollback, но `kill -9` между регистрациями может
+  оставить частично зарегистрированную БД; используйте уникальное имя и
+  проверяйте/очищайте частичный результат после сбоя.
+- `CREATE TABLE (<columns>)` не имеет request_id-идемпотентности: после сбоя
+  проверяйте, создана ли таблица; пустой parquet/папка могут остаться orphan.
+- Cross-filesystem moves по-прежнему запрещены; внешние/S3-данные и их
+  сохранность остаются вне контракта.
+- Async catalog replication не даёт zero-RPO для acknowledged writes: primary
+  не ждёт реплику, а `dml.wal` и очередь DML не реплицируются. Для локального
+  process-crash RPO acknowledged writes действует оговорка из раздела 12;
+  disk-loss RPO определяется backup-интервалом.
+- Постоянная fuzz-кампания crash-window в CI не запускалась; есть
+  детерминированные fault-injection и restore tests.

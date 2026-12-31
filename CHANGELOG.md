@@ -3,6 +3,12 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [Unreleased]
+
+- Refreshed the storage durability contract: corrected stale audit/status text,
+  added current operation rows (REORDER, partition DDL, WAL reset, query logs)
+  and documented the `mdp_import_duckdb` crash-atomicity boundary.
+
 ## [0.9.0] — 2026-12-31
 
 Minor release delivering the profiling/observability foundation, typed Flight API
