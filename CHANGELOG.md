@@ -14,6 +14,9 @@ Notable changes in each released version. The same notes are published on the
   accepted (partially implemented), removed obsolete implementation plans and
   open questions, and made the architecture document the current implementation
   reference.
+- Added an English translation of the internal developer operation-path map and
+  linked it from the English and Russian architecture documents; it remains
+  outside the public documentation index.
 
 ## [0.9.1] — 2026-12-31
 

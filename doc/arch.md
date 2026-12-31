@@ -1075,7 +1075,8 @@ separate supervised gateway processes, and catalog/metadata services are also
 supervised locally. Remaining target gaps and fallback paths are described in
 sections 2–6. High availability is a manual-failover topology with asynchronous
 catalog replication to read-only replicas; there is no automatic failover or
-quorum.
+quorum. Class-level operation paths are described in the
+[developer reference](dev/operations.md).
 
 | Decision | Rationale | Reference |
 |---|---|---|
@@ -1100,5 +1101,6 @@ quorum.
 - [Backup and restore](backup.md)
 - [Partitioning](partitioning.md)
 - [Storage Compatibility Contract](storage-compatibility-contract.md)
+- [Developer reference: operation execution path](dev/operations.md)
 - [Reader pinning vision](ru/reader-pinning-vision.md)
 - [Metadata rollback vision](ru/metadata-rollback-vision.md)

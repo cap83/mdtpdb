@@ -1080,7 +1080,8 @@ frontend работают в отдельных supervised gateway-процес�
 services также supervised локально. Оставшиеся target gaps и fallback-пути
 описаны в разделах 2–6. High availability — топология с ручным failover,
 асинхронной репликацией каталога в read-only реплики и одним писателем на epoch;
-автоматического failover или quorum нет.
+автоматического failover или quorum нет. Пути выполнения операций на уровне
+классов описаны в [справочнике разработчика](dev/operations.md).
 
 | Решение | Обоснование | Ссылка |
 |---|---|---|
@@ -1105,5 +1106,6 @@ services также supervised локально. Оставшиеся target gap
 - [Backup и restore](backup.md)
 - [Секционирование](partitioning.md)
 - [Storage Compatibility Contract](storage-compatibility-contract.md)
+- [Разработчикам: путь выполнения операций](dev/operations.md)
 - [Vision: reader pinning и leases](reader-pinning-vision.md)
 - [Vision: rollback in-memory metadata](metadata-rollback-vision.md)
