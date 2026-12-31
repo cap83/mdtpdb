@@ -3,12 +3,21 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## [Unreleased]
+## [0.9.1] — 2026-12-31
 
-- Refreshed the storage durability contract: corrected stale audit/status text,
-  added current operation rows (REORDER, partition DDL, WAL reset, query logs)
-  and made `mdp_import_duckdb` register the database, schemas and tables in one
-  catalog commit so a crash cannot leave a partially registered database.
+Patch release fixing DuckDB import crash atomicity, refreshing the storage
+durability contract and updating the README status note. Server is 0.9.1;
+`mdtpdb-client` remains 0.7.3.
+
+- `mdp_import_duckdb()` now registers the new database, its schemas and all
+  tables in one catalog commit. A failure before commit leaves no partially
+  registered database; an exception after commit keeps the exported files.
+- Refreshed the storage compatibility/durability contract: corrected stale
+  audit status text, added operation rows for REORDER, partition DDL, WAL
+  reset and query logs, and documented the atomic import path.
+- README now states that all functionality is implemented and final review,
+  testing and documentation cleanup are in progress; added the storage
+  compatibility contract to the documentation indexes.
 
 ## [0.9.0] — 2026-12-31
 

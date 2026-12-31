@@ -20,16 +20,16 @@ patch = partially implemented functionality or bug fixes
 ([details](doc/versioning.md)).
 
 > [!NOTE]
-> **ModiTopDB is in beta, but the core analytical functionality is already
-> implemented. Feel free to try it!**
+> **All functionality is implemented. ModiTopDB is now in final review,
+> testing and documentation cleanup before 1.0. Feel free to try it!**
 >
 > PostgreSQL wire access, Arrow Flight SQL, Arrow Flight ingestion, managed
-> Parquet storage, catalog and permissions, and SQL execution are usable.
-> ModiTopDB is not a drop-in PostgreSQL replacement, and some features remain
-> limited; APIs, the catalog schema, SQL behavior and on-disk formats may still
-> change before 1.0.
+> Parquet storage, catalog and permissions, profiling, replication and SQL
+> execution are implemented and usable. ModiTopDB is not a drop-in PostgreSQL
+> replacement.
 >
-> Feedback, bug reports and compatibility findings are welcome:
+> Beta status remains until the final review is complete. Feedback, bug reports
+> and compatibility findings are welcome:
 > <https://github.com/cap83/mdtpdb/issues>.
 >
 > **Name note.** `ModiTopDB` is the product name; in prose it may be shortened
@@ -211,6 +211,7 @@ documentation below.
 - [Backup manifest](doc/backup.md)
 - [Catalog replication and read-only replicas](doc/replication.md)
 - [High availability runbook](doc/ha.md)
+- [Storage compatibility and durability contract (Russian)](doc/ru/storage-compatibility-contract.md)
 - [Changelog](CHANGELOG.md)
 - [License](LICENSE)
 - [Third-party notices](THIRD_PARTY_NOTICES.md)

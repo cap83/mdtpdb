@@ -1,7 +1,7 @@
 # Project Roadmap
 
 **Project name:** ModiTopDB  
-**Status:** active beta, updated 2026-12-31 after `0.9.0`
+**Status:** active beta, updated 2026-12-31 after `0.9.1`
 
 > `0.7.0` delivered the SQL query log with retention, `ALTER TABLE ... REORDER BY`
 > and DML control-plane timeout hardening. `0.7.1` fixed Flight SQL JDBC
@@ -22,8 +22,9 @@
 > transaction log for table changes. `0.8.1` added typed Flight API v1 versioning,
 PostgreSQL-style EXPLAIN, suspended-result diagnostics and direct COPY DML INSERT.
 `0.9.0` delivers the profiling/observability foundation, worker plans, dedicated
-profiling controls and async-DML EXPLAIN clarity. The ansodp API remains a future
-milestone.
+profiling controls and async-DML EXPLAIN clarity. `0.9.1` is a patch release with
+atomic DuckDB import registration and a refreshed durability contract. The
+ansodp API remains a future milestone.
 
 **Goal:** a production-usable analytical database with a single-writer primary,
 optional asynchronous read-only replicas, a PostgreSQL frontend, parquet storage
