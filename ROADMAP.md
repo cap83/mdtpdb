@@ -1,7 +1,7 @@
 # Project Roadmap
 
 **Project name:** ModiTopDB  
-**Status:** active beta, updated 2026-12-30 after `0.8.1`
+**Status:** active beta, updated 2026-12-31 after `0.9.0`
 
 > `0.7.0` delivered the SQL query log with retention, `ALTER TABLE ... REORDER BY`
 > and DML control-plane timeout hardening. `0.7.1` fixed Flight SQL JDBC
@@ -19,9 +19,11 @@
 > type/function/dialect compatibility, exposed DuckDB and `mdp` catalog metadata,
 > and restored lazy SELECT streaming. Backups remain the current file-level
 > snapshot contract; PITR is not supported or planned because MDTPDB has no
-> transaction log for table changes. `0.8.1` is a patch release with typed Flight
-API v1 versioning, PostgreSQL-style EXPLAIN, suspended-result diagnostics and
-direct COPY DML INSERT; 0.9 remains in progress. The ansodp API remains a future milestone.
+> transaction log for table changes. `0.8.1` added typed Flight API v1 versioning,
+PostgreSQL-style EXPLAIN, suspended-result diagnostics and direct COPY DML INSERT.
+`0.9.0` delivers the profiling/observability foundation, worker plans, dedicated
+profiling controls and async-DML EXPLAIN clarity. The ansodp API remains a future
+milestone.
 
 **Goal:** a production-usable analytical database with a single-writer primary,
 optional asynchronous read-only replicas, a PostgreSQL frontend, parquet storage
@@ -367,13 +369,13 @@ are moved here intentionally; none is a current release commitment.
 8. **riffq strategy:** keep the fork and pin releases, or upstream the
    type/viewdef fixes?
 
-## Immediate next steps after 0.8.0
+## Immediate next steps after 0.9.0
 
-1. Define the 0.9 profiling/readable-EXPLAIN, performance and API-versioning
-   plan.
-2. Collect baseline measurements and bug reports for representative workloads.
-3. Complete the ansodp API surface and version/capability discovery as part of
-   the 0.9 API work.
+1. Collect profile measurements and bug reports for representative workloads;
+   use them to select measured performance hot paths.
+2. Complete the ansodp API surface and version/capability discovery.
+3. Complete the 1.0 contract freeze checklist and final review (including
+   profiling/query-log APIs, configuration, packaging and signing).
 4. Keep backups on the current file-level contract; do not reintroduce PITR
    without a transaction-log design.
 5. Keep the cloud of thoughts triaged; do not promote pre-0.5 promises back into

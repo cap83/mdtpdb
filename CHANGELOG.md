@@ -3,7 +3,11 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## [Unreleased]
+## [0.9.0] — 2026-12-31
+
+Minor release delivering the profiling/observability foundation, typed Flight API
+v1 versioning, PostgreSQL-style EXPLAIN and the DML COPY improvements begun in
+0.8.1. Server is 0.9.0; `mdtpdb-client` remains 0.7.3.
 
 - `EXPLAIN` over permanent `INSERT`/`UPDATE`/`DELETE` now returns an explicit
   async-DML error instead of the temporary-table-only message; DML worker

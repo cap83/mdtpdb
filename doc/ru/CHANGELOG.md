@@ -3,7 +3,11 @@
 Ключевые изменения в каждой выпущенной версии. Те же заметки публикуются на
 странице [GitHub Releases](https://github.com/cap83/mdtpdb/releases).
 
-## [Unreleased]
+## [0.9.0] — 2026-12-31
+
+Минорный релиз: фундамент профайлинга и наблюдаемости, версионирование typed
+Flight API v1, EXPLAIN в стиле PostgreSQL и улучшения DML COPY, начатые в
+0.8.1. Сервер — 0.9.0; `mdtpdb-client` остаётся 0.7.3.
 
 - `EXPLAIN` для постоянных `INSERT`/`UPDATE`/`DELETE` теперь возвращает
   понятную ошибку про асинхронный DML вместо сообщения про temporary tables;
