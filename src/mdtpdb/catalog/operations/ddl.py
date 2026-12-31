@@ -62,6 +62,7 @@ class CatalogDDLService:
         self,
         command: CreateDatabase,
         user: str | None = None,
+        persist: bool = True,
     ) -> None:
         self.catalog._require_superuser(user, "CREATE DATABASE")
         md = Metadata.get()
@@ -112,13 +113,15 @@ class CatalogDDLService:
             )
         )
 
-        self.catalog._persist()
+        if persist:
+            self.catalog._persist()
         return None
     def _create_schema(
         self,
         command: CreateSchema,
         database_hint: str | None,
         user: str | None = None,
+        persist: bool = True,
     ) -> None:
         db = self.catalog._database(database_hint)
         self.catalog._authorize(user, ("CREATE",), db, None)
@@ -139,7 +142,8 @@ class CatalogDDLService:
         db.add_schema(schema)
         self.catalog._apply_default_privileges(db, schema, schema, "schema", user)
 
-        self.catalog._persist()
+        if persist:
+            self.catalog._persist()
         return None
     def _create_table(
         self,
@@ -304,6 +308,7 @@ class CatalogDDLService:
         files: list[str] | None = None,
         user: str | None = None,
         columns: list[dict] | None = None,
+        persist: bool = True,
     ) -> None:
         db, schema, table_name = self.catalog._table_scope(command.parts, database_hint)
         self.catalog._authorize(user, ("CREATE",), db, schema)
@@ -343,7 +348,8 @@ class CatalogDDLService:
         self.catalog._apply_default_privileges(db, schema, table, "table", user)
         self.catalog.enums.ensure_for_table(db, schema, table, persist=False)
 
-        self.catalog._persist()
+        if persist:
+            self.catalog._persist()
         return None
     def _create_view(
         self,

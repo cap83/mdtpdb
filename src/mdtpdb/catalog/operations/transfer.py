@@ -285,39 +285,57 @@ class CatalogTransferService:
             except Exception:
                 pass
 
-        created_db = False
-        try:
-            self.catalog._create_database(
-                CreateDatabase(name=name, location=str(location)),
-                user=user,
-            )
-            created_db = True
-            for schema_name in target_schemas:
-                if schema_name == self.catalog.default_schema:
-                    continue
-                self.catalog._create_schema(
-                    CreateSchema(name=schema_name),
-                    database_hint=name,
+        with self.catalog._lock:
+            try:
+                self.catalog._create_database(
+                    CreateDatabase(name=name, location=str(location)),
                     user=user,
+                    persist=False,
                 )
-            total_rows = 0
-            for target, table_name, table_dir, file_name, rows in exported:
-                self.catalog._register_table(
-                    RegisterTable(
-                        parts=[target, table_name],
-                        location=str(table_dir),
-                    ),
-                    database_hint=name,
-                    files=[file_name],
-                    user=user,
-                )
-                total_rows += int(rows or 0)
-        except Exception:
-            if created_db:
-                self._rollback_import(name, location)
-            else:
-                shutil.rmtree(location, ignore_errors=True)
-            raise
+                for schema_name in target_schemas:
+                    if schema_name == self.catalog.default_schema:
+                        continue
+                    self.catalog._create_schema(
+                        CreateSchema(name=schema_name),
+                        database_hint=name,
+                        user=user,
+                        persist=False,
+                    )
+                total_rows = 0
+                for target, table_name, table_dir, file_name, rows in exported:
+                    self.catalog._register_table(
+                        RegisterTable(
+                            parts=[target, table_name],
+                            location=str(table_dir),
+                        ),
+                        database_hint=name,
+                        files=[file_name],
+                        user=user,
+                        persist=False,
+                    )
+                    total_rows += int(rows or 0)
+                # The whole import becomes visible in one catalog version.
+                # If this fails before commit, reload metadata and remove the
+                # exported folder; if the commit landed but checkpoint/publish
+                # failed, keep the files because the catalog already points at
+                # them.
+                self.catalog._persist()
+            except Exception:
+                reload_ok = False
+                try:
+                    self.catalog.repository.load()
+                    reload_ok = True
+                except Exception:
+                    log.exception(
+                        "catalog: failed to reload metadata after failed DuckDB import"
+                    )
+                    if self.catalog._degraded_reason is None:
+                        self.catalog._degraded_reason = (
+                            "import metadata reload failed; restart required"
+                        )
+                if reload_ok and Metadata.get().get_database(name) is None:
+                    shutil.rmtree(location, ignore_errors=True)
+                raise
 
         log.info(
             "catalog: imported DuckDB database '%s' from %s "
@@ -337,23 +355,3 @@ class CatalogTransferService:
             "views_skipped": int(skipped_views or 0),
             "location": str(location),
         }
-
-    def _rollback_import(self, name: str, location: Path) -> None:
-        """Best-effort removal of a partially imported database."""
-        db = Metadata.get().get_database(name)
-        try:
-            if db is not None:
-                for schema in list(db.schemas.values()):
-                    for table in list(schema.tables.values()):
-                        for column in list(table.columns):
-                            self.catalog._remove_entity(column)
-                        schema.tables.pop(table.name, None)
-                        self.catalog._remove_entity(table)
-                    db.schemas.pop(schema.name, None)
-                    self.catalog._remove_entity(schema)
-                Metadata.get().databases.pop(db.name, None)
-                self.catalog._remove_entity(db)
-                self.catalog._refresh_identity()
-                self.catalog._persist()
-        finally:
-            shutil.rmtree(location, ignore_errors=True)

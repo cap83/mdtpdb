@@ -205,7 +205,7 @@ repository (fail-closed при неудачном reload). Reader leases, idempo
 | `ALTER TABLE ... RENAME` / `ALTER ... SET SCHEMA` | journal intent до rename; metadata commit удаляет intent; startup recovery | при активном reader lease отклоняется до commit; при оставшемся intent startup откатывает `target -> source`; до commit target может существовать | fsync файлов/каталогов; durability каталога: commit + CHECKPOINT, POSIX fsync | проверка состояния; startup recovery |
 | `DETACH TABLE/PARTITION` | journal intent до rename; metadata commit удаляет intent; startup recovery | при активном reader lease отклоняется; незавершённое перемещение откатывается при старте | fsync файлов/каталогов; durability каталога: commit + CHECKPOINT, POSIX fsync | проверка состояния; startup recovery |
 | `mdp_dml_wal_reset('RESET')` | superuser; ждёт running, отменяет queued, архивирует WAL и создаёт новый | running job завершается; queued отменяются с 55000; прерывание самой reset-операции требует проверки WAL/каталога | архив WAL + fsync нового WAL; не является заменой recovery | не идемпотентна; перед повтором проверить `mdp.dml_queue`/WAL |
-| `mdp_import_duckdb()` | экспортированные файлы fsynced до catalog commit; БД, схемы и таблицы регистрируются отдельными commit | до первого commit — orphan-папка; после создания БД/части таблиц crash может оставить частично зарегистрированную БД; при исключении — best-effort rollback | экспортированные файлы fsynced; catalog commit + CHECKPOINT, POSIX fsync | идемпотентного request_id нет; использовать уникальное имя; после crash проверить и очистить частичную БД/папку |
+| `mdp_import_duckdb()` | экспортированные файлы fsynced; БД, схемы и таблицы регистрируются одним catalog commit | до commit — orphan-папка/файлы; после commit — импорт виден целиком; ошибка commit откатывает metadata и удаляет экспорт; ошибка checkpoint/publish после commit файлы не удаляет | экспортированные файлы fsynced; catalog commit + CHECKPOINT, POSIX fsync | идемпотентного request_id нет; использовать уникальное имя; после crash до commit проверить/очистить orphan-папку |
 | Compaction | merged-файлы fsynced; manifest CAS; старые файлы удаляются после grace | до CAS — старый manifest; после — новый; старые файлы могут остаться orphan | merged-файлы fsynced; durability каталога: commit + CHECKPOINT, POSIX fsync | CAS сохраняет конкурентные изменения; GC позже |
 | Query / read | не является durable-операцией | каждый query ticket держит version-pinned reader lease на время потока результата; managed-файлы не удаляются/не перемещаются, пока lease активен | — | DML/compaction сохраняют старые файлы; destructive DDL (DROP TABLE/DATABASE/SCHEMA/PARTITION, DETACH, ALTER ... RENAME/SET SCHEMA, PARTITION TABLE) отклоняется до освобождения lease; ATTACH/REPLACE/EXCHANGE и TRUNCATE сохраняют старые файлы; внешние данные вне контракта |
 | Query log / profiles | асинхронная локальная запись; ACK SQL не зависит от неё | буфер может не сохраниться при crash; sampling/queue могут отбрасывать записи; это не authoritative storage | вне durable-контракта; в backup/replication не входит | не использовать как доказательство завершённости операции |
@@ -666,11 +666,14 @@ format 1, DML WAL v2 и replication protocol 1. Изменения 0.8.1/0.9.0 �
 
 Остаточные ограничения на эту дату:
 
-- `mdp_import_duckdb()` не является crash-атомарным: после экспорта файлов
-  создание БД, схем и таблиц идёт отдельными catalog commit. Исключение
-  вызывает best-effort rollback, но `kill -9` между регистрациями может
-  оставить частично зарегистрированную БД; используйте уникальное имя и
-  проверяйте/очищайте частичный результат после сбоя.
+- `mdp_import_duckdb()` теперь регистрирует БД, схемы и таблицы одним catalog
+  commit: после `kill -9` частично зарегистрированной БД быть не должно.
+  Остаётся orphan-папка/файлы, если процесс упал до commit; request_id-
+  идемпотентности по-прежнему нет, поэтому используйте уникальное имя и
+  проверяйте/очищайте orphan после сбоя. Тесты:
+  `tests/unit/catalog/test_service.py::test_import_duckdb_file`,
+  `test_import_duckdb_registration_failure_rolls_back_all_metadata`,
+  `test_import_duckdb_keeps_files_when_publish_fails_after_commit`.
 - `CREATE TABLE (<columns>)` не имеет request_id-идемпотентности: после сбоя
   проверяйте, создана ли таблица; пустой parquet/папка могут остаться orphan.
 - Cross-filesystem moves по-прежнему запрещены; внешние/S3-данные и их

@@ -7,7 +7,8 @@ Notable changes in each released version. The same notes are published on the
 
 - Refreshed the storage durability contract: corrected stale audit/status text,
   added current operation rows (REORDER, partition DDL, WAL reset, query logs)
-  and documented the `mdp_import_duckdb` crash-atomicity boundary.
+  and made `mdp_import_duckdb` register the database, schemas and tables in one
+  catalog commit so a crash cannot leave a partially registered database.
 
 ## [0.9.0] — 2026-12-31
 

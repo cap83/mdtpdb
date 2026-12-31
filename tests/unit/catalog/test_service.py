@@ -844,6 +844,7 @@ def test_import_duckdb_file(catalog, workdir):
     source_con.execute("create view sales.big_orders as select * from sales.orders")
     source_con.close()
 
+    base_version = service.repository.current_version()
     result = service.import_duckdb(
         str(source), "imported", user="admin"
     )
@@ -855,6 +856,81 @@ def test_import_duckdb_file(catalog, workdir):
     assert Metadata.get().get_table("imported", "sales", "orders") is not None
     assert Metadata.get().get_table("imported", "public", "events") is not None
     assert Metadata.get().get_database("imported") is not None
+    # The database, its schemas and all tables are published in one version.
+    assert service.repository.current_version() == base_version + 1
+    assert len(service.repository.change_log_after(base_version)) == 1
+
+
+def _make_import_source(workdir):
+    source = workdir / "import-source.duckdb"
+    source_con = duckdb.connect(str(source))
+    source_con.execute("create schema sales")
+    source_con.execute("create table sales.orders (id integer)")
+    source_con.execute("create table events (id integer)")
+    source_con.execute("insert into sales.orders values (1)")
+    source_con.execute("insert into events values (2)")
+    source_con.close()
+    return source
+
+
+def test_import_duckdb_registration_failure_rolls_back_all_metadata(
+    catalog,
+    workdir,
+    monkeypatch,
+):
+    service, _, _ = catalog
+    service.execute(
+        CreateDatabase(name="main", location=str(workdir / "main"))
+    )
+    UserMetadata(name="admin", is_superuser=True)
+    source = _make_import_source(workdir)
+    base_version = service.repository.current_version()
+
+    original = service._register_table
+    calls = 0
+
+    def fail_second_register(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise CatalogError("simulated import registration failure")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(service, "_register_table", fail_second_register)
+    with pytest.raises(CatalogError, match="simulated import registration failure"):
+        service.import_duckdb(str(source), "imported", user="admin")
+
+    assert calls == 2
+    assert Metadata.get().get_database("imported") is None
+    assert service.repository.current_version() == base_version
+    assert not (workdir / "imported").exists()
+
+
+def test_import_duckdb_keeps_files_when_publish_fails_after_commit(
+    catalog,
+    workdir,
+    monkeypatch,
+):
+    service, _, _ = catalog
+    service.execute(
+        CreateDatabase(name="main", location=str(workdir / "main"))
+    )
+    UserMetadata(name="admin", is_superuser=True)
+    source = _make_import_source(workdir)
+    base_version = service.repository.current_version()
+
+    def fail_publish():
+        raise RuntimeError("metadata publication failed")
+
+    monkeypatch.setattr(service, "publish", fail_publish)
+    with pytest.raises(RuntimeError, match="metadata publication failed"):
+        service.import_duckdb(str(source), "imported", user="admin")
+
+    # The catalog commit already happened: do not delete the exported files
+    # while cleaning up the failed response path.
+    assert Metadata.get().get_database("imported") is not None
+    assert service.repository.current_version() == base_version + 1
+    assert (workdir / "imported").exists()
 
 
 def test_role_lifecycle_and_role_grants(catalog, workdir):

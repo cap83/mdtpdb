@@ -7,8 +7,9 @@
 
 - Актуализирован durability-контракт хранения: исправлены устаревшие
   audit/status-формулировки, добавлены строки операций (REORDER, partition DDL,
-  WAL reset, query logs) и зафиксирована граница crash-атомарности
-  `mdp_import_duckdb`.
+  WAL reset, query logs); `mdp_import_duckdb` теперь регистрирует БД, схемы и
+  таблицы одним catalog commit, поэтому сбой не оставляет частично
+  зарегистрированную БД.
 
 ## [0.9.0] — 2026-12-31
 
