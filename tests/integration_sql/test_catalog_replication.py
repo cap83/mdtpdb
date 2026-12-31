@@ -18,6 +18,12 @@ from mdtpdb.replication.client import ReplicationClient, ReplicationClientError
 
 pytestmark = pytest.mark.integration
 
+if os.environ.get("MDTPDB_TEST_EXTERNAL_ONLY") == "1":
+    pytest.skip(
+        "self-started primary/replica tests are disabled for external-only CI",
+        allow_module_level=True,
+    )
+
 ROOT = Path(__file__).resolve().parents[2]
 PASSWORD = "ReplTest2026!"
 

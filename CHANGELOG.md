@@ -27,6 +27,8 @@ Notable changes in each released version. The same notes are published on the
 - Fixed a Linux-only session-worker startup race: the profiler queue now stays
   alive until the child process has stopped, so closing a session immediately
   after login no longer fails with a `SemLock` `FileNotFoundError`.
+- Skipped the self-started catalog replication test in the external-server SQL
+  step and included it in the self-started integration CI step.
 
 ## [0.9.1] — 2026-12-31
 

@@ -25,6 +25,8 @@
 - Исправлена Linux-гонка запуска session worker: очередь profiler остаётся
   живой до остановки дочернего процесса, поэтому закрытие сессии сразу после
   login больше не приводит к `SemLock` `FileNotFoundError`.
+- Self-started тест catalog replication пропускается в external-server
+  SQL-шаге и включён в self-started integration шаг CI.
 
 ## [0.9.1] — 2026-12-31
 

@@ -113,9 +113,10 @@ python -m pytest tests/integration_sql -m integration -q
 The suite creates unique `sqltest_<random>` databases, users and roles; it is
 intended for a disposable test instance. It never reuses names between runs.
 
-`test_catalog_persistence.py`, `test_live_topics.py`,
-`test_dbeaver_jdbc.py`, `test_pg_catalog_views.py`, `test_powerbi.py`,
-`test_dbt.py`, `test_sqlalchemy_prereqs.py` and `test_sqlalchemy.py` start
+`test_catalog_persistence.py`, `test_catalog_replication.py`,
+`test_live_topics.py`, `test_dbeaver_jdbc.py`, `test_pg_catalog_views.py`,
+`test_powerbi.py`, `test_dbt.py`, `test_sqlalchemy_prereqs.py` and
+`test_sqlalchemy.py` start
 their own short-lived server so they can test restart persistence, Flight
 loading, catalog commands, system functions, joins, metadata backup, the
 DBeaver/JDBC handshake, pg_catalog/information_schema answers, dbt models and
