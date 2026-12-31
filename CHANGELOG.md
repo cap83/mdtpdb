@@ -10,6 +10,10 @@ Notable changes in each released version. The same notes are published on the
   version remains in the Russian docs index. Both versions were reduced to the
   current operation matrix; draft markers and historical audit sections were
   removed.
+- Refreshed the ADR set: marked the process/catalog/data-write decisions
+  accepted (partially implemented), removed obsolete implementation plans and
+  open questions, and made the architecture document the current implementation
+  reference.
 
 ## [0.9.1] — 2026-12-31
 

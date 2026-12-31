@@ -1063,30 +1063,28 @@ boundary, not a substitute for OS-level isolation of untrusted users.
 ## 11. Architecture decisions
 
 Formal ADR files are maintained in [doc/adr](adr/README.md). This table is the
-compact decision log for the current architecture; proposed changes are recorded
-as ADRs. The target process architecture is described in
-[ADR-0001](adr/0001-target-process-architecture.md), the catalog/transaction
-service contract in [ADR-0002](adr/0002-catalog-transaction-service.md), and the
-data-write transaction protocol in
-[ADR-0003](adr/0003-data-write-transaction-protocol.md). The proposal is
-partially implemented on `feature/process-isolation`: DML, ingestion,
-compaction planning/GC and compaction merge work runs in separate processes,
-and the authoritative catalog service runs in its own process, hosts the DML
-WAL/queue scheduler, publishes to the metadata service directly and the
-coordinator keeps only a read-only mirror. The PostgreSQL and Flight frontends
-run in separate supervised gateway processes. Catalog and metadata services are
-also supervised locally. High availability is a manual-failover topology with
-asynchronous catalog replication to read-only replicas; there is no automatic
-failover or quorum. Related design records and contracts are linked below.
+compact decision log for the current architecture. ADR-0001, ADR-0002 and
+ADR-0003 record accepted decisions and rationale; they are partially implemented
+and are not a second current-state description. This document is the
+authoritative description of the current implementation. The main process split
+is in place: DML, ingestion, compaction planning/GC and compaction merge work run
+in separate processes; the catalog service runs in its own process, hosts the
+DML WAL/queue scheduler and publishes directly to the metadata service; the
+coordinator keeps a read-only mirror. PostgreSQL and Flight frontends run in
+separate supervised gateway processes, and catalog/metadata services are also
+supervised locally. Remaining target gaps and fallback paths are described in
+sections 2–6. High availability is a manual-failover topology with asynchronous
+catalog replication to read-only replicas; there is no automatic failover or
+quorum.
 
 | Decision | Rationale | Reference |
 |---|---|---|
 | PostgreSQL frontend over Arrow Flight | One execution path for SQL clients and Flight clients; Flight remains the internal and future node-to-node protocol. | This document, section 4; SQL reference. |
 | Protocol-neutral SQL command dispatcher | PostgreSQL and Flight SQL share catalog DDL, CTAS and DML semantics; adapters keep wire format, error mapping and protocol compatibility. | This document, sections 4.2 and 10.3; [Flight SQL](flight-sql.md). |
 | Session per process with its own DuckDB | Isolate engine memory, threads, crashes and temporary state from the coordinator; contain pathological queries; allow cancellation/termination. | Sections 1, 3 and 8. |
-| Catalog service owns the catalog; coordinator keeps a read-only mirror | Catalog has a single writer in a containment process; sessions receive immutable, query-sized snapshots from a separate metadata service. | Section 6; [storage contract](ru/storage-compatibility-contract.md). |
+| Catalog service owns the catalog; coordinator keeps a read-only mirror | Catalog has a single writer in a containment process; sessions receive immutable, query-sized snapshots from a separate metadata service. | Section 6; [storage contract](storage-compatibility-contract.md). |
 | Parquet folders instead of internal DuckDB tables | DuckDB's single-writer/file-locking model is incompatible with many independent session engines; parquet folders give control over compaction, retention, manifests and recovery. | Section 7; [partitioning](partitioning.md). |
-| Coordinator-side permanent writes and async DML | One writer for shared data and catalog; WAL durability, per-table ordering, backpressure and a responsive client connection. | Section 5; [storage contract](ru/storage-compatibility-contract.md). |
+| Coordinator-side permanent writes and async DML | One writer for shared data and catalog; WAL durability, per-table ordering, backpressure and a responsive client connection. | Section 5; [storage contract](storage-compatibility-contract.md). |
 | Rewrite-based access control | SQL can reference logical tables while direct file access stays behind catalog rules. | Sections 4 and 9; SQL reference. |
 | Shared-memory Arrow streaming | Avoid copying large results through Python objects and provide backpressure. | Section 4.4. |
 | Single-writer primary with asynchronous read-only replicas | Catalog state has one writer per epoch; replicas apply committed change sets in order and serve reads, while manual promotion increments the epoch. | Section 6.4; [replication](replication.md); [HA runbook](ha.md); [Roadmap](../ROADMAP.md). |
@@ -1101,6 +1099,6 @@ failover or quorum. Related design records and contracts are linked below.
 - [Catalog replication and read-only replicas](replication.md)
 - [Backup and restore](backup.md)
 - [Partitioning](partitioning.md)
-- [Storage Compatibility Contract](ru/storage-compatibility-contract.md)
+- [Storage Compatibility Contract](storage-compatibility-contract.md)
 - [Reader pinning vision](ru/reader-pinning-vision.md)
 - [Metadata rollback vision](ru/metadata-rollback-vision.md)

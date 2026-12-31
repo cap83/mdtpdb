@@ -1069,22 +1069,18 @@ Session и data workers изолируют исполнение, но не яв�
 ## 11. Архитектурные решения
 
 Формальные ADR ведутся в [doc/adr](adr/README.md). Эта таблица — краткий журнал
-текущей архитектуры; предложенные изменения фиксируются в ADR. Целевая
-процессная архитектура описана в
-[ADR-0001](adr/0001-target-process-architecture.md), а контракт
-catalog/transaction service — в
-[ADR-0002](adr/0002-catalog-transaction-service.md), а протокол data-write
-transactions — в
-[ADR-0003](adr/0003-data-write-transaction-protocol.md). Предложение частично
-реализовано на `feature/process-isolation`: DML, ingestion, compaction
-planning/GC и compaction merge работают в отдельных процессах, а authoritative
-catalog service работает в собственном процессе, содержит DML WAL/queue
-scheduler, публикует metadata напрямую и оставляет координатору только
-read-only mirror. PostgreSQL и Flight frontend работают в отдельных supervised
-gateway-процессах. Catalog и metadata services также локально supervised. High
-availability — топология с ручным failover, асинхронной репликацией каталога в
-read-only реплики и одним писателем на epoch; автоматического failover или
-quorum нет. Связанные проектные документы и контракты указаны ниже.
+текущей архитектуры. ADR-0001, ADR-0002 и ADR-0003 фиксируют принятые решения и
+мотивацию; они реализованы частично и не являются вторым описанием текущего
+состояния. Авторитетное описание текущей реализации — этот документ. Основное
+разделение процессов реализовано: DML, ingestion, compaction planning/GC и
+compaction merge работают в отдельных процессах; catalog service работает в
+собственном процессе, содержит DML WAL/queue scheduler и публикует metadata
+напрямую; координатор оставляет только read-only mirror. PostgreSQL и Flight
+frontend работают в отдельных supervised gateway-процессах, catalog и metadata
+services также supervised локально. Оставшиеся target gaps и fallback-пути
+описаны в разделах 2–6. High availability — топология с ручным failover,
+асинхронной репликацией каталога в read-only реплики и одним писателем на epoch;
+автоматического failover или quorum нет.
 
 | Решение | Обоснование | Ссылка |
 |---|---|---|
