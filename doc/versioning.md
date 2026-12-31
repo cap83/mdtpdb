@@ -48,6 +48,7 @@ Examples:
 - `0.8.1` — patch: typed Flight API v1 versioning, PostgreSQL-style EXPLAIN with `is_duckdb_explain` and persistent PRAGMA session settings, suspended-result diagnostics in `mdp.active_queries`/`mdp.sessions`, direct DuckDB COPY for partitioned and unpartitioned permanent INSERT, and DML worker threads default 4; `mdtpdb-client` remains 0.7.3.
 - `0.9.0` — minor: query/stage profiling with DuckDB resources, operator plans, DML queue wait, local PG profiles, dedicated `profiling` config, Prometheus profile metrics, slow/error views and compaction phase timings; async permanent DML `EXPLAIN` error clarifies the queue boundary; `mdtpdb-client` remains 0.7.3.
 - `0.9.1` — patch: `mdp_import_duckdb` registers database/schemas/tables in one catalog commit; refreshed storage durability contract and README final-review note; `mdtpdb-client` remains 0.7.3.
+- `0.9.2` — patch: CI/test collection and scope fixes, Linux session-worker profile-queue shutdown fix, manual compaction available with background compaction disabled, and documentation/tooling cleanup; `mdtpdb-client` remains 0.7.3.
 See [ROADMAP.md](../ROADMAP.md) for release themes.
 
 ## Catalog schema and migrations

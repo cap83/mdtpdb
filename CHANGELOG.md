@@ -3,7 +3,11 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
-## [Unreleased]
+## [0.9.2] — 2026-12-31
+
+Patch release with CI/test fixes, the Linux session-worker shutdown race fix,
+manual compaction availability when background runs are disabled, and
+documentation/tooling cleanup. Server is 0.9.2; `mdtpdb-client` remains 0.7.3.
 
 - Added an English version of the storage compatibility and durability
   contract; the English documentation indexes now link it, while the Russian

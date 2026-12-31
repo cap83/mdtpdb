@@ -50,6 +50,7 @@ Typed MDTP Flight API отдаёт независимую мажорную ве�
 - `0.8.1` — patch: версионирование typed Flight API v1, EXPLAIN в стиле PostgreSQL с `is_duckdb_explain` и сохранением PRAGMA-настроек сессии, диагностика suspended-результатов в `mdp.active_queries`/`mdp.sessions`, прямой DuckDB COPY для partitioned и unpartitioned permanent INSERT и значение по умолчанию 4 потока DML worker; `mdtpdb-client` остаётся 0.7.3.
 - `0.9.0` — minor: query/stage-профайлинг с DuckDB-ресурсами, operator plans, DML queue wait, локальные PG-профили, отдельная секция `profiling`, Prometheus-метрики профилей, slow/error views и тайминги фаз compaction; ошибка `EXPLAIN` для асинхронного permanent DML уточняет границу очереди; `mdtpdb-client` остаётся 0.7.3.
 - `0.9.1` — patch: `mdp_import_duckdb` регистрирует БД/схемы/таблицы одним catalog commit; актуализированы durability-контракт и README-статус финального ревью; `mdtpdb-client` остаётся 0.7.3.
+- `0.9.2` — patch: исправления сбора и области CI/тестов, Linux-гонки остановки profile queue session worker, доступность ручной compaction при отключённой фоновой compaction и очистка документации/tooling; `mdtpdb-client` остаётся 0.7.3.
 Темы релизов см. в [ROADMAP.md](ROADMAP.md).
 
 ## Схема каталога и миграции
