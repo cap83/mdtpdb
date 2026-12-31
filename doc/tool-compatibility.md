@@ -1,7 +1,5 @@
 # Tool compatibility
 
-Type behavior for the new types: [client type behavior](clients/README.md).
-
 This page is the entry point for client and BI tool compatibility work. It
 links the tools that are part of the test matrix to their checked scenarios and
 to the current Power BI DAX coverage report.
@@ -9,6 +7,7 @@ to the current Power BI DAX coverage report.
 ## Contents
 
 - [What we test](#what-we-test)
+- [Client type behavior](#client-type-behavior)
 - [SQL clients](#sql-clients)
 - [Arrow Flight SQL JDBC](#arrow-flight-sql-jdbc)
 - [dbt](#dbt)
@@ -37,6 +36,12 @@ to the current Power BI DAX coverage report.
 | GUI/SQL UI | DBeaver | Manual connection, metadata browsing, DDL/SQL editor and data-editing checks |
 | BI connector | Power BI Desktop built-in PostgreSQL connector | DirectQuery connection, Npgsql type discovery, session reset and basic report queries |
 | BI semantic layer | Power BI Desktop local SSAS | Manual DAX coverage through the local Analysis Services instance |
+
+## Client type behavior
+
+Per-client type behavior for the supported types is documented in
+[client type behavior](clients/README.md). It covers PostgreSQL, Flight SQL and
+Arrow representations where they differ from the PostgreSQL core mapping.
 
 ## SQL clients
 

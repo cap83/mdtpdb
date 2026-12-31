@@ -197,7 +197,6 @@ documentation below.
 - [SQL reference](doc/sql-reference.md)
 - [Type system contract](doc/type-system.md)
 - [Type compatibility](doc/type-compatibility.md)
-- [Client type behavior](doc/clients/README.md)
 - [Deployment](doc/deployment.md)
 - [Building from source](doc/building-from-source.md)
 - [Metrics](doc/metrics.md)
