@@ -23,13 +23,7 @@ patch = partially implemented functionality or bug fixes
 > **All functionality is implemented. ModiTopDB is now in final review,
 > testing and documentation cleanup before 1.0. Feel free to try it!**
 >
-> PostgreSQL wire access, Arrow Flight SQL, Arrow Flight ingestion, managed
-> Parquet storage, catalog and permissions, profiling, replication and SQL
-> execution are implemented and usable. ModiTopDB is not a drop-in PostgreSQL
-> replacement.
->
-> Beta status remains until the final review is complete. Feedback, bug reports
-> and compatibility findings are welcome:
+> Feedback, bug reports and compatibility findings are welcome:
 > <https://github.com/cap83/mdtpdb/issues>.
 >
 > **Name note.** `ModiTopDB` is the product name; in prose it may be shortened
