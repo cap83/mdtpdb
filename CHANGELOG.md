@@ -22,6 +22,8 @@ Notable changes in each released version. The same notes are published on the
 - Reorganized `tools/`: only administrator scripts remain; benchmark,
   stabilization, Power BI and developer test utilities moved under `testing/`.
   Updated documentation, CI, Docker and ignore-file references.
+- Fixed full-suite CI collection by giving colliding unit test modules unique
+  names, and updated the Power BI manifest test after the tooling move.
 
 ## [0.9.1] — 2026-12-31
 

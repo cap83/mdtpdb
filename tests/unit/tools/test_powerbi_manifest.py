@@ -10,7 +10,7 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[3]
-MANIFEST = ROOT / "tools" / "powerbi" / "dax_coverage.json"
+MANIFEST = ROOT / "testing" / "powerbi" / "dax_coverage.json"
 PLACEHOLDERS = {"fact", "date", "amount", "category", "stock"}
 
 
