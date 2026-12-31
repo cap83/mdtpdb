@@ -211,7 +211,7 @@ documentation below.
 - [Backup manifest](doc/backup.md)
 - [Catalog replication and read-only replicas](doc/replication.md)
 - [High availability runbook](doc/ha.md)
-- [Storage compatibility and durability contract (Russian)](doc/ru/storage-compatibility-contract.md)
+- [Storage compatibility and durability contract](doc/storage-compatibility-contract.md)
 - [Changelog](CHANGELOG.md)
 - [License](LICENSE)
 - [Third-party notices](THIRD_PARTY_NOTICES.md)

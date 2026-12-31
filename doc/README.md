@@ -39,7 +39,7 @@
 - [Backup manifest](backup.md)
 - [Catalog replication and read-only replicas](replication.md)
 - [High availability runbook](ha.md)
-- [Storage compatibility and durability contract (Russian)](ru/storage-compatibility-contract.md)
+- [Storage compatibility and durability contract](storage-compatibility-contract.md)
 - [Versioning](versioning.md)
 - [Changelog](../CHANGELOG.md)
 - [License](../LICENSE)
