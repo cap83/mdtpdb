@@ -29,6 +29,9 @@ Notable changes in each released version. The same notes are published on the
   after login no longer fails with a `SemLock` `FileNotFoundError`.
 - Skipped the self-started catalog replication test in the external-server SQL
   step and included it in the self-started integration CI step.
+- Restored manual compaction when `compaction.enabled` is false: the compaction
+  service is available for writable servers even though the background worker
+  does not run.
 
 ## [0.9.1] — 2026-12-31
 

@@ -27,6 +27,8 @@
   login больше не приводит к `SemLock` `FileNotFoundError`.
 - Self-started тест catalog replication пропускается в external-server
   SQL-шаге и включён в self-started integration шаг CI.
+- Возвращён ручной compaction при `compaction.enabled=false`: compaction
+  service доступен для writable-серверов, хотя фоновый worker не запускается.
 
 ## [0.9.1] — 2026-12-31
 

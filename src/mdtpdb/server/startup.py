@@ -379,12 +379,14 @@ def initialize_server(server, config: ServerConfig) -> None:
             server.dml_rpc.close()
             server.gateway_rpc.close()
             raise
-        if config.compaction.enabled:
-            try:
-                start_compaction_service(server)
-            except Exception:
-                server.gateway_rpc.close()
-                raise
+        try:
+            # The service must exist even when background runs are disabled:
+            # `compaction.enabled=false` controls automatic runs only, while
+            # manual flight/SQL compact remains available.
+            start_compaction_service(server)
+        except Exception:
+            server.gateway_rpc.close()
+            raise
     try:
         server.pg_server = PgGatewayProcess(
             config,
