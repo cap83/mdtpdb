@@ -1118,7 +1118,7 @@ def rewrite_sql(
                     "these statements run asynchronously in the DML queue. "
                     "Submit the statement without EXPLAIN; after it completes, "
                     "inspect mdp.dml_queue and mdp.query_profiles/"
-                    "mdp.query_profile_plan_nodes using its operation_id.",
+                    "mdp.query_profile_plan_nodes using its operation_id",
                     "0A000",
                 ) from exc
             raise
