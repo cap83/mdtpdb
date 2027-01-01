@@ -41,11 +41,11 @@
       </a>
 
       <nav class="site-nav" aria-label="Main navigation" data-i18n-attr="aria-label" data-i18n="nav.label">
-        <a href="#download" data-i18n="nav.download">Download</a>
         <a href="#features" data-i18n="nav.features">Features</a>
         <a href="#quickstart" data-i18n="nav.quickstart">Quick start</a>
         <a href="#tools" data-i18n="nav.tools">Tools</a>
         <a href="#docs" data-i18n="nav.docs">Docs</a>
+        <a href="#download" data-i18n="nav.download">Download</a>
       </nav>
 
       <div class="header-actions">
@@ -94,88 +94,6 @@
                alt="ModiTopDB mascot: elephants and ducks at a temple pond"
                data-i18n-attr="alt" data-i18n="hero.alt">
         </figure>
-      </div>
-    </section>
-
-    <section class="section" id="download">
-      <div class="container">
-        <div class="section-head">
-          <h2 data-i18n="download.title">Download</h2>
-          <p data-i18n="download.lead">Windows installers, a portable build, a Linux archive and the source are attached to the latest GitHub release.</p>
-        </div>
-
-        <div class="download-card">
-          <div class="release-head">
-            <div class="release-info">
-              <p class="release-label" data-i18n="download.latest">Latest release</p>
-              <p class="release-version">
-                <a id="release-tag" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener">Latest release on GitHub</a>
-              </p>
-              <p class="release-meta" id="release-meta"></p>
-            </div>
-            <div class="release-actions">
-              <a class="btn btn-secondary" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener" data-i18n="download.notes">Release notes</a>
-              <a class="btn btn-ghost" href="https://github.com/cap83/mdtpdb/releases" rel="noopener" data-i18n="download.all">All releases</a>
-            </div>
-          </div>
-
-          <ul class="download-grid">
-            <li>
-              <a class="download-item" data-asset="windows" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener">
-                <span class="dl-title" data-i18n="download.win.title">Windows installer</span>
-                <span class="dl-desc" data-i18n="download.win.desc">Per-user install, no administrator rights</span>
-                <span class="dl-meta">MDTPDB-Setup-&lt;version&gt;.exe</span>
-              </a>
-            </li>
-            <li>
-              <a class="download-item" data-asset="windows-all-users" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener">
-                <span class="dl-title" data-i18n="download.winall.title">Windows installer (all users)</span>
-                <span class="dl-desc" data-i18n="download.winall.desc">Program Files and Windows service, requires UAC</span>
-                <span class="dl-meta">MDTPDB-AllUsers-Setup-&lt;version&gt;.exe</span>
-              </a>
-            </li>
-            <li>
-              <a class="download-item" data-asset="portable" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener">
-                <span class="dl-title" data-i18n="download.portable.title">Windows portable</span>
-                <span class="dl-desc" data-i18n="download.portable.desc">Unpack and run, no installation</span>
-                <span class="dl-meta">mdtpdb-&lt;version&gt;-portable.zip</span>
-              </a>
-            </li>
-            <li>
-              <a class="download-item" data-asset="linux" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener">
-                <span class="dl-title" data-i18n="download.linux.title">Linux x86_64</span>
-                <span class="dl-desc" data-i18n="download.linux.desc">Release archive (tar.gz)</span>
-                <span class="dl-meta">mdtpdb-&lt;version&gt;-linux-x86_64.tar.gz</span>
-              </a>
-            </li>
-            <li>
-              <a class="download-item" data-asset="source" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener">
-                <span class="dl-title" data-i18n="download.source.title">Source archive</span>
-                <span class="dl-desc" data-i18n="download.source.desc">Complete source tree (tar.gz)</span>
-                <span class="dl-meta">mdtpdb-&lt;version&gt;-source.tar.gz</span>
-              </a>
-            </li>
-            <li>
-              <a class="download-item" data-asset="checksums" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener">
-                <span class="dl-title" data-i18n="download.checksums.title">SHA-256 checksums</span>
-                <span class="dl-desc" data-i18n="download.checksums.desc">Verify every downloaded file</span>
-                <span class="dl-meta">SHA256SUMS-&lt;version&gt;.txt</span>
-              </a>
-            </li>
-            <li>
-              <a class="download-item" data-asset="certificate" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener">
-                <span class="dl-title" data-i18n="download.cert.title">Code-signing certificate</span>
-                <span class="dl-desc" data-i18n="download.cert.desc">Self-signed certificate for the Windows installers</span>
-                <span class="dl-meta">MDTPDB-SelfSigned-CodeSigning.cer</span>
-              </a>
-            </li>
-          </ul>
-
-          <p class="download-note" data-i18n="download.note">Windows installers are signed with a self-signed certificate: Windows shows an "Unknown publisher" warning until the certificate is trusted. Verify the SHA-256 checksums before running any downloaded file.</p>
-          <p class="more-link">
-            <a href="https://github.com/cap83/mdtpdb/blob/main/doc/deployment.md" rel="noopener" data-i18n="download.guide">Installation guide</a>
-          </p>
-        </div>
       </div>
     </section>
 
@@ -399,6 +317,88 @@ SELECT 42 AS answer;</code></pre>
             <span class="doc-title" data-i18n="docs.russian">Russian documentation</span>
             <span class="doc-path">doc/ru/README.md</span>
           </a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="download">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="download.title">Download</h2>
+          <p data-i18n="download.lead">Windows installers, a portable build, a Linux archive and the source are attached to the latest GitHub release.</p>
+        </div>
+
+        <div class="download-card">
+          <div class="release-head">
+            <div class="release-info">
+              <p class="release-label" data-i18n="download.latest">Latest release</p>
+              <p class="release-version">
+                <a id="release-tag" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener">Latest release on GitHub</a>
+              </p>
+              <p class="release-meta" id="release-meta"></p>
+            </div>
+            <div class="release-actions">
+              <a class="btn btn-secondary" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener" data-i18n="download.notes">Release notes</a>
+              <a class="btn btn-ghost" href="https://github.com/cap83/mdtpdb/releases" rel="noopener" data-i18n="download.all">All releases</a>
+            </div>
+          </div>
+
+          <ul class="download-grid">
+            <li>
+              <a class="download-item" data-asset="windows" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener">
+                <span class="dl-title" data-i18n="download.win.title">Windows installer</span>
+                <span class="dl-desc" data-i18n="download.win.desc">Per-user install, no administrator rights</span>
+                <span class="dl-meta">MDTPDB-Setup-&lt;version&gt;.exe</span>
+              </a>
+            </li>
+            <li>
+              <a class="download-item" data-asset="windows-all-users" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener">
+                <span class="dl-title" data-i18n="download.winall.title">Windows installer (all users)</span>
+                <span class="dl-desc" data-i18n="download.winall.desc">Program Files and Windows service, requires UAC</span>
+                <span class="dl-meta">MDTPDB-AllUsers-Setup-&lt;version&gt;.exe</span>
+              </a>
+            </li>
+            <li>
+              <a class="download-item" data-asset="portable" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener">
+                <span class="dl-title" data-i18n="download.portable.title">Windows portable</span>
+                <span class="dl-desc" data-i18n="download.portable.desc">Unpack and run, no installation</span>
+                <span class="dl-meta">mdtpdb-&lt;version&gt;-portable.zip</span>
+              </a>
+            </li>
+            <li>
+              <a class="download-item" data-asset="linux" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener">
+                <span class="dl-title" data-i18n="download.linux.title">Linux x86_64</span>
+                <span class="dl-desc" data-i18n="download.linux.desc">Release archive (tar.gz)</span>
+                <span class="dl-meta">mdtpdb-&lt;version&gt;-linux-x86_64.tar.gz</span>
+              </a>
+            </li>
+            <li>
+              <a class="download-item" data-asset="source" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener">
+                <span class="dl-title" data-i18n="download.source.title">Source archive</span>
+                <span class="dl-desc" data-i18n="download.source.desc">Complete source tree (tar.gz)</span>
+                <span class="dl-meta">mdtpdb-&lt;version&gt;-source.tar.gz</span>
+              </a>
+            </li>
+            <li>
+              <a class="download-item" data-asset="checksums" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener">
+                <span class="dl-title" data-i18n="download.checksums.title">SHA-256 checksums</span>
+                <span class="dl-desc" data-i18n="download.checksums.desc">Verify every downloaded file</span>
+                <span class="dl-meta">SHA256SUMS-&lt;version&gt;.txt</span>
+              </a>
+            </li>
+            <li>
+              <a class="download-item" data-asset="certificate" href="https://github.com/cap83/mdtpdb/releases/latest" rel="noopener">
+                <span class="dl-title" data-i18n="download.cert.title">Code-signing certificate</span>
+                <span class="dl-desc" data-i18n="download.cert.desc">Self-signed certificate for the Windows installers</span>
+                <span class="dl-meta">MDTPDB-SelfSigned-CodeSigning.cer</span>
+              </a>
+            </li>
+          </ul>
+
+          <p class="download-note" data-i18n="download.note">Windows installers are signed with a self-signed certificate: Windows shows an "Unknown publisher" warning until the certificate is trusted. Verify the SHA-256 checksums before running any downloaded file.</p>
+          <p class="more-link">
+            <a href="https://github.com/cap83/mdtpdb/blob/main/doc/deployment.md" rel="noopener" data-i18n="download.guide">Installation guide</a>
+          </p>
         </div>
       </div>
     </section>
