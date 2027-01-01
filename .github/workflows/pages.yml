@@ -53,6 +53,10 @@ jobs:
       - uses: actions/configure-pages@v5
         if: steps.pages_check.outputs.enabled == 'true'
 
+      - name: Set sitemap lastmod to the deploy date
+        if: steps.pages_check.outputs.enabled == 'true'
+        run: sed -i "s|<lastmod>.*</lastmod>|<lastmod>$(date -u +%F)</lastmod>|" site/sitemap.xml
+
       - uses: actions/upload-pages-artifact@v3
         if: steps.pages_check.outputs.enabled == 'true'
         with:
