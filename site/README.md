@@ -5,8 +5,14 @@ Static landing page for ModiTopDB, published to GitHub Pages from this folder.
 - `index.html` — the single page; English by default, with an EN/RU switch in the
   header (`?lang=ru` selects Russian directly, the choice is kept in
   `localStorage` under `mdtp-lang`).
-- `styles.css` — styles; `script.js` — language switch and copy buttons. No build
-  step and no external dependencies.
+- `styles.css` — styles; `script.js` — language switch, copy buttons and the
+  download section. No build step and no external dependencies.
+- The **Download** section (`#download`) always links to
+  <https://github.com/cap83/mdtpdb/releases/latest> and, when the GitHub API is
+  reachable, fills in the version, release date and direct file links from
+  `https://api.github.com/repos/cap83/mdtpdb/releases/latest`. The static
+  fallback links every item to the release page. Asset matching patterns live in
+  `pickAsset()` in `script.js`; update them if release file names change.
 - `assets/` — favicon and the mascot (a copy of `assets/mascot-3.1.webp`).
   If the mascot is replaced in the repository, copy it here as well.
 - `404.html` — GitHub Pages 404 page. It uses absolute `/mdtpdb/` paths because

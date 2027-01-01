@@ -8,6 +8,7 @@
       "meta.description": "ModiTopDB is an open-source OLAP DBMS on the DuckDB engine with managed Parquet storage, PostgreSQL wire compatibility and Arrow Flight SQL.",
       "skip": "Skip to content",
       "nav.label": "Main navigation",
+      "nav.download": "Download",
       "nav.features": "Features",
       "nav.quickstart": "Quick start",
       "nav.tools": "Tools",
@@ -16,8 +17,8 @@
       "hero.badge": "Open source · Apache-2.0 · Beta",
       "hero.title": "Analytical SQL on DuckDB, with managed Parquet storage.",
       "hero.lead": "ModiTopDB is a multi-database OLAP DBMS: DuckDB executes the queries, Parquet folders hold the data, and PostgreSQL wire plus Arrow Flight SQL connect the tools you already use.",
-      "hero.cta.primary": "Quick start",
-      "hero.cta.secondary": "View on GitHub",
+      "hero.cta.primary": "Download",
+      "hero.cta.secondary": "Quick start",
       "hero.alt": "ModiTopDB mascot: elephants and ducks at a temple pond",
       "stats.duckdb": "Vectorized query engine",
       "stats.parquet": "Managed columnar storage",
@@ -49,6 +50,29 @@
       "copy.label": "Copy",
       "copy.done": "Copied",
       "copy.aria": "Copy code",
+      "download.title": "Download",
+      "download.lead": "Windows installers, a portable build, a Linux archive and the source are attached to the latest GitHub release.",
+      "download.latest": "Latest release",
+      "download.fallback": "Latest release on GitHub",
+      "download.released": "Released {date}",
+      "download.notes": "Release notes",
+      "download.all": "All releases",
+      "download.win.title": "Windows installer",
+      "download.win.desc": "Per-user install, no administrator rights",
+      "download.winall.title": "Windows installer (all users)",
+      "download.winall.desc": "Program Files and Windows service, requires UAC",
+      "download.portable.title": "Windows portable",
+      "download.portable.desc": "Unpack and run, no installation",
+      "download.linux.title": "Linux x86_64",
+      "download.linux.desc": "Release archive (tar.gz)",
+      "download.source.title": "Source archive",
+      "download.source.desc": "Complete source tree (tar.gz)",
+      "download.checksums.title": "SHA-256 checksums",
+      "download.checksums.desc": "Verify every downloaded file",
+      "download.cert.title": "Code-signing certificate",
+      "download.cert.desc": "Self-signed certificate for the Windows installers",
+      "download.note": "Windows installers are signed with a self-signed certificate: Windows shows an \u201cUnknown publisher\u201d warning until the certificate is trusted. Verify the SHA-256 checksums before running any downloaded file.",
+      "download.guide": "Installation guide",
       "tools.title": "Works with your tools",
       "tools.lead": "PostgreSQL wire covers existing clients; Arrow Flight SQL is the native columnar path for queries and bulk loading.",
       "tools.more": "Verified compatibility list",
@@ -84,6 +108,7 @@
       "meta.description": "ModiTopDB — OLAP СУБД с открытым кодом на движке DuckDB с управляемым Parquet-хранилищем, совместимостью с PostgreSQL по протоколу и Arrow Flight SQL.",
       "skip": "Перейти к содержанию",
       "nav.label": "Основная навигация",
+      "nav.download": "Скачать",
       "nav.features": "Возможности",
       "nav.quickstart": "Быстрый старт",
       "nav.tools": "Инструменты",
@@ -92,8 +117,8 @@
       "hero.badge": "Открытый код · Apache-2.0 · бета",
       "hero.title": "Аналитический SQL на DuckDB с управляемым Parquet-хранилищем.",
       "hero.lead": "ModiTopDB — многобазная OLAP СУБД: запросы выполняет DuckDB, данные лежат в папках Parquet, а подключиться можно по PostgreSQL-протоколу и Arrow Flight SQL из привычных инструментов.",
-      "hero.cta.primary": "Быстрый старт",
-      "hero.cta.secondary": "Открыть на GitHub",
+      "hero.cta.primary": "Скачать",
+      "hero.cta.secondary": "Быстрый старт",
       "hero.alt": "Маскот ModiTopDB: слоны и утки у пруда с храмом",
       "stats.duckdb": "Векторный движок запросов",
       "stats.parquet": "Управляемое колоночное хранилище",
@@ -125,6 +150,29 @@
       "copy.label": "Копировать",
       "copy.done": "Скопировано",
       "copy.aria": "Скопировать код",
+      "download.title": "Скачать",
+      "download.lead": "Установщики для Windows, портативная сборка, архив для Linux и исходники прикреплены к последнему релизу на GitHub.",
+      "download.latest": "Последний релиз",
+      "download.fallback": "Последний релиз на GitHub",
+      "download.released": "Опубликовано {date}",
+      "download.notes": "Описание релиза",
+      "download.all": "Все релизы",
+      "download.win.title": "Установщик для Windows",
+      "download.win.desc": "Установка для текущего пользователя, без прав администратора",
+      "download.winall.title": "Установщик для Windows (все пользователи)",
+      "download.winall.desc": "Program Files и служба Windows, требуется UAC",
+      "download.portable.title": "Портативная сборка для Windows",
+      "download.portable.desc": "Распаковать и запустить, без установки",
+      "download.linux.title": "Linux x86_64",
+      "download.linux.desc": "Релизный архив (tar.gz)",
+      "download.source.title": "Архив исходников",
+      "download.source.desc": "Полное дерево исходников (tar.gz)",
+      "download.checksums.title": "Контрольные суммы SHA-256",
+      "download.checksums.desc": "Проверка скачанных файлов",
+      "download.cert.title": "Сертификат подписи кода",
+      "download.cert.desc": "Самоподписанный сертификат для установщиков Windows",
+      "download.note": "Установщики Windows подписаны самоподписанным сертификатом: пока сертификат не добавлен в доверенные, Windows показывает предупреждение «Unknown publisher». Перед запуском скачанного файла проверьте контрольные суммы SHA-256.",
+      "download.guide": "Руководство по установке",
       "tools.title": "Работает с привычными инструментами",
       "tools.lead": "PostgreSQL-протокол обеспечивает совместимость с существующими клиентами; Arrow Flight SQL — нативный колоночный путь для запросов и массовой загрузки.",
       "tools.more": "Проверенный список совместимости",
@@ -198,6 +246,8 @@
         copyButtons[k].textContent = t("copy.label");
       }
     }
+
+    renderRelease();
   }
 
   function detectLang() {
@@ -261,6 +311,111 @@
     });
   }
 
+  var RELEASES_API = "https://api.github.com/repos/cap83/mdtpdb/releases/latest";
+  var RELEASES_LATEST_URL = "https://github.com/cap83/mdtpdb/releases/latest";
+  var latestRelease = null;
+
+  function formatDate(iso, lang) {
+    var date = new Date(iso);
+    if (isNaN(date.getTime())) return "";
+    try {
+      return new Intl.DateTimeFormat(lang === "ru" ? "ru-RU" : "en-US", {
+        day: "numeric",
+        month: "long",
+        year: "numeric"
+      }).format(date);
+    } catch (e) {
+      return iso.slice(0, 10);
+    }
+  }
+
+  function formatSize(bytes) {
+    if (typeof bytes !== "number" || !isFinite(bytes)) return "";
+    var units = ["B", "KB", "MB", "GB"];
+    var value = bytes;
+    var i = 0;
+    while (value >= 1024 && i < units.length - 1) {
+      value /= 1024;
+      i += 1;
+    }
+    var text = i === 0 || value >= 100 ? String(Math.round(value)) : value.toFixed(1);
+    return text + "\u00a0" + units[i];
+  }
+
+  function pickAsset(assets, kind) {
+    var matchers = {
+      "windows": /^MDTPDB-Setup-.*\.exe$/i,
+      "windows-all-users": /^MDTPDB-AllUsers-Setup-.*\.exe$/i,
+      "portable": /-portable\.zip$/i,
+      "linux": /-linux-x86_64\.tar\.gz$/i,
+      "source": /-source\.tar\.gz$/i,
+      "checksums": /^SHA256SUMS-.*\.txt$/i,
+      "certificate": /^MDTPDB-SelfSigned-CodeSigning\.cer$/i
+    };
+    var pattern = matchers[kind];
+    if (!pattern) return null;
+    for (var i = 0; i < assets.length; i++) {
+      if (pattern.test(assets[i].name)) return assets[i];
+    }
+    return null;
+  }
+
+  function renderRelease() {
+    var tagLink = document.getElementById("release-tag");
+    var meta = document.getElementById("release-meta");
+    var rel = latestRelease;
+
+    if (tagLink) {
+      tagLink.textContent = rel ? rel.tag_name || rel.name || t("download.fallback") : t("download.fallback");
+      tagLink.href = rel && rel.html_url ? rel.html_url : RELEASES_LATEST_URL;
+    }
+
+    if (meta) {
+      var date = rel && rel.published_at ? formatDate(rel.published_at, current) : "";
+      meta.textContent = date ? t("download.released").replace("{date}", date) : "";
+    }
+
+    if (!rel) return;
+
+    var items = document.querySelectorAll(".download-item[data-asset]");
+    var assets = rel.assets || [];
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i];
+      var asset = pickAsset(assets, item.getAttribute("data-asset"));
+      if (!asset) continue;
+      if (asset.browser_download_url) item.href = asset.browser_download_url;
+      var line = item.querySelector(".dl-meta");
+      if (line) {
+        var parts = [];
+        var size = formatSize(asset.size);
+        if (size) parts.push(size);
+        if (asset.name) parts.push(asset.name);
+        line.textContent = parts.join(" \u00b7 ");
+      }
+    }
+  }
+
+  function loadLatestRelease() {
+    if (!window.fetch) return;
+    window
+      .fetch(RELEASES_API, {
+        headers: { Accept: "application/vnd.github+json" },
+        cache: "no-store"
+      })
+      .then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return response.json();
+      })
+      .then(function (release) {
+        if (!release || !release.tag_name) return;
+        latestRelease = release;
+        renderRelease();
+      })
+      .catch(function () {
+        /* Offline, rate-limited or API blocked: the section keeps linking to releases/latest. */
+      });
+  }
+
   document.addEventListener("DOMContentLoaded", function () {
     var langButtons = document.querySelectorAll(".lang-btn");
     for (var i = 0; i < langButtons.length; i++) {
@@ -298,5 +453,6 @@
     }
 
     applyLang(detectLang());
+    loadLatestRelease();
   });
 })();
