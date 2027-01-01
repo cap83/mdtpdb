@@ -18,6 +18,12 @@ Static landing page for ModiTopDB, published to GitHub Pages from this folder.
 - `404.html` — GitHub Pages 404 page. It uses absolute `/mdtpdb/` paths because
   Pages serves it for arbitrary missing URLs; update them if the site moves to a
   custom domain.
+- `robots.txt`, `sitemap.xml` — search-engine discovery; keep `lastmod` in the
+  sitemap current when the page changes.
+- `<key>.txt` (32 hex chars) — IndexNow key for Bing and Yandex;
+  <https://www.indexnow.org/documentation>. The file name must match the key,
+  and the page is submitted to `https://api.indexnow.org/indexnow` together with
+  `keyLocation: https://cap83.github.io/mdtpdb/<key>.txt`.
 - Documentation links point to files on `main` in this repository, so the site
   does not duplicate the docs. When renaming a doc file, update the matching
   `href` in `index.html`.
