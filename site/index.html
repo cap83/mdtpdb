@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title data-i18n="meta.title">ModiTopDB — OLAP DBMS on DuckDB with managed Parquet storage</title>
+  <meta name="description" data-i18n-attr="content" data-i18n="meta.description"
+        content="ModiTopDB is an open-source OLAP DBMS on the DuckDB engine with managed Parquet storage, PostgreSQL wire compatibility and Arrow Flight SQL.">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0b0f14">
+  <link rel="canonical" href="https://cap83.github.io/mdtpdb/">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="ModiTopDB">
+  <meta property="og:url" content="https://cap83.github.io/mdtpdb/">
+  <meta property="og:title" content="ModiTopDB — OLAP DBMS on DuckDB with managed Parquet storage">
+  <meta property="og:description" content="Open-source OLAP DBMS on the DuckDB engine with managed Parquet storage, PostgreSQL wire compatibility and Arrow Flight SQL.">
+  <meta property="og:image" content="https://cap83.github.io/mdtpdb/assets/mascot-3.1.webp">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="stylesheet" href="styles.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="skip">Skip to content</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#top" aria-label="ModiTopDB">
+        <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true">
+          <defs>
+            <linearGradient id="brandGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="#ffc177"></stop>
+              <stop offset="1" stop-color="#ef8a3a"></stop>
+            </linearGradient>
+          </defs>
+          <rect x="2" y="2" width="28" height="28" rx="8" fill="url(#brandGrad)"></rect>
+          <path d="M9 22V10l7 8 7-8v12" fill="none" stroke="#1a1208" stroke-width="2.6"
+                stroke-linecap="round" stroke-linejoin="round"></path>
+        </svg>
+        <span class="brand-name">ModiTopDB</span>
+      </a>
+
+      <nav class="site-nav" aria-label="Main navigation" data-i18n-attr="aria-label" data-i18n="nav.label">
+        <a href="#features" data-i18n="nav.features">Features</a>
+        <a href="#quickstart" data-i18n="nav.quickstart">Quick start</a>
+        <a href="#tools" data-i18n="nav.tools">Tools</a>
+        <a href="#docs" data-i18n="nav.docs">Docs</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Language" data-i18n-attr="aria-label" data-i18n="lang.label">
+          <button type="button" class="lang-btn" data-lang="en" aria-pressed="true">EN</button>
+          <button type="button" class="lang-btn" data-lang="ru" aria-pressed="false">RU</button>
+        </div>
+        <a class="btn btn-ghost github-link" href="https://github.com/cap83/mdtpdb" rel="noopener">GitHub</a>
+      </div>
+    </div>
+  </header>
+
+  <main id="main">
+    <section class="hero" id="top">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <p class="eyebrow" data-i18n="hero.badge">Open source · Apache-2.0 · Beta</p>
+          <h1 data-i18n="hero.title">Analytical SQL on DuckDB, with managed Parquet storage.</h1>
+          <p class="lead" data-i18n="hero.lead">ModiTopDB is a multi-database OLAP DBMS: DuckDB executes the queries, Parquet folders hold the data, and PostgreSQL wire plus Arrow Flight SQL connect the tools you already use.</p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="#quickstart" data-i18n="hero.cta.primary">Quick start</a>
+            <a class="btn btn-secondary" href="https://github.com/cap83/mdtpdb" rel="noopener" data-i18n="hero.cta.secondary">View on GitHub</a>
+          </div>
+          <ul class="stats">
+            <li>
+              <strong>DuckDB</strong>
+              <span data-i18n="stats.duckdb">Vectorized query engine</span>
+            </li>
+            <li>
+              <strong>Parquet</strong>
+              <span data-i18n="stats.parquet">Managed columnar storage</span>
+            </li>
+            <li>
+              <strong>PG wire</strong>
+              <span data-i18n="stats.pg">psql, DBeaver, JDBC, BI clients</span>
+            </li>
+            <li>
+              <strong>Flight SQL</strong>
+              <span data-i18n="stats.flight">Native columnar SQL</span>
+            </li>
+          </ul>
+        </div>
+        <figure class="hero-art">
+          <img src="assets/mascot-3.1.webp" width="1344" height="756" fetchpriority="high" decoding="async"
+               alt="ModiTopDB mascot: elephants and ducks at a temple pond"
+               data-i18n-attr="alt" data-i18n="hero.alt">
+        </figure>
+      </div>
+    </section>
+
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="features.title">What you get</h2>
+          <p data-i18n="features.lead">A query engine, a storage layer and a compatibility layer working as one database.</p>
+        </div>
+
+        <div class="card-grid">
+          <article class="card">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></svg>
+            </span>
+            <h3 data-i18n="features.engine.title">Fast OLAP on DuckDB</h3>
+            <p data-i18n="features.engine.text">DuckDB's vectorized, columnar engine handles scans, filters, joins and aggregations. Each session runs in its own process with temporary tables, limits and cancellation.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 2 2 7l10 5 10-5-10-5Z"/><path d="m2 17 10 5 10-5"/><path d="m2 12 10 5 10-5"/></svg>
+            </span>
+            <h3 data-i18n="features.storage.title">Managed Parquet storage</h3>
+            <p data-i18n="features.storage.text">Table data lives in folders of Parquet files, not in one embedded database file. The catalog tracks databases, schemas, tables, views, grants and file manifests; compaction, retention and session policies work on top.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            </span>
+            <h3 data-i18n="features.wire.title">PostgreSQL wire compatibility</h3>
+            <p data-i18n="features.wire.text">MDTP emulates the PostgreSQL catalog at the wire level, so psql, DBeaver, BI clients and PostgreSQL drivers connect the usual way.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M22 2 11 13"/><path d="M22 2 15 22l-4-9-9-4 20-7Z"/></svg>
+            </span>
+            <h3 data-i18n="features.flight.title">Arrow Flight and Flight SQL</h3>
+            <p data-i18n="features.flight.text">The Flight endpoint is the primary programmatic interface: standard Flight SQL for columnar queries and bulk ingest, a typed protobuf control API and mdp.* system views.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/></svg>
+            </span>
+            <h3 data-i18n="features.sql.title">SQL dialect</h3>
+            <p data-i18n="features.sql.text">SELECT follows DuckDB SQL. DML adds partition-aware and async semantics, and the permission model mirrors PostgreSQL: roles, GRANT/REVOKE, ownership and default privileges.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.27 6.96 8.73 5.05 8.73-5.05"/><path d="M12 22.08V12"/></svg>
+            </span>
+            <h3 data-i18n="features.types.title">Full type system</h3>
+            <p data-i18n="features.types.text">Every built-in DuckDB type, including HUGEINT, BIGNUM/VARINT, TIMETZ, INTERVAL, BIT, UNION, GEOMETRY, VARIANT, arrays, STRUCT, MAP and named ENUM.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.59 13.51 6.83 3.98"/><path d="m15.41 6.51-6.82 3.98"/></svg>
+            </span>
+            <h3 data-i18n="features.integrations.title">Data-loading integrations</h3>
+            <p data-i18n="features.integrations.text">Dedicated clients for Python, Apache Airflow, Apache Spark and Kafka Connect load through the Arrow Flight API.</p>
+          </article>
+
+          <article class="card">
+            <span class="card-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
+            </span>
+            <h3 data-i18n="features.catalog.title">Catalog, isolation and access control</h3>
+            <p data-i18n="features.catalog.text">Multiple databases and schemas over one managed data root, with users, roles, grants, default privileges, session lifecycle and per-session engine isolation.</p>
+          </article>
+        </div>
+
+        <div class="built-on">
+          <p class="built-on-label" data-i18n="builton.label">Built on mature components</p>
+          <ul class="pill-list">
+            <li>riffq</li>
+            <li>DuckDB</li>
+            <li>pyarrow / Parquet</li>
+            <li>protobuf</li>
+            <li>sqlglot</li>
+            <li>ZeroMQ</li>
+            <li>Python 3.12</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="quickstart">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="quick.title">Run it in a minute</h2>
+          <p data-i18n="quick.lead">The published Docker image contains the server and all dependencies.</p>
+        </div>
+
+        <div class="code-grid">
+          <div class="code-card">
+            <div class="code-head">
+              <span>Docker</span>
+              <button type="button" class="copy-btn" data-i18n="copy.label">Copy</button>
+            </div>
+            <pre><code>docker pull cap83/mdtpdb:latest
+
+docker run -d --name mdtpdb \
+  -p 55432:5432 -p 58815:8815 \
+  -p 127.0.0.1:9090:9090 \
+  --shm-size=1g \
+  -e MDTPDB_USER=admin -e MDTPDB_PASSWORD=secret \
+  -e MDTPDB_BOOTSTRAP_PASSWORD_MUST_CHANGE=0 \
+  -e MDTPDB_METRICS_HOST=0.0.0.0 \
+  -v mdtpdb-data:/app/data \
+  cap83/mdtpdb:latest</code></pre>
+          </div>
+
+          <div class="code-card">
+            <div class="code-head">
+              <span>psql + SQL</span>
+              <button type="button" class="copy-btn" data-i18n="copy.label">Copy</button>
+            </div>
+            <pre><code>psql "postgresql://admin:secret@127.0.0.1:55432/main"
+
+SELECT 42 AS answer;</code></pre>
+          </div>
+        </div>
+
+        <p class="note" data-i18n="quick.note">The default database is main and the bootstrap user is a superuser. Create unprivileged users with CREATE USER and grant them only what they need.</p>
+        <p class="more-link">
+          <a href="https://github.com/cap83/mdtpdb/blob/main/doc/quickstart.md" rel="noopener" data-i18n="quick.more">Full quick start guide</a>
+        </p>
+      </div>
+    </section>
+
+    <section class="section" id="tools">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="tools.title">Works with your tools</h2>
+          <p data-i18n="tools.lead">PostgreSQL wire covers existing clients; Arrow Flight SQL is the native columnar path for queries and bulk loading.</p>
+        </div>
+
+        <ul class="tag-list">
+          <li>psql</li>
+          <li>JDBC / pgJDBC</li>
+          <li>psycopg</li>
+          <li>DBeaver</li>
+          <li>Power BI DirectQuery</li>
+          <li>SQLAlchemy</li>
+          <li>dbt Core</li>
+          <li>Apache Superset</li>
+          <li>Apache Airflow</li>
+          <li>Apache Kafka Connect</li>
+          <li>Apache Spark</li>
+          <li>pyarrow</li>
+        </ul>
+
+        <p class="more-link">
+          <a href="https://github.com/cap83/mdtpdb/blob/main/doc/tool-compatibility.md" rel="noopener" data-i18n="tools.more">Verified compatibility list</a>
+        </p>
+      </div>
+    </section>
+
+    <section class="section" id="docs">
+      <div class="container">
+        <div class="section-head">
+          <h2 data-i18n="docs.title">Documentation</h2>
+          <p data-i18n="docs.lead">Guides, reference and architecture notes live in the repository.</p>
+        </div>
+
+        <div class="docs-grid">
+          <a class="doc-card" href="https://github.com/cap83/mdtpdb/blob/main/doc/quickstart.md" rel="noopener">
+            <span class="doc-title" data-i18n="docs.quickstart">Quick start</span>
+            <span class="doc-path">doc/quickstart.md</span>
+          </a>
+          <a class="doc-card" href="https://github.com/cap83/mdtpdb/blob/main/doc/use-cases.md" rel="noopener">
+            <span class="doc-title" data-i18n="docs.usecases">Use cases</span>
+            <span class="doc-path">doc/use-cases.md</span>
+          </a>
+          <a class="doc-card" href="https://github.com/cap83/mdtpdb/blob/main/doc/arch.md" rel="noopener">
+            <span class="doc-title" data-i18n="docs.arch">Architecture</span>
+            <span class="doc-path">doc/arch.md</span>
+          </a>
+          <a class="doc-card" href="https://github.com/cap83/mdtpdb/blob/main/doc/sql-reference.md" rel="noopener">
+            <span class="doc-title" data-i18n="docs.sqlref">SQL reference</span>
+            <span class="doc-path">doc/sql-reference.md</span>
+          </a>
+          <a class="doc-card" href="https://github.com/cap83/mdtpdb/blob/main/doc/type-system.md" rel="noopener">
+            <span class="doc-title" data-i18n="docs.types">Type system</span>
+            <span class="doc-path">doc/type-system.md</span>
+          </a>
+          <a class="doc-card" href="https://github.com/cap83/mdtpdb/blob/main/doc/partitioning.md" rel="noopener">
+            <span class="doc-title" data-i18n="docs.partitioning">Partitioning</span>
+            <span class="doc-path">doc/partitioning.md</span>
+          </a>
+          <a class="doc-card" href="https://github.com/cap83/mdtpdb/blob/main/doc/data-loading.md" rel="noopener">
+            <span class="doc-title" data-i18n="docs.dataload">Data loading</span>
+            <span class="doc-path">doc/data-loading.md</span>
+          </a>
+          <a class="doc-card" href="https://github.com/cap83/mdtpdb/blob/main/doc/deployment.md" rel="noopener">
+            <span class="doc-title" data-i18n="docs.deployment">Deployment</span>
+            <span class="doc-path">doc/deployment.md</span>
+          </a>
+          <a class="doc-card" href="https://github.com/cap83/mdtpdb/blob/main/doc/admin-guide.md" rel="noopener">
+            <span class="doc-title" data-i18n="docs.admin">Administrator guide</span>
+            <span class="doc-path">doc/admin-guide.md</span>
+          </a>
+          <a class="doc-card" href="https://github.com/cap83/mdtpdb/blob/main/doc/metrics.md" rel="noopener">
+            <span class="doc-title" data-i18n="docs.metrics">Metrics</span>
+            <span class="doc-path">doc/metrics.md</span>
+          </a>
+          <a class="doc-card" href="https://github.com/cap83/mdtpdb/blob/main/doc/benchmark.md" rel="noopener">
+            <span class="doc-title" data-i18n="docs.benchmark">Benchmark</span>
+            <span class="doc-path">doc/benchmark.md</span>
+          </a>
+          <a class="doc-card" href="https://github.com/cap83/mdtpdb/blob/main/doc/faq.md" rel="noopener">
+            <span class="doc-title" data-i18n="docs.faq">FAQ</span>
+            <span class="doc-path">doc/faq.md</span>
+          </a>
+          <a class="doc-card" href="https://github.com/cap83/mdtpdb/blob/main/doc/ru/README.md" rel="noopener">
+            <span class="doc-title" data-i18n="docs.russian">Russian documentation</span>
+            <span class="doc-path">doc/ru/README.md</span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <section class="section">
+      <div class="container">
+        <div class="callout">
+          <div>
+            <h2 data-i18n="beta.title">Beta until 1.0</h2>
+            <p data-i18n="beta.text">All core functionality is implemented; the project is in final review, testing and documentation cleanup before 1.0. Feedback, bug reports and compatibility findings are welcome.</p>
+          </div>
+          <a class="btn btn-primary" href="https://github.com/cap83/mdtpdb/issues" rel="noopener" data-i18n="beta.cta">Open an issue</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-grid">
+      <div class="footer-about">
+        <p class="footer-brand">ModiTopDB</p>
+        <p class="footer-tagline" data-i18n="footer.tagline">Originally started as "Made with Duct Tape and Prayers".</p>
+        <p class="footer-note" data-i18n="footer.note">ModiTopDB is the product name; mdtpdb is the identifier in the repository, packages, Docker image and MDTPDB_* environment variables.</p>
+      </div>
+      <nav class="footer-links" aria-label="Project links" data-i18n-attr="aria-label" data-i18n="footer.nav">
+        <a href="https://github.com/cap83/mdtpdb" rel="noopener">GitHub</a>
+        <a href="https://github.com/cap83/mdtpdb/releases" rel="noopener" data-i18n="footer.releases">Releases</a>
+        <a href="https://hub.docker.com/r/cap83/mdtpdb" rel="noopener">Docker Hub</a>
+        <a href="https://github.com/cap83/mdtpdb/issues" rel="noopener" data-i18n="footer.issues">Issues</a>
+        <a href="https://github.com/cap83/mdtpdb/blob/main/CHANGELOG.md" rel="noopener" data-i18n="footer.changelog">Changelog</a>
+        <a href="https://github.com/cap83/mdtpdb/blob/main/LICENSE" rel="noopener" data-i18n="footer.license">License</a>
+      </nav>
+    </div>
+    <div class="container footer-bottom">
+      <p data-i18n="footer.copy">© ModiTopDB contributors · Apache-2.0</p>
+    </div>
+  </footer>
+</body>
+</html>
