@@ -18,9 +18,10 @@ Static landing page for ModiTopDB, published to GitHub Pages from this folder.
 - `404.html` — GitHub Pages 404 page. It uses absolute `/mdtpdb/` paths because
   Pages serves it for arbitrary missing URLs; update them if the site moves to a
   custom domain.
-- `robots.txt`, `sitemap.xml` — search-engine discovery. The Pages workflow
-  rewrites the sitemap `lastmod` to the deploy date, so it stays current without
-  manual edits.
+- `robots.txt`, `sitemap.xml`, `sitemap.txt` — search-engine discovery.
+  `sitemap.xml` is the primary sitemap; `sitemap.txt` is a plain-text fallback
+  (one URL per line). The Pages workflow rewrites the XML `lastmod` to the
+  deploy date, so it stays current without manual edits.
 - `<key>.txt` (32 hex chars) — IndexNow key for Bing and Yandex;
   <https://www.indexnow.org/documentation>. The file name must match the key,
   and the page is submitted to `https://api.indexnow.org/indexnow` together with
