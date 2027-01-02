@@ -1,7 +1,7 @@
 # Project Roadmap
 
 **Project name:** ModiTopDB  
-**Status:** active beta, updated 2026-12-31 after `0.9.2`
+**Status:** active beta, updated 2027-01-02 after `0.9.3`
 
 > `0.7.0` delivered the SQL query log with retention, `ALTER TABLE ... REORDER BY`
 > and DML control-plane timeout hardening. `0.7.1` fixed Flight SQL JDBC
@@ -26,7 +26,10 @@ profiling controls and async-DML EXPLAIN clarity. `0.9.1` is a patch release wit
 atomic DuckDB import registration and a refreshed durability contract. `0.9.2`
 is a patch release with CI/test fixes, the Linux session-worker shutdown race
 fix, manual compaction availability when background runs are disabled, and
-documentation/tooling cleanup. The ansodp API remains a future milestone.
+documentation/tooling cleanup. `0.9.3` starts lockstep `mdtpdb-client`
+releases: client and server share the same version and server tags publish the
+matching client; it also publishes the static project site. The ansodp API
+remains a future milestone.
 
 **Goal:** a production-usable analytical database with a single-writer primary,
 optional asynchronous read-only replicas, a PostgreSQL frontend, parquet storage

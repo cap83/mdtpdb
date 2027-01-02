@@ -3,6 +3,19 @@
 Notable changes in each released version. The same notes are published on the
 [GitHub Releases](https://github.com/cap83/mdtpdb/releases) page.
 
+## [0.9.3] — 2027-01-02
+
+Patch release introducing lockstep server/client versioning. Server and
+`mdtpdb-client` are both 0.9.3; optional integration packages remain
+independently versioned.
+
+- `mdtpdb-client` now always uses the server version. The server package pins
+  `mdtpdb-client==0.9.3`; server tags build, validate and publish the matching
+  client to PyPI. Separate `client-v*` tags are no longer required.
+- Published the static project site with a latest-release download section,
+  search-engine discovery files, sitemap and verification files.
+- No server API or on-disk format changes.
+
 ## [0.9.2] — 2026-12-31
 
 Patch release with CI/test fixes, the Linux session-worker shutdown race fix,

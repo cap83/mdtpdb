@@ -10,6 +10,21 @@ The project is beta until 1.0. Breaking changes to SQL, the catalog schema, the
 on-disk layout, packaging and configuration are possible between releases; no
 migration guide is guaranteed before the stable 1.0 contract.
 
+## Server and client versions
+
+Since `0.9.3`, the standalone `mdtpdb-client` package is versioned in lockstep
+with the server:
+
+- `mdtpdb-client X.Y.Z` is built and published for every server version
+  `X.Y.Z`, even when the client code did not change.
+- The server package pins the matching client: `mdtpdb-client==X.Y.Z`.
+- Pushing the server tag `vX.Y.Z` runs the client build and version check and
+  publishes the `mdtpdb-client` release to PyPI. A separate `client-v*` tag is
+  not required.
+- Optional integration packages (`mdtpdb-sqlalchemy`, `mdtpdb-superset`,
+  `mdtpdb-airflow`, `mdtpdb-spark`, `mdtpdb-kafka-connect`) keep independent
+  versions and are not covered by this lockstep rule.
+
 The typed MDTP Flight API exposes an independent major version through
 `GetServerInfo` / `mdp.server_info`: `api_version = "v1"`, `api_major = 1` and
 `supported_api_versions = ["v1"]`. The current protobuf package
@@ -49,6 +64,7 @@ Examples:
 - `0.9.0` — minor: query/stage profiling with DuckDB resources, operator plans, DML queue wait, local PG profiles, dedicated `profiling` config, Prometheus profile metrics, slow/error views and compaction phase timings; async permanent DML `EXPLAIN` error clarifies the queue boundary; `mdtpdb-client` remains 0.7.3.
 - `0.9.1` — patch: `mdp_import_duckdb` registers database/schemas/tables in one catalog commit; refreshed storage durability contract and README final-review note; `mdtpdb-client` remains 0.7.3.
 - `0.9.2` — patch: CI/test collection and scope fixes, Linux session-worker profile-queue shutdown fix, manual compaction available with background compaction disabled, and documentation/tooling cleanup; `mdtpdb-client` remains 0.7.3.
+- `0.9.3` — patch: lockstep server/client versioning introduced; `mdtpdb-client` is now 0.9.3 and is published on server release tags; static project site published.
 See [ROADMAP.md](../ROADMAP.md) for release themes.
 
 ## Catalog schema and migrations

@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 
 name = "mdtpdb"
-version = "0.9.2"
+version = "0.9.3"
 description = "ModiTopDB is an OLAP DBMS powered by the DuckDB engine with managed Parquet storage"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE", "THIRD_PARTY_NOTICES.md", "licenses/**/*"]
@@ -17,7 +17,7 @@ classifiers = [
 
 dependencies = [
     "duckdb==2.0.1",
-    "mdtpdb-client==0.7.3",
+    "mdtpdb-client==0.9.3",
     "numpy==2.5.5",
     "pyarrow==24.0.0",
     "protobuf==7.36.2",

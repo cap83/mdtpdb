@@ -19,8 +19,10 @@ For `MdtpFlightClient.execute()` (pandas result):
 pip install "mdtpdb-client[pandas]"
 ```
 
-The client is versioned in step with the MDTPDB server series: client `0.7.x`
-targets MDTPDB `0.7.x`.
+The standalone client is released in lockstep with the MDTPDB server:
+`mdtpdb-client X.Y.Z` is published for server `X.Y.Z`, even when the client code
+has not changed. The server package pins `mdtpdb-client==X.Y.Z`. Optional
+integration packages under `packages/` keep their own versions.
 
 ## Usage
 
@@ -157,8 +159,11 @@ The database must already exist; create it through the PostgreSQL port
 ## Publishing
 
 The package is built and published by
-`.github/workflows/publish-client.yml` on `client-v*` tags. Configure a PyPI
-Trusted Publisher for the `mdtpdb-client` project with environment `pypi`.
+`.github/workflows/publish-client.yml` on server `v*` tags. The workflow checks
+that the tag, server version, client version and server dependency pin all
+match before publishing. Configure a PyPI Trusted Publisher for the
+`mdtpdb-client` project with environment `pypi`. A separate `client-v*` tag is
+not required.
 
 ## Links
 
